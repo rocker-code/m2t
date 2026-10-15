@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# m2t: run Magento 2 integration tests in an isolated Docker instance per git worktree.
+set -euo pipefail
+
+# M2T_HOME holds lib/ and compose/: this skill's scripts/ directory, whether it was installed
+# with the skills CLI or is used from a checkout of the m2t repository (bin/m2t links here).
+M2T_HOME=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+# In a checkout, the runner image is built from the repository's runner/; an installed skill
+# has no runner/ and uses the published image instead (lib/image.sh).
+M2T_SOURCE=$(cd "$M2T_HOME/../../.." && pwd)
+[[ -f $M2T_SOURCE/runner/Dockerfile ]] || M2T_SOURCE=
+readonly M2T_HOME M2T_SOURCE
+
+for lib in common cli worktree lock image vendor instance cmd_test cmd_down cmd_reset cmd_status cmd_gc; do
+  # shellcheck source=/dev/null
+  source "$M2T_HOME/lib/$lib.sh"
+done
+
+m2t_main "$@"

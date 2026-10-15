@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Smoke test for the runner image (tasks.md 2.1): required PHP extensions, tools, user, limits.
+set -euo pipefail
+image=${1:-m2t-runner:dev}
+required=(bcmath ctype curl dom fileinfo ftp gd iconv intl mbstring openssl pcntl pdo_mysql
+  simplexml soap sockets sodium xsl zip xmlwriter redis)
+modules=$(docker run --rm "$image" php -m | tr '[:upper:]' '[:lower:]')
+status=0
+for ext in "${required[@]}"; do
+  if ! grep -qx "$ext" <<<"$modules"; then
+    echo "missing PHP extension: $ext" >&2
+    status=1
+  fi
+done
+docker run --rm "$image" bash -c '
+  set -e
+  php -r "exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 ? 0 : 1);" || { echo "PHP is not 8.4" >&2; exit 1; }
+  [ "$(php -r "echo ini_get(\"memory_limit\");")" = 4G ] || { echo "memory_limit is not 4G" >&2; exit 1; }
+  composer --version 2>/dev/null | grep -q "Composer version 2" || { echo "Composer 2 missing" >&2; exit 1; }
+  command -v mariadb rsync tini >/dev/null || { echo "mariadb client, rsync or tini missing" >&2; exit 1; }
+  [ "$(id -u)" != 0 ] || { echo "runner runs as root" >&2; exit 1; }
+' || status=1
+[[ $status -eq 0 ]] && echo "runner image smoke test passed"
+exit "$status"

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Empties the sandbox, generated code and deployed test module volumes (m2t reset).
+set -euo pipefail
+for dir in /app/src/dev/tests/integration/tmp /app/src/generated /app/src/app/code/Magento; do
+  find "$dir" -mindepth 1 -delete
+done

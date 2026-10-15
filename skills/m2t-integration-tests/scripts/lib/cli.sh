@@ -1,0 +1,95 @@
+# shellcheck shell=bash
+# Entry point: global options, subcommand dispatch, help, host prerequisites.
+
+m2t_usage() {
+  cat <<'EOF'
+Usage: m2t [--worktree <path>] <command> [options]
+
+Runs Magento 2 integration tests in an isolated Docker instance per git worktree.
+The worktree is never written to. The host needs only Docker and Docker Compose v2.
+
+Commands:
+  test [--no-wait] [--config <file>] [--junit <path>] <path>... [phpunit options]
+            Run integration tests. Paths are relative to the worktree's src/ and may be
+            glob patterns. Arguments starting with "-" are passed to PHPUnit unchanged.
+  down      Remove this worktree's instance, its network and its volumes.
+  reset     Discard this instance's database, sandbox, generated code and test modules.
+  status    List every instance: worktree, state, last run, vendor key, orphan marker.
+  gc [--idle <duration>]
+            Remove instances whose worktree is gone (with --idle, also instances with no
+            run in that period, e.g. 30m, 12h, 2d), then unused vendor caches.
+  help      Show this help.
+
+Global options:
+  --worktree <path>   Target the worktree containing <path> instead of the current directory.
+  -h, --help          Show this help.
+
+Test options:
+  --no-wait           Exit with 73 instead of waiting when the instance is busy.
+  --config <file>     PHPUnit configuration, relative to src/dev/tests/integration
+                      (default: phpunit-rancho.xml.dist, then phpunit.xml.dist).
+  --junit <path>      Write a JUnit XML report to <path> on the host.
+
+Exit codes:
+EOF
+  m2t_exit_code_table
+  cat <<'EOF'
+
+Environment: see README.md (COMPOSER_AUTH, M2T_COMPOSER_AUTH_FILE, M2T_STARTUP_TIMEOUT,
+M2T_DB_IMAGE, M2T_SEARCH_IMAGE, M2T_AMQP_IMAGE, M2T_DB_TMPFS_SIZE, M2T_SEARCH_HEAP,
+M2T_RUNNER_IMAGE, XDG_STATE_HOME).
+EOF
+}
+
+# Docker Engine and Compose v2 must be usable before any command that touches Docker.
+m2t_require_docker() {
+  command -v docker >/dev/null 2>&1 \
+    || m2t_die "$M2T_EX_CONFIG" "docker not found in PATH; m2t needs Docker Engine and Docker Compose v2"
+  docker compose version >/dev/null 2>&1 \
+    || m2t_die "$M2T_EX_CONFIG" "'docker compose' is not available; m2t needs Docker Compose v2"
+  docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
+    || m2t_die "$M2T_EX_CONFIG" "cannot reach the Docker daemon (is it running, and may this user use it?)"
+}
+
+m2t_main() {
+  M2T_TMP=$(mktemp -d "${TMPDIR:-/tmp}/m2t.XXXXXX")
+  trap 'rm -rf "$M2T_TMP"' EXIT
+  M2T_WORKTREE_ARG=
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      -h | --help)
+        m2t_usage
+        return 0
+        ;;
+      --worktree)
+        [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--worktree needs a path"
+        M2T_WORKTREE_ARG=$2
+        shift 2
+        ;;
+      --worktree=*)
+        M2T_WORKTREE_ARG=${1#--worktree=}
+        shift
+        ;;
+      -*)
+        m2t_die "$M2T_EX_USAGE" "unknown option '$1' (see m2t --help)"
+        ;;
+      *) break ;;
+    esac
+  done
+
+  [[ $# -gt 0 ]] || {
+    m2t_usage >&2
+    return "$M2T_EX_USAGE"
+  }
+  local command=$1
+  shift
+  case $command in
+    help) m2t_usage ;;
+    test) m2t_cmd_test "$@" ;;
+    down) m2t_cmd_down "$@" ;;
+    reset) m2t_cmd_reset "$@" ;;
+    status) m2t_cmd_status "$@" ;;
+    gc) m2t_cmd_gc "$@" ;;
+    *) m2t_die "$M2T_EX_USAGE" "unknown command '$command' (see m2t --help)" ;;
+  esac
+}

@@ -1,0 +1,17 @@
+# Editors and OS
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/
+
+# Local environment and secrets (m2t reads credentials from the environment, never from the repo)
+.env
+.env.*
+auth.json
+
+# Artifacts of local test runs
+*.junit.xml
+junit*.xml
+/reports/
+/tmp/

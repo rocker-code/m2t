@@ -1,0 +1,42 @@
+#!/usr/bin/env bats
+# tasks.md 6.5: m2t gc argument handling (removal itself is verified live).
+
+bats_require_minimum_version 1.5.0
+load helpers
+
+setup() {
+  common_setup
+  load_libs
+}
+
+@test "durations parse to seconds" {
+  [ "$(m2t_parse_duration 0s)" = 0 ]
+  [ "$(m2t_parse_duration 45s)" = 45 ]
+  [ "$(m2t_parse_duration 30m)" = 1800 ]
+  [ "$(m2t_parse_duration 12h)" = 43200 ]
+  [ "$(m2t_parse_duration 2d)" = 172800 ]
+}
+
+@test "an invalid duration exits 64" {
+  stub_docker 'exit 0'
+  run --separate-stderr "$M2T_BIN" gc --idle 3weeks
+  [ "$status" -eq 64 ]
+  [[ "$stderr" == *"invalid duration '3weeks'"* ]]
+}
+
+@test "a busy instance is kept even when its worktree is gone" {
+  stub_docker '
+    case "$*" in
+      "ps -a --filter label=m2t.instance --format"*) printf "m2t-gone-1\t/nonexistent/wt\tk\n" ;;
+    esac
+    exit 0'
+  bash -c 'exec 9>>"$1"; flock 9; exec sleep 30' _ "$(m2t_state_dir)/locks/m2t-gone-1.lock" &
+  holder=$!
+  sleep 0.5
+  run --separate-stderr "$M2T_BIN" gc
+  kill "$holder"
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"kept m2t-gone-1: a run is in progress"* ]]
+  ! grep -q '^rm ' "$DOCKER_LOG"
+  ! grep -q '^volume rm' "$DOCKER_LOG"
+}

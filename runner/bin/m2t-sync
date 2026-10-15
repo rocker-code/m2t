@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Refreshes the /app snapshot from the read-only worktree at /src (design.md Decision 4).
+# Runs as root so it can hand everything to m2t; it only ever reads /src.
+set -euo pipefail
+# shellcheck source=m2t-lib.sh
+source /m2t/bin/m2t-lib.sh
+
+if ! find /src -maxdepth 0 -readable >/dev/null 2>&1 || [[ ! -r /src/src/composer.json ]]; then
+  m2t_die "$M2T_EX_CONFIG" "cannot read the worktree; its files must be readable by other users"
+fi
+
+# Excluded paths are the nested volumes: rsync neither copies into nor deletes them.
+rsync -a --delete --chown=m2t:m2t \
+  --exclude=/.git \
+  --exclude=/src/vendor \
+  --exclude=/src/generated \
+  --exclude=/src/var \
+  --exclude=/src/dev/tests/integration/tmp \
+  --exclude=/src/app/code/Magento \
+  /src/ /app/ \
+  || m2t_die "$M2T_EX_CONFIG" "cannot snapshot the worktree; its files must be readable by other users"
+
+# Volume roots and their parents in the snapshot belong to the runner user.
+chown m2t:m2t /app /app/src/generated /app/src/var /app/src/app/code/Magento \
+  /app/src/dev/tests/integration/tmp

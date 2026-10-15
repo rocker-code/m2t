@@ -1,0 +1,36 @@
+# shellcheck shell=bash
+# The runner image: M2T_RUNNER_IMAGE when set; else, in a checkout of the m2t repository, built
+# from its sources and tagged with their hash, so a source change yields a new image (and thus
+# new vendor keys) automatically; else, in an installed skill, the published image.
+
+readonly M2T_PUBLISHED_IMAGE=ghcr.io/rocker-code/m2t-runner:main
+
+m2t_runner_source_hash() {
+  (
+    cd "$M2T_SOURCE" || exit
+    find runner skills/m2t-integration-tests/scripts/lib/common.sh .dockerignore -type f -print0 | sort -z | xargs -0 sha256sum
+  ) | sha256sum | cut -c1-12
+}
+
+# Sets M2T_RUNNER_IMAGE (reference) and M2T_RUNNER_IMAGE_ID (content ID used in vendor keys).
+m2t_ensure_runner_image() {
+  if [[ -z ${M2T_RUNNER_IMAGE:-} && -z $M2T_SOURCE ]]; then
+    M2T_RUNNER_IMAGE=$M2T_PUBLISHED_IMAGE
+  fi
+  if [[ -z ${M2T_RUNNER_IMAGE:-} ]]; then
+    M2T_RUNNER_IMAGE="m2t-runner:$(m2t_runner_source_hash)"
+    if ! docker image inspect "$M2T_RUNNER_IMAGE" >/dev/null 2>&1; then
+      m2t_log "building runner image $M2T_RUNNER_IMAGE"
+      docker build -q --label m2t.kind=runner -f "$M2T_SOURCE/runner/Dockerfile" \
+        -t "$M2T_RUNNER_IMAGE" "$M2T_SOURCE" >/dev/null \
+        || m2t_die "$M2T_EX_CONFIG" "building the runner image failed"
+    fi
+  elif ! docker image inspect "$M2T_RUNNER_IMAGE" >/dev/null 2>&1; then
+    m2t_log "pulling runner image $M2T_RUNNER_IMAGE"
+    docker pull -q "$M2T_RUNNER_IMAGE" >/dev/null \
+      || m2t_die "$M2T_EX_CONFIG" "cannot pull runner image $M2T_RUNNER_IMAGE (M2T_RUNNER_IMAGE; a private package needs docker login ghcr.io)"
+  fi
+  M2T_RUNNER_IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$M2T_RUNNER_IMAGE" 2>/dev/null) \
+    || m2t_die "$M2T_EX_CONFIG" "runner image $M2T_RUNNER_IMAGE not found (M2T_RUNNER_IMAGE)"
+  export M2T_RUNNER_IMAGE
+}

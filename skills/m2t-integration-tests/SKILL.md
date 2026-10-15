@@ -1,0 +1,110 @@
+---
+name: m2t-integration-tests
+description: Run Magento 2 integration tests (src/dev/tests/integration) from a git worktree with m2t, which gives every worktree its own isolated Docker instance (PHP 8.4, MariaDB, OpenSearch, RabbitMQ) and never writes to the worktree. Use when asked to run, rerun or debug Magento/Rancho integration tests, when a worktree needs an integration test result, when tests fail with sandbox, install-config or database errors, or when cleaning up test instances. Prefer it over bin/test/integration or a shared docker-magento stack whenever several agents or worktrees may run tests at the same time.
+license: MIT
+compatibility: Linux host with Docker Engine and Docker Compose v2; m2t on PATH; repo.magento.com credentials for the first build of each composer.lock.
+metadata:
+  author: rocker-code
+  version: "1.0"
+---
+
+# Magento 2 integration tests with m2t
+
+`m2t` runs a Magento 2 project's integration suite in an isolated Docker instance per git
+worktree. Concurrent runs in different worktrees never share a database, sandbox, generated
+code or vendor directory, so you do not need to coordinate with other agents. The worktree is
+read-only to m2t: it never creates `vendor/`, `generated/` or `install-config-mysql.php` there.
+
+The worktree must use the layout where the Magento root is `src/` (it contains
+`src/composer.json` and `src/dev/tests/integration`).
+
+## Before the first run
+
+1. The CLI ships with this skill as `scripts/m2t` in the skill's own directory. Use `m2t` if
+   `command -v m2t` finds it; otherwise run `bash <this skill's directory>/scripts/m2t ...`
+   (written as `m2t` below). Check it with `m2t --help`.
+   It uses the published runner image `ghcr.io/rocker-code/m2t-runner:main`, a private
+   GitHub package: if the pull fails (exit 78 mentioning `docker login`), ask the user to run
+   `docker login ghcr.io` with a token that can read packages. Never handle the token yourself.
+2. Docker must work for the current user: `docker compose version`.
+3. Credentials are needed only when the vendor cache for this `composer.lock` does not exist yet.
+   If the run exits 70 asking for them, ask the user to export one of:
+   - `M2T_COMPOSER_AUTH_FILE=~/.composer/auth.json` (path of an auth.json), or
+   - `COMPOSER_AUTH='<auth.json contents>'`.
+   Never print, echo or write credential values yourself.
+
+## Running tests
+
+Run from anywhere inside the worktree. Test paths are relative to the worktree's `src/`, not to
+the current directory.
+
+```sh
+m2t test app/code/Vendor/Module/Test/Integration                       # one module
+m2t test app/code/Vendor/Module/Test/Integration --filter SomeTest      # one class or method
+m2t test 'app/code/Vendor/*/Test/Integration'                           # glob, quoted
+m2t test --junit /tmp/report.xml app/code/Vendor/Module/Test/Integration
+m2t --worktree /path/to/other/worktree test app/code/...                # target another worktree
+```
+
+- Arguments starting with `-` go to PHPUnit unchanged, including option values such as
+  `--filter X` or `--group slow`.
+- The configuration is `phpunit-rancho.xml.dist` when present, else `phpunit.xml.dist`.
+  Override it with `--config <file>` (relative to `src/dev/tests/integration`).
+- Output streams live. The exit code is PHPUnit's (0 pass, 1 failures, 2 errors) when PHPUnit
+  ran, or one of m2t's own codes below.
+- Prefer focused runs (a module directory plus `--filter`). Every run reinstalls the sandbox
+  (`TESTS_CLEANUP=enabled`), which costs about 1–2 minutes before the first test.
+- The first run in a worktree is slower: it may build the runner image and the vendor cache
+  (a few minutes, shared with every worktree that has the same `composer.lock`) and boot the
+  services (under a minute). Do not abort it because it is quiet during `composer install`.
+- Edits to the worktree are always picked up: each run tests a fresh snapshot of it.
+- A whole-suite run in one process can need more than the default 4G of PHP memory. If it dies
+  with `Allowed memory size ... exhausted`, rerun with `M2T_PHP_MEMORY_LIMIT=6G` (or `-1`), or
+  split the run by module.
+
+## Exit codes and what to do
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| 0 | tests passed | Report success. |
+| 1 | test failures | Real test result: read the PHPUnit failure output and fix code or tests. |
+| 2 | PHPUnit error/exception | Usually a test or bootstrap error; read the output. |
+| 64 | invalid arguments | Check paths are relative to `src/` and exist (globs quoted). |
+| 65 | not a Magento worktree | `cd` into the worktree or pass `--worktree <path>`. |
+| 69 | service startup failed | Message names the failed service. Retry once; if it persists, check `docker compose -p <instance> logs <service>` and host memory, then report. |
+| 70 | vendor build failed | Missing credentials (ask the user, see above) or Composer error printed above. |
+| 73 | instance busy (`--no-wait`) | Another run in this worktree is in progress. Wait or retry without `--no-wait`. |
+| 76 | platform mismatch | The lock needs a PHP version or extension the runner lacks. Report it; do not edit the lock to work around it. |
+| 78 | configuration error | Docker or Compose missing, daemon unreachable, or a bad `M2T_*` value. |
+| 130 | interrupted | The run was stopped; the next run starts cleanly. |
+
+Codes 64–78 mean the tests did not run: never report them as test failures or as passes.
+
+## Instance housekeeping
+
+```sh
+m2t status          # every instance: running/stopped/busy, last run, vendor key, orphaned
+m2t reset           # discard this worktree's database, sandbox, generated code, test modules
+m2t down            # remove this worktree's instance entirely (keeps the shared vendor cache)
+m2t gc              # remove instances whose worktree was deleted, and unused vendor caches
+m2t gc --idle 12h   # also remove instances with no run in 12 hours
+```
+
+- Run `m2t reset` after an interrupted run, or when failures mention a broken or half-installed
+  sandbox, before concluding the code is wrong. Then rerun.
+- When you finish with a worktree you are about to delete, run `m2t down` first (or rely on
+  `m2t gc` later).
+- Each live instance holds about 1.5 GB of RAM. Do not leave many idle; `m2t gc --idle` reclaims
+  them. Never remove instances that `m2t status` shows as `busy`: they belong to another run.
+
+## Rules
+
+- Do not run the project's own `bin/test/integration` or `vendor/bin/phpunit` against a shared
+  development stack in parallel with other agents; use `m2t test` instead.
+- Do not create or edit `src/dev/tests/integration/etc/install-config-mysql.php`, `src/vendor`
+  or `src/generated` to make tests run: m2t generates its configuration inside the instance and
+  ignores those files.
+- Do not run `composer install` in the worktree for m2t's sake; m2t builds and shares vendor.
+- Do not pass absolute paths outside the worktree's `src/` as test paths.
+- If the same test passes in CI but fails only under m2t, rerun once after `m2t reset`; if it
+  still fails, report it with the output instead of changing the test to suit the environment.

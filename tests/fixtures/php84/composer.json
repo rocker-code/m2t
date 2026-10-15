@@ -1,0 +1,6 @@
+{
+    "name": "m2t/fixture-php84",
+    "require": {
+        "php": ">=8.4"
+    }
+}

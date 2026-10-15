@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# One-shot vendor build (design.md Decision 8). Mounts: /src = worktree (read-only),
+# /m2t/vendor-out = the m2t-vendor-<key> volume. COMPOSER_AUTH comes from the host by name.
+set -euo pipefail
+# shellcheck source=m2t-lib.sh
+source /m2t/bin/m2t-lib.sh
+
+out=/m2t/vendor-out
+marker=$out/.m2t-complete
+
+# An entry without its marker is incomplete: start from an empty volume.
+rm -f "$marker"
+find "$out" -mindepth 1 -delete
+
+# Build in a throwaway copy so plugins and scripts that write outside vendor/ touch nothing kept.
+rsync -a --exclude=/vendor --exclude=/generated --exclude=/var \
+  --exclude=/dev/tests/integration/tmp /src/src/ /build/
+cd /build
+
+m2t_check_platform /build
+
+composer install --no-interaction --no-progress \
+  || m2t_die "$M2T_EX_VENDOR" "composer install failed"
+
+rsync -a /build/vendor/ "$out/"
+sync
+touch "$marker"

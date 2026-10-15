@@ -1,0 +1,38 @@
+# m2t runner: PHP 8.4 CLI with the extensions the Rancho integration suite uses in CI
+# (.github/workflows/heavy-tests.yml), Composer 2, the MariaDB client and rsync for the
+# per-run worktree snapshot (design.md Decision 4).
+FROM php:8.4-cli-bookworm
+
+COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+
+RUN install-php-extensions \
+        bcmath ctype curl dom fileinfo ftp gd iconv intl mbstring openssl pcntl pdo_mysql \
+        simplexml soap sockets sodium xsl zip xmlwriter redis \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends mariadb-client procps rsync git unzip tini \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY runner/php/m2t.ini /usr/local/etc/php/conf.d/zz-m2t.ini
+
+# Every volume mount target exists here, owned by m2t: Docker seeds a new named volume with the
+# ownership of the image path it is mounted on, so instance and vendor volumes start writable.
+ARG M2T_UID=10001
+RUN groupadd --gid "$M2T_UID" m2t \
+    && useradd --uid "$M2T_UID" --gid m2t --home-dir /home/m2t --create-home --shell /bin/bash m2t \
+    && mkdir -p /build /m2t/etc /m2t/out /m2t/vendor-out /home/m2t/.composer/cache \
+        /app/src/vendor /app/src/generated /app/src/app/code/Magento \
+        /app/src/dev/tests/integration/tmp /app/src/var \
+    && chown -R m2t:m2t /app /build /m2t /home/m2t/.composer
+
+COPY --chmod=0755 runner/bin/ /m2t/bin/
+COPY skills/m2t-integration-tests/scripts/lib/common.sh /m2t/lib/common.sh
+
+ENV PATH=/m2t/bin:$PATH \
+    COMPOSER_HOME=/home/m2t/.composer \
+    COMPOSER_CACHE_DIR=/home/m2t/.composer/cache
+
+USER m2t
+WORKDIR /app
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["sleep", "infinity"]

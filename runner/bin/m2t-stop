@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Stops every process of the current or last run (its session), if any is still alive.
+set -uo pipefail
+sid_file=/m2t/out/run.sid
+[[ -s $sid_file ]] || exit 0
+sid=$(cat "$sid_file")
+pkill -TERM -s "$sid" 2>/dev/null || exit 0
+for _ in $(seq 20); do
+  pgrep -s "$sid" >/dev/null || exit 0
+  sleep 0.5
+done
+pkill -KILL -s "$sid" 2>/dev/null
+exit 0

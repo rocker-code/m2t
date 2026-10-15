@@ -1,0 +1,82 @@
+# Lints and tests m2t, then publishes the runner image to GHCR from main and version tags.
+name: runner-image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/m2t-runner
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ShellCheck
+        run: |
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x -s bash \
+            -e SC2034,SC1091,SC2016 \
+            skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh runner/bin/* tests/run.sh tests/image-smoke.sh tests/live/*.sh
+
+      - name: Bats suites (runner and CLI)
+        run: tests/run.sh
+
+      - name: Runner image smoke test
+        run: tests/image-smoke.sh m2t-runner:dev
+
+      - name: Compose template renders without host ports
+        run: |
+          out=$(M2T_INSTANCE=m2t-ci M2T_WORKTREE=$PWD M2T_VENDOR_KEY=ci M2T_VENDOR_VOLUME=m2t-vendor-ci \
+            M2T_RUNNER_IMAGE=m2t-runner:dev docker compose -p m2t-ci -f skills/m2t-integration-tests/scripts/compose/instance.yaml config)
+          if grep -q 'ports:' <<<"$out"; then echo "an instance service publishes a port" >&2; exit 1; fi
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+          labels: |
+            m2t.kind=runner
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: runner/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

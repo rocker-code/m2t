@@ -1,0 +1,10 @@
+# Test image: the runner image plus bats-core. Runner tests run here natively; host CLI tests
+# run here too, against a stubbed `docker`, with the same GNU coreutils/util-linux as Linux hosts.
+ARG RUNNER_IMAGE=m2t-runner:dev
+FROM bats/bats:1.11.1 AS bats
+FROM ${RUNNER_IMAGE}
+USER root
+COPY --from=bats /opt/bats /opt/bats
+RUN ln -s /opt/bats/bin/bats /usr/local/bin/bats
+USER m2t
+WORKDIR /code

@@ -1,0 +1,130 @@
+# One m2t test instance (design.md Decisions 2, 4, 6, 7). The CLI runs
+#   docker compose -p <instance> -f compose/instance.yaml ...
+# with every M2T_* value below exported. No service publishes a host port.
+
+# Only the runner carries the vendor key, which changes whenever the lock or the runner image does:
+# Compose recreates a container whose labels changed (the services must keep running) and refuses,
+# with an interactive prompt, to reuse a volume or network whose labels changed.
+x-resource-labels: &resource-labels
+  m2t.instance: ${M2T_INSTANCE:?M2T_INSTANCE is required}
+  m2t.worktree: ${M2T_WORKTREE:?M2T_WORKTREE is required}
+
+x-runner-labels: &runner-labels
+  <<: *resource-labels
+  m2t.vendor-key: ${M2T_VENDOR_KEY:?M2T_VENDOR_KEY is required}
+
+name: ${M2T_INSTANCE}
+
+services:
+  runner:
+    image: ${M2T_RUNNER_IMAGE:?M2T_RUNNER_IMAGE is required}
+    labels: *runner-labels
+    init: false
+    environment:
+      M2T_INSTANCE: ${M2T_INSTANCE}
+      M2T_DB_HOST: db
+      M2T_DB_ROOT_PASSWORD: m2t-root
+      M2T_DB_NAME: magento_integration_tests
+      M2T_DB_USER: magento
+      M2T_DB_PASSWORD: magento
+      M2T_SEARCH_HOST: search
+      M2T_SEARCH_PORT: "9200"
+      M2T_AMQP_HOST: amqp
+      M2T_AMQP_PORT: "5672"
+      M2T_AMQP_USER: guest
+      M2T_AMQP_PASSWORD: guest
+    volumes:
+      # Snapshot layout settled by spike S1 (design.md Decision 4): the worktree is only ever
+      # read, from /src; /app is a per-instance snapshot refreshed before every run.
+      - type: bind
+        source: ${M2T_WORKTREE}
+        target: /src
+        read_only: true
+      - app:/app
+      - type: volume
+        source: vendor
+        target: /app/src/vendor
+        read_only: true
+      - generated:/app/src/generated
+      - testmodules:/app/src/app/code/Magento
+      - sandbox:/app/src/dev/tests/integration/tmp
+      - var:/app/src/var
+    tmpfs:
+      - /m2t/etc:uid=10001,gid=10001,mode=0700
+      - /m2t/out:uid=10001,gid=10001,mode=0700
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(0);"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+  db:
+    image: ${M2T_DB_IMAGE:-mariadb:11.4}
+    labels: *resource-labels
+    environment:
+      MARIADB_ROOT_PASSWORD: m2t-root
+    command:
+      - --max_allowed_packet=64M
+      - --optimizer_use_condition_selectivity=1
+      - --optimizer_switch=rowid_filter=off
+      - --log_bin_trust_function_creators=1
+      - --skip-log-bin
+      - --innodb_flush_log_at_trx_commit=0
+    tmpfs:
+      - /var/lib/mysql:size=${M2T_DB_TMPFS_SIZE:-2g}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+
+  search:
+    image: ${M2T_SEARCH_IMAGE:-opensearchproject/opensearch:3}
+    labels: *resource-labels
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+      OPENSEARCH_JAVA_OPTS: -Xms${M2T_SEARCH_HEAP:-512m} -Xmx${M2T_SEARCH_HEAP:-512m}
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+  amqp:
+    image: ${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}
+    labels: *resource-labels
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 60
+      start_period: 5s
+
+networks:
+  default:
+    labels: *resource-labels
+
+volumes:
+  vendor:
+    external: true
+    name: ${M2T_VENDOR_VOLUME:?M2T_VENDOR_VOLUME is required}
+  app:
+    labels: *resource-labels
+  generated:
+    labels: *resource-labels
+  testmodules:
+    labels: *resource-labels
+  sandbox:
+    labels: *resource-labels
+  var:
+    labels: *resource-labels

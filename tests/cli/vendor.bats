@@ -1,0 +1,98 @@
+#!/usr/bin/env bats
+# tasks.md 5.1: vendor cache key and lookup of complete entries.
+
+bats_require_minimum_version 1.5.0
+load helpers
+
+setup() {
+  common_setup
+  load_libs
+  make_worktree "$BATS_TEST_TMPDIR/a"
+  make_worktree "$BATS_TEST_TMPDIR/b"
+  printf '{"name":"x"}' >"$BATS_TEST_TMPDIR/a/src/composer.json"
+  printf '{"name":"x"}' >"$BATS_TEST_TMPDIR/b/src/composer.json"
+  printf '{"packages":[]}' >"$BATS_TEST_TMPDIR/a/src/composer.lock"
+  printf '{"packages":[]}' >"$BATS_TEST_TMPDIR/b/src/composer.lock"
+  image=sha256:1111
+}
+
+@test "identical composer.json, composer.lock and image give the same 16-hex key" {
+  a=$(m2t_vendor_key "$BATS_TEST_TMPDIR/a" "$image")
+  b=$(m2t_vendor_key "$BATS_TEST_TMPDIR/b" "$image")
+  [ "$a" = "$b" ]
+  [[ "$a" =~ ^[0-9a-f]{16}$ ]]
+  [ "$(m2t_vendor_volume "$a")" = "m2t-vendor-$a" ]
+}
+
+@test "the key follows design Decision 8" {
+  json=$(printf '{"name":"x"}' | sha256sum | cut -d' ' -f1)
+  lock=$(printf '{"packages":[]}' | sha256sum | cut -d' ' -f1)
+  expected=$(printf '%s%s%s' "$json" "$lock" "$image" | sha256sum | cut -c1-16)
+  [ "$(m2t_vendor_key "$BATS_TEST_TMPDIR/a" "$image")" = "$expected" ]
+}
+
+@test "a composer.lock change changes the key" {
+  before=$(m2t_vendor_key "$BATS_TEST_TMPDIR/b" "$image")
+  printf '{"packages":[1]}' >"$BATS_TEST_TMPDIR/b/src/composer.lock"
+  [ "$(m2t_vendor_key "$BATS_TEST_TMPDIR/b" "$image")" != "$before" ]
+}
+
+@test "a composer.json change changes the key" {
+  before=$(m2t_vendor_key "$BATS_TEST_TMPDIR/b" "$image")
+  printf '{"name":"y"}' >"$BATS_TEST_TMPDIR/b/src/composer.json"
+  [ "$(m2t_vendor_key "$BATS_TEST_TMPDIR/b" "$image")" != "$before" ]
+}
+
+@test "a runner image change changes the key" {
+  [ "$(m2t_vendor_key "$BATS_TEST_TMPDIR/a" sha256:1111)" != "$(m2t_vendor_key "$BATS_TEST_TMPDIR/a" sha256:2222)" ]
+}
+
+@test "an entry is complete only when the volume exists and holds the marker" {
+  M2T_RUNNER_IMAGE=runner
+  stub_docker '
+    case "$1 $2" in
+      "volume inspect") [[ $3 == m2t-vendor-missing ]] && exit 1; exit 0 ;;
+      "run --rm") [[ "$*" == *m2t-vendor-complete:/v:ro* ]] && exit 0; exit 1 ;;
+    esac'
+  ! m2t_vendor_complete m2t-vendor-missing
+  ! m2t_vendor_complete m2t-vendor-incomplete
+  m2t_vendor_complete m2t-vendor-complete
+  ! grep -q 'run.*m2t-vendor-missing' "$DOCKER_LOG"
+  grep -q 'run --rm --network none -v m2t-vendor-complete:/v:ro --entrypoint test runner -f /v/.m2t-complete' "$DOCKER_LOG"
+}
+
+@test "missing credentials exit 70 with guidance" {
+  unset COMPOSER_AUTH M2T_COMPOSER_AUTH_FILE
+  run --separate-stderr m2t_vendor_credentials
+  [ "$status" -eq 70 ]
+  [[ "$stderr" == *COMPOSER_AUTH* && "$stderr" == *M2T_COMPOSER_AUTH_FILE* ]]
+}
+
+@test "credentials come from COMPOSER_AUTH, else from M2T_COMPOSER_AUTH_FILE" {
+  COMPOSER_AUTH='{"a":1}' run m2t_vendor_credentials
+  [ "$output" = '{"a":1}' ]
+  printf '{"b":2}' >"$BATS_TEST_TMPDIR/auth.json"
+  unset COMPOSER_AUTH
+  M2T_COMPOSER_AUTH_FILE=$BATS_TEST_TMPDIR/auth.json run m2t_vendor_credentials
+  [ "$output" = '{"b":2}' ]
+}
+
+@test "a missing M2T_RUNNER_IMAGE is pulled before use" {
+  export M2T_RUNNER_IMAGE=ghcr.io/x/m2t-runner:main
+  stub_docker '
+    case "$1 $2" in
+      "image inspect") [[ -f '"$BATS_TEST_TMPDIR"'/pulled ]] && { echo sha256:abc; exit 0; }; exit 1 ;;
+      "pull -q") touch '"$BATS_TEST_TMPDIR"'/pulled; exit 0 ;;
+    esac'
+  m2t_ensure_runner_image
+  [ "$M2T_RUNNER_IMAGE_ID" = sha256:abc ]
+  grep -q '^pull -q ghcr.io/x/m2t-runner:main' "$DOCKER_LOG"
+}
+
+@test "an image that cannot be pulled is a configuration error (78)" {
+  export M2T_RUNNER_IMAGE=ghcr.io/x/missing:main
+  stub_docker 'exit 1'
+  run --separate-stderr m2t_ensure_runner_image
+  [ "$status" -eq 78 ]
+  [[ "$stderr" == *"docker login"* ]]
+}

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Integration database provisioning and sandbox guard (design.md Decision 6).
+set -euo pipefail
+# shellcheck source=m2t-lib.sh
+source /m2t/bin/m2t-lib.sh
+
+readonly SANDBOX_DIR=/app/src/dev/tests/integration/tmp
+
+db_root() {
+  MYSQL_PWD=$M2T_DB_ROOT_PASSWORD mariadb --skip-ssl -h "$M2T_DB_HOST" -u root -N -B "$@"
+}
+
+db_root -e "
+  CREATE DATABASE IF NOT EXISTS \`$M2T_DB_NAME\`;
+  CREATE USER IF NOT EXISTS '$M2T_DB_USER'@'%' IDENTIFIED BY '$M2T_DB_PASSWORD';
+  GRANT ALL PRIVILEGES ON \`$M2T_DB_NAME\`.* TO '$M2T_DB_USER'@'%';
+  FLUSH PRIVILEGES;" \
+  || m2t_die "$M2T_EX_SERVICE" "cannot provision the integration database on $M2T_DB_HOST"
+
+# An installed sandbox over an empty database (e.g. after the db container restarted and lost
+# its tmpfs) would make the framework skip installation and fail: wipe the sandbox instead.
+tables=$(db_root -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$M2T_DB_NAME'")
+if [[ $tables == 0 ]] && compgen -G "$SANDBOX_DIR/sandbox-*" >/dev/null; then
+  m2t_log "integration database is empty but a sandbox exists; wiping the stale sandbox"
+  find "$SANDBOX_DIR" -mindepth 1 -delete
+fi
+
+if compgen -G "$SANDBOX_DIR/sandbox-*" >/dev/null; then
+  m2t_log "sandbox: $(basename "$(compgen -G "$SANDBOX_DIR/sandbox-*" | head -n1)") exists from a previous run"
+else
+  m2t_log "sandbox: none in this instance; PHPUnit performs a fresh sandbox installation"
+fi
