@@ -1,289 +1,535 @@
-# m2t: Magento 2 integration tests, one isolated instance per worktree
+# m2t: testes de integração Magento 2 isolados por worktree
 
-`m2t` runs a Magento 2 project's integration test suite (`src/dev/tests/integration`) in
-Docker. Every git worktree gets its own long-lived instance: a runner (PHP 8.4), MariaDB 11.4,
-OpenSearch 3 and RabbitMQ, on a private network. Agents working in different worktrees can run
-integration tests at the same time without sharing a database, a sandbox or generated code.
+O `m2t` roda a suíte de testes de integração de um projeto Magento 2
+(`src/dev/tests/integration`) dentro do Docker. Cada git worktree ganha **sua própria
+instância**: um runner com PHP 8.4, MariaDB 11.4, OpenSearch 3 e RabbitMQ, numa rede privada.
+Assim, vários agentes (ou pessoas) trabalhando em worktrees diferentes podem rodar testes de
+integração **ao mesmo tempo**, sem disputar banco de dados, sandbox ou código gerado.
 
-- The worktree is **never written to**: no `vendor/`, no `generated/`, no
-  `install-config-mysql.php`, no ownership changes. The runner reads it through a read-only
-  mount and tests a fresh snapshot of it on every run.
-- The host needs **only Docker**. No PHP, Composer or Magento tooling is needed.
-- Instances **publish no host ports**, so they never collide with each other or with the
-  project's development stack.
-- `vendor/` is built once per `composer.lock` and shared read-only by every worktree with the
-  same dependencies.
+Garantias:
 
-It was built for the Rancho das Figueiras Magento 2 repository, whose Magento root is `src/`
-inside the repository. Any Magento 2.4.8+ project with that layout works.
+- **A worktree nunca é alterada.** O m2t não cria `vendor/`, `generated/` nem
+  `install-config-mysql.php`, e não muda dono nem permissões de arquivos. A worktree é montada
+  como somente leitura, e cada execução testa uma cópia atualizada dela.
+- **No host só é preciso Docker.** PHP, Composer e ferramentas Magento são dispensáveis.
+- **Nenhuma porta é publicada no host.** As instâncias não colidem entre si nem com a stack de
+  desenvolvimento do projeto.
+- **O `vendor/` é construído uma vez por `composer.lock`** e compartilhado, somente leitura,
+  entre todas as worktrees com as mesmas dependências.
 
-## Host requirements
+Foi criado para o repositório Magento 2 do Rancho das Figueiras, em que a raiz Magento é `src/`.
+Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 
-- Linux with Docker Engine and Docker Compose v2 (`docker compose`), usable by your user.
-- `bash`, `flock`, `realpath`, `sha256sum`, GNU `date`/`stat`/`numfmt` (coreutils, util-linux).
-- Worktree files must be readable by other users (the runner reads them as a fixed non-root
-  user). Git's defaults (0644/0755) are fine.
-- Credentials for `repo.magento.com` (see [Credentials](#credentials)).
-- Memory: about 1.5 GB per idle instance (see [Resource sizing](#resource-sizing)).
+## Sumário
 
-## Install
+- [Requisitos](#requisitos)
+- [Instalação](#instalação)
+  - [Opção A: pela skill (skills.sh)](#opção-a-pela-skill-skillssh)
+  - [Opção B: clonando o repositório](#opção-b-clonando-o-repositório)
+  - [Credenciais do Magento](#credenciais-do-magento)
+  - [Verificar a instalação](#verificar-a-instalação)
+  - [Atualizar e desinstalar](#atualizar-e-desinstalar)
+- [Primeiro uso, passo a passo](#primeiro-uso-passo-a-passo)
+- [Uso no dia a dia](#uso-no-dia-a-dia)
+- [Uso com agentes](#uso-com-agentes)
+- [Fluxos comuns](#fluxos-comuns)
+- [Referência de comandos](#referência-de-comandos)
+- [Códigos de saída](#códigos-de-saída)
+- [Configuração](#configuração)
+- [Imagem do runner e pipeline](#imagem-do-runner-e-pipeline)
+- [Recursos e medições](#recursos-e-medições)
+- [Solução de problemas](#solução-de-problemas)
+- [Como funciona](#como-funciona)
+- [Desenvolvimento](#desenvolvimento)
+- [Estado do projeto](#estado-do-projeto)
+
+## Requisitos
+
+| Requisito | Como verificar |
+| --- | --- |
+| Linux com Docker Engine | `docker version` (precisa mostrar as seções Client e Server) |
+| Docker Compose v2 | `docker compose version` |
+| Seu usuário pode usar o Docker sem `sudo` | `docker ps` funciona sem `sudo` |
+| `bash`, `flock`, `realpath`, `sha256sum`, GNU coreutils | já vêm em qualquer distribuição Linux comum |
+| Credenciais do `repo.magento.com` | um `auth.json` (veja [Credenciais](#credenciais-do-magento)) |
+| Acesso ao repositório e ao package `rocker-code/m2t` (privados) | `gh repo view rocker-code/m2t` |
+| Memória: cerca de 1,5 GB por instância ociosa, mais o PHP durante a execução | `free -h` |
+
+Os arquivos da worktree precisam ser legíveis por outros usuários, porque o runner os lê com um
+usuário fixo sem privilégios. As permissões padrão do git (0644/0755) já atendem.
+
+O projeto testado precisa ter o layout com `src/composer.json`, `src/composer.lock` e
+`src/dev/tests/integration`.
+
+## Instalação
+
+Há duas formas de instalar:
+
+| | Opção A: skill | Opção B: clone |
+| --- | --- | --- |
+| Para quem | quem só vai **usar** o m2t, inclusive agentes | quem vai **desenvolver** o m2t |
+| Instala | o CLI e a skill dos agentes | o repositório inteiro |
+| Imagem do runner | baixada do GitHub Packages | construída localmente a partir de `runner/` |
+
+### Opção A: pela skill (skills.sh)
+
+A skill `m2t-integration-tests` traz o CLI completo (`scripts/m2t`, `scripts/lib/`,
+`scripts/compose/`) e as instruções que ensinam os agentes a usá-lo.
+
+**1. Garanta acesso ao repositório privado.** O CLI do skills.sh clona via git, então seu git
+precisa conseguir ler `rocker-code/m2t`:
+
+```sh
+gh auth login             # se ainda não estiver autenticado
+gh auth setup-git         # faz o git usar as credenciais do gh
+```
+
+**2. Instale a skill.** Rode no projeto onde os agentes trabalham (instalação por projeto), ou
+use `-g` para instalar para o seu usuário em todos os projetos:
+
+```sh
+npx skills add rocker-code/m2t --skill m2t-integration-tests          # por projeto
+npx skills add rocker-code/m2t --skill m2t-integration-tests -g       # global
+```
+
+O comando pergunta para quais agentes instalar (Claude Code, Codex, OpenCode e outros). Use
+`--agent claude-code` para escolher direto, e `-y` para não perguntar. O `--skill` é necessário
+porque o repositório também contém skills internas de desenvolvimento.
+
+**3. Coloque o `m2t` no PATH** (opcional, mas recomendado). Os agentes conseguem chamar o script
+pelo caminho da skill, mas para você usar `m2t` no terminal crie um link:
+
+```sh
+# Encontre onde a skill foi instalada:
+find . ~/.claude ~/.agents ~/.config -path '*m2t-integration-tests/scripts/m2t' 2>/dev/null
+# Exemplo para instalação por projeto no Claude Code:
+mkdir -p ~/.local/bin
+ln -sf "$PWD/.claude/skills/m2t-integration-tests/scripts/m2t" ~/.local/bin/m2t
+```
+
+Confira se `~/.local/bin` está no seu `PATH` (`echo $PATH`).
+
+**4. Faça login no GitHub Packages.** A imagem do runner
+(`ghcr.io/rocker-code/m2t-runner`) é um package privado. O token precisa do escopo
+`read:packages`:
+
+```sh
+gh auth refresh -h github.com -s read:packages
+gh auth token | docker login ghcr.io -u "$(gh api user -q .login)" --password-stdin
+```
+
+O `m2t` baixa a imagem sozinho na primeira execução. Se o login estiver faltando, ele sai com o
+código 78 e avisa.
+
+**5. Configure as credenciais do Magento:** veja [Credenciais](#credenciais-do-magento).
+
+### Opção B: clonando o repositório
 
 ```sh
 git clone https://github.com/rocker-code/m2t.git ~/tools/m2t
-export PATH="$HOME/tools/m2t/bin:$PATH"     # add to ~/.bashrc or the agent's environment
-export M2T_COMPOSER_AUTH_FILE=~/.composer/auth.json
-m2t --help
+echo 'export PATH="$HOME/tools/m2t/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
 ```
 
-`bin/m2t` may also be symlinked into a directory on `PATH`. The runner image builds
-automatically the first time it is needed, and again whenever this repository's runner sources
-change.
+Nesse modo, `bin/m2t` aponta para o mesmo script da skill, e a **imagem do runner é construída
+localmente** a partir de `runner/` na primeira execução. Ela é reconstruída automaticamente
+quando os fontes do runner mudam. Para usar a imagem publicada mesmo assim, defina
+`M2T_RUNNER_IMAGE` (veja [Imagem do runner](#imagem-do-runner-e-pipeline)).
 
-## Usage
+### Credenciais do Magento
 
-Run from anywhere inside a worktree (the nearest ancestor holding `src/composer.json` and
-`src/dev/tests/integration` is the worktree):
+O `vendor/` é instalado com `composer install` a partir do `repo.magento.com`, que exige
+credenciais. Elas só são usadas quando o cache de vendor daquele `composer.lock` ainda não
+existe. Escolha uma forma:
 
 ```sh
-m2t test app/code/Rancho/Club/Test/Integration --filter FavoriteFlowTest
-m2t test 'app/code/Rancho/*/Test/Integration'            # globs expand in sorted order
-m2t test --junit /tmp/report.xml app/code/Rancho/Club/Test/Integration
-m2t status
+# Caminho de um auth.json (recomendado):
+echo 'export M2T_COMPOSER_AUTH_FILE=~/.composer/auth.json' >> ~/.bashrc
+
+# Ou o conteúdo JSON direto:
+export COMPOSER_AUTH="$(cat ~/.composer/auth.json)"
+```
+
+Se você ainda não tem um `auth.json`, ele tem este formato, com as chaves de
+[commercemarketplace.adobe.com](https://commercemarketplace.adobe.com/customer/accessKeys/):
+
+```json
+{
+  "http-basic": {
+    "repo.magento.com": { "username": "<public key>", "password": "<private key>" }
+  }
+}
+```
+
+O m2t entrega as credenciais **somente** ao container temporário que faz o build do vendor, por
+variável de ambiente passada pelo nome (nunca na linha de comando). Elas não ficam em nenhuma
+imagem, cache, instância ou log, e as execuções de teste nunca as veem.
+
+### Verificar a instalação
+
+```sh
+m2t --help        # lista comandos e códigos de saída
+m2t status        # "m2t: no instances" numa máquina nova
+```
+
+### Atualizar e desinstalar
+
+| | Opção A (skill) | Opção B (clone) |
+| --- | --- | --- |
+| Atualizar o CLI | `npx skills update` | `git -C ~/tools/m2t pull` |
+| Atualizar a imagem | `docker pull ghcr.io/rocker-code/m2t-runner:main` | automático (build local) |
+| Desinstalar o CLI | `npx skills remove m2t-integration-tests` e apague o link do PATH | apague o clone e a linha do PATH |
+
+Antes de desinstalar, remova o que o m2t criou no Docker:
+
+```sh
+m2t gc --idle 0s                                                      # instâncias e caches de vendor
+docker volume rm $(docker volume ls -q --filter label=m2t.kind) m2t-composer-cache
+docker image rm $(docker image ls -q --filter label=m2t.kind=runner)
+rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/m2t"                     # locks e horários de execução
+```
+
+## Primeiro uso, passo a passo
+
+Entre em qualquer pasta dentro da worktree e rode um teste focado. Os caminhos são **relativos ao
+`src/` da worktree**, não à pasta atual:
+
+```sh
+cd ~/worktrees/minha-feature/src/app/code/Rancho/Club
+m2t test app/code/Rancho/MenuSampleData/Test/Integration
+```
+
+Na primeira vez você verá algo assim (saída real, encurtada):
+
+```text
+m2t: pulling runner image ghcr.io/rocker-code/m2t-runner:main         # ou "building", na opção B
+m2t: building vendor cache 53a705eec7f887e6 (composer install; this takes a few minutes)
+  ... saída do Composer ...
+m2t: vendor cache 53a705eec7f887e6 is ready
+m2t: instance m2t-minha-feature-1a2b3c4d for /home/voce/worktrees/minha-feature
+m2t: sandbox: none in this instance; PHPUnit performs a fresh sandbox installation
+m2t: running PHPUnit with phpunit-rancho.xml.dist
+PHPUnit 10.5.63 by Sebastian Bergmann and contributors.
+
+..                                                                  2 / 2 (100%)
+
+OK (2 tests, 6 assertions)
+```
+
+O que aconteceu, e quanto custa:
+
+1. **Imagem do runner:** baixada ou construída uma única vez.
+2. **Cache de vendor:** `composer install` num container temporário, cerca de 3 minutos. Só
+   acontece uma vez por `composer.lock`. Outras worktrees com o mesmo lock reaproveitam o cache.
+3. **Instância:** os quatro containers sobem e ficam saudáveis em menos de 1 minuto. Eles
+   continuam rodando para as próximas execuções.
+4. **Sandbox:** o Magento instala o sandbox de testes, em 1 a 2 minutos.
+5. **Testes.**
+
+**A segunda execução** na mesma worktree pula os passos 1 a 3: reaproveita os containers,
+atualiza a cópia da worktree (menos de 1 segundo) e vai direto para o sandbox e os testes. No
+teste acima, ela levou cerca de 1 min 45 s.
+
+Quando terminar de trabalhar nessa worktree:
+
+```sh
 m2t down
 ```
 
-| Command | What it does |
-| --- | --- |
-| `m2t test [--no-wait] [--config <file>] [--junit <path>] <path>... [phpunit options]` | Runs PHPUnit from `src/dev/tests/integration`. Paths are relative to `src/` and may be globs. Arguments starting with `-` (and the values of PHPUnit options such as `--filter`) are passed to PHPUnit unchanged. The configuration is `--config`, else `phpunit-rancho.xml.dist`, else `phpunit.xml.dist`. Output streams live, and the exit code is PHPUnit's. |
-| `m2t down` | Removes this worktree's instance: containers, network and every per-instance volume. The shared vendor cache is kept. |
-| `m2t reset` | Discards the integration database, sandbox, generated code and deployed test modules, so the next run installs from scratch. Use it after an interrupted or broken run. |
-| `m2t status` | Lists every instance: state (`running`, `stopped`, `busy`), last run, vendor key, worktree, and `orphaned` when the worktree is gone. |
-| `m2t gc [--idle <duration>]` | Removes instances whose worktree no longer exists. With `--idle 12h` (`s`, `m`, `h`, `d`), it also removes instances with no run in that period. Then it removes vendor caches that no instance uses. Busy instances and caches are never touched. Reports the space freed. |
-
-Global option: `--worktree <path>` targets the worktree containing `<path>` instead of the
-current directory. `down` and `reset` accept `--no-wait` too.
-
-### What a run does
-
-1. Builds the runner image if needed, and the vendor cache for this `composer.json` +
-   `composer.lock` + runner image if needed (one build at a time per key; others wait).
-2. Takes the instance's run lock. A second run in the same worktree waits and says so, or
-   exits 73 with `--no-wait`.
-3. Creates the instance, or reuses it if it is already running, and waits until every service
-   is healthy (`M2T_STARTUP_TIMEOUT`).
-4. Refreshes the instance's snapshot of the worktree (rsync, about 1 s), so edits, new files
-   and deletions are always picked up.
-5. Checks the PHP platform against the lock, creates the integration database and user, writes
-   the instance's install configuration from `install-config-mysql.php.dist` (only the database,
-   search and AMQP connection options are overridden; a stale `install-config-mysql.php` in the
-   worktree is ignored), and runs PHPUnit. `TESTS_CLEANUP` stays whatever the configuration
-   says, so with Rancho's configuration every run reinstalls the sandbox.
-
-Ctrl-C stops the run inside the instance too. The next run starts cleanly.
-
-### Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| 0 | tests passed (PHPUnit) |
-| 1 | tests failed (PHPUnit) |
-| 2 | PHPUnit error or exception |
-| 64 | invalid arguments (including a test path that matches nothing) |
-| 65 | not a Magento worktree |
-| 69 | service startup failed (the message names the failed services) |
-| 70 | vendor build failed (including missing credentials) |
-| 73 | instance busy (`--no-wait`) |
-| 76 | platform mismatch: the lock needs a PHP version or extension the runner lacks |
-| 78 | configuration error (Docker or Compose missing, daemon unreachable, bad variable) |
-| 130 | interrupted |
-
-## Configuration
-
-All configuration is through environment variables. All of them are optional, except that a
-vendor build needs credentials.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `COMPOSER_AUTH` | none | Composer credentials as JSON (the contents of an `auth.json`). |
-| `M2T_COMPOSER_AUTH_FILE` | none | Path of an `auth.json`, read on the host when `COMPOSER_AUTH` is unset. |
-| `M2T_STARTUP_TIMEOUT` | `180` | Seconds to wait for the services to become healthy. |
-| `M2T_PHP_MEMORY_LIMIT` | `4G` | PHPUnit's `memory_limit` for a run (`-1` for unlimited, as in CI). |
-| `M2T_DB_IMAGE` | `mariadb:11.4` | Database image. |
-| `M2T_SEARCH_IMAGE` | `opensearchproject/opensearch:3` | Search engine image. |
-| `M2T_AMQP_IMAGE` | `rabbitmq:3.13-alpine` | Message broker image. |
-| `M2T_DB_TMPFS_SIZE` | `2g` | Size of the tmpfs holding MariaDB's data. |
-| `M2T_SEARCH_HEAP` | `512m` | OpenSearch JVM heap (`-Xms`/`-Xmx`). |
-| `M2T_RUNNER_IMAGE` | built from `runner/` | Use a prebuilt runner image instead of building one. |
-| `XDG_STATE_HOME` | `~/.local/state` | Host state (locks, last-run times) lives in `$XDG_STATE_HOME/m2t`. |
-
-Image or size changes apply when an instance is next created (after `m2t down`).
-
-## Credentials
-
-The vendor cache is built with `composer install` from `repo.magento.com`, which needs
-credentials. Provide them in one of two ways:
+## Uso no dia a dia
 
 ```sh
-export M2T_COMPOSER_AUTH_FILE=~/.composer/auth.json     # path of an auth.json
-export COMPOSER_AUTH="$(cat ~/.composer/auth.json)"     # or the JSON itself
+# Um módulo inteiro
+m2t test app/code/Rancho/Club/Test/Integration
+
+# Uma classe ou um método específico
+m2t test app/code/Rancho/Club/Test/Integration --filter FavoriteFlowTest
+m2t test app/code/Rancho/Club/Test/Integration --filter 'FavoriteFlowTest::testAddsFavorite'
+
+# Um arquivo
+m2t test app/code/Rancho/Club/Test/Integration/Model/FavoriteFlowTest.php
+
+# Vários módulos com glob (use aspas; a expansão sai em ordem alfabética)
+m2t test 'app/code/Rancho/*/Test/Integration'
+
+# Vários caminhos de uma vez
+m2t test app/code/Rancho/Club/Test/Integration app/code/Rancho/Artist/Test/Integration
+
+# Qualquer opção do PHPUnit é repassada sem mudança
+m2t test app/code/Rancho/Club/Test/Integration --stop-on-failure --group slow
+
+# Relatório JUnit no host (o único arquivo que o m2t escreve, e só onde você pedir)
+m2t test --junit /tmp/club.xml app/code/Rancho/Club/Test/Integration
+
+# Outra configuração do PHPUnit (relativa a src/dev/tests/integration)
+m2t test --config phpunit.xml.dist app/code/Rancho/Club/Test/Integration
+
+# Rodar numa worktree sem entrar nela
+m2t --worktree ~/worktrees/outra-feature test app/code/Rancho/Club/Test/Integration
+
+# Falhar na hora, em vez de esperar, se já houver uma execução nesta worktree
+m2t test --no-wait app/code/Rancho/Club/Test/Integration
+
+# Suíte inteira num só processo: o PHP pode precisar de mais memória que os 4G padrão
+M2T_PHP_MEMORY_LIMIT=6G m2t test 'app/code/Rancho/*/Test/Integration'
 ```
 
-The CLI hands them to the one-shot build container only, as the `COMPOSER_AUTH` environment
-variable passed by name (never on a command line). They are not stored in any image, vendor
-cache, instance or log, and test runs never see them. Without credentials, a run that needs a
-build exits 70 and says how to provide them. Runs whose vendor cache already exists need no
-credentials.
+Dicas:
 
-## Resource sizing
+- **Prefira execuções focadas.** Toda execução reinstala o sandbox (`TESTS_CLEANUP=enabled` na
+  configuração do Rancho), o que custa 1 a 2 minutos antes do primeiro teste.
+- **Edite e rode de novo.** Cada execução testa uma cópia nova da worktree, então arquivos
+  editados, criados e apagados sempre entram.
+- **Ctrl-C** interrompe também a execução dentro do container. A próxima começa limpa.
+- **O código de saída** é o do PHPUnit (0, 1 ou 2), ou um dos códigos próprios do m2t (64 a 78)
+  quando os testes nem chegaram a rodar.
 
-Measured on the Rancho repository (Magento 2.4.8-p4) on a 4-core, 16 GB Linux host. See
-[Measurements](#measurements).
+## Uso com agentes
 
-- **Memory per instance:** about 1.5 GB idle (OpenSearch about 1.0 GB, MariaDB 0.3–0.4 GB,
-  RabbitMQ 0.1–0.15 GB, runner about 30 MB). A run adds PHP itself: 0.2–0.5 GB for a focused
-  run, and 2 GB or more for the whole Rancho suite in one process (the limit is 4 GB, set by
-  `M2T_PHP_MEMORY_LIMIT`). The MariaDB tmpfs grows with the installed sandbox.
-  Several concurrent instances need several GB. Use `m2t gc --idle <duration>` to reclaim idle
-  ones, and lower `M2T_SEARCH_HEAP` or `M2T_DB_TMPFS_SIZE` if needed.
-- **Disk:** each vendor cache is about 0.5–0.7 GB, shared by every worktree with the same lock.
-  Each instance holds about 0.1–0.3 GB of volumes. Composer's download cache
-  (`m2t-composer-cache`) is shared.
-- **Time:** the first run in a worktree pays for the vendor build (about 3 minutes with a warm
-  download cache, if no other worktree already built that lock) and the service boot (under a
-  minute once images are pulled). Later runs pay only for the sandbox reinstall that
-  `TESTS_CLEANUP=enabled` requires.
+Com a skill instalada (opção A), o agente sabe:
 
-### Measurements
+- quando usar o m2t em vez de `bin/test/integration` ou de uma stack compartilhada;
+- como rodar testes focados e interpretar cada código de saída. Em especial, os códigos 64 a 78
+  significam que os testes **não rodaram**, e nunca devem ser reportados como sucesso ou falha;
+- quando usar `m2t reset` (depois de interrupções ou de um sandbox quebrado);
+- as regras: não criar `install-config-mysql.php` nem `vendor/` na worktree, não alterar o lock
+  ou os testes para contornar o ambiente, e nunca manipular credenciais ou tokens.
 
-Observed during development (2026-10-14, Rancho 8c66b851d, Docker 29.7.2, 4 cores, 16 GB).
-The systematic measurement (tasks.md 9.3) is still pending.
+Basta pedir naturalmente, por exemplo: *"rode os testes de integração do módulo Club"* ou
+*"rode o FavoriteFlowTest"*. Vários agentes, cada um na sua worktree, podem fazer isso ao mesmo
+tempo.
 
-| What | Observed |
+## Fluxos comuns
+
+**Várias worktrees em paralelo.** Cada worktree tem sua instância, então basta rodar. Duas
+execuções na **mesma** worktree são serializadas: a segunda mostra
+`waiting for instance ...` e espera a primeira terminar.
+
+**Depois de uma execução interrompida ou de erros estranhos de sandbox:**
+
+```sh
+m2t reset      # descarta banco, sandbox, código gerado e módulos de teste desta instância
+m2t test ...   # a próxima execução reinstala tudo do zero
+```
+
+**Ao apagar uma worktree:** rode `m2t down` antes. Se esquecer, o `m2t gc` remove depois as
+instâncias cujas worktrees não existem mais.
+
+**Limpeza periódica** (cada instância ociosa ocupa cerca de 1,5 GB de RAM):
+
+```sh
+m2t status             # o que existe: running, stopped, busy, orphaned
+m2t gc --idle 12h      # remove órfãs e instâncias sem execução há 12 horas,
+                       # e caches de vendor que nenhuma instância usa
+```
+
+O `gc` nunca remove uma instância ou um cache em uso (`busy`).
+
+**Ver o que está acontecendo dentro de uma instância:**
+
+```sh
+m2t status                                                 # nome da instância
+docker compose -p <instância> ps
+docker compose -p <instância> logs db                      # ou search, amqp, runner
+docker exec -it <instância>-runner-1 bash                  # cópia da worktree em /app
+```
+
+## Referência de comandos
+
+```text
+m2t [--worktree <caminho>] <comando> [opções]
+```
+
+| Comando | O que faz |
 | --- | --- |
-| Idle instance | about 1.4–1.6 GB (OpenSearch 1.0 GB, MariaDB 0.3–0.4 GB, RabbitMQ 0.12–0.14 GB, runner 10–30 MB) |
-| Runner during a whole-suite run | up to about 2.1 GB (PHP) |
-| Cold start with cached images | about 55 s until every service is healthy |
-| Vendor build (warm download cache) | about 3 min, 655 MB on disk (466 MB apparent) |
-| First focused run in a new worktree | about 5–7 min (image build, vendor build, boot, sandbox install, tests) |
-| Second focused run (`MenuSampleData`, 2 tests) | about 1 min 45 s, same containers, no vendor build or boot |
-| Snapshot refresh | about 2 s cold, under 1 s warm (120 MB, 10.4k files) |
+| `test [--no-wait] [--config <arquivo>] [--junit <caminho>] <caminho>... [opções do phpunit]` | Roda o PHPUnit em `src/dev/tests/integration`. Os caminhos são relativos a `src/` e aceitam glob. Argumentos que começam com `-` (e os valores de opções como `--filter`) vão para o PHPUnit sem mudança. Usa `--config`; senão `phpunit-rancho.xml.dist`; senão `phpunit.xml.dist`. A saída é exibida em tempo real. |
+| `down [--no-wait]` | Remove a instância desta worktree: containers, rede e volumes. O cache de vendor compartilhado fica. |
+| `reset [--no-wait]` | Descarta o banco de integração, o sandbox, o código gerado e os módulos de teste. A próxima execução instala do zero. |
+| `status` | Lista todas as instâncias: estado (`running`, `stopped`, `busy`), última execução, chave do vendor, worktree e `orphaned` quando a worktree sumiu. |
+| `gc [--idle <duração>]` | Remove instâncias órfãs; com `--idle` (`30m`, `12h`, `2d`), também as sem execução no período. Depois remove caches de vendor sem uso e informa o espaço liberado. |
+| `help`, `--help` | Ajuda, com a tabela de códigos de saída. |
 
-## Troubleshooting
+| Opção | Comandos | Efeito |
+| --- | --- | --- |
+| `--worktree <caminho>` | todos (opção global, antes do comando) | Usa a worktree que contém `<caminho>` em vez da pasta atual. |
+| `--no-wait` | `test`, `down`, `reset` | Sai com 73 se a instância estiver ocupada, em vez de esperar. |
+| `--config <arquivo>` | `test` | Configuração do PHPUnit, relativa a `src/dev/tests/integration`. |
+| `--junit <caminho>` | `test` | Grava um relatório JUnit XML nesse caminho do host (pode ser dentro ou fora da worktree). |
 
-- **`not inside a Magento worktree` (65):** run from inside the worktree or pass
-  `--worktree <path>`. The worktree must contain `src/composer.json` and
-  `src/dev/tests/integration`.
-- **`building the vendor cache needs Composer repository credentials` (70):** set
-  `M2T_COMPOSER_AUTH_FILE` or `COMPOSER_AUTH`.
-- **`vendor cache build failed` (70):** Composer's output is printed above the message. Fix
-  the cause (credentials, network, lock) and run again. An interrupted or failed build is never
-  used: the next run rebuilds it.
-- **`did not become healthy` (69):** see `docker compose -p <instance> logs <service>`. Common
-  causes are too little memory for OpenSearch (lower `M2T_SEARCH_HEAP`) or a slow first image
-  pull (raise `M2T_STARTUP_TIMEOUT`).
-- **`Allowed memory size of ... exhausted`:** raise `M2T_PHP_MEMORY_LIMIT` (e.g. `6G` or `-1`),
-  or run fewer modules per invocation.
-- **`platform mismatch` (76):** the lock needs a newer PHP or an extension the runner lacks.
-  Update `runner/Dockerfile`.
-- **`waiting for instance ...`:** another run in the same worktree is in progress. Use
-  `--no-wait` to fail fast, or `m2t status` to see what is busy.
-- **A broken or half-installed sandbox:** `m2t reset`, then run again. If the database
-  container restarted (losing its tmpfs), the next run notices the empty database and wipes
-  the stale sandbox by itself.
-- **`cannot read the worktree`:** worktree files must be readable by other users.
-- **Inspecting an instance:** `docker compose -p <instance> ps`, or
-  `docker exec -it <instance>-runner-1 bash` (the snapshot is in `/app`, and the generated
-  install configuration is in `/m2t/etc`).
-- **Removing everything:** `m2t gc --idle 0s`, then
-  `docker volume rm $(docker volume ls -q --filter label=m2t.kind)` and
-  `docker image rm $(docker image ls -q --filter label=m2t.kind=runner)`.
+A worktree é a pasta ancestral mais próxima que contém `src/composer.json` e
+`src/dev/tests/integration`.
 
-## How it works
+## Códigos de saída
 
+| Código | Significado | O que fazer |
+| --- | --- | --- |
+| 0 | testes passaram (PHPUnit) | nada |
+| 1 | testes falharam (PHPUnit) | ler a falha e corrigir |
+| 2 | erro ou exceção do PHPUnit | ler a saída; geralmente é erro no teste ou no bootstrap |
+| 64 | argumentos inválidos (inclusive caminho que não existe) | conferir se os caminhos são relativos a `src/` |
+| 65 | não é uma worktree Magento | entrar na worktree ou usar `--worktree` |
+| 69 | serviço não ficou saudável (a mensagem diz qual) | ver os logs do serviço e a memória livre |
+| 70 | falha no build do vendor (inclusive falta de credenciais) | configurar credenciais ou ler a saída do Composer |
+| 73 | instância ocupada (`--no-wait`) | esperar ou rodar sem `--no-wait` |
+| 76 | o lock exige PHP ou extensão que o runner não tem | atualizar `runner/Dockerfile` |
+| 78 | erro de configuração: Docker ou Compose ausente, daemon inacessível, imagem não baixa, variável inválida | ver a mensagem |
+| 130 | interrompido (Ctrl-C) | nada; a próxima execução começa limpa |
+
+## Configuração
+
+Tudo é configurado por variáveis de ambiente, todas opcionais. A exceção são as credenciais,
+necessárias quando um build de vendor precisa acontecer.
+
+| Variável | Padrão | Para quê |
+| --- | --- | --- |
+| `M2T_COMPOSER_AUTH_FILE` | nenhum | Caminho de um `auth.json`, lido no host. |
+| `COMPOSER_AUTH` | nenhum | Credenciais do Composer em JSON; tem prioridade sobre o arquivo. |
+| `M2T_RUNNER_IMAGE` | skill: `ghcr.io/rocker-code/m2t-runner:main`; clone: build local | Imagem do runner a usar. |
+| `M2T_PHP_MEMORY_LIMIT` | `4G` | `memory_limit` do PHPUnit na execução (`-1` = ilimitado, como no CI). |
+| `M2T_STARTUP_TIMEOUT` | `180` | Segundos de espera até os serviços ficarem saudáveis. |
+| `M2T_DB_IMAGE` | `mariadb:11.4` | Imagem do banco. |
+| `M2T_SEARCH_IMAGE` | `opensearchproject/opensearch:3` | Imagem do motor de busca. |
+| `M2T_AMQP_IMAGE` | `rabbitmq:3.13-alpine` | Imagem do broker de mensagens. |
+| `M2T_DB_TMPFS_SIZE` | `2g` | Tamanho do tmpfs com os dados do MariaDB. |
+| `M2T_SEARCH_HEAP` | `512m` | Heap da JVM do OpenSearch. |
+| `XDG_STATE_HOME` | `~/.local/state` | O estado do m2t (locks, horários) fica em `$XDG_STATE_HOME/m2t`. |
+
+Mudanças de imagem e de tamanho dos serviços valem quando a instância é recriada (depois de
+`m2t down`).
+
+## Imagem do runner e pipeline
+
+O workflow `runner-image` do GitHub Actions roda em todo push e pull request:
+
+1. ShellCheck em todos os scripts;
+2. suítes bats do runner e do CLI;
+3. smoke test da imagem: PHP 8.4, extensões, ferramentas, usuário sem privilégios, limite de
+   memória;
+4. confere que o template das instâncias não publica portas.
+
+Em pushes na `main` e em tags `v*`, ele também **publica a imagem no GitHub Packages** do
+repositório:
+
+| Tag | Origem |
+| --- | --- |
+| `ghcr.io/rocker-code/m2t-runner:main` | último commit da `main` |
+| `ghcr.io/rocker-code/m2t-runner:<versão>` e `:<maior>.<menor>` | tag `v<versão>` (ex.: `v1.2.0` gera `1.2.0` e `1.2`) |
+| `ghcr.io/rocker-code/m2t-runner:sha-<sha curto>` | cada commit publicado |
+
+Para fixar uma versão (recomendado em equipe, para todos compartilharem o mesmo cache de
+vendor):
+
+```sh
+export M2T_RUNNER_IMAGE=ghcr.io/rocker-code/m2t-runner:1.0
 ```
-/src                                 worktree, read-only bind (only ever read)
-/app                                 <instance>_app: snapshot of /src, refreshed every run
-/app/src/vendor                      m2t-vendor-<key>, read-only, shared
-/app/src/generated                   <instance>_generated
-/app/src/app/code/Magento            <instance>_testmodules
-/app/src/dev/tests/integration/tmp   <instance>_sandbox
-/app/src/var                         <instance>_var
-/m2t/etc, /m2t/out                   tmpfs: install configuration, JUnit report
+
+A chave do cache de vendor inclui o ID da imagem, então **cada imagem nova significa um novo
+build de vendor** (uma vez por lock). Tags móveis como `:main` não são atualizadas sozinhas:
+rode `docker pull` quando quiser a versão nova.
+
+Para publicar uma versão: `git tag v1.0.0 && git push origin v1.0.0`.
+
+## Recursos e medições
+
+Valores observados no repositório do Rancho (Magento 2.4.8-p4), numa máquina Linux com 4 núcleos
+e 16 GB:
+
+| Item | Observado |
+| --- | --- |
+| Instância ociosa | cerca de 1,4 a 1,6 GB (OpenSearch 1,0 GB, MariaDB 0,3 a 0,4 GB, RabbitMQ 0,12 a 0,14 GB, runner 10 a 30 MB) |
+| PHP numa execução focada | 0,2 a 0,5 GB |
+| PHP na suíte inteira num só processo | cerca de 2,1 GB (por isso o limite padrão é 4G) |
+| Subida da instância (imagens já baixadas) | cerca de 55 s |
+| Build do vendor (com cache de download) | cerca de 3 min; 655 MB em disco |
+| Primeira execução numa worktree nova | 5 a 7 min (imagem, vendor, instância, sandbox, testes) |
+| Segunda execução focada (2 testes) | cerca de 1 min 45 s (mesmos containers, sem build nem subida) |
+| Atualização da cópia da worktree | cerca de 2 s na primeira vez, menos de 1 s depois |
+
+Duas suítes inteiras **simultâneas** numa máquina de 16 GB chegam perto do limite de memória.
+Para economizar: `M2T_SEARCH_HEAP=384m`, menos instâncias ociosas (`m2t gc --idle`), ou rodar a
+suíte por partes.
+
+## Solução de problemas
+
+| Sintoma | Causa e solução |
+| --- | --- |
+| `not inside a Magento worktree` (65) | Rode dentro da worktree ou use `--worktree`. Ela precisa ter `src/composer.json` e `src/dev/tests/integration`. |
+| `building the vendor cache needs Composer repository credentials` (70) | Defina `M2T_COMPOSER_AUTH_FILE` ou `COMPOSER_AUTH`. |
+| `vendor cache build failed` (70) | A saída do Composer aparece acima. Corrija (credenciais, rede, lock) e rode de novo. Builds falhos ou interrompidos nunca são usados. |
+| `cannot pull runner image ... docker login ghcr.io` (78) | Faça o login do passo 4 da [opção A](#opção-a-pela-skill-skillssh), ou confira se a tag existe. |
+| `did not become healthy` (69) | `docker compose -p <instância> logs <serviço>`. Causas comuns: pouca memória para o OpenSearch (reduza `M2T_SEARCH_HEAP`) ou download lento de imagem (aumente `M2T_STARTUP_TIMEOUT`). |
+| `Allowed memory size of ... exhausted` | Aumente `M2T_PHP_MEMORY_LIMIT` (`6G` ou `-1`) ou rode menos módulos por vez. |
+| `platform mismatch` (76) | O lock exige um PHP ou extensão que o runner não tem. Atualize `runner/Dockerfile`. |
+| `waiting for instance ...` | Outra execução na mesma worktree está em andamento. Espere, ou use `--no-wait`; `m2t status` mostra o que está ocupado. |
+| Sandbox quebrado ou meio instalado | `m2t reset` e rode de novo. Se o container do banco reiniciou (perdendo o tmpfs), o m2t percebe sozinho e limpa o sandbox antigo. |
+| `cannot read the worktree` | Os arquivos da worktree precisam ser legíveis por outros usuários. |
+| `docker: permission denied` | Seu usuário precisa estar no grupo `docker` (`sudo usermod -aG docker $USER` e um novo login). |
+
+## Como funciona
+
+```text
+/src                                 worktree, bind somente leitura (só é lida)
+/app                                 <instância>_app: cópia de /src, atualizada a cada execução
+/app/src/vendor                      m2t-vendor-<chave>, somente leitura, compartilhado
+/app/src/generated                   <instância>_generated
+/app/src/app/code/Magento            <instância>_testmodules
+/app/src/dev/tests/integration/tmp   <instância>_sandbox
+/app/src/var                         <instância>_var
+/m2t/etc, /m2t/out                   tmpfs: configuração de instalação, relatório JUnit
 ```
 
-- An instance is the Compose project `m2t-<slug>-<hash8>` (`skills/m2t-integration-tests/scripts/compose/instance.yaml`). The slug
-  comes from the worktree's directory name and the hash from its canonical path. Resources are
-  found through their `m2t.instance` and `m2t.worktree` labels. The runner also carries
-  `m2t.vendor-key`.
-- The runner image (`runner/Dockerfile`) is PHP 8.4 CLI with the extensions Rancho's CI uses,
-  Composer 2, the MariaDB client and rsync. It runs as user `m2t` (UID 10001).
-- The vendor key is the first 16 hex digits of
-  `sha256(sha256(composer.json) + sha256(composer.lock) + runner image ID)`. The builder copies
-  `src/` into a throwaway directory, runs `composer install` there (dev dependencies, plugins
-  on, path-relative autoload), and copies only `vendor/` into the volume. A `.m2t-complete`
-  marker is written last.
-- The install configuration is generated in `/m2t/etc`. PHPUnit runs with
-  `-d auto_prepend_file=/m2t/etc/prepend.php`, which defines `TESTS_INSTALL_CONFIG_FILE` before
-  PHPUnit reads its XML (PHPUnit only defines a `<const>` that is not defined yet).
-- Locks are `flock`s under `$XDG_STATE_HOME/m2t/locks`, released by the kernel if the holder
-  dies.
+- **Instância:** projeto Compose `m2t-<slug>-<hash8>`, em que o slug vem do nome da pasta da
+  worktree e o hash do caminho canônico. Todos os recursos carregam os labels `m2t.instance` e
+  `m2t.worktree`, e o runner também `m2t.vendor-key`. O template está em
+  `skills/m2t-integration-tests/scripts/compose/instance.yaml`.
+- **Runner:** `runner/Dockerfile` (PHP 8.4 CLI com as extensões do CI do Rancho, Composer 2,
+  cliente MariaDB e rsync), rodando como o usuário `m2t` (UID 10001).
+- **Cópia da worktree:** antes de cada execução, `rsync -a --delete` de `/src` para `/app`,
+  excluindo os caminhos que são volumes.
+- **Vendor:** a chave são os 16 primeiros dígitos hex de
+  `sha256(sha256(composer.json) + sha256(composer.lock) + ID da imagem)`. O build copia `src/`
+  para uma pasta descartável, roda `composer install` lá e guarda só o `vendor/` no volume. O
+  marcador `.m2t-complete` é escrito por último, e um lock por chave garante um build por vez.
+- **Configuração de instalação:** gerada em `/m2t/etc` a partir do
+  `install-config-mysql.php.dist` da worktree, trocando só as conexões de banco, busca e AMQP. O
+  PHPUnit roda com `-d auto_prepend_file=/m2t/etc/prepend.php`, que define
+  `TESTS_INSTALL_CONFIG_FILE` antes de o XML ser lido.
+- **Locks:** `flock` em `$XDG_STATE_HOME/m2t/locks`, liberados pelo kernel se o processo morrer.
 
-The design and its spikes are recorded in
+As decisões de projeto e os experimentos que as embasaram estão em
 `openspec/changes/integration-test-runner-per-worktree/design.md`.
 
-## Prebuilt runner image
+## Desenvolvimento
 
-The `runner-image` GitHub Actions workflow lints and tests every push and pull request. From
-`main` and from version tags (`v*`), it publishes the runner image to GitHub Packages:
-
-| Tag | Source |
-| --- | --- |
-| `ghcr.io/rocker-code/m2t-runner:main` | latest `main` |
-| `ghcr.io/rocker-code/m2t-runner:<version>`, `:<major>.<minor>` | tag `v<version>` |
-| `ghcr.io/rocker-code/m2t-runner:sha-<short sha>` | every published commit |
-
-To use it instead of building locally:
-
-```sh
-echo "$GITHUB_TOKEN" | docker login ghcr.io -u <github user> --password-stdin   # private package
-export M2T_RUNNER_IMAGE=ghcr.io/rocker-code/m2t-runner:main
+```text
+bin/m2t                                 link para a skill (o CLI de verdade)
+skills/m2t-integration-tests/
+  SKILL.md                              instruções para os agentes
+  scripts/m2t, scripts/lib/             CLI do host
+  scripts/compose/instance.yaml         template de uma instância
+runner/                                 imagem do runner e scripts internos (/m2t/bin)
+tests/                                  bats (runner e CLI), smoke test, testes ao vivo
+.github/workflows/runner-image.yml      pipeline de testes e publicação
+openspec/                               especificação e design
 ```
 
-`m2t` pulls the image if it is not present. Pin a version or `sha-` tag for reproducible vendor
-caches: the vendor key includes the image ID, so every new image means one new vendor build.
-Pull a moving tag such as `:main` again yourself (`docker pull`) when you want its updates.
-
-## Agent skill
-
-`skills/m2t-integration-tests/SKILL.md` teaches coding agents (Claude Code, Codex, OpenCode
-and others supported by [skills.sh](https://skills.sh/)) how to use m2t: when to use it, how to
-run focused tests, what each exit code means, and the housekeeping and safety rules. Install it
-with the skills CLI:
-
 ```sh
-npx skills add rocker-code/m2t --skill m2t-integration-tests
+tests/run.sh                    # suítes bats dentro de uma imagem de testes; só precisa de Docker
+tests/run.sh tests/cli/lock.bats
+tests/image-smoke.sh            # smoke test da imagem do runner
+tests/live/vendor-build.sh <worktree A> <worktree B>          # builds concorrentes e interrompidos
+tests/live/no-credentials.sh ~/.composer/auth.json [log...]   # nenhuma credencial vazada
 ```
 
-The skill carries the whole host CLI (`scripts/m2t`, `scripts/lib/`, `scripts/compose/`), so
-installing it also installs m2t. An installed skill has no `runner/` sources, so it uses the
-published runner image (`ghcr.io/rocker-code/m2t-runner:main`, see
-[Prebuilt runner image](#prebuilt-runner-image)) unless `M2T_RUNNER_IMAGE` says otherwise. To
-call it as `m2t`, link it onto `PATH`, for example:
+Mudou algo em `runner/`? No modo clone, a próxima execução constrói a imagem nova sozinha. Para
+publicar, faça merge na `main` ou crie uma tag `v*`.
 
-```sh
-ln -s "$(pwd)/.claude/skills/m2t-integration-tests/scripts/m2t" ~/.local/bin/m2t   # path depends on the agent
-```
+## Estado do projeto
 
-In this repository, `bin/m2t` is a link to the same script, and the runner image is built from
-`runner/`.
+As funcionalidades estão implementadas e testadas: 63 testes bats, mais verificações ao vivo de
+isolamento, cache de vendor, credenciais, reset, gc, JUnit, interrupção e configuração.
 
-## Development
-
-```sh
-tests/run.sh                 # bats suites (runner + CLI) inside a test image; needs only Docker
-tests/image-smoke.sh         # runner image: PHP 8.4, extensions, tools, non-root user
-tests/live/vendor-build.sh <worktree A> <worktree B>     # concurrent and killed vendor builds
-tests/live/no-credentials.sh ~/.composer/auth.json [log...]  # no credential leaks
-```
-
-`tests/run.sh` takes bats arguments, for example `tests/run.sh tests/cli/lock.bats`.
+Ainda está pendente a verificação ponta a ponta formal (tarefas 9.1 a 9.3 do OpenSpec): duas
+suítes inteiras simultâneas até o fim, comparação da worktree antes e depois, e medições
+sistemáticas. Numa tentativa, as duas suítes simultâneas chegaram a 85% sem interferência entre
+si, mas foram interrompidas por falta de memória na máquina de desenvolvimento.
