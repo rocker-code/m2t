@@ -20,3 +20,10 @@ The manual benchmark SHALL allow choosing 0 or 1 and record the actual mode from
 #### Scenario: Valid experiment
 - **WHEN** both runs pass with the requested mode
 - **THEN** reports identify that mode and do not impose a performance budget
+
+### Requirement: Read mutable deployment configuration from disk
+When CLI OPcache is active, M2T SHALL exclude env.php and config.php under etc directories, including sandboxes, and preserve the two-second protection for recently modified files.
+
+#### Scenario: Configuration rewritten within one timestamp interval
+- **WHEN** a deployment configuration is read and rewritten with the same mtime and size
+- **THEN** the next read observes the updated configuration while stable application PHP remains cacheable

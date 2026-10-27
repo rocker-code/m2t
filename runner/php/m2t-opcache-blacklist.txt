@@ -1,0 +1,4 @@
+; Magento rewrites deployment configuration during setup:install and test bootstrap.
+; Never serve cached bytecode for these mutable files, including inside sandboxes.
+*/etc/env.php
+*/etc/config.php

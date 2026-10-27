@@ -455,7 +455,10 @@ O workflow oferece a opção `opcache_cli`: **`0`** para referência e **`1`** p
 M2T_OPCACHE_CLI=1 m2t test app/code/Rancho/Club/Test/Integration
 ```
 
-O OPcache usa 256 MB, preserva comentários e verifica alterações de arquivos a cada acesso.
+O OPcache usa 256 MB, preserva comentários e mantém a validação de timestamps com
+`revalidate_freq=0`. Arquivos recém-modificados recebem a proteção padrão de 2 segundos.
+Os arquivos mutáveis `*/etc/env.php` e `*/etc/config.php`, inclusive no sandbox, são excluídos
+do OPcache: o instalador os regrava durante a instalação e precisa ler a configuração atual.
 JIT permanece desligado. Nenhum cache de bytecode em arquivo é compartilhado entre processos:
 não se presume que o OPcache de um comando CLI sobreviva até o próximo. Alterar o modo pode
 recriar somente o container runner via Compose; não muda a política de cleanup do Magento.

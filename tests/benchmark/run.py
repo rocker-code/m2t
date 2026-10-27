@@ -169,6 +169,8 @@ def main():
                 '"opcache_memory_mb"=>ini_get("opcache.memory_consumption"),'
                 '"opcache_validate_timestamps"=>ini_get("opcache.validate_timestamps"),'
                 '"opcache_revalidate_freq"=>ini_get("opcache.revalidate_freq"),'
+                '"opcache_file_update_protection"=>ini_get("opcache.file_update_protection"),'
+                '"opcache_blacklist_filename"=>ini_get("opcache.blacklist_filename"),'
                 '"opcache_save_comments"=>ini_get("opcache.save_comments"),'
                 '"opcache_jit"=>ini_get("opcache.jit"),"opcache_jit_buffer_size"=>ini_get("opcache.jit_buffer_size")]);'))
             db = next(c for c in containers if command('docker', 'inspect', '-f',
