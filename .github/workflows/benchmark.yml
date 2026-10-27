@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   benchmark:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     # Operational timeout, not a performance budget for the measured scenario.
     timeout-minutes: 35
     steps:
