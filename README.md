@@ -385,7 +385,7 @@ necessárias quando um build de vendor precisa acontecer.
 | `M2T_COMPOSER_AUTH_FILE` | nenhum | Caminho de um `auth.json`, lido no host. |
 | `COMPOSER_AUTH` | nenhum | Credenciais do Composer em JSON; tem prioridade sobre o arquivo. |
 | `M2T_RUNNER_IMAGE` | skill: `ghcr.io/rocker-code/m2t-runner:main`; clone: build local | Imagem do runner a usar. |
-| `M2T_OPCACHE_CLI` | `0` | `1` habilita OPcache no PHP CLI da instância; `0` mantém a referência sem OPcache. |
+| `M2T_OPCACHE_CLI` | `1` | OPcache CLI ativo por padrão; `0` desabilita para diagnóstico ou comparação. |
 | `M2T_PHP_MEMORY_LIMIT` | `4G` | `memory_limit` do PHPUnit na execução (`-1` = ilimitado, como no CI). |
 | `M2T_STARTUP_TIMEOUT` | `180` | Segundos de espera até os serviços ficarem saudáveis. |
 | `M2T_DB_IMAGE` | `mariadb:11.4` | Imagem do banco. |
@@ -446,13 +446,13 @@ O Rancho é usado apenas como aplicação de teste. Sua pipeline não é alterad
 em `fixture_ref`; os SHAs do M2T e da aplicação são registrados para reproduzir a medição.
 Para comparar mudanças, use o mesmo SHA da aplicação e considere a variação do runner hospedado.
 
-### Experimento: OPcache no CLI
+### OPcache no CLI
 
 O workflow oferece a opção `opcache_cli`: **`0`** para referência e **`1`** para o experimento
-(padrão do formulário nesta etapa). O uso local continua desligado por padrão. Para ativar:
+(padrão). A imagem e o uso local também têm OPcache ativo por padrão. Para desligar:
 
 ```sh
-M2T_OPCACHE_CLI=1 m2t test app/code/Rancho/Club/Test/Integration
+M2T_OPCACHE_CLI=0 m2t test app/code/Rancho/Club/Test/Integration
 ```
 
 O OPcache usa 256 MB, preserva comentários e mantém a validação de timestamps com

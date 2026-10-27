@@ -1,6 +1,6 @@
 ## ADDED Requirements
-### Requirement: Opt-in CLI OPcache
-M2T SHALL leave CLI OPcache disabled by default and enable it when M2T_OPCACHE_CLI=1. Unsupported values SHALL fail with configuration exit code 78 before touching Docker.
+### Requirement: Configurable CLI OPcache
+M2T SHALL enable CLI OPcache by default and disable it when M2T_OPCACHE_CLI=0. Unsupported values SHALL fail with configuration exit code 78 before touching Docker.
 
 #### Scenario: Enable the experiment
 - **WHEN** a user sets M2T_OPCACHE_CLI=1
@@ -8,7 +8,7 @@ M2T SHALL leave CLI OPcache disabled by default and enable it when M2T_OPCACHE_C
 
 #### Scenario: Normal execution
 - **WHEN** no mode is provided
-- **THEN** the normal M2T execution keeps CLI OPcache disabled and does not change sandbox cleanup
+- **THEN** the normal M2T execution enables CLI OPcache and does not change sandbox cleanup
 
 ### Requirement: Verify the measured mode
 The manual benchmark SHALL allow choosing 0 or 1 and record the actual mode from the measured PHPUnit process.

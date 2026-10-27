@@ -21,10 +21,10 @@ docker run --rm "$image" bash -c '
   command -v mariadb rsync tini >/dev/null || { echo "mariadb client, rsync or tini missing" >&2; exit 1; }
   [ "$(id -u)" != 0 ] || { echo "runner runs as root" >&2; exit 1; }
 ' || status=1
-docker run --rm "$image" php -r '
+docker run --rm -e M2T_OPCACHE_CLI=0 "$image" php -r '
   exit(extension_loaded("Zend OPcache") && ini_get("opcache.enable_cli") === "0" ? 0 : 1);
 ' || status=1
-docker run --rm -e M2T_OPCACHE_CLI=1 "$image" php -r '
+docker run --rm "$image" php -r '
   $status = opcache_get_status(false);
   exit(($status["opcache_enabled"] ?? false)
     && ini_get("opcache.validate_timestamps") === "1"
@@ -33,7 +33,7 @@ docker run --rm -e M2T_OPCACHE_CLI=1 "$image" php -r '
     && ini_get("opcache.save_comments") === "1"
     && ini_get("opcache.jit_buffer_size") === "0" ? 0 : 1);
 ' || status=1
-docker run --rm -e M2T_OPCACHE_CLI=1 \
+docker run --rm \
   -v "$root/tests/runner/opcache-config.php:/m2t/opcache-config.php:ro" \
   "$image" php /m2t/opcache-config.php || status=1
 [[ $status -eq 0 ]] && echo "runner image smoke test passed"
