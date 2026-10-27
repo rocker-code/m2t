@@ -29,11 +29,17 @@ jobs:
             -e SC2034,SC1091,SC2016 \
             skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh runner/bin/* tests/run.sh tests/image-smoke.sh tests/live/*.sh
 
+      - name: Benchmark report tests
+        run: python3 -m unittest discover -s tests/benchmark -p "*_test.py"
+
       - name: Bats suites (runner and CLI)
         run: tests/run.sh
 
       - name: Runner image smoke test
         run: tests/image-smoke.sh m2t-runner:dev
+
+      - name: Benchmark scenario PHP syntax
+        run: docker run --rm -v "$PWD/tests/benchmark:/benchmark:ro" m2t-runner:dev php -l /benchmark/EnvironmentTest.php
 
       - name: Compose template renders without host ports
         run: |
@@ -80,3 +86,4 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+

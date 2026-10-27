@@ -1,0 +1,66 @@
+name: M2T benchmark
+
+# Manual while establishing the baseline: it installs Magento and uses Composer credentials.
+on:
+  workflow_dispatch:
+    inputs:
+      fixture_ref:
+        description: 'Ref do Rancho usado apenas como aplicação de teste (o SHA será registrado)'
+        required: true
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m2t-benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    # Operational timeout, not a performance budget for the measured scenario.
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate benchmark credentials
+        env:
+          FIXTURE_TOKEN: ${{ secrets.M2T_BENCHMARK_TOKEN }}
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+        run: |
+          if [[ -z "$FIXTURE_TOKEN" || -z "$COMPOSER_AUTH" ]]; then
+            echo 'Configure M2T_BENCHMARK_TOKEN (read access to the Rancho fixture repository) and COMPOSER_AUTH in this repository.' >&2
+            exit 1
+          fi
+
+      # A test specimen only: this workflow never changes the Rancho pipeline or repository.
+      - uses: actions/checkout@v4
+        with:
+          repository: rocker-code/rancho-das-figueiras-magento2
+          ref: ${{ inputs.fixture_ref }}
+          token: ${{ secrets.M2T_BENCHMARK_TOKEN }}
+          persist-credentials: false
+          path: benchmark-fixture
+
+      - name: Measure first and repeated execution
+        env:
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+        run: python3 tests/benchmark/run.py benchmark-fixture benchmark-results
+
+      - name: Upload measurements and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m2t-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
+          path: benchmark-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Remove benchmark instance
+        if: always()
+        run: |
+          if [[ -f benchmark-fixture/src/composer.json ]]; then
+            bin/m2t --worktree benchmark-fixture down
+          fi
