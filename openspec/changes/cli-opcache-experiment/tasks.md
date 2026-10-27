@@ -18,3 +18,8 @@
 - [x] Add a real-OPcache regression with a cached control and same-mtime/size config rewrite.
 - [x] Run report tests, ShellCheck and diff checks locally.
 - [ ] Run Docker smoke regression in CI and repeat the actual Magento benchmark after merge.
+
+## 5. Enable by default and publish
+- [x] Align image, Compose, CLI validation and benchmark fallback defaults at 1.
+- [x] Preserve M2T_OPCACHE_CLI=0 and test the image default active mode.
+- [ ] Pass CI, merge the rollout PR and confirm GHCR publication.

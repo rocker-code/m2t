@@ -102,7 +102,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     repo = Path(__file__).resolve().parents[2]
     cli = str(repo / 'bin/m2t')
-    requested_opcache = os.environ.get('M2T_OPCACHE_CLI', '0')
+    requested_opcache = os.environ.get('M2T_OPCACHE_CLI', '1')
     if requested_opcache not in ('0', '1'):
         raise ValueError('M2T_OPCACHE_CLI must be 0 or 1')
     scenario = prepare(target, repo / 'tests/benchmark/EnvironmentTest.php')

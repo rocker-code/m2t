@@ -29,7 +29,7 @@ RUN groupadd --gid "$M2T_UID" m2t \
 COPY --chmod=0755 runner/bin/ /m2t/bin/
 COPY skills/m2t-integration-tests/scripts/lib/common.sh /m2t/lib/common.sh
 
-ENV M2T_OPCACHE_CLI=0 \
+ENV M2T_OPCACHE_CLI=1 \
     PATH=/m2t/bin:$PATH \
     COMPOSER_HOME=/home/m2t/.composer \
     COMPOSER_CACHE_DIR=/home/m2t/.composer/cache
