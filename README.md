@@ -342,7 +342,7 @@ m2t [--worktree <caminho>] <comando> [opções]
 
 | Comando | O que faz |
 | --- | --- |
-| `test [--no-wait] [--config <arquivo>] [--junit <caminho>] <caminho>... [opções do phpunit]` | Roda o PHPUnit em `src/dev/tests/integration`. Os caminhos são relativos a `src/` e aceitam glob. Argumentos que começam com `-` (e os valores de opções como `--filter`) vão para o PHPUnit sem mudança. Usa `--config`; senão `phpunit-rancho.xml.dist`; senão `phpunit.xml.dist`. A saída é exibida em tempo real. |
+| `test [--no-wait] [--config <arquivo>] [--junit <caminho>] [--timings <caminho>] <caminho>... [opções do phpunit]` | Roda o PHPUnit em `src/dev/tests/integration`. Os caminhos são relativos a `src/` e aceitam glob. Argumentos que começam com `-` (e os valores de opções como `--filter`) vão para o PHPUnit sem mudança. Usa `--config`; senão `phpunit-rancho.xml.dist`; senão `phpunit.xml.dist`. A saída é exibida em tempo real. |
 | `down [--no-wait]` | Remove a instância desta worktree: containers, rede e volumes. O cache de vendor compartilhado fica. |
 | `reset [--no-wait]` | Descarta o banco de integração, o sandbox, o código gerado e os módulos de teste. A próxima execução instala do zero. |
 | `status` | Lista todas as instâncias: estado (`running`, `stopped`, `busy`), última execução, chave do vendor, worktree e `orphaned` quando a worktree sumiu. |
@@ -428,6 +428,55 @@ build de vendor** (uma vez por lock). Tags móveis como `:main` não são atuali
 rode `docker pull` quando quiser a versão nova.
 
 Para publicar uma versão: `git tag v1.0.0 && git push origin v1.0.0`.
+
+## Benchmark na pipeline
+
+O workflow **M2T benchmark** (`.github/workflows/benchmark.yml`) roda manualmente em
+**Actions → M2T benchmark → Run workflow**. Nesta etapa ele registra tempos; não reprova por
+lentidão. O orçamento de desempenho será tratado na [issue #1](https://github.com/rocker-code/m2t/issues/1).
+
+Configure no repositório M2T os secrets:
+
+- `M2T_BENCHMARK_TOKEN`: token com leitura de conteúdo no repositório privado do Rancho,
+  usado somente no checkout da aplicação de teste, sem persistir credenciais.
+- `COMPOSER_AUTH`: credenciais do Composer para instalar as dependências do Magento.
+
+O Rancho é usado apenas como aplicação de teste. Sua pipeline não é alterada. Escolha a ref
+em `fixture_ref`; os SHAs do M2T e da aplicação são registrados para reproduzir a medição.
+Para comparar mudanças, use o mesmo SHA da aplicação e considere a variação do runner hospedado.
+
+O cenário versionado em `tests/benchmark/EnvironmentTest.php` contém **dois testes de leitura**:
+consulta aos módulos instalados no banco e resolução da configuração da aplicação. É uma
+baseline de inicialização e infraestrutura, não um benchmark da suíte completa de negócio.
+
+São feitas duas execuções na mesma instância:
+
+1. **Primeira:** build da imagem, cache de vendor, serviços, snapshot e PHPUnit.
+2. **Repetição:** mesmos containers e vendor, com novo snapshot. O `TESTS_CLEANUP` da aplicação
+   é preservado: no Rancho, `enabled` ainda implica reinstalação do sandbox.
+
+O resumo do GitHub compara o tempo total do comando e cada fase. Um wrapper usado apenas
+no benchmark mede o bootstrap original do PHPUnit, incluindo limpeza, instalação quando
+necessária e inicialização. Não é uma medição isolada da instalação. A soma dos tempos dos
+casos vem do JUnit. Bootstrap e casos são partes do PHPUnit total e não devem ser somados a ele.
+
+Os artefatos (30 dias) incluem TSV por fase, JUnit, logs, JSON das execuções, metadados e o resumo.
+Metadados incluem imagem do runner, PHP/OPcache, configuração tmpfs do banco, CPU, RAM e
+fotografias de consumo dos containers após cada execução; estas **não representam pico de memória**.
+O job falha se a execução falhar, houver testes pulados/faltantes ou relatórios obrigatórios
+estiverem ausentes. O timeout operacional do job não é um orçamento de desempenho do cenário.
+
+Também é possível registrar fases localmente, sem Python no host:
+
+```sh
+m2t test --timings /tmp/m2t-phases.tsv --junit /tmp/m2t-tests.xml app/code/Rancho/Club/Test/Integration
+```
+
+`--timings` grava TSV (`phase`, `seconds`, `exit_code`) com as fases concluídas. Em falhas de
+preparação, o arquivo pode ser parcial. `runner_wall` engloba as fases internas do runner;
+estas linhas se sobrepõem e não devem ser somadas. A opção não altera cleanup, isolamento,
+argumentos de testes ou código de saída do PHPUnit. Fora do cenário de benchmark não há wrapper
+de bootstrap: o TSV local mostra o tempo total do PHPUnit, sem separar sua inicialização.
 
 ## Recursos e medições
 
@@ -533,3 +582,4 @@ Ainda está pendente a verificação ponta a ponta formal (tarefas 9.1 a 9.3 do 
 suítes inteiras simultâneas até o fim, comparação da worktree antes e depois, e medições
 sistemáticas. Numa tentativa, as duas suítes simultâneas chegaram a 85% sem interferência entre
 si, mas foram interrompidas por falta de memória na máquina de desenvolvimento.
+

@@ -20,22 +20,33 @@ if [[ ${M2T_IN_SESSION:-} != 1 ]]; then
 fi
 echo $$ >"$SID_FILE"
 
-config='' junit=0
+config='' junit=0 timings=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --config) config=$2; shift 2 ;;
     --junit) junit=1; shift ;;
+    --timings) timings=1; shift ;;
     --) shift; break ;;
     *) m2t_die "$M2T_EX_USAGE" "m2t-run: unexpected argument '$1'" ;;
   esac
 done
 
+rm -f /m2t/out/timings.tsv
+M2T_TIMING_FILE=
+if [[ $timings == 1 ]]; then
+  M2T_TIMING_FILE=/m2t/out/timings.tsv
+  : >"$M2T_TIMING_FILE"
+fi
+m2t_timing_start
 m2t_expand_test_args "$SRC" "$@"
 config=$(m2t_select_config "$ITEST" "$config")
 
 m2t_check_platform "$SRC"
+m2t_timing_record platform
 m2t-provision-db
+m2t_timing_record database
 m2t-install-config
+m2t_timing_record install_config
 
 rm -f /m2t/out/junit.xml
 [[ $junit == 0 ]] || M2T_PHPUNIT_ARGS=(--log-junit /m2t/out/junit.xml "${M2T_PHPUNIT_ARGS[@]}")
@@ -45,6 +56,9 @@ cd "$ITEST"
 php_args=(-d auto_prepend_file=/m2t/etc/prepend.php)
 [[ -z ${M2T_PHP_MEMORY_LIMIT:-} ]] || php_args+=(-d "memory_limit=$M2T_PHP_MEMORY_LIMIT")
 status=0
+m2t_timing_start
 php "${php_args[@]}" "$SRC/vendor/bin/phpunit" -c "$config" "${M2T_PHPUNIT_ARGS[@]}" || status=$?
+m2t_timing_record phpunit "$status"
 rm -f "$SID_FILE"
 exit "$status"
+

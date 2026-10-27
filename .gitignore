@@ -15,3 +15,8 @@ auth.json
 junit*.xml
 /reports/
 /tmp/
+
+
+benchmark-fixture/
+benchmark-results/
+__pycache__/

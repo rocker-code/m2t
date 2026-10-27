@@ -39,3 +39,20 @@ m2t_die() {
   m2t_error "$*"
   exit "$code"
 }
+
+
+# Optional sequential phase measurements. No command is wrapped in a conditional: the
+# caller's errexit behavior and original exit status must remain unchanged.
+m2t_timing_start() {
+  [[ -n ${M2T_TIMING_FILE:-} ]] || return 0
+  M2T_TIMING_STARTED=$(date +%s%3N)
+}
+
+m2t_timing_record() {
+  [[ -n ${M2T_TIMING_FILE:-} ]] || return 0
+  local now elapsed
+  now=$(date +%s%3N)
+  elapsed=$((now - M2T_TIMING_STARTED))
+  printf '%s\t%d.%03d\t%s\n' "$1" "$((elapsed / 1000))" "$((elapsed % 1000))" "${2:-0}" >>"$M2T_TIMING_FILE"
+  M2T_TIMING_STARTED=$now
+}

@@ -2,7 +2,7 @@
 # m2t test (design.md Decision 9).
 
 m2t_cmd_test() {
-  local no_wait=0 config='' junit='' args=() status=0
+  local no_wait=0 config='' junit='' timings='' args=() status=0
   while [[ $# -gt 0 ]]; do
     case $1 in
       --no-wait) no_wait=1 ;;
@@ -18,6 +18,12 @@ m2t_cmd_test() {
         shift
         ;;
       --junit=*) junit=${1#--junit=} ;;
+      --timings)
+        [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--timings needs a host path"
+        timings=$2
+        shift
+        ;;
+      --timings=*) timings=${1#--timings=} ;;
       --) shift; args+=("$@"); break ;;
       *) args+=("$1") ;;
     esac
@@ -40,23 +46,49 @@ m2t_cmd_test() {
     m2t_die "$M2T_EX_CONFIG" "M2T_PHP_MEMORY_LIMIT must be -1 or a size such as 4G, got '$M2T_PHP_MEMORY_LIMIT'"
   fi
 
+  M2T_TIMING_FILE=
+  if [[ -n $timings ]]; then
+    timings=$(realpath -m -- "$timings")
+    [[ -d $(dirname -- "$timings") && $timings != "$junit" ]] \
+      || m2t_die "$M2T_EX_USAGE" "--timings needs an existing directory and a path different from --junit"
+    M2T_TIMING_FILE=$timings
+    printf 'phase\tseconds\texit_code\n' >"$M2T_TIMING_FILE"
+  fi
+  m2t_timing_start
   m2t_require_docker
+  m2t_timing_record prerequisites
   m2t_ensure_runner_image
+  m2t_timing_record image
   m2t_ensure_vendor "$M2T_WORKTREE"
+  m2t_timing_record vendor
   m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
+  m2t_timing_record lock_wait
   m2t_log "instance $M2T_INSTANCE for $M2T_WORKTREE"
   m2t_instance_up
+  m2t_timing_record services
 
   m2t_compose exec -T -u root runner m2t-sync
+  m2t_timing_record snapshot
 
   local run=(m2t-run)
   [[ -z $config ]] || run+=(--config "$config")
   [[ -z $junit ]] || run+=(--junit)
+  [[ -z $timings ]] || run+=(--timings)
   run+=(-- "${args[@]}")
   # No TTY: Ctrl-C must reach this process, whose trap stops the run inside the instance.
   trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
   m2t_compose exec -T -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" runner "${run[@]}" || status=$?
   trap - INT TERM
+  m2t_timing_record runner_wall "$status"
+  if [[ -n $timings ]]; then
+    # The runner clears this file before each timed run. Stream from tmpfs.
+    if m2t_compose exec -T runner cat /m2t/out/timings.tsv >"$M2T_TMP/runner-timings.tsv"; then
+      cat "$M2T_TMP/runner-timings.tsv" >>"$timings"
+    else
+      m2t_warn "runner timing report unavailable; host report is partial"
+    fi
+    m2t_log "phase timings written to $timings"
+  fi
 
   if [[ -n $junit ]]; then
     # /m2t/out is a tmpfs, which `docker cp` cannot read: stream the report out instead.
@@ -73,3 +105,4 @@ m2t_cmd_test() {
   m2t_record_last_run
   return "$status"
 }
+

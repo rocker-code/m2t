@@ -9,7 +9,7 @@ Runs Magento 2 integration tests in an isolated Docker instance per git worktree
 The worktree is never written to. The host needs only Docker and Docker Compose v2.
 
 Commands:
-  test [--no-wait] [--config <file>] [--junit <path>] <path>... [phpunit options]
+  test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run integration tests. Paths are relative to the worktree's src/ and may be
             glob patterns. Arguments starting with "-" are passed to PHPUnit unchanged.
   down      Remove this worktree's instance, its network and its volumes.
@@ -29,6 +29,7 @@ Test options:
   --config <file>     PHPUnit configuration, relative to src/dev/tests/integration
                       (default: phpunit-rancho.xml.dist, then phpunit.xml.dist).
   --junit <path>      Write a JUnit XML report to <path> on the host.
+  --timings <path>    Write phase timings (TSV) to <path> on the host.
 
 Exit codes:
 EOF
@@ -93,3 +94,4 @@ m2t_main() {
     *) m2t_die "$M2T_EX_USAGE" "unknown command '$command' (see m2t --help)" ;;
   esac
 }
+
