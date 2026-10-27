@@ -22,6 +22,7 @@ services:
     init: false
     environment:
       M2T_INSTANCE: ${M2T_INSTANCE}
+      M2T_OPCACHE_CLI: ${M2T_OPCACHE_CLI:-0}
       M2T_DB_HOST: db
       M2T_DB_ROOT_PASSWORD: m2t-root
       M2T_DB_NAME: magento_integration_tests

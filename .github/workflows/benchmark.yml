@@ -9,6 +9,14 @@ on:
         required: true
         default: main
         type: string
+      opcache_cli:
+        description: 'OPcache no PHP CLI: 0 = referência, 1 = experimento'
+        required: true
+        default: '1'
+        type: choice
+        options:
+          - '0'
+          - '1'
 
 permissions:
   contents: read
@@ -22,6 +30,8 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     # Operational timeout, not a performance budget for the measured scenario.
     timeout-minutes: 35
+    env:
+      M2T_OPCACHE_CLI: ${{ inputs.opcache_cli }}
     steps:
       - uses: actions/checkout@v4
 

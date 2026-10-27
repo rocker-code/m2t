@@ -19,6 +19,19 @@ class ReportsTest(unittest.TestCase):
                 'tests': 3, 'failed': 1, 'skipped': 1, 'case_seconds': 3.75,
             })
 
+    def test_opcache_verification_uses_the_measured_process(self):
+        benchmark.validate_opcache({'opcache_cli': '0', 'opcache_enabled': False}, '0')
+        benchmark.validate_opcache({'opcache_cli': '1', 'opcache_enabled': True}, '1')
+        for bootstrap, requested in [
+            ({'opcache_cli': '0', 'opcache_enabled': False}, '1'),
+            ({'opcache_cli': '1', 'opcache_enabled': False}, '1'),
+            ({'opcache_cli': '1', 'opcache_enabled': True}, '0'),
+            ({}, '0'),
+        ]:
+            with self.subTest(bootstrap=bootstrap, requested=requested):
+                with self.assertRaises(RuntimeError):
+                    benchmark.validate_opcache(bootstrap, requested)
+
     def test_missing_phases_are_unavailable_and_not_reported_as_zero(self):
         text = benchmark.summarize([{'exit_code': 69, 'wall_seconds': 3.2}])
         self.assertIn('indisponível', text)

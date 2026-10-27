@@ -46,6 +46,10 @@ m2t_cmd_test() {
     m2t_die "$M2T_EX_CONFIG" "M2T_PHP_MEMORY_LIMIT must be -1 or a size such as 4G, got '$M2T_PHP_MEMORY_LIMIT'"
   fi
 
+  if [[ ! ${M2T_OPCACHE_CLI:-0} =~ ^[01]$ ]]; then
+    m2t_die "$M2T_EX_CONFIG" "M2T_OPCACHE_CLI must be 0 or 1, got '$M2T_OPCACHE_CLI'"
+  fi
+
   M2T_TIMING_FILE=
   if [[ -n $timings ]]; then
     timings=$(realpath -m -- "$timings")
