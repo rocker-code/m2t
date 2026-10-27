@@ -2,6 +2,7 @@
 # Smoke test for the runner image (tasks.md 2.1): required PHP extensions, tools, user, limits.
 set -euo pipefail
 image=${1:-m2t-runner:dev}
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 required=(bcmath ctype curl dom fileinfo ftp gd iconv intl mbstring openssl pcntl pdo_mysql
   simplexml soap sockets sodium xsl zip xmlwriter redis)
 modules=$(docker run --rm "$image" php -m | tr '[:upper:]' '[:lower:]')
@@ -28,8 +29,12 @@ docker run --rm -e M2T_OPCACHE_CLI=1 "$image" php -r '
   exit(($status["opcache_enabled"] ?? false)
     && ini_get("opcache.validate_timestamps") === "1"
     && ini_get("opcache.revalidate_freq") === "0"
+    && ini_get("opcache.file_update_protection") === "2"
     && ini_get("opcache.save_comments") === "1"
     && ini_get("opcache.jit_buffer_size") === "0" ? 0 : 1);
 ' || status=1
+docker run --rm -e M2T_OPCACHE_CLI=1 \
+  -v "$root/tests/runner/opcache-config.php:/m2t/opcache-config.php:ro" \
+  "$image" php /m2t/opcache-config.php || status=1
 [[ $status -eq 0 ]] && echo "runner image smoke test passed"
 exit "$status"

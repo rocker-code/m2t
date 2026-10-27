@@ -14,6 +14,7 @@ RUN install-php-extensions \
     && rm -rf /var/lib/apt/lists/*
 
 COPY runner/php/m2t.ini /usr/local/etc/php/conf.d/zz-m2t.ini
+COPY runner/php/m2t-opcache-blacklist.txt /usr/local/etc/php/m2t-opcache-blacklist.txt
 
 # Every volume mount target exists here, owned by m2t: Docker seeds a new named volume with the
 # ownership of the image path it is mounted on, so instance and vendor volumes start writable.

@@ -11,3 +11,10 @@
 - [x] Run CLI/report/static checks and add default/opt-in smoke assertions (48 CLI Bats, 4 Python tests, ShellCheck, Bash syntax, workflow YAML).
 - [ ] Run image smoke checks in CI.
 - [ ] Collect actual Magento benchmark with OPcache on and off after merge.
+
+## 4. Installation failure follow-up
+- [x] Inspect failed run 40449692071 and Magento DeploymentConfig reader/writer behavior.
+- [x] Restore freshness protection and exclude mutable deployment configs from OPcache.
+- [x] Add a real-OPcache regression with a cached control and same-mtime/size config rewrite.
+- [x] Run report tests, ShellCheck and diff checks locally.
+- [ ] Run Docker smoke regression in CI and repeat the actual Magento benchmark after merge.

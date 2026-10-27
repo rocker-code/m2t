@@ -1,0 +1,6 @@
+; Magento rewrites deployment configuration during setup:install and test bootstrap.
+; Absolute patterns are required: relative entries resolve from this blacklist directory.
+; A double wildcard crosses directories; a single wildcard does not.
+; Never serve cached bytecode for these mutable files, including inside sandboxes.
+/**/etc/env.php
+/**/etc/config.php
