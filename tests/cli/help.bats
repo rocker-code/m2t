@@ -77,3 +77,10 @@ setup() {
   [ "$status" -eq 78 ]
   [[ "$stderr" == *M2T_PHP_MEMORY_LIMIT* ]]
 }
+
+@test "an invalid M2T_OPCACHE_CLI is rejected before touching Docker" {
+  M2T_OPCACHE_CLI=yes run --separate-stderr "$M2T_BIN" test app
+  [ "$status" -eq 78 ]
+  [[ "$stderr" == *M2T_OPCACHE_CLI* ]]
+  [ ! -e "$DOCKER_LOG" ]
+}

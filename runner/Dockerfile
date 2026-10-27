@@ -8,7 +8,7 @@ COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 
 RUN install-php-extensions \
         bcmath ctype curl dom fileinfo ftp gd iconv intl mbstring openssl pcntl pdo_mysql \
-        simplexml soap sockets sodium xsl zip xmlwriter redis \
+        simplexml soap sockets sodium xsl zip xmlwriter redis opcache \
     && apt-get update \
     && apt-get install -y --no-install-recommends mariadb-client procps rsync git unzip tini \
     && rm -rf /var/lib/apt/lists/*
@@ -28,7 +28,8 @@ RUN groupadd --gid "$M2T_UID" m2t \
 COPY --chmod=0755 runner/bin/ /m2t/bin/
 COPY skills/m2t-integration-tests/scripts/lib/common.sh /m2t/lib/common.sh
 
-ENV PATH=/m2t/bin:$PATH \
+ENV M2T_OPCACHE_CLI=0 \
+    PATH=/m2t/bin:$PATH \
     COMPOSER_HOME=/home/m2t/.composer \
     COMPOSER_CACHE_DIR=/home/m2t/.composer/cache
 

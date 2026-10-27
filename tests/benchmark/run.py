@@ -41,6 +41,9 @@ try {
         'seconds' => (hrtime(true) - $started) / 1e9,
         'completed' => $completed,
         'cleanup' => defined('TESTS_CLEANUP') ? TESTS_CLEANUP : null,
+        'opcache_cli' => ini_get('opcache.enable_cli'),
+        'opcache_enabled' => function_exists('opcache_get_status')
+            && (opcache_get_status(false)['opcache_enabled'] ?? false),
     ], JSON_THROW_ON_ERROR));
 }
 """.replace('ORIGINAL', literal))
@@ -63,6 +66,12 @@ def junit_result(path):
     }
 
 
+def validate_opcache(bootstrap, requested):
+    enabled = requested == '1'
+    if str(bootstrap.get('opcache_cli')) != requested or bootstrap.get('opcache_enabled') is not enabled:
+        raise RuntimeError('Measured PHPUnit process did not use the requested OPcache mode')
+
+
 def summarize(runs):
     lines = ['## M2T: cenário fixo, duas execuções', '',
              'Primeira: instância nova. Segunda: mesmos containers e vendor; cleanup do projeto preservado.', '',
@@ -82,7 +91,8 @@ def summarize(runs):
               'Não há limite de desempenho nesta etapa. Testes, relatórios e medições devem ser válidos.', '']
     for index, run in enumerate(runs, 1):
         lines.append(f"- Execução {index}: exit={run['exit_code']}; testes={run.get('tests', '?')}; "
-                     f"falhas={run.get('failed', '?')}; pulados={run.get('skipped', '?')}; cleanup={run.get('cleanup', '?')}.")
+                     f"falhas={run.get('failed', '?')}; pulados={run.get('skipped', '?')}; cleanup={run.get('cleanup', '?')}; "
+                     f"OPcache CLI={run.get('opcache_cli', '?')}.")
     return '\n'.join(lines) + '\n'
 
 
@@ -92,6 +102,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     repo = Path(__file__).resolve().parents[2]
     cli = str(repo / 'bin/m2t')
+    requested_opcache = os.environ.get('M2T_OPCACHE_CLI', '0')
+    if requested_opcache not in ('0', '1'):
+        raise ValueError('M2T_OPCACHE_CLI must be 0 or 1')
     scenario = prepare(target, repo / 'tests/benchmark/EnvironmentTest.php')
     metadata = {
         'm2t_sha': command('git', '-C', str(repo), 'rev-parse', 'HEAD'),
@@ -99,6 +112,7 @@ def main():
         'cpu_count': os.cpu_count(),
         'meminfo': Path('/proc/meminfo').read_text(),
         'scenario': scenario,
+        'requested_opcache_cli': requested_opcache,
     }
     runs = []
     success = False
@@ -140,6 +154,8 @@ def main():
             (out / f'{name}-bootstrap.json').write_text(json.dumps(bootstrap, indent=2))
             result['bootstrap_seconds'] = bootstrap['seconds']
             result['cleanup'] = bootstrap['cleanup']
+            result['opcache_cli'] = bootstrap.get('opcache_cli')
+            validate_opcache(bootstrap, requested_opcache)
             if not bootstrap['completed'] or result['tests'] != 2 or result['failed'] or result['skipped']:
                 raise RuntimeError(f'{name}: incomplete or failed benchmark scenario')
             required = {'image', 'vendor', 'lock_wait', 'services', 'snapshot', 'platform',
@@ -147,9 +163,14 @@ def main():
             if not required <= result.keys():
                 raise RuntimeError(f'{name}: missing phase measurements')
             metadata['runner_image'] = command('docker', 'inspect', '-f', '{{.Image}}', runner)
-            metadata['php'] = command('docker', 'exec', runner, 'php', '-r',
+            metadata['php'] = json.loads(command('docker', 'exec', runner, 'php', '-r',
                 'echo json_encode(["version"=>PHP_VERSION,"opcache_loaded"=>extension_loaded("Zend OPcache"),'
-                '"opcache_cli"=>ini_get("opcache.enable_cli"),"memory_limit"=>ini_get("memory_limit")]);')
+                '"opcache_cli"=>ini_get("opcache.enable_cli"),"memory_limit"=>ini_get("memory_limit"),'
+                '"opcache_memory_mb"=>ini_get("opcache.memory_consumption"),'
+                '"opcache_validate_timestamps"=>ini_get("opcache.validate_timestamps"),'
+                '"opcache_revalidate_freq"=>ini_get("opcache.revalidate_freq"),'
+                '"opcache_save_comments"=>ini_get("opcache.save_comments"),'
+                '"opcache_jit"=>ini_get("opcache.jit"),"opcache_jit_buffer_size"=>ini_get("opcache.jit_buffer_size")]);'))
             db = next(c for c in containers if command('docker', 'inspect', '-f',
                       '{{index .Config.Labels "com.docker.compose.service"}}', c) == 'db')
             metadata['db_tmpfs'] = json.loads(command('docker', 'inspect', '-f', '{{json .HostConfig.Tmpfs}}', db))
