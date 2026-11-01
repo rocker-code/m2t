@@ -596,6 +596,11 @@ openspec/                               especificação e design
 tests/run.sh                    # suítes bats dentro de uma imagem de testes; só precisa de Docker
 tests/run.sh tests/cli/lock.bats
 tests/image-smoke.sh            # smoke test da imagem do runner
+tests/live/graphql-amqp.sh <imagem-candidata>         # AMQP fresco/cookie privado
+tests/live/graphql-adapter.sh <imagem-candidata> <Rancho-pinned>  # template seguro
+tests/live/graphql-inputs.sh <imagem-candidata> <Rancho-pinned>   # classificação
+tests/live/graphql-state.sh <imagem-candidata>         # marcador de baseline
+tests/live/graphql-sync.sh <imagem-candidata>          # módulos transitórios após interrupção
 tests/live/vendor-build.sh <worktree A> <worktree B>          # builds concorrentes e interrompidos
 tests/live/no-credentials.sh ~/.composer/auth.json [log...]   # nenhuma credencial vazada
 ```
@@ -666,6 +671,16 @@ Inspect `m2t status`, `docker compose -p <instance> -f
 skills/m2t-integration-tests/scripts/compose/graphql.yaml logs http db search`
 for readiness errors; use `reset --scope graphql` for an invalid installation
 and `down --scope graphql` for a full teardown. Neither removes vendor caches.
+The functional AMQP service initializes a private test-only Erlang cookie on its
+own tmpfs before dropping privileges; on a first-boot cookie permission error,
+the runner retries **only** that identified AMQP failure once under the job lock
+and reports service logs if readiness still fails. It never retries unrelated
+service or Magento errors blindly.
+Before synchronizing, the runner must stop any interrupted preparation or
+PHPUnit session. Functional synchronization removes stale Magento test modules
+left by interrupted fixture deployment; integration keeps its existing test
+module exclusion. If stopping the old session fails, synchronization refuses
+to proceed instead of replacing files still in use.
 For abrupt CI runner loss, `m2t status` identifies labeled instances and
 `m2t gc --idle 0s` removes idle instances after checking locks (and prunes
 unused vendor entries, by its existing policy). Prefer job-scoped `down` when
@@ -675,4 +690,8 @@ Pre-merge proof must use a candidate image built from the exact Dockerfile;
 the published-image consumer gate remains pending until the merged SHA is
 published and retested by immutable digest. Do not claim delivery based on a
 mutable `:main` tag or only a local candidate image. See the opt-in CI example
-under `.github/workflows/`.
+under `.github/workflows/`: its first run is cold for a disposable identity,
+and its second run repeats the identical selection with the validated warm
+installation. Both JUnits, phase TSVs and logs are uploaded before scoped
+cleanup. A persistent runner may reuse the image/vendor cache across jobs, but
+different job identities never share the installed database or HTTP state.

@@ -115,6 +115,23 @@ services:
   amqp:
     image: ${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}
     labels: *labels
+    # Queue state is per-functional-job and disposable. Avoid the image's anonymous
+    # /var/lib/rabbitmq volume: on a fresh Docker runner its copied Erlang cookie can
+    # remain root-owned and prevent the rabbitmq uid from starting (EACCES).
+    tmpfs:
+      - /var/lib/rabbitmq:uid=100,gid=101,mode=0700
+    # Pre-create a private cookie with the rabbitmq uid before dropping privileges.
+    # Fresh Compose starts on some hosts otherwise let Erlang create a root-owned
+    # cookie after the image entrypoint's chown pass and fail with EACCES.
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        if [ ! -s /var/lib/rabbitmq/.erlang.cookie ]; then
+          head -c 32 /dev/urandom | base64 > /var/lib/rabbitmq/.erlang.cookie
+        fi
+        chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie
+        chmod 0400 /var/lib/rabbitmq/.erlang.cookie
+        exec docker-entrypoint.sh rabbitmq-server
     networks:
       default:
         aliases: [amqp]

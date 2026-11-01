@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Functional project is independent of integration, including its lock and tmpfs database.
 m2t_cmd_graphql() {
-  local no_wait=0 adapter=${M2T_GRAPHQL_ADAPTER:-} sandbox_id= config= junit= timings= status=0 args=() prefix i
+  local no_wait=0 adapter=${M2T_GRAPHQL_ADAPTER:-} sandbox_id='' config='' junit='' timings='' status=0 args=() prefix i
   while (($#)); do
     case $1 in
       --no-wait) no_wait=1 ;;
@@ -67,12 +67,14 @@ m2t_cmd_graphql() {
   m2t_timing_start
   m2t_require_docker
   m2t_timing_record prerequisites
+  # Acquire the job's lock before expensive vendor work as well as snapshot/HTTP work:
+  # --no-wait must not wait for or build dependencies of an already busy job.
+  m2t_lock_instance "$M2T_INSTANCE" "$no_wait" || return $?
+  m2t_timing_record lock_wait
   m2t_ensure_runner_image
   m2t_timing_record image
   m2t_ensure_vendor "$M2T_WORKTREE"
   m2t_timing_record vendor
-  m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
-  m2t_timing_record lock_wait
   m2t_log "GraphQL instance $M2T_INSTANCE for $M2T_WORKTREE (adapter rancho)"
   # Never let HTTP read a partially synchronized snapshot. An interrupted run has its
   # process stopped before replacing the snapshot, under the same exclusive lock.
@@ -81,14 +83,34 @@ m2t_cmd_graphql() {
     --filter label=com.docker.compose.service=http) ]] \
     || m2t_die "$M2T_EX_SERVICE" 'HTTP process remained running; refusing to synchronize live Magento snapshot'
   (m2t_instance_up) || status=$?
+  # On a fresh Docker host the RabbitMQ image can race while creating its Erlang cookie.
+  # Give only that identified AMQP failure one scoped recovery attempt; a second
+  # failure remains a service error with diagnostics, not an unbounded retry loop.
+  local amqp_log=
+  if ((status == M2T_EX_SERVICE)); then
+    amqp_log=$(m2t_compose logs --tail 100 amqp 2>/dev/null) || true
+  fi
+  if ((status == M2T_EX_SERVICE)) &&
+    grep -Fq 'Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces' <<<"$amqp_log"; then
+    m2t_warn 'RabbitMQ first boot left an unreadable test cookie; restarting only this job AMQP once'
+    if m2t_compose restart amqp >/dev/null && (m2t_instance_up); then
+      status=0
+    else
+      status=$M2T_EX_SERVICE
+    fi
+  fi
   m2t_timing_record services "$status"
   if ((status == 0)); then
     [[ -z $(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
       --filter label=com.docker.compose.service=http) ]] \
       || m2t_die "$M2T_EX_SERVICE" 'HTTP restarted during service readiness; refusing to synchronize live snapshot'
-    m2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true
-    m2t_compose exec -T -u root runner m2t-sync || status=$?
-    m2t_timing_record snapshot "$status"
+    if ! m2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1; then
+      m2t_error 'cannot stop an interrupted GraphQL preparation/test session; refusing to synchronize live snapshot'
+      status=$M2T_EX_SERVICE
+    else
+      m2t_compose exec -T -u root runner m2t-sync || status=$?
+      m2t_timing_record snapshot "$status"
+    fi
   fi
   local run=(m2t-graphql prepare)
   if ((status == 0)); then

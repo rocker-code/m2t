@@ -37,8 +37,8 @@ jobs:
           mkdir -p artifacts
           docker compose version
           if [[ -z "$INPUT_IMAGE" ]]; then
-            docker build -f m2t/runner/Dockerfile -t m2t-graphql-candidate:${GITHUB_SHA} m2t
-            INPUT_IMAGE=m2t-graphql-candidate:${GITHUB_SHA}
+            docker build -f m2t/runner/Dockerfile -t "m2t-graphql-candidate:${GITHUB_SHA}" m2t
+            INPUT_IMAGE="m2t-graphql-candidate:${GITHUB_SHA}"
           elif [[ "$INPUT_IMAGE" != *@sha256:* ]]; then
             echo 'Published image must be pinned by immutable digest' >&2
             exit 78
@@ -58,6 +58,18 @@ jobs:
             --junit "$PWD/artifacts/functional.xml" --timings "$PWD/artifacts/phases.tsv" \
             app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php \
             2>&1 | tee artifacts/run.log
+      - name: Repeat the identical test with validated warm state
+        env:
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+          M2T_SANDBOX_ID: ${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -o pipefail
+          m2t/bin/m2t --worktree "$PWD/rancho" graphql --adapter rancho \
+            --sandbox-id "$M2T_SANDBOX_ID" \
+            --junit "$PWD/artifacts/functional-warm.xml" --timings "$PWD/artifacts/phases-warm.tsv" \
+            app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php \
+            2>&1 | tee artifacts/run-warm.log
       - name: Diagnostics before cleanup
         if: always()
         continue-on-error: true
@@ -67,7 +79,7 @@ jobs:
         run: |
           mkdir -p artifacts
           m2t/bin/m2t status > artifacts/status.txt 2>&1 || true
-          docker ps -a --filter label=m2t.scope=graphql --format '{{.Names}} {{.Status}}' > artifacts/containers.txt || true
+          docker ps -a --filter label=m2t.scope=graphql --filter "label=m2t.sandbox-id=$M2T_SANDBOX_ID" --format '{{.Names}} {{.Status}}' > artifacts/containers.txt || true
           for id in $(docker ps -aq --filter label=m2t.scope=graphql --filter "label=m2t.sandbox-id=$M2T_SANDBOX_ID"); do
             docker logs --tail 100 "$id" >> artifacts/services.log 2>&1 || true
           done

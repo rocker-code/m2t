@@ -5,14 +5,14 @@ source /m2t/bin/m2t-lib.sh
 src=/app/src
 readonly state=/m2t/state db=magento_functional_tests
 phase=${1:-}; shift || true
-if [[ $phase == test && ${M2T_IN_SESSION:-} != 1 ]]; then
+if [[ ( $phase == test || $phase == prepare ) && ${M2T_IN_SESSION:-} != 1 ]]; then
   if [[ -s /m2t/out/run.sid ]] && pgrep -s "$(cat /m2t/out/run.sid)" >/dev/null 2>&1; then
-    m2t_warn 'stopping an interrupted previous GraphQL PHPUnit session'
+    m2t_warn 'stopping an interrupted previous GraphQL preparation/test session'
     m2t-stop
   fi
-  M2T_IN_SESSION=1 exec setsid --wait "$0" test "$@"
+  M2T_IN_SESSION=1 exec setsid --wait "$0" "$phase" "$@"
 fi
-if [[ $phase == test ]]; then
+if [[ $phase == test || $phase == prepare ]]; then
   echo $$ >/m2t/out/run.sid
   trap 'rm -f /m2t/out/run.sid' EXIT
 fi
@@ -41,7 +41,8 @@ installed() {
 }
 baseline_valid() {
   [[ -s $state/baseline.sql && -s $state/baseline.sha256 && -s $state/search.sha256 ]] &&
-    (cd "$state" && sha256sum -c baseline.sha256 >/dev/null 2>&1)
+    (cd "$state" && sha256sum -c baseline.sha256 >/dev/null 2>&1) &&
+    [[ $(cat "$state/search.sha256") =~ ^[a-f0-9]{64}$ ]]
 }
 restore() {
   baseline_valid && [[ -s $state/inputs ]] || { m2t_error 'missing or corrupt clean baseline; m2t reset --scope graphql'; return "$M2T_EX_CONFIG"; }
@@ -49,14 +50,20 @@ restore() {
   sql -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\`; GRANT ALL ON \`$db\`.* TO 'magento'@'%';" \
     || { m2t_error 'baseline database recreation failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"; }
   dbsql <"$state/baseline.sql" || { m2t_error 'baseline restore failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"; }
+  installed || { m2t_error 'restored baseline has no valid Magento setup/module schema; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"; }
   flush || return "$M2T_EX_SERVICE"
   reset_search || return "$M2T_EX_SERVICE"
   magento indexer:reindex || { m2t_error 'reindex after baseline restore failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"; }
-  dbdump >"$state/baseline.tmp" && test -s "$state/baseline.tmp" && mv "$state/baseline.tmp" "$state/baseline.sql" \
-    || { m2t_error 'cannot verify restored baseline'; return "$M2T_EX_SERVICE"; }
+  if ! (dbdump >"$state/baseline.tmp" && test -s "$state/baseline.tmp" && mv "$state/baseline.tmp" "$state/baseline.sql"); then
+    m2t_error 'cannot verify restored baseline'; return "$M2T_EX_SERVICE"
+  fi
   (cd "$state" && sha256sum baseline.sql > baseline.sha256.tmp && mv baseline.sha256.tmp baseline.sha256)
-  m2t-search-digest >"$state/search.tmp" && mv "$state/search.tmp" "$state/search.sha256" \
-    || { m2t_error 'cannot prove restored functional search baseline'; return "$M2T_EX_SERVICE"; }
+  if ! (m2t-search-digest >"$state/search.tmp" && mv "$state/search.tmp" "$state/search.sha256"); then
+    m2t_error 'cannot prove restored functional search baseline'; return "$M2T_EX_SERVICE"
+  fi
+  if ! (baseline_valid && installed); then
+    m2t_error 'restored baseline integrity check failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"
+  fi
   mark READY
 }
 inputs() {
@@ -66,7 +73,7 @@ inputs() {
     printf 'adapter=rancho-v1\nimage=%s\nvendor=%s\n' "${M2T_RUNNER_IMAGE_ID:-unknown}" "${M2T_VENDOR_KEY:-unknown}"
     find /app/docker/db /app/src/app/etc /app/src/app/code /app/src/setup \
       \( -name db_schema.xml -o -name db_schema_whitelist.json -o -name di.xml -o -name config.xml \
-      -o -name module.xml -o -name registration.php -o -path '*/Setup/Patch/*' -o -name env.php.template \) \
+      -o -name module.xml -o -name registration.php -o -path '*/Setup/*' -o -name env.php.template \) \
       -type f ! -name env.php -print0 2>/dev/null | sort -z | xargs -0 -r sha256sum
     sha256sum /app/docker/db/dump.sql "$src/composer.json" "$src/composer.lock" \
       "$src/app/etc/config.php" "$src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist" \
@@ -102,11 +109,50 @@ render_env() {
   # Examine evaluated test-only configuration: no unapproved runtime host can be used.
   php -r '
     $e=require $argv[1];
+    if (!is_array($e)) exit(78);
     $hosts=[$e["db"]["connection"]["default"]["host"]??null,$e["queue"]["amqp"]["host"]??null,
       $e["cache"]["frontend"]["default"]["backend_options"]["server"]??null,
       $e["cache"]["frontend"]["page_cache"]["backend_options"]["server"]??null,
       $e["session"]["redis"]["host"]??null,$e["system"]["default"]["catalog"]["search"]["opensearch_server_hostname"]??null];
     if ($hosts!==["db:3306","amqp","valkey","valkey","valkey","search"]) {fwrite(STDERR,"unsafe adapter service endpoint\n");exit(78);}
+    $expected=[
+      [$e["crypt"]["key"]??null,"base64:sseBIlgE4k2ojvkjVmEkdu0PuEDu+2JKE8FIxpTBkSQ="],
+      [$e["db"]["connection"]["default"]["dbname"]??null,"magento_functional_tests"],
+      [$e["db"]["connection"]["default"]["username"]??null,"magento"],
+      [$e["db"]["connection"]["default"]["password"]??null,"magento"],
+      [$e["queue"]["amqp"]["user"]??null,"guest"],
+      [$e["queue"]["amqp"]["password"]??null,"guest"],
+      [$e["cache"]["frontend"]["default"]["backend_options"]["password"]??null,""],
+      [$e["cache"]["frontend"]["page_cache"]["backend_options"]["password"]??null,""],
+      [$e["session"]["redis"]["password"]??null,""],
+      [$e["MAGE_MODE"]??null,"developer"],
+      [$e["remote_storage"]["driver"]??null,"file"],
+      [$e["system"]["default"]["catalog"]["search"]["opensearch_index_prefix"]??null,"m2t_functional"],
+      [$e["system"]["default"]["catalog"]["search"]["opensearch_enable_auth"]??null,"0"],
+    ];
+    foreach ($expected as [$actual,$safe]) if ($actual!==$safe) {
+      fwrite(STDERR,"unsafe adapter test-only configuration\n");exit(78);
+    }
+    $allowed=["db:3306","amqp","valkey","search","magento.test"];
+    $walk=function($values) use (&$walk,$allowed) {
+      foreach ($values as $key=>$value) {
+        if (is_array($value)) {$walk($value); continue;}
+        if (!is_string($key) || !is_string($value) || $value==="") continue;
+        if (preg_match("/(?:^|[_-])(?:password|secret|token|api_key|private_key)$/i",$key)
+          && !in_array($value,["magento","guest"],true)) {
+          fwrite(STDERR,"unapproved adapter credential field\n");exit(78);
+        }
+        if (preg_match("/(?:^|[_-])(?:host|server|servers|hostname|endpoint)$/i",$key) && !in_array($value,$allowed,true)) {
+          fwrite(STDERR,"unsafe adapter service endpoint key: $key\n");exit(78);
+        }
+        if (preg_match("/(?:url|uri)$/i",$key) && preg_match("~^https?://~i",$value)
+          && !preg_match("~^http://magento\\.test:8080(?:/|$)~",$value)) {
+          fwrite(STDERR,"unsafe adapter URL\n");exit(78);
+        }
+      }
+    };
+    $walk($e);
+    if (($e["downloadable_domains"]??null)!==["magento.test"]) {fwrite(STDERR,"unsafe downloadable domain\n");exit(78);}
   ' "$src/app/etc/env.php.tmp" || m2t_die "$M2T_EX_CONFIG" 'unsafe sandbox service endpoint in Rancho env template'
   mv -f "$src/app/etc/env.php.tmp" "$src/app/etc/env.php"
 }
@@ -192,8 +238,9 @@ case $phase in
     (dbdump >"$state/baseline.tmp" && test -s "$state/baseline.tmp" && mv "$state/baseline.tmp" "$state/baseline.sql") \
       || m2t_die "$M2T_EX_SERVICE" 'cannot capture clean baseline'
     (cd "$state" && sha256sum baseline.sql > baseline.sha256.tmp && mv baseline.sha256.tmp baseline.sha256)
-    m2t-search-digest >"$state/search.tmp" && mv "$state/search.tmp" "$state/search.sha256" \
-      || m2t_die "$M2T_EX_SERVICE" 'cannot capture complete functional search baseline'
+    if ! (m2t-search-digest >"$state/search.tmp" && mv "$state/search.tmp" "$state/search.sha256"); then
+      m2t_die "$M2T_EX_SERVICE" 'cannot capture complete functional search baseline'
+    fi
     printf '%s\n' "$current" >"$state/inputs.tmp" && mv "$state/inputs.tmp" "$state/inputs"
     installed || m2t_die "$M2T_EX_SERVICE" 'installation has no valid Magento setup/module schema'
     mark READY
@@ -214,8 +261,9 @@ case $phase in
         [[ $resolved == "$src/"* ]] || m2t_die "$M2T_EX_USAGE" "test path escapes sandbox src/: $path"
       fi
     done
-    [[ $(cat "$state/phase" 2>/dev/null) == READY ]] && installed && baseline_valid \
-      || m2t_die "$M2T_EX_CONFIG" 'functional installation is not READY; reset GraphQL sandbox'
+    if ! ([[ $(cat "$state/phase" 2>/dev/null) == READY ]] && installed && baseline_valid); then
+      m2t_die "$M2T_EX_CONFIG" 'functional installation is not READY; reset GraphQL sandbox'
+    fi
     mark RUNNING
     rm -f /m2t/out/junit.xml
     m2t_timing_start

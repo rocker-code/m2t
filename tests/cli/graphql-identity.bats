@@ -77,3 +77,23 @@ setup() {
   run --separate-stderr m2t_cmd_down --scope graphql --sandbox-id=
   [ "$status" -eq 64 ]
 }
+
+@test "gc skips a locked GraphQL job without touching the other job at the same path" {
+  local busy other_job
+  busy=$(m2t_graphql_instance_name "$M2T_WORKTREE_ARG" job-busy)
+  other_job=$(m2t_graphql_instance_name "$M2T_WORKTREE_ARG" job-idle)
+  m2t_require_docker() { :; }
+  m2t_list_instances() {
+    printf '%s\t%s\tkey\n%s\t%s\tkey\n' "$busy" "$M2T_WORKTREE_ARG" "$other_job" "$M2T_WORKTREE_ARG"
+  }
+  m2t_last_activity() { echo 0; }
+  m2t_instance_size() { echo 0; }
+  m2t_instance_remove() { printf '%s\n' "$1" >>"$BATS_TEST_TMPDIR/removed"; }
+  m2t_volumes_size() { echo 0; }
+  docker() { :; }
+  exec {fd}>>"$(m2t_state_dir)/locks/$busy.lock"
+  flock -x "$fd"
+  m2t_cmd_gc --idle 0s
+  [ "$(cat "$BATS_TEST_TMPDIR/removed")" = "$other_job" ]
+  exec {fd}>&-
+}
