@@ -3,17 +3,46 @@
 # modules, so that the next run starts from a clean installation.
 
 m2t_cmd_reset() {
-  local no_wait=0
+  local no_wait=0 scope=integration sandbox_id=
   while [[ $# -gt 0 ]]; do
     case $1 in
       --no-wait) no_wait=1 ;;
+      --scope)
+        [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--scope needs integration or graphql"
+        scope=$2; shift ;;
+      --scope=*) scope=${1#--scope=} ;;
+      --sandbox-id)
+        [[ $# -ge 2 && -n $2 ]] || m2t_die "$M2T_EX_USAGE" "--sandbox-id needs a token"
+        sandbox_id=$2; shift ;;
+      --sandbox-id=*)
+        sandbox_id=${1#--sandbox-id=}
+        [[ -n $sandbox_id ]] || m2t_die "$M2T_EX_USAGE" "--sandbox-id needs a token" ;;
       *) m2t_die "$M2T_EX_USAGE" "m2t reset: unexpected argument '$1'" ;;
     esac
     shift
   done
-  m2t_select_worktree
+  [[ $scope == integration || $scope == graphql ]] \
+    || m2t_die "$M2T_EX_USAGE" "--scope must be integration or graphql"
+  [[ $scope == graphql || -z $sandbox_id ]] \
+    || m2t_die "$M2T_EX_USAGE" "--sandbox-id requires --scope graphql"
+  if [[ $scope == graphql ]]; then
+    m2t_select_graphql_instance "$sandbox_id"
+  else
+    m2t_select_worktree
+  fi
   m2t_require_docker
   m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
+  if [[ $scope == graphql ]]; then
+    # Functional state spans DB tmpfs, cache/search, HTTP and its filesystem. Removing the
+    # selected labeled project is safer than partially wiping it; shared vendor is unlabeled.
+    if m2t_instance_exists "$M2T_INSTANCE"; then
+      m2t_instance_remove "$M2T_INSTANCE"
+      m2t_log "reset GraphQL instance $M2T_INSTANCE: all mutable resources removed; shared vendor retained"
+    else
+      m2t_log "no GraphQL instance $M2T_INSTANCE; nothing to reset"
+    fi
+    return 0
+  fi
   if ! m2t_instance_exists "$M2T_INSTANCE"; then
     m2t_log "no instance for $M2T_WORKTREE; nothing to reset"
     return 0

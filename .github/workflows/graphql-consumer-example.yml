@@ -1,0 +1,112 @@
+# Opt-in consumer example; does not replace Rancho's heavy-tests workflow.
+name: GraphQL sandbox consumer example
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 'ghcr.io/rocker-code/m2t-runner@sha256:... (leave blank to build the checked-out main candidate)'
+        required: false
+        type: string
+jobs:
+  functional:
+    # Secrets must never be exposed to an unreviewed m2t branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: m2t
+      - uses: actions/checkout@v4
+        with:
+          repository: rocker-code/rancho-das-figueiras-magento2
+          ref: 48a85a6d1a4de6efc1a3af850d68eb39c25f0974
+          path: rancho
+          # Supply a read-only access token if that repository is private.
+          token: ${{ secrets.M2T_BENCHMARK_TOKEN || github.token }}
+      - name: Docker prerequisites and exact candidate image
+        shell: bash
+        env:
+          INPUT_IMAGE: ${{ inputs.image }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          docker compose version
+          git -C rancho rev-parse HEAD > artifacts/rancho-sha.txt
+          git -C m2t rev-parse HEAD > artifacts/m2t-sha.txt
+          if [[ -z "$INPUT_IMAGE" ]]; then
+            m2t_sha=$(cat artifacts/m2t-sha.txt)
+            docker build -f m2t/runner/Dockerfile -t "m2t-graphql-candidate:${m2t_sha}" m2t
+            INPUT_IMAGE="m2t-graphql-candidate:${m2t_sha}"
+          elif [[ ! "$INPUT_IMAGE" =~ ^ghcr\.io/rocker-code/m2t-runner@sha256:[a-f0-9]{64}$ ]]; then
+            echo 'Published image must be ghcr.io/rocker-code/m2t-runner@sha256:<64 hex digits>' >&2
+            exit 78
+          else
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          fi
+          docker image inspect "$INPUT_IMAGE" --format '{{.Id}}' > artifacts/runner-image-id.txt || {
+            docker pull "$INPUT_IMAGE"
+            docker image inspect "$INPUT_IMAGE" --format '{{.Id}}' > artifacts/runner-image-id.txt
+          }
+          printf '%s\n' "$INPUT_IMAGE" > artifacts/runner-image-ref.txt
+          echo "M2T_RUNNER_IMAGE=$INPUT_IMAGE" >> "$GITHUB_ENV"
+      - name: Run real GraphQL test
+        env:
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+          M2T_SANDBOX_ID: ${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -o pipefail
+          m2t/bin/m2t --worktree "$PWD/rancho" graphql --adapter rancho \
+            --sandbox-id "$M2T_SANDBOX_ID" \
+            --junit "$PWD/artifacts/functional.xml" --timings "$PWD/artifacts/phases.tsv" \
+            app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php \
+            2>&1 | tee artifacts/run.log
+      - name: Repeat the identical test with validated warm state
+        env:
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+          M2T_SANDBOX_ID: ${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -o pipefail
+          m2t/bin/m2t --worktree "$PWD/rancho" graphql --adapter rancho \
+            --sandbox-id "$M2T_SANDBOX_ID" \
+            --junit "$PWD/artifacts/functional-warm.xml" --timings "$PWD/artifacts/phases-warm.tsv" \
+            app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php \
+            2>&1 | tee artifacts/run-warm.log
+      - name: Diagnostics before cleanup
+        if: always()
+        continue-on-error: true
+        env:
+          M2T_SANDBOX_ID: ${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          m2t/bin/m2t status > artifacts/status.txt 2>&1 || true
+          docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}' > artifacts/resources.txt 2>&1 || true
+          docker ps -a --filter label=m2t.scope=graphql --filter "label=m2t.sandbox-id=$M2T_SANDBOX_ID" --format '{{.Names}} {{.Status}}' > artifacts/containers.txt || true
+          for id in $(docker ps -aq --filter label=m2t.scope=graphql --filter "label=m2t.sandbox-id=$M2T_SANDBOX_ID"); do
+            printf '\n=== container %s ===\n' "$id" >> artifacts/services.log
+            docker logs --tail 100 "$id" >> artifacts/services.log 2>&1 || true
+          done
+      - name: Upload reports even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: graphql-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/
+          if-no-files-found: warn
+      - name: Scoped cleanup after artifacts
+        if: always()
+        env:
+          M2T_SANDBOX_ID: ${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          if [[ -d rancho && -x m2t/bin/m2t ]]; then
+            m2t/bin/m2t --worktree "$PWD/rancho" down --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
+          fi
+# A forcibly killed runner cannot run finalizers: use `m2t status` and `m2t gc`
+# on a persistent host after confirming no job retains the instance lock.

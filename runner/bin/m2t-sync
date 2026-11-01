@@ -9,17 +9,32 @@ if ! find /src -maxdepth 0 -readable >/dev/null 2>&1 || [[ ! -r /src/src/compose
   m2t_die "$M2T_EX_CONFIG" "cannot read the worktree; its files must be readable by other users"
 fi
 
-# Excluded paths are the nested volumes: rsync neither copies into nor deletes them.
-rsync -a --delete --chown=m2t:m2t \
+# Functional snapshots never import a checkout's ignored development/production env.php.
+# This filter also deletes a stale snapshot copy; the adapter creates a fresh sandbox-only file.
+filters=()
+if [[ ${M2T_SCOPE:-integration} == graphql ]]; then
+  filters+=(--filter='- /src/app/etc/env.php' --filter='- /src/auth.json' \
+    --filter='- /src/.env' --filter='- /.env' \
+    --filter='- /src/dev/tests/api-functional/config/install-config-mysql.php')
+  rm -f /app/src/app/etc/env.php /app/src/auth.json /app/src/.env /app/.env \
+    /app/src/dev/tests/api-functional/config/install-config-mysql.php
+else
+  # Integration keeps its separately deployed Magento test modules intact.
+  filters+=(--exclude=/src/app/code/Magento)
+fi
+rsync -a --delete --chown=m2t:m2t "${filters[@]}" \
   --exclude=/.git \
   --exclude=/src/vendor \
   --exclude=/src/generated \
   --exclude=/src/var \
   --exclude=/src/dev/tests/integration/tmp \
-  --exclude=/src/app/code/Magento \
   /src/ /app/ \
   || m2t_die "$M2T_EX_CONFIG" "cannot snapshot the worktree; its files must be readable by other users"
 
+# API-functional PHPUnit can deploy partial Magento/TestModule* trees and be killed before
+# teardown. The functional sync must delete those leftovers (or restore tracked modules)
+# before Magento DI is inspected; integration retains its existing exclusion above.
+mkdir -p /app/src/app/code/Magento
 # Volume roots and their parents in the snapshot belong to the runner user.
 chown m2t:m2t /app /app/src/generated /app/src/var /app/src/app/code/Magento \
   /app/src/dev/tests/integration/tmp

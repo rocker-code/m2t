@@ -32,5 +32,5 @@ m2t_ensure_runner_image() {
   fi
   M2T_RUNNER_IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$M2T_RUNNER_IMAGE" 2>/dev/null) \
     || m2t_die "$M2T_EX_CONFIG" "runner image $M2T_RUNNER_IMAGE not found (M2T_RUNNER_IMAGE)"
-  export M2T_RUNNER_IMAGE
+  export M2T_RUNNER_IMAGE M2T_RUNNER_IMAGE_ID
 }

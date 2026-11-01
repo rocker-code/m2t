@@ -32,6 +32,31 @@ m2t_instance_name() {
   printf 'm2t-%s-%s\n' "$slug" "$hash"
 }
 
+# Functional instances have a separate Compose project even for the same worktree. A validated
+# token is hashed with the canonical path, not embedded in a Docker resource name. Callers must
+# choose a unique token for each concurrently running CI job (including retry/attempt).
+m2t_graphql_instance_name() {
+  local path=$1 token=${2:-} slug hash
+  slug=$(basename -- "$path" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | tr -s '-')
+  slug=${slug:0:20}
+  slug=${slug#-}
+  slug=${slug%-}
+  [[ -n $slug ]] || slug=wt
+  hash=$(printf '%s\0%s' "$path" "$token" | sha256sum | cut -c1-16)
+  printf 'm2t-gql-%s-%s\n' "$slug" "$hash"
+}
+
+m2t_select_graphql_instance() {
+  local token=${1:-}
+  if [[ -n $token && ( ${#token} -gt 128 || ! $token =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ) ]]; then
+    m2t_die "$M2T_EX_USAGE" "--sandbox-id must be 1-128 ASCII letters, digits, dots, underscores or dashes (starting with a letter or digit)"
+  fi
+  m2t_select_worktree
+  M2T_INSTANCE=$(m2t_graphql_instance_name "$M2T_WORKTREE" "$token")
+  M2T_SANDBOX_ID=$token
+  export M2T_INSTANCE M2T_SANDBOX_ID
+}
+
 # Host state lives outside every worktree.
 m2t_state_dir() {
   local dir=${XDG_STATE_HOME:-$HOME/.local/state}/m2t

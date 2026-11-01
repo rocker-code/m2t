@@ -1,0 +1,238 @@
+#!/usr/bin/env bats
+bats_require_minimum_version 1.5.0
+load helpers
+
+setup() {
+  common_setup
+  load_libs
+  make_worktree "$BATS_TEST_TMPDIR/wt"
+  M2T_WORKTREE_ARG=$BATS_TEST_TMPDIR/wt
+}
+
+fake_adapter() {
+  mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
+    "$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config"
+  for file in docker/db/dump.sql src/app/etc/env.php.template \
+    src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist \
+    src/dev/tests/api-functional/config/install-config-mysql.php.dist; do
+    echo x >"$M2T_WORKTREE_ARG/$file"
+  done
+  git() { return 0; }
+  docker() { :; }
+  M2T_TMP=$BATS_TEST_TMPDIR
+  m2t_require_docker() { :; }
+  m2t_ensure_runner_image() { :; }
+  m2t_ensure_vendor() { :; }
+  m2t_record_last_run() { :; }
+}
+
+@test "GraphQL holds its instance lock before stopping HTTP and synchronizing source" {
+  fake_adapter
+  m2t_lock_instance() { printf 'lock\n' >>"$BATS_TEST_TMPDIR/events"; }
+  m2t_instance_up() { printf 'services\n' >>"$BATS_TEST_TMPDIR/events"; }
+  m2t_compose() {
+    case "$*" in
+      'stop http') printf 'stop\n' >>"$BATS_TEST_TMPDIR/events" ;;
+      *'m2t-stop') printf 'stop-session\n' >>"$BATS_TEST_TMPDIR/events" ;;
+      *'m2t-sync') printf 'sync\n' >>"$BATS_TEST_TMPDIR/events" ;;
+      *'m2t-graphql prepare') printf 'prepare\n' >>"$BATS_TEST_TMPDIR/events" ;;
+      *'m2t-graphql-probe') printf 'probe\n' >>"$BATS_TEST_TMPDIR/events" ;;
+      *'m2t-graphql test '*) printf 'test\n' >>"$BATS_TEST_TMPDIR/events" ;;
+    esac
+  }
+  m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$(cat "$BATS_TEST_TMPDIR/events")" = $'lock\nstop\nservices\nstop-session\nsync\nprepare\nprobe\ntest' ]
+}
+
+@test "GraphQL never starts HTTP or PHPUnit after a failed snapshot" {
+  fake_adapter
+  m2t_lock_instance() { :; }
+  m2t_instance_up() { :; }
+  m2t_compose() {
+    case "$*" in
+      *'m2t-sync') return 78 ;;
+      *'up -d --wait'*|*'m2t-graphql prepare'*|*'m2t-graphql test '*)
+        printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe" ;;
+    esac
+  }
+  run m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$status" -eq 78 ]
+  [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
+}
+
+@test "GraphQL refuses snapshot sync when the previous preparation session cannot be stopped" {
+  fake_adapter
+  m2t_lock_instance() { :; }
+  m2t_instance_up() { :; }
+  m2t_compose() {
+    case "$*" in
+      *'m2t-stop') return 69 ;;
+      *'m2t-sync'|*'m2t-graphql prepare'*|*'m2t-graphql test '*)
+        printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe" ;;
+    esac
+  }
+  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$status" -eq 69 ]
+  [[ $stderr == *'cannot stop an interrupted GraphQL preparation/test session'* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
+}
+
+@test "a busy GraphQL job with --no-wait does not prepare vendor or start services" {
+  fake_adapter
+  printf 'active junit\n' >"$BATS_TEST_TMPDIR/junit.xml"
+  printf 'active timings\n' >"$BATS_TEST_TMPDIR/phases.tsv"
+  m2t_lock_instance() { return 73; }
+  m2t_ensure_runner_image() { printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe"; }
+  m2t_ensure_vendor() { printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe"; }
+  m2t_instance_up() { printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe"; }
+  run m2t_cmd_graphql --adapter rancho --no-wait --junit "$BATS_TEST_TMPDIR/junit.xml" \
+    --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Rancho/Test.php
+  [ "$status" -eq 73 ]
+  [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/junit.xml")" = 'active junit' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/phases.tsv")" = 'active timings' ]
+}
+
+@test "a first-boot RabbitMQ cookie failure gets exactly one scoped service restart" {
+  fake_adapter
+  m2t_lock_instance() { :; }
+  m2t_instance_up() {
+    printf 'attempt\n' >>"$BATS_TEST_TMPDIR/up-attempts"
+    if [ "$(wc -l <"$BATS_TEST_TMPDIR/up-attempts")" -eq 1 ]; then return 69; fi
+  }
+  m2t_compose() {
+    case "$*" in
+      'logs --tail 100 amqp') echo 'Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces' ;;
+      'restart amqp') printf 'restart\n' >>"$BATS_TEST_TMPDIR/restarts" ;;
+    esac
+  }
+  m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/up-attempts")" -eq 2 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/restarts")" = restart ]
+}
+
+@test "an unrelated service failure never triggers a blind restart" {
+  fake_adapter
+  m2t_lock_instance() { :; }
+  m2t_instance_up() { printf 'attempt\n' >>"$BATS_TEST_TMPDIR/up-attempts"; return 69; }
+  m2t_compose() {
+    case "$*" in
+      'logs --tail 100 amqp') echo 'unrelated error' ;;
+      'restart amqp') printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe" ;;
+    esac
+  }
+  run m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$status" -eq 69 ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/up-attempts")" -eq 1 ]
+  [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
+}
+
+@test "GraphQL requires an explicit supported adapter before Docker" {
+  run --separate-stderr m2t_cmd_graphql app/code/Rancho/Test.php
+  [ "$status" -eq 78 ]
+  [[ $stderr == *"--adapter rancho"* ]]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "GraphQL refuses missing committed preparation inputs" {
+  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$status" -eq 78 ]
+  [[ $stderr == *"requires committed"* ]]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "GraphQL rejects a symlinked adapter dump before using Docker" {
+  fake_adapter
+  mv "$M2T_WORKTREE_ARG/docker/db/dump.sql" "$BATS_TEST_TMPDIR/outside.sql"
+  ln -s "$BATS_TEST_TMPDIR/outside.sql" "$M2T_WORKTREE_ARG/docker/db/dump.sql"
+  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'regular file inside the worktree'* ]]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "GraphQL refuses an alternate PHPUnit XML that could bypass the sandbox endpoint" {
+  mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
+    "$M2T_WORKTREE_ARG/src/dev/tests/api-functional"
+  echo x >"$M2T_WORKTREE_ARG/docker/db/dump.sql"
+  echo x >"$M2T_WORKTREE_ARG/src/app/etc/env.php.template"
+  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist"
+  mkdir -p "$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config"
+  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config/install-config-mysql.php.dist"
+  run --separate-stderr m2t_cmd_graphql --adapter rancho --config other.xml app/code/Rancho/Test.php
+  [ "$status" -eq 64 ]
+  [[ $stderr == *"only phpunit-rancho-graphql.xml.dist"* ]]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "GraphQL rejects empty job identity and unsafe PHPUnit overrides" {
+  run --separate-stderr m2t_cmd_graphql --adapter rancho --sandbox-id= app/code/Rancho/Test.php
+  [ "$status" -eq 64 ]
+  [[ $stderr == *"--sandbox-id needs a token"* ]]
+  run --separate-stderr m2t_cmd_graphql --adapter rancho --bootstrap=/tmp/other.php app/code/Rancho/Test.php
+  [ "$status" -eq 64 ]
+  [[ $stderr == *"could bypass the adapter"* ]]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "a failing functional PHPUnit preserves status and exports reports before cleanup" {
+  mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
+    "$M2T_WORKTREE_ARG/src/dev/tests/api-functional"
+  echo x >"$M2T_WORKTREE_ARG/docker/db/dump.sql"
+  echo x >"$M2T_WORKTREE_ARG/src/app/etc/env.php.template"
+  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist"
+  mkdir -p "$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config"
+  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config/install-config-mysql.php.dist"
+  git() { return 0; }
+  docker() { :; }
+  M2T_TMP=$BATS_TEST_TMPDIR
+  m2t_require_docker() { :; }
+  m2t_ensure_runner_image() { :; }
+  m2t_ensure_vendor() { :; }
+  m2t_lock_instance() { :; }
+  m2t_instance_up() { :; }
+  m2t_record_last_run() { :; }
+  m2t_compose() {
+    case "$*" in
+      *'m2t-graphql test '*) return 1 ;;
+      *'cat /m2t/out/junit.xml') echo '<testsuites tests="1" failures="1"/>' ;;
+      *'cat /m2t/out/graphql-timings.tsv') printf 'phpunit_process\t0.010\t1\n' ;;
+    esac
+  }
+  run m2t_cmd_graphql --adapter rancho --junit "$BATS_TEST_TMPDIR/junit.xml" \
+    --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Rancho/Test.php
+  [ "$status" -eq 1 ]
+  grep -q 'tests="1"' "$BATS_TEST_TMPDIR/junit.xml"
+  grep -q $'^phpunit_process\t0.010\t1$' "$BATS_TEST_TMPDIR/phases.tsv"
+}
+
+@test "a preparation failure remains distinct from PHPUnit with partial timings" {
+  mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
+    "$M2T_WORKTREE_ARG/src/dev/tests/api-functional"
+  echo x >"$M2T_WORKTREE_ARG/docker/db/dump.sql"
+  echo x >"$M2T_WORKTREE_ARG/src/app/etc/env.php.template"
+  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist"
+  mkdir -p "$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config"
+  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config/install-config-mysql.php.dist"
+  git() { return 0; }
+  docker() { :; }
+  M2T_TMP=$BATS_TEST_TMPDIR
+  m2t_require_docker() { :; }
+  m2t_ensure_runner_image() { :; }
+  m2t_ensure_vendor() { :; }
+  m2t_lock_instance() { :; }
+  m2t_instance_up() { :; }
+  m2t_record_last_run() { :; }
+  m2t_compose() {
+    case "$*" in
+      *'m2t-graphql prepare'*) return 69 ;;
+      *'test -f /m2t/out/junit.xml'*) return 1 ;;
+    esac
+  }
+  run m2t_cmd_graphql --adapter rancho --junit "$BATS_TEST_TMPDIR/junit.xml" \
+    --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Rancho/Test.php
+  [ "$status" -eq 69 ]
+  [ ! -e "$BATS_TEST_TMPDIR/junit.xml" ]
+  grep -q $'^preparation\t[0-9.]*\t69$' "$BATS_TEST_TMPDIR/phases.tsv"
+  ! grep -q '^phpunit' "$BATS_TEST_TMPDIR/phases.tsv"
+}
