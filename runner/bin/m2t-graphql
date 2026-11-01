@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+# Version 1 Rancho adapter: no host services, credentials or development env.php are imported.
+set -euo pipefail
+source /m2t/bin/m2t-lib.sh
+src=/app/src
+readonly state=/m2t/state db=magento_functional_tests
+phase=${1:-}; shift || true
+if [[ $phase == test && ${M2T_IN_SESSION:-} != 1 ]]; then
+  if [[ -s /m2t/out/run.sid ]] && pgrep -s "$(cat /m2t/out/run.sid)" >/dev/null 2>&1; then
+    m2t_warn 'stopping an interrupted previous GraphQL PHPUnit session'
+    m2t-stop
+  fi
+  M2T_IN_SESSION=1 exec setsid --wait "$0" test "$@"
+fi
+if [[ $phase == test ]]; then
+  echo $$ >/m2t/out/run.sid
+  trap 'rm -f /m2t/out/run.sid' EXIT
+fi
+
+sql() { MYSQL_PWD="$M2T_DB_ROOT_PASSWORD" mariadb --skip-ssl -h db -uroot "$@"; }
+dbsql() { MYSQL_PWD="$M2T_DB_PASSWORD" mariadb --skip-ssl -h db -u"$M2T_DB_USER" "$db" "$@"; }
+dbdump() { MYSQL_PWD="$M2T_DB_PASSWORD" mariadb-dump --skip-ssl -h db -u"$M2T_DB_USER" --single-transaction --skip-dump-date --triggers --routines "$db"; }
+reset_search() {
+  local response
+  response=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X DELETE 'http://search:9200/m2t_functional_*') \
+    || { m2t_error 'cannot clear functional search indexes'; return "$M2T_EX_SERVICE"; }
+  [[ $response == 200 || $response == 404 ]] \
+    || { m2t_error "functional search cleanup returned HTTP $response"; return "$M2T_EX_SERVICE"; }
+}
+mark() { printf '%s\n' "$1" >"$state/phase.tmp"; mv -f "$state/phase.tmp" "$state/phase"; m2t_log "GraphQL state: $1"; }
+magento() { (cd "$src" && php -d memory_limit=4G bin/magento "$@"); }
+flush() {
+  php -r '$r=new Redis(); $r->connect("valkey",6379); $r->flushAll();' \
+    || { m2t_error 'Valkey flush failed'; return "$M2T_EX_SERVICE"; }
+  magento cache:flush || { m2t_error 'Magento cache flush failed'; return "$M2T_EX_SERVICE"; }
+}
+tables() { sql -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$db'"; }
+installed() {
+  [[ $(tables) -gt 100 ]] &&
+    [[ $(dbsql -N -B -e 'SELECT COUNT(*) FROM setup_module' 2>/dev/null) -gt 0 ]]
+}
+baseline_valid() {
+  [[ -s $state/baseline.sql && -s $state/baseline.sha256 && -s $state/search.sha256 ]] &&
+    (cd "$state" && sha256sum -c baseline.sha256 >/dev/null 2>&1)
+}
+restore() {
+  baseline_valid && [[ -s $state/inputs ]] || { m2t_error 'missing or corrupt clean baseline; m2t reset --scope graphql'; return "$M2T_EX_CONFIG"; }
+  m2t_log 'restoring clean installed database baseline (not the source dump)'
+  sql -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\`; GRANT ALL ON \`$db\`.* TO 'magento'@'%';" \
+    || { m2t_error 'baseline database recreation failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"; }
+  dbsql <"$state/baseline.sql" || { m2t_error 'baseline restore failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"; }
+  flush || return "$M2T_EX_SERVICE"
+  reset_search || return "$M2T_EX_SERVICE"
+  magento indexer:reindex || { m2t_error 'reindex after baseline restore failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"; }
+  dbdump >"$state/baseline.tmp" && test -s "$state/baseline.tmp" && mv "$state/baseline.tmp" "$state/baseline.sql" \
+    || { m2t_error 'cannot verify restored baseline'; return "$M2T_EX_SERVICE"; }
+  (cd "$state" && sha256sum baseline.sql > baseline.sha256.tmp && mv baseline.sha256.tmp baseline.sha256)
+  m2t-search-digest >"$state/search.tmp" && mv "$state/search.tmp" "$state/search.sha256" \
+    || { m2t_error 'cannot prove restored functional search baseline'; return "$M2T_EX_SERVICE"; }
+  mark READY
+}
+inputs() {
+  # An unknown install input is conservatively rebuilt. Business/test PHP is deliberately
+  # excluded, but registration, DI, config, schema, patches, and dependencies are included.
+  {
+    printf 'adapter=rancho-v1\nimage=%s\nvendor=%s\n' "${M2T_RUNNER_IMAGE_ID:-unknown}" "${M2T_VENDOR_KEY:-unknown}"
+    find /app/docker/db /app/src/app/etc /app/src/app/code /app/src/setup \
+      \( -name db_schema.xml -o -name db_schema_whitelist.json -o -name di.xml -o -name config.xml \
+      -o -name module.xml -o -name registration.php -o -path '*/Setup/Patch/*' -o -name env.php.template \) \
+      -type f ! -name env.php -print0 2>/dev/null | sort -z | xargs -0 -r sha256sum
+    sha256sum /app/docker/db/dump.sql "$src/composer.json" "$src/composer.lock" \
+      "$src/app/etc/config.php" "$src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist" \
+      "$src/dev/tests/api-functional/config/install-config-mysql.php.dist"
+  } | sha256sum | cut -d' ' -f1
+}
+render_env() {
+  # The allowlist is exhaustive. Unknown placeholders, external hosts and output with
+  # remaining substitutions fail before the resulting file is used by Magento.
+  php -r '
+    $template = file_get_contents($argv[1]);
+    $values = [
+      "MAGENTO_BACKEND_FRONTNAME"=>"backend", "MAGENTO_CRYPT_KEY"=>"base64:sseBIlgE4k2ojvkjVmEkdu0PuEDu+2JKE8FIxpTBkSQ=",
+      "MAGENTO_DB_HOST"=>"db", "MAGENTO_DB_PORT"=>"3306", "MAGENTO_DB_NAME"=>"magento_functional_tests",
+      "MAGENTO_DB_USER"=>"magento", "MAGENTO_DB_PASSWORD"=>"magento", "MAGENTO_REDIS_HOST"=>"valkey",
+      "MAGENTO_REDIS_PORT"=>"6379", "MAGENTO_REDIS_PASSWORD"=>"", "MAGENTO_CACHE_REDIS_DATABASE"=>"0",
+      "MAGENTO_PAGE_CACHE_REDIS_DATABASE"=>"1", "MAGENTO_SESSION_REDIS_DATABASE"=>"2",
+      "MAGENTO_MODE"=>"developer", "MAGENTO_DOWNLOADABLE_DOMAIN"=>"magento.test",
+      "OPENSEARCH_HOST"=>"search", "OPENSEARCH_PORT"=>"9200", "OPENSEARCH_INDEX_PREFIX"=>"m2t_functional",
+      "MAGENTO_RABBITMQ_HOST"=>"amqp", "MAGENTO_RABBITMQ_PORT"=>"5672",
+      "MAGENTO_RABBITMQ_USER"=>"guest", "MAGENTO_RABBITMQ_PASSWORD"=>"guest", "MAGENTO_RABBITMQ_VHOST"=>"/",
+    ];
+    if (preg_match_all("/\\$\\{([^}]+)\\}/", $template, $matches)) {
+      foreach ($matches[1] as $name) if (!array_key_exists($name, $values)) {fwrite(STDERR,"unsafe/unresolved template placeholder: $name\n"); exit(78);}
+    }
+    $output = strtr($template, array_combine(array_map(fn($k)=>chr(36)."{".$k."}",array_keys($values)),array_values($values)));
+    if (str_contains($output,chr(36)."{")) {fwrite(STDERR,"unresolved template value\n");exit(78);}
+    file_put_contents($argv[2], $output);
+  ' "$src/app/etc/env.php.template" "$src/app/etc/env.php.tmp" \
+    || m2t_die "$M2T_EX_CONFIG" 'unsafe or unresolved Rancho env template'
+  php -l "$src/app/etc/env.php.tmp" >/dev/null \
+    || m2t_die "$M2T_EX_CONFIG" 'rendered Rancho env.php is not valid PHP'
+  # Examine evaluated test-only configuration: no unapproved runtime host can be used.
+  php -r '
+    $e=require $argv[1];
+    $hosts=[$e["db"]["connection"]["default"]["host"]??null,$e["queue"]["amqp"]["host"]??null,
+      $e["cache"]["frontend"]["default"]["backend_options"]["server"]??null,
+      $e["cache"]["frontend"]["page_cache"]["backend_options"]["server"]??null,
+      $e["session"]["redis"]["host"]??null,$e["system"]["default"]["catalog"]["search"]["opensearch_server_hostname"]??null];
+    if ($hosts!==["db:3306","amqp","valkey","valkey","valkey","search"]) {fwrite(STDERR,"unsafe adapter service endpoint\n");exit(78);}
+  ' "$src/app/etc/env.php.tmp" || m2t_die "$M2T_EX_CONFIG" 'unsafe sandbox service endpoint in Rancho env template'
+  mv -f "$src/app/etc/env.php.tmp" "$src/app/etc/env.php"
+}
+render_functional_config() {
+  php -r '
+    $options=require $argv[1];
+    if (!is_array($options)) exit(78);
+    $options["db-host"]="db";
+    $options["db-name"]="magento_functional_tests";
+    $options["db-user"]="magento";
+    $options["db-password"]="magento";
+    $options["opensearch-host"]="search";
+    $options["base-url"]="http://magento.test:8080/";
+    file_put_contents($argv[2], "<?php return ".var_export($options,true).";\n");
+  ' "$src/dev/tests/api-functional/config/install-config-mysql.php.dist" \
+    "$src/dev/tests/api-functional/config/install-config-mysql.php.tmp" \
+    || m2t_die "$M2T_EX_CONFIG" 'invalid versioned API-functional installation configuration'
+  mv -f "$src/dev/tests/api-functional/config/install-config-mysql.php.tmp" \
+    "$src/dev/tests/api-functional/config/install-config-mysql.php"
+}
+check_xml() {
+  php -r '
+    $x=@simplexml_load_file($argv[1]);
+    if (!$x) exit(78);
+    $constants=[];
+    foreach ($x->php->const as $c) $constants[(string)$c["name"]]=(string)$c["value"];
+    foreach (["TESTS_BASE_URL"=>"http://magento.test:8080/", "TESTS_MAGENTO_INSTALLATION"=>"disabled",
+      "TESTS_CLEANUP"=>"enabled", "TESTS_INSTALL_CONFIG_FILE"=>"config/install-config-mysql.php",
+      "TESTS_GLOBAL_CONFIG_DIR"=>"../../../app/etc"] as $name=>$value) {
+      if (($constants[$name]??null)!==$value) {fwrite(STDERR,"unsafe functional PHPUnit setting: $name\n");exit(78);}
+    }
+  ' "$src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist" \
+    || m2t_die "$M2T_EX_CONFIG" 'Rancho PHPUnit XML must select isolated GraphQL endpoint and preserve cleanup/installation policy'
+}
+case $phase in
+  prepare)
+    mkdir -p "$state" /m2t/out
+    rm -f /m2t/out/junit.xml /m2t/out/graphql-timings.tsv
+    check_xml
+    render_functional_config
+    M2T_TIMING_FILE=/m2t/out/graphql-timings.tsv
+    m2t_timing_start
+    current=$(inputs)
+    m2t_timing_record fingerprint
+    sql -e "CREATE DATABASE IF NOT EXISTS \`$db\`; CREATE USER IF NOT EXISTS 'magento'@'%' IDENTIFIED BY 'magento'; GRANT ALL ON \`$db\`.* TO 'magento'@'%';" \
+      || m2t_die "$M2T_EX_SERVICE" 'functional database provisioning failed'
+    if [[ -s $state/inputs && $(cat "$state/inputs") == "$current" ]] && baseline_valid && installed; then
+      render_env
+      if [[ $(cat "$state/phase" 2>/dev/null) != READY ]]; then
+        m2t_log 'interrupted or dirty previous run: restoring baseline'
+        mark DIRTY
+        restore || m2t_die "$M2T_EX_SERVICE" 'baseline recovery failed; m2t reset --scope graphql'
+        m2t_timing_record baseline_recovery
+      else
+        m2t_log 'installation inputs and database verified: reusing installation (no source dump, DI compile or reindex)'
+      fi
+      flush
+      m2t_timing_record reuse_and_cache
+      exit 0
+    fi
+    m2t_log "installation invalidated: changed input, incomplete marker or lost database (old=$(cat "$state/inputs" 2>/dev/null || echo none), new=$current, tables=$(tables)); rebuilding"
+    mark PREPARING
+    rm -f "$state/inputs" "$state/baseline.sql" "$state/baseline.sha256" "$state/search.sha256"
+    find "$src/generated" -mindepth 1 -delete
+    find "$src/var" -mindepth 1 -delete
+    php -r '$r=new Redis(); $r->connect("valkey",6379); $r->flushAll();' \
+      || m2t_die "$M2T_EX_SERVICE" 'Valkey reset before rebuild failed'
+    reset_search || m2t_die "$M2T_EX_SERVICE" 'functional search reset failed during preparation'
+    sql -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\`; GRANT ALL ON \`$db\`.* TO 'magento'@'%';"
+    dbsql < /app/docker/db/dump.sql || m2t_die "$M2T_EX_SERVICE" 'source dump import failed; reset GraphQL sandbox'
+    m2t_timing_record source_dump
+    render_env
+    magento app:config:import --no-interaction || m2t_die "$M2T_EX_SERVICE" 'Magento config import failed; reset GraphQL sandbox'
+    magento setup:upgrade --keep-generated --no-interaction || m2t_die "$M2T_EX_SERVICE" 'Magento setup upgrade failed; reset GraphQL sandbox'
+    m2t_timing_record config_and_upgrade
+    magento config:set web/unsecure/base_url http://magento.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento base URL setup failed'
+    magento config:set web/secure/base_url http://magento.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento secure base URL setup failed'
+    magento setup:di:compile || m2t_die "$M2T_EX_SERVICE" 'Magento DI compile failed'
+    m2t_timing_record di_compile
+    flush || m2t_die "$M2T_EX_SERVICE" 'Magento cache flush failed during preparation'
+    magento indexer:reindex || m2t_die "$M2T_EX_SERVICE" 'Magento reindex failed during preparation'
+    m2t_timing_record cache_and_reindex
+    (dbdump >"$state/baseline.tmp" && test -s "$state/baseline.tmp" && mv "$state/baseline.tmp" "$state/baseline.sql") \
+      || m2t_die "$M2T_EX_SERVICE" 'cannot capture clean baseline'
+    (cd "$state" && sha256sum baseline.sql > baseline.sha256.tmp && mv baseline.sha256.tmp baseline.sha256)
+    m2t-search-digest >"$state/search.tmp" && mv "$state/search.tmp" "$state/search.sha256" \
+      || m2t_die "$M2T_EX_SERVICE" 'cannot capture complete functional search baseline'
+    printf '%s\n' "$current" >"$state/inputs.tmp" && mv "$state/inputs.tmp" "$state/inputs"
+    installed || m2t_die "$M2T_EX_SERVICE" 'installation has no valid Magento setup/module schema'
+    mark READY
+    m2t_timing_record baseline_capture
+    ;;
+  test)
+    M2T_TIMING_FILE=/m2t/out/graphql-timings.tsv
+    config=phpunit-rancho-graphql.xml.dist
+    if [[ ${1:-} == --config ]]; then config=$2; shift 2; fi
+    [[ ${1:-} == -- ]] || m2t_die "$M2T_EX_USAGE" 'expected -- before test paths'
+    shift
+    [[ $config == phpunit-rancho-graphql.xml.dist && -f $src/dev/tests/api-functional/$config ]] \
+      || m2t_die "$M2T_EX_USAGE" 'invalid functional PHPUnit config'
+    m2t_expand_test_args "$src" "$@"
+    for path in "${M2T_PHPUNIT_ARGS[@]}"; do
+      if [[ $path == "$src/"* ]]; then
+        resolved=$(realpath -e -- "$path")
+        [[ $resolved == "$src/"* ]] || m2t_die "$M2T_EX_USAGE" "test path escapes sandbox src/: $path"
+      fi
+    done
+    [[ $(cat "$state/phase" 2>/dev/null) == READY ]] && installed && baseline_valid \
+      || m2t_die "$M2T_EX_CONFIG" 'functional installation is not READY; reset GraphQL sandbox'
+    mark RUNNING
+    rm -f /m2t/out/junit.xml
+    m2t_timing_start
+    m2t_log "running functional PHPUnit ($config)"
+    status=0
+    (cd "$src/dev/tests/api-functional" && php -d memory_limit=4G "$src/vendor/bin/phpunit" \
+      -c "$config" --log-junit /m2t/out/junit.xml "${M2T_PHPUNIT_ARGS[@]}") || status=$?
+    m2t_timing_record phpunit_process "$status"
+    # PHPUnit 10 places counts on child testsuites, not necessarily on the root.
+    # PHPUnit can exit 0 for an empty filter; skipped-only suites are not proof either.
+    if ((status == 0)) && ! php -r '
+      $x=@simplexml_load_file("/m2t/out/junit.xml");
+      exit($x && count($x->xpath("//testcase[not(skipped)]")) > 0 ? 0 : 1);
+    '; then
+      m2t_error 'PHPUnit discovered zero tests; not a successful GraphQL validation'
+      status=64
+    fi
+    # Exact baseline comparison covers HTTP mutations that PHPUnit fixture transactions cannot
+    # roll back. A changed DB requires restoring the installed baseline and rebuilding indexes.
+    if [[ -s $state/baseline.sql ]] && dbdump >"$state/after.tmp"; then
+      search_clean=0
+      if m2t-search-digest >"$state/search-after.tmp" && cmp -s "$state/search.sha256" "$state/search-after.tmp"; then
+        search_clean=1
+      fi
+      if ((status == 0 && search_clean == 1)) && cmp -s "$state/baseline.sql" "$state/after.tmp"; then
+        m2t_log 'database and functional search baselines match; flushing mutable cache'
+        if flush; then mark READY; else mark DIRTY; ((status != 0)) || status=$M2T_EX_SERVICE; fi
+      else
+        m2t_log 'HTTP/fixture data differs from clean baseline; restoring before reuse'
+        mark DIRTY
+        if ! restore; then
+          m2t_warn 'baseline restore failed; state quarantined'
+          ((status != 0)) || status=$M2T_EX_SERVICE
+        fi
+      fi
+    else
+      mark DIRTY
+      m2t_warn 'could not verify database hygiene; state quarantined'
+      ((status != 0)) || status=$M2T_EX_SERVICE
+    fi
+    rm -f "$state/after.tmp" "$state/search-after.tmp"
+    m2t_timing_record hygiene "$status"
+    exit "$status"
+    ;;
+  *) m2t_die "$M2T_EX_USAGE" 'm2t-graphql: expected prepare or test' ;;
+esac

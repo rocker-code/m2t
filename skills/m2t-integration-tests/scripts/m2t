@@ -11,7 +11,7 @@ M2T_SOURCE=$(cd "$M2T_HOME/../../.." && pwd)
 [[ -f $M2T_SOURCE/runner/Dockerfile ]] || M2T_SOURCE=
 readonly M2T_HOME M2T_SOURCE
 
-for lib in common cli worktree lock image vendor instance cmd_test cmd_down cmd_reset cmd_status cmd_gc; do
+for lib in common cli worktree lock image vendor instance cmd_test cmd_graphql cmd_down cmd_reset cmd_status cmd_gc; do
   # shellcheck source=/dev/null
   source "$M2T_HOME/lib/$lib.sh"
 done

@@ -12,6 +12,9 @@ Commands:
   test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run integration tests. Paths are relative to the worktree's src/ and may be
             glob patterns. Arguments starting with "-" are passed to PHPUnit unchanged.
+  graphql [--sandbox-id <token>] [--adapter rancho] [--no-wait] [--config <file>]
+          [--junit <path>] [--timings <path>] <path>... [phpunit options]
+            Run real HTTP GraphQL tests in a separate functional sandbox.
   down [--scope integration|graphql] [--sandbox-id <token>]
             Remove the selected worktree instance, its network and volumes.
   reset [--scope integration|graphql] [--sandbox-id <token>]
@@ -91,6 +94,7 @@ m2t_main() {
   case $command in
     help) m2t_usage ;;
     test) m2t_cmd_test "$@" ;;
+    graphql) m2t_cmd_graphql "$@" ;;
     down) m2t_cmd_down "$@" ;;
     reset) m2t_cmd_reset "$@" ;;
     status) m2t_cmd_status "$@" ;;

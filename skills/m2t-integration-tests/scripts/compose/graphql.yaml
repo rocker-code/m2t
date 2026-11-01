@@ -21,6 +21,7 @@ x-mounts: &mounts
     read_only: true
   - generated:/app/src/generated
   - var:/app/src/var
+  - state:/m2t/state
 
 x-runtime-env: &runtime-env
   M2T_INSTANCE: ${M2T_INSTANCE}
@@ -32,6 +33,9 @@ x-runtime-env: &runtime-env
   M2T_SEARCH_HOST: search
   M2T_AMQP_HOST: amqp
   M2T_VALKEY_HOST: valkey
+  M2T_SCOPE: graphql
+  M2T_VENDOR_KEY: ${M2T_VENDOR_KEY:?}
+  M2T_RUNNER_IMAGE_ID: ${M2T_RUNNER_IMAGE_ID:?}
 
 name: ${M2T_INSTANCE}
 services:
@@ -42,6 +46,9 @@ services:
       <<: *runtime-env
       M2T_OPCACHE_CLI: ${M2T_OPCACHE_CLI:-1}
     volumes: *mounts
+    networks:
+      default:
+        aliases: [runner]
     tmpfs:
       - /m2t/etc:uid=10001,gid=10001,mode=0700
       - /m2t/out:uid=10001,gid=10001,mode=0700
@@ -62,7 +69,7 @@ services:
     command: [php, -d, opcache.enable_cli=0, -S, '0.0.0.0:8080', -t, pub, pub/index.php]
     networks:
       default:
-        aliases: [magento.test]
+        aliases: [magento.test, http]
     healthcheck:
       test: [CMD, php, -r, 'exit(is_resource(@fsockopen("127.0.0.1",8080))?0:1);']
       interval: 3s
@@ -77,6 +84,9 @@ services:
     command: [--max_allowed_packet=64M, --optimizer_use_condition_selectivity=1, --optimizer_switch=rowid_filter=off, --log_bin_trust_function_creators=1, --skip-log-bin]
     tmpfs:
       - /var/lib/mysql:size=${M2T_DB_TMPFS_SIZE:-2g}
+    networks:
+      default:
+        aliases: [db]
     healthcheck:
       test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
       interval: 2s
@@ -92,6 +102,9 @@ services:
       DISABLE_SECURITY_PLUGIN: 'true'
       DISABLE_INSTALL_DEMO_CONFIG: 'true'
       OPENSEARCH_JAVA_OPTS: -Xms${M2T_SEARCH_HEAP:-512m} -Xmx${M2T_SEARCH_HEAP:-512m}
+    networks:
+      default:
+        aliases: [search]
     healthcheck:
       test: [CMD-SHELL, "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null"]
       interval: 3s
@@ -102,6 +115,9 @@ services:
   amqp:
     image: ${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}
     labels: *labels
+    networks:
+      default:
+        aliases: [amqp]
     healthcheck:
       test: [CMD, rabbitmq-diagnostics, -q, ping]
       interval: 3s
@@ -111,6 +127,9 @@ services:
   valkey:
     image: ${M2T_VALKEY_IMAGE:-valkey/valkey:8.1-alpine}
     labels: *labels
+    networks:
+      default:
+        aliases: [valkey]
     healthcheck:
       test: [CMD, valkey-cli, ping]
       interval: 3s
@@ -119,6 +138,7 @@ services:
 
 networks:
   default:
+    internal: true
     labels: *labels
 volumes:
   vendor:
@@ -129,4 +149,6 @@ volumes:
   generated:
     labels: *labels
   var:
+    labels: *labels
+  state:
     labels: *labels

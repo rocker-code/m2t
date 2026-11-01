@@ -108,3 +108,12 @@ m2t gc --idle 12h   # also remove instances with no run in 12 hours
 - Do not pass absolute paths outside the worktree's `src/` as test paths.
 - If the same test passes in CI but fails only under m2t, rerun once after `m2t reset`; if it
   still fails, report it with the output instead of changing the test to suit the environment.
+# Functional GraphQL tests
+
+When a Rancho API-functional GraphQL test is relevant, use `m2t graphql
+--adapter rancho <path-relative-to-src>` with optional `--filter`, `--junit`,
+`--timings` and a unique CI `--sandbox-id`. Start with the narrowest test;
+do not treat service startup or zero discovered tests as a passing test.
+Read the repository README GraphQL section for sandbox preparation, safe
+cleanup, diagnostics and the pending published-image delivery gate. `m2t test`
+remains the integration command; its reset default has not changed.
