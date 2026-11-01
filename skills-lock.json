@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "skills": {
+    "address-pr-review": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/address-pr-review/SKILL.md",
+      "computedHash": "50e675a2877161def017edd7fcd6ba17016a9cff5e69ffb330f8f9c127582acc"
+    },
+    "apply-issue": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/apply-issue/SKILL.md",
+      "computedHash": "ce26ca93d00a814323cf2761132050294b68c2cadc77ac35d49b39a8ff0a88b3"
+    },
+    "architecture-audit": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/architecture-audit/SKILL.md",
+      "computedHash": "76ed1d5441c2344ed8fe0534b6b730d0155531f4f85e5df8c3fa4878c3b71752"
+    },
+    "chatgpt-web-create-issue": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/chatgpt-web-create-issue/SKILL.md",
+      "computedHash": "7b85edf44acf3b09e7fbe9bde59c1f757102b602d2ad691d09897e8edb4f00a4"
+    },
+    "chatgpt-web-refine-issue": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/chatgpt-web-refine-issue/SKILL.md",
+      "computedHash": "33ff7f7df2cf59611f3c3220d4f9a92277f067ff334f574bb2ec1fb8fb868c99"
+    },
+    "ci-performance-audit": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/ci-performance-audit/SKILL.md",
+      "computedHash": "cf53b7146f0a58fa03423dfaa987028e7d62931496c4202e959a4d004905c63d"
+    },
+    "contract-handoff": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/contract-handoff/SKILL.md",
+      "computedHash": "e23efd67d96656253f599df0f551eb95f71cffdfcd171d7f94475dc69fae6ba7"
+    },
+    "expo-mobile-review": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/expo-mobile-review/SKILL.md",
+      "computedHash": "3e5e6f9ffeca78b159e29dd131d0583e96a0f3b39332f64b9b1603eb6a3926f1"
+    },
+    "github-resolution": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/github-resolution/SKILL.md",
+      "computedHash": "fdb2190172bc062dec672ec6d7447b6ce4e518f168df5241d2674575d174fe94"
+    },
+    "implement-issue": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/implement-issue/SKILL.md",
+      "computedHash": "07075b617ed5c5fb4f9d60d29a9c4d6c8645003a5587adc1f2c09d6e57a4c01b"
+    },
+    "issue-audit": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/issue-audit/SKILL.md",
+      "computedHash": "bd1f7e5c3bbe252f254a7de8032af52e942004a215d477c00071967dab210f52"
+    },
+    "issue-explore": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/issue-explore/SKILL.md",
+      "computedHash": "2d9282abe2fe894b98a51c808555bb2d483dfbd7f12763c395dfd69e1238c7ed"
+    },
+    "issue-ready": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/issue-ready/SKILL.md",
+      "computedHash": "491222c91e635e4a43a320e20171598f078cb66a5ed04018db6dd29bd6e9eb31"
+    },
+    "kaizen": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/kaizen/SKILL.md",
+      "computedHash": "0aa4a36445a384a57da6a7adac59b65c3c4e66d860858966d525a2b790238783"
+    },
+    "magento-review": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/magento-review/SKILL.md",
+      "computedHash": "a2368de7cf86cde89cc515373d73026e3e283193dbdf25b488a112c273d7c862"
+    },
+    "milestone-orchestrator": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/milestone-orchestrator/SKILL.md",
+      "computedHash": "07a73a5736c143172f77fbdd128335f41f6093db7f2426575ed20ff63472fb48"
+    },
+    "milestone-progress": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/milestone-progress/SKILL.md",
+      "computedHash": "48ef0f6ef15f59720bdc845c7f2a1a35b297376e836ee624b9877178fb6958c0"
+    },
+    "openspec-workflow": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/openspec-workflow/SKILL.md",
+      "computedHash": "72d1929776ef81729d5c697e3c7a0f4e87473ab2fb1438c1bf4fe6dd8830ca9c"
+    },
+    "optimize-ci": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/optimize-ci/SKILL.md",
+      "computedHash": "21b0bf3907b3aea1f1cbcc9ccd6b64354f006d26e3478a73e4693ad8482d77b0"
+    },
+    "post-pr-audit": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/post-pr-audit/SKILL.md",
+      "computedHash": "c6ec8345e5cd14da6dcb76a61e44da1740b4091dbb7857abc4027c73b0b01418"
+    },
+    "pr-audit": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/pr-audit/SKILL.md",
+      "computedHash": "f55734302d686fef849897411c834b04686f128dc0ad8cf99b993271efc70c49"
+    },
+    "pr-status": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/pr-status/SKILL.md",
+      "computedHash": "ef2f68deb0df4b67381aba339282491fe3b9a724428c9783bc571e9513acbb5c"
+    },
+    "prepare-pr": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/prepare-pr/SKILL.md",
+      "computedHash": "4d05c8cc52fc52655f9a2662b083ac3a03e5831444fe869b60e5931135050678"
+    },
+    "refine-issue": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/refine-issue/SKILL.md",
+      "computedHash": "3f5d38618a18afd20ab4175748d7b7b27b9fcceab91aed6a075c83c3b355b6aa"
+    },
+    "release": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/release/SKILL.md",
+      "computedHash": "82de11efc1d24c40f60b8049b986b208b251c434261cf8f8048a3eedc66175b1"
+    },
+    "resolve-questions": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/resolve-questions/SKILL.md",
+      "computedHash": "d4e5eb6c1a0d3cc9a3167a4b4feac3c75ebd50e4af678f4081f95a730c4c176d"
+    },
+    "roadmap-status": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/roadmap-status/SKILL.md",
+      "computedHash": "f4885f80419b28555fa7011cea4ca9425b7f5e3d290d15635c879e5230fdfdde"
+    },
+    "sonar": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/sonar/SKILL.md",
+      "computedHash": "e124c14eb4ff7b55245fac9825079d20f46907709721f9a767a449ae1cade93d"
+    },
+    "update-ai-workflow": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/update-ai-workflow/SKILL.md",
+      "computedHash": "ef94db1d9252f074e523810612c8d8f52eb58f43035015a4ea407ba54f929595"
+    },
+    "update-main": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/update-main/SKILL.md",
+      "computedHash": "c6c9949b95c11b0e053d18fa88ca6e72d4716fa81c08414a33dbd6f8e0df4efc"
+    },
+    "visual-artifact-implementation": {
+      "source": "rocker-code/my-ai-skills",
+      "sourceType": "github",
+      "skillPath": "skills/visual-artifact-implementation/SKILL.md",
+      "computedHash": "9c6bafb617f6e3c336533b3c612d0fd0fa9237a5e1f78ec20daa1f2b5112d03b"
+    }
+  }
+}
