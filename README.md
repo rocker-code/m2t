@@ -629,12 +629,13 @@ provide a reviewed adapter rather than reuse Rancho's database or credentials.
 ```bash
 docker build -f /path/to/m2t/runner/Dockerfile -t m2t-runner:issue9 /path/to/m2t
 export M2T_RUNNER_IMAGE=m2t-runner:issue9 # before publication, build from this checkout's runner/Dockerfile
+export M2T_SANDBOX_ID="${GITHUB_RUN_ID:-local}-${GITHUB_JOB:-graphql}-${GITHUB_RUN_ATTEMPT:-1}"
 bin/m2t --worktree /path/to/pinned-rancho graphql --adapter rancho \
-  --sandbox-id "${GITHUB_RUN_ID:-local}-${GITHUB_JOB:-graphql}-${GITHUB_RUN_ATTEMPT:-1}" \
+  --sandbox-id "$M2T_SANDBOX_ID" \
   --junit /tmp/graphql.xml --timings /tmp/graphql.tsv \
   app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
-bin/m2t --worktree /path/to/pinned-rancho reset --scope graphql --sandbox-id local-graphql-1
-bin/m2t --worktree /path/to/pinned-rancho down --scope graphql --sandbox-id local-graphql-1
+bin/m2t --worktree /path/to/pinned-rancho reset --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
+bin/m2t --worktree /path/to/pinned-rancho down --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
 ```
 
 Use the **same** token for the command and its cleanup; use distinct run/job/attempt
@@ -695,3 +696,7 @@ and its second run repeats the identical selection with the validated warm
 installation. Both JUnits, phase TSVs and logs are uploaded before scoped
 cleanup. A persistent runner may reuse the image/vendor cache across jobs, but
 different job identities never share the installed database or HTTP state.
+An existing shared Composer download volume can speed up a new vendor build:
+a fresh sandbox and vendor volume are not proof of an uncached network run.
+Report that cache separately. Hosted cancellation finalizers are best effort;
+an abruptly lost persistent runner needs the documented status/gc recovery.

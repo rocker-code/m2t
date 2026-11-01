@@ -33,18 +33,28 @@ jobs:
         shell: bash
         env:
           INPUT_IMAGE: ${{ inputs.image }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           mkdir -p artifacts
           docker compose version
+          git -C rancho rev-parse HEAD > artifacts/rancho-sha.txt
+          git -C m2t rev-parse HEAD > artifacts/m2t-sha.txt
           if [[ -z "$INPUT_IMAGE" ]]; then
-            docker build -f m2t/runner/Dockerfile -t "m2t-graphql-candidate:${GITHUB_SHA}" m2t
-            INPUT_IMAGE="m2t-graphql-candidate:${GITHUB_SHA}"
-          elif [[ "$INPUT_IMAGE" != *@sha256:* ]]; then
-            echo 'Published image must be pinned by immutable digest' >&2
+            m2t_sha=$(cat artifacts/m2t-sha.txt)
+            docker build -f m2t/runner/Dockerfile -t "m2t-graphql-candidate:${m2t_sha}" m2t
+            INPUT_IMAGE="m2t-graphql-candidate:${m2t_sha}"
+          elif [[ ! "$INPUT_IMAGE" =~ ^[a-z0-9][a-z0-9./_-]*@sha256:[a-f0-9]{64}$ ]]; then
+            echo 'Published image must be a single-line repository@sha256:<64 hex digits> reference' >&2
             exit 78
           elif [[ "$INPUT_IMAGE" == ghcr.io/* ]]; then
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           fi
+          docker image inspect "$INPUT_IMAGE" --format '{{.Id}}' > artifacts/runner-image-id.txt || {
+            docker pull "$INPUT_IMAGE"
+            docker image inspect "$INPUT_IMAGE" --format '{{.Id}}' > artifacts/runner-image-id.txt
+          }
+          printf '%s\n' "$INPUT_IMAGE" > artifacts/runner-image-ref.txt
           echo "M2T_RUNNER_IMAGE=$INPUT_IMAGE" >> "$GITHUB_ENV"
       - name: Run real GraphQL test
         env:
@@ -79,6 +89,7 @@ jobs:
         run: |
           mkdir -p artifacts
           m2t/bin/m2t status > artifacts/status.txt 2>&1 || true
+          docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}' > artifacts/resources.txt 2>&1 || true
           docker ps -a --filter label=m2t.scope=graphql --filter "label=m2t.sandbox-id=$M2T_SANDBOX_ID" --format '{{.Names}} {{.Status}}' > artifacts/containers.txt || true
           for id in $(docker ps -aq --filter label=m2t.scope=graphql --filter "label=m2t.sandbox-id=$M2T_SANDBOX_ID"); do
             docker logs --tail 100 "$id" >> artifacts/services.log 2>&1 || true
