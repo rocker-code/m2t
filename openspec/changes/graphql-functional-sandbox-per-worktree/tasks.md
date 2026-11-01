@@ -1,0 +1,45 @@
+# Tasks
+
+## 1. CLI identity and compatibility
+
+- [ ] 1.1 Add `m2t graphql` dispatch and reuse existing path/config/PHPUnit-option parsing and report-path validation, with functional config selection and zero-test rejection; prove `tests/cli` and `tests/runner` cover selected file/directory, filter and bad paths, while `m2t test --help`/existing tests remain unchanged.
+- [ ] 1.2 Add validated optional `--sandbox-id` for GraphQL and derive labeled collision-resistant job instance names from path plus token; prove Bats tests for same path/different jobs, repeated identity, invalid tokens and `--no-wait` contention.
+- [ ] 1.3 Document command/identity/exit behavior in README and `skills/m2t-integration-tests/SKILL.md`; verify CLI help/examples agree with actual parser and old integration instructions still apply.
+
+## 2. Isolated HTTP topology and source freshness
+
+- [ ] 2.1 Extend runner image and Compose topology for isolated functional HTTP, DB, search, AMQP, Valkey and volumes with no host ports; prove Compose config/image-smoke and live health tests, and that starting GraphQL does not restart or reuse integration DB/tmpfs.
+- [ ] 2.2 Serialize the functional synchronization and HTTP lifecycle under the selected instance lock, sharing fresh source/vendor/config with PHPUnit and quiescing HTTP before rsync; prove focused test and live edit showing both processes see new code, with original worktree metadata unchanged.
+- [ ] 2.3 Implement bounded valid GraphQL JSON probe with diagnostic service/HTTP logs and failure code distinct from PHPUnit; prove valid operation, unavailable server and invalid payload cases with runner tests plus a live endpoint sample.
+- [ ] 2.4 Document network alias, readiness and troubleshooting for local agents; verify the documented command needs no host port, hosts edit, host PHP or host Composer.
+
+## 3. First-run preparation and state validation
+
+- [ ] 3.1 Implement a versioned, explicit adapter/config contract and Rancho adapter reading only its committed dump/template/functional PHPUnit config and test-only crypt key; validate inputs and sandbox-only service endpoints before using them, and prove missing/unresolved/unsafe inputs fail without writing to host source or leaking Composer auth.
+- [ ] 3.2 Automate first-run DB import, env/config generation, config import, setup upgrade, DI compile and reindex, then healthy HTTP; prove real `PointsExclusiveAddToCartTest` through published image on a fresh Rancho sandbox with positive JUnit count, no manual setup and phase-specific failure reports.
+- [ ] 3.3 Implement atomic phase metadata and integrity checks for image/vendor, adapter/dump/template, module/schema/patch/config/DI inputs and actual DB presence; prove focused tests for unchanged reuse, incomplete marker, missing tmpfs tables and incompatible input.
+- [ ] 3.4 Implement safe classification and minimum correct update/rebuild for source-only, test-only, dependency, setup/patch, config and DI changes, with HTTP/cache/OPcache invalidation; prove Bats classification and live representative code and installation-input edits, log each invalidation reason.
+- [ ] 3.5 Document adapter requirements, invalidation decisions and recovery/reset steps; verify first/repeat user commands and check that no production/development config is copied into the instance.
+
+## 4. Hygiene and recovery
+
+- [ ] 4.1 Capture and validate a clean-installed baseline before tests; add adapter-backed clean-state proof covering fixture rollback and HTTP-persisted mutations plus isolated DB/Valkey/index/cache state, mark RUNNING/dirty until verified or restore baseline, and prove two successive real Club GraphQL runs without duplicate fixtures or persisted cart leakage.
+- [ ] 4.2 On interrupted test, failed rollback, partial setup or lost database, quarantine state, perform at most one bounded safe recovery, and return actionable phase/reset diagnostics if it fails; prove fault-injection and live DB tmpfs restart scenarios without a false READY marker.
+- [ ] 4.3 Document hygiene limitations for other adapters and why `TESTS_CLEANUP` does not imply complete rollback; verify that unsupported cleanup cannot silently mark a reusable installation.
+
+## 5. Lifecycle and CI job evidence
+
+- [ ] 5.1 Extend status/reset/down/gc to discover scoped functional resources by labels, preserve integration reset default and shared vendor, and skip locked/other-job resources; prove existing lifecycle Bats plus two-worktree/same-path job Docker examples.
+- [ ] 5.2 Export available JUnit, logs and phase TSV on success/failure before job cleanup without replacing primary exit code; prove tests for PHPUnit failure, setup failure, empty discovery and partial reports.
+- [ ] 5.3 Add a reproducible GitHub Actions example using published image and job-unique identity, with `if: always()` diagnostics/artifact upload followed by scoped cleanup on success/failure/cancellation where supported, plus abrupt-loss gc guidance; validate workflow syntax and exercise controlled success/failure/cancel paths without modifying Rancho CI.
+- [ ] 5.4 Verify disposable no-cache run and compatible-cache persistent run on equivalent selected Rancho tests; record same app SHA/image/resources, test count/results, phase timings, cold/hit state, runner-minutes and cleanup outcome; do not claim a speed guarantee on incomplete measurements.
+
+## 6. Final cross-boundary verification
+
+- [ ] 6.1 Execute `tests/run.sh`, image smoke, applicable focused live tests, integration before/after GraphQL, two isolated worktrees and same-checkout job identity under available sandbox resources; record exact commands, SHAs, pass/fail, JUnit counts and initial/repeated timings or explicit environment blocker.
+- [ ] 6.2 Inspect final requirement/scenario → implementation → test map against T1–T11, preserved integration and CI obligations; run official OpenSpec implementation verification if supported and `openspec validate graphql-functional-sandbox-per-worktree --strict`, documenting residual limitations before PR.
+
+## Workflow follow-up
+
+- Archive and sync validated delta on this feature branch only after implementation and required checks; inspect archived and main specs in the same eventual PR.
+- Incorporate the owner's separate request for current `my-ai-skills` configuration only in the authorized later delivery phase, after inspecting the main checkout's untracked files and without copying or overwriting them during this planning commit.
