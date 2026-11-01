@@ -4,16 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: 'Published immutable image@sha256:... (leave blank to build exact m2t checkout candidate)'
+        description: 'ghcr.io/rocker-code/m2t-runner@sha256:... (leave blank to build the checked-out main candidate)'
         required: false
-        type: string
-      rancho_sha:
-        description: 'Pinned Rancho commit'
-        required: true
-        default: 48a85a6d1a4de6efc1a3af850d68eb39c25f0974
         type: string
 jobs:
   functional:
+    # Secrets must never be exposed to an unreviewed m2t branch.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -25,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: rocker-code/rancho-das-figueiras-magento2
-          ref: ${{ inputs.rancho_sha || '48a85a6d1a4de6efc1a3af850d68eb39c25f0974' }}
+          ref: 48a85a6d1a4de6efc1a3af850d68eb39c25f0974
           path: rancho
           # Supply a read-only access token if that repository is private.
           token: ${{ secrets.M2T_BENCHMARK_TOKEN || github.token }}
@@ -44,10 +41,10 @@ jobs:
             m2t_sha=$(cat artifacts/m2t-sha.txt)
             docker build -f m2t/runner/Dockerfile -t "m2t-graphql-candidate:${m2t_sha}" m2t
             INPUT_IMAGE="m2t-graphql-candidate:${m2t_sha}"
-          elif [[ ! "$INPUT_IMAGE" =~ ^[a-z0-9][a-z0-9./_-]*@sha256:[a-f0-9]{64}$ ]]; then
-            echo 'Published image must be a single-line repository@sha256:<64 hex digits> reference' >&2
+          elif [[ ! "$INPUT_IMAGE" =~ ^ghcr\.io/rocker-code/m2t-runner@sha256:[a-f0-9]{64}$ ]]; then
+            echo 'Published image must be ghcr.io/rocker-code/m2t-runner@sha256:<64 hex digits>' >&2
             exit 78
-          elif [[ "$INPUT_IMAGE" == ghcr.io/* ]]; then
+          else
             printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           fi
           docker image inspect "$INPUT_IMAGE" --format '{{.Id}}' > artifacts/runner-image-id.txt || {

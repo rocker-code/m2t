@@ -696,6 +696,11 @@ and its second run repeats the identical selection with the validated warm
 installation. Both JUnits, phase TSVs and logs are uploaded before scoped
 cleanup. A persistent runner may reuse the image/vendor cache across jobs, but
 different job identities never share the installed database or HTTP state.
+For secret safety, the example only runs from reviewed `main`, checks out a
+fixed Rancho commit and accepts published image digests exclusively from
+`ghcr.io/rocker-code/m2t-runner`. Update the pinned Rancho commit through a
+reviewed change, not a dispatch input. Pre-merge candidate testing is local;
+dispatch the hosted consumer from `main` after merge and publication.
 An existing shared Composer download volume can speed up a new vendor build:
 a fresh sandbox and vendor volume are not proof of an uncached network run.
 Report that cache separately. Hosted cancellation finalizers are best effort;
