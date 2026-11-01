@@ -25,10 +25,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: rocker-code/rancho-das-figueiras-magento2
-          ref: ${{ inputs.rancho_sha }}
+          ref: ${{ inputs.rancho_sha || '48a85a6d1a4de6efc1a3af850d68eb39c25f0974' }}
           path: rancho
           # Supply a read-only access token if that repository is private.
-          token: ${{ secrets.RANCHO_READ_TOKEN || github.token }}
+          token: ${{ secrets.M2T_BENCHMARK_TOKEN || github.token }}
       - name: Docker prerequisites and exact candidate image
         shell: bash
         env:
