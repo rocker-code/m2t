@@ -92,6 +92,7 @@ jobs:
           docker info --format 'CPUs={{.NCPU}} MemoryBytes={{.MemTotal}}' > artifacts/resources.txt 2>&1 || true
           docker ps -a --filter label=m2t.scope=graphql --filter "label=m2t.sandbox-id=$M2T_SANDBOX_ID" --format '{{.Names}} {{.Status}}' > artifacts/containers.txt || true
           for id in $(docker ps -aq --filter label=m2t.scope=graphql --filter "label=m2t.sandbox-id=$M2T_SANDBOX_ID"); do
+            printf '\n=== container %s ===\n' "$id" >> artifacts/services.log
             docker logs --tail 100 "$id" >> artifacts/services.log 2>&1 || true
           done
       - name: Upload reports even on failure
