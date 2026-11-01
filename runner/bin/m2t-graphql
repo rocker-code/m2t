@@ -44,6 +44,17 @@ baseline_valid() {
     (cd "$state" && sha256sum -c baseline.sha256 >/dev/null 2>&1) &&
     [[ $(cat "$state/search.sha256") =~ ^[a-f0-9]{64}$ ]]
 }
+clean_state() {
+  # READY is only a promise about the last check. Verify the live database and
+  # search namespace again before reusing it (including after an abrupt stop).
+  local clean=1
+  if dbdump >"$state/reuse-db.tmp" && cmp -s "$state/baseline.sql" "$state/reuse-db.tmp" &&
+    m2t-search-digest >"$state/reuse-search.tmp" && cmp -s "$state/search.sha256" "$state/reuse-search.tmp"; then
+    clean=0
+  fi
+  rm -f "$state/reuse-db.tmp" "$state/reuse-search.tmp"
+  return "$clean"
+}
 restore() {
   baseline_valid && [[ -s $state/inputs ]] || { m2t_error 'missing or corrupt clean baseline; m2t reset --scope graphql'; return "$M2T_EX_CONFIG"; }
   m2t_log 'restoring clean installed database baseline (not the source dump)'
@@ -201,8 +212,8 @@ case $phase in
       || m2t_die "$M2T_EX_SERVICE" 'functional database provisioning failed'
     if [[ -s $state/inputs && $(cat "$state/inputs") == "$current" ]] && baseline_valid && installed; then
       render_env
-      if [[ $(cat "$state/phase" 2>/dev/null) != READY ]]; then
-        m2t_log 'interrupted or dirty previous run: restoring baseline'
+      if [[ $(cat "$state/phase" 2>/dev/null) != READY ]] || ! clean_state; then
+        m2t_log 'interrupted, dirty or unverified live state: restoring baseline'
         mark DIRTY
         restore || m2t_die "$M2T_EX_SERVICE" 'baseline recovery failed; m2t reset --scope graphql'
         m2t_timing_record baseline_recovery

@@ -79,13 +79,18 @@ fake_adapter() {
 
 @test "a busy GraphQL job with --no-wait does not prepare vendor or start services" {
   fake_adapter
+  printf 'active junit\n' >"$BATS_TEST_TMPDIR/junit.xml"
+  printf 'active timings\n' >"$BATS_TEST_TMPDIR/phases.tsv"
   m2t_lock_instance() { return 73; }
   m2t_ensure_runner_image() { printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe"; }
   m2t_ensure_vendor() { printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe"; }
   m2t_instance_up() { printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe"; }
-  run m2t_cmd_graphql --adapter rancho --no-wait app/code/Rancho/Test.php
+  run m2t_cmd_graphql --adapter rancho --no-wait --junit "$BATS_TEST_TMPDIR/junit.xml" \
+    --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Rancho/Test.php
   [ "$status" -eq 73 ]
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/junit.xml")" = 'active junit' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/phases.tsv")" = 'active timings' ]
 }
 
 @test "a first-boot RabbitMQ cookie failure gets exactly one scoped service restart" {

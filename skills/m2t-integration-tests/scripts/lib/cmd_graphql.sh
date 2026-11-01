@@ -2,6 +2,7 @@
 # Functional project is independent of integration, including its lock and tmpfs database.
 m2t_cmd_graphql() {
   local no_wait=0 adapter=${M2T_GRAPHQL_ADAPTER:-} sandbox_id='' config='' junit='' timings='' status=0 args=() prefix i
+  local prerequisites_started prerequisites_ms lock_started lock_ms
   while (($#)); do
     case $1 in
       --no-wait) no_wait=1 ;;
@@ -57,20 +58,25 @@ m2t_cmd_graphql() {
     fi
   done
   [[ -z $junit || $junit != "$timings" ]] || m2t_die "$M2T_EX_USAGE" 'report paths must differ'
-  [[ -z $junit ]] || rm -f -- "$junit"
   M2T_COMPOSE_FILE=graphql.yaml M2T_SCOPE=graphql
   export M2T_COMPOSE_FILE M2T_SCOPE
   M2T_TIMING_FILE=$timings
-  if [[ -n $timings ]]; then
-    printf 'phase\tseconds\texit_code\n' >"$timings"
-  fi
-  m2t_timing_start
+  prerequisites_started=$(date +%s%3N)
   m2t_require_docker
-  m2t_timing_record prerequisites
+  lock_started=$(date +%s%3N)
+  prerequisites_ms=$((lock_started - prerequisites_started))
   # Acquire the job's lock before expensive vendor work as well as snapshot/HTTP work:
   # --no-wait must not wait for or build dependencies of an already busy job.
   m2t_lock_instance "$M2T_INSTANCE" "$no_wait" || return $?
-  m2t_timing_record lock_wait
+  lock_ms=$(($(date +%s%3N) - lock_started))
+  [[ -z $junit ]] || rm -f -- "$junit"
+  if [[ -n $timings ]]; then
+    printf 'phase\tseconds\texit_code\n' >"$timings"
+    printf 'prerequisites\t%d.%03d\t0\nlock_wait\t%d.%03d\t0\n' \
+      "$((prerequisites_ms / 1000))" "$((prerequisites_ms % 1000))" \
+      "$((lock_ms / 1000))" "$((lock_ms % 1000))" >>"$timings"
+  fi
+  m2t_timing_start
   m2t_ensure_runner_image
   m2t_timing_record image
   m2t_ensure_vendor "$M2T_WORKTREE"
