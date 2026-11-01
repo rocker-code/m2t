@@ -11,7 +11,7 @@ CI SHALL be able to select a sandbox identity independent of the checkout path. 
 
 #### Scenario: Disposable runner
 - **WHEN** a job uses a new explicit sandbox identity without cached volumes or installation
-- **THEN** `m2t graphql` prepares and runs the real selected test without interaction using the published image
+- **THEN** `m2t graphql` prepares and runs the real selected test without interaction using the image selected for that job, whether a locally built candidate before merge or the published image after merge
 
 #### Scenario: Persistent runner with compatible cache
 - **WHEN** a later job on a persistent runner selects its own identity and compatible image/vendor cache
@@ -50,8 +50,23 @@ A CI job SHALL be able to collect requested JUnit, phase timings and diagnostic 
 - **THEN** documented status/gc recovery identifies orphaned resources without treating another active job as orphaned
 
 ### Requirement: Reproducible CI example
-The repository SHALL provide a GitHub Actions example that invokes the same `m2t graphql` interface with a job-specific identity, image, artifacts and cleanup, and distinguishes cold and warm execution evidence.
+The repository SHALL provide a GitHub Actions example that invokes the same `m2t graphql` interface with a job-specific identity, explicitly selected image, artifacts and cleanup, and distinguishes cold and warm execution evidence. The example SHALL work with a candidate image built from the change's Dockerfile before publication and with a pinned published image after publication.
 
 #### Scenario: CI example followed on supported runner
 - **WHEN** an operator follows the documented example on a Docker/Compose-capable runner
 - **THEN** it shows preparation, a real GraphQL test, host-accessible JUnit/logs/timings and cleanup on applicable job outcomes without edits to the Rancho pipeline
+
+### Requirement: Published-image delivery gate
+The GraphQL sandbox SHALL NOT be declared delivered until the image from the merged implementation is published by the repository's existing image workflow and a CI consumer completes a real functional GraphQL test using that published image. The evidence SHALL identify the implementation SHA, immutable image digest, selected application SHA, test count and outcome.
+
+#### Scenario: Pull request verification before publication
+- **WHEN** the implementation is still a pull request and the image publication job is inapplicable to pull requests
+- **THEN** functional and CI-example checks run with a candidate image built from that exact implementation Dockerfile (or an ephemeral image pinned to its SHA), and the published-image delivery gate remains pending
+
+#### Scenario: Merged image passes consumer test
+- **WHEN** the implementation is merged, the existing image workflow publishes its image and a CI consumer selects that image by immutable digest
+- **THEN** delivery evidence records the merged implementation SHA, digest, application SHA, positive test count, result and artifact links before calling the GraphQL capability delivered
+
+#### Scenario: Publication or consumer validation fails
+- **WHEN** the publication fails or the published-image consumer cannot complete a real GraphQL test
+- **THEN** delivery remains blocked and the failure is reported without substituting pre-merge local-image success for published-image proof
