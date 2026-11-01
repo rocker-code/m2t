@@ -10,7 +10,7 @@ RUN install-php-extensions \
         bcmath ctype curl dom fileinfo ftp gd iconv intl mbstring openssl pcntl pdo_mysql \
         simplexml soap sockets sodium xsl zip xmlwriter redis opcache \
     && apt-get update \
-    && apt-get install -y --no-install-recommends mariadb-client procps rsync git unzip tini \
+    && apt-get install -y --no-install-recommends mariadb-client procps rsync git unzip tini curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY runner/php/m2t.ini /usr/local/etc/php/conf.d/zz-m2t.ini

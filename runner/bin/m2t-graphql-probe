@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Bounded semantic readiness check. TCP and homepage health are insufficient for Magento GraphQL.
+set -euo pipefail
+source /m2t/bin/m2t-lib.sh
+
+url=${1:-http://magento.test:8080/graphql}
+timeout=${M2T_GRAPHQL_PROBE_TIMEOUT:-90}
+[[ $timeout =~ ^[1-9][0-9]*$ && $timeout -le 600 ]] \
+  || m2t_die "$M2T_EX_CONFIG" "M2T_GRAPHQL_PROBE_TIMEOUT must be 1-600 seconds"
+deadline=$((SECONDS + timeout))
+attempt=0
+while :; do
+  attempt=$((attempt + 1))
+  # Arguments are passed to PHP, not a shell. The only accepted envelope is successful HTTP
+  # with the requested storeConfig data; JSON error objects do not make the endpoint ready.
+  if php -r '
+    $curl = curl_init($argv[1]);
+    curl_setopt_array($curl, [
+        CURLOPT_POST => true,
+        CURLOPT_POSTFIELDS => json_encode(["query" => "query M2tReadiness { storeConfig { store_code } }"]),
+        CURLOPT_HTTPHEADER => ["Content-Type: application/json"],
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 2,
+        CURLOPT_TIMEOUT => 5,
+        CURLOPT_MAXREDIRS => 0,
+    ]);
+    $body = curl_exec($curl);
+    $code = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+    $json = is_string($body) ? json_decode($body, true) : null;
+    exit($code === 200 && is_array($json)
+        && !isset($json["errors"])
+        && is_string($json["data"]["storeConfig"]["store_code"] ?? null) ? 0 : 1);
+  ' "$url"; then
+    m2t_log "GraphQL endpoint ready after $attempt attempt(s)"
+    exit 0
+  fi
+  if ((SECONDS >= deadline)); then
+    m2t_die "$M2T_EX_SERVICE" "GraphQL endpoint $url did not return valid storeConfig JSON within ${timeout}s ($attempt attempts); inspect HTTP and Magento logs"
+  fi
+  sleep 2
+done

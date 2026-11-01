@@ -12,8 +12,12 @@ Commands:
   test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run integration tests. Paths are relative to the worktree's src/ and may be
             glob patterns. Arguments starting with "-" are passed to PHPUnit unchanged.
-  down      Remove this worktree's instance, its network and its volumes.
-  reset     Discard this instance's database, sandbox, generated code and test modules.
+  down [--scope integration|graphql] [--sandbox-id <token>]
+            Remove the selected worktree instance, its network and volumes.
+  reset [--scope integration|graphql] [--sandbox-id <token>]
+            Default integration: discard database, sandbox, generated code and test modules.
+            GraphQL: remove only the selected functional instance's mutable resources.
+            Both preserve shared vendor caches; --sandbox-id requires --scope graphql.
   status    List every instance: worktree, state, last run, vendor key, orphan marker.
   gc [--idle <duration>]
             Remove instances whose worktree is gone (with --idle, also instances with no
@@ -94,4 +98,3 @@ m2t_main() {
     *) m2t_die "$M2T_EX_USAGE" "unknown command '$command' (see m2t --help)" ;;
   esac
 }
-

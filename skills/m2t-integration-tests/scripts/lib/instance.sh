@@ -7,7 +7,7 @@ readonly M2T_INSTANCE_VOLUMES=(app generated testmodules sandbox var)
 # ever block a run. Needs M2T_INSTANCE, M2T_WORKTREE,
 # M2T_VENDOR_KEY, M2T_VENDOR_VOLUME and M2T_RUNNER_IMAGE.
 m2t_compose() {
-  docker compose -p "$M2T_INSTANCE" -f "$M2T_HOME/compose/instance.yaml" "$@" </dev/null
+  docker compose -p "$M2T_INSTANCE" -f "$M2T_HOME/compose/${M2T_COMPOSE_FILE:-instance.yaml}" "$@" </dev/null
 }
 
 m2t_startup_timeout() {

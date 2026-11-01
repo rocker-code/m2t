@@ -1,0 +1,132 @@
+# Dedicated functional project. Never attach these mutable volumes or tmpfs DB to integration.
+x-labels: &labels
+  m2t.instance: ${M2T_INSTANCE:?}
+  m2t.worktree: ${M2T_WORKTREE:?}
+  m2t.scope: graphql
+  m2t.sandbox-id: ${M2T_SANDBOX_ID:-local}
+
+x-runner-labels: &runner-labels
+  <<: *labels
+  m2t.vendor-key: ${M2T_VENDOR_KEY:?}
+
+x-mounts: &mounts
+  - type: bind
+    source: ${M2T_WORKTREE}
+    target: /src
+    read_only: true
+  - app:/app
+  - type: volume
+    source: vendor
+    target: /app/src/vendor
+    read_only: true
+  - generated:/app/src/generated
+  - var:/app/src/var
+
+x-runtime-env: &runtime-env
+  M2T_INSTANCE: ${M2T_INSTANCE}
+  M2T_DB_HOST: db
+  M2T_DB_ROOT_PASSWORD: m2t-root
+  M2T_DB_NAME: magento_functional_tests
+  M2T_DB_USER: magento
+  M2T_DB_PASSWORD: magento
+  M2T_SEARCH_HOST: search
+  M2T_AMQP_HOST: amqp
+  M2T_VALKEY_HOST: valkey
+
+name: ${M2T_INSTANCE}
+services:
+  runner:
+    image: ${M2T_RUNNER_IMAGE:?}
+    labels: *runner-labels
+    environment:
+      <<: *runtime-env
+      M2T_OPCACHE_CLI: ${M2T_OPCACHE_CLI:-1}
+    volumes: *mounts
+    tmpfs:
+      - /m2t/etc:uid=10001,gid=10001,mode=0700
+      - /m2t/out:uid=10001,gid=10001,mode=0700
+    healthcheck:
+      test: [CMD, php, -r, 'exit(0);']
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  http:
+    # Started only after the functional snapshot and installation are ready.
+    profiles: [http]
+    image: ${M2T_RUNNER_IMAGE:?}
+    labels: *labels
+    environment: *runtime-env
+    volumes: *mounts
+    working_dir: /app/src
+    command: [php, -d, opcache.enable_cli=0, -S, '0.0.0.0:8080', -t, pub, pub/index.php]
+    networks:
+      default:
+        aliases: [magento.test]
+    healthcheck:
+      test: [CMD, php, -r, 'exit(is_resource(@fsockopen("127.0.0.1",8080))?0:1);']
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  db:
+    image: ${M2T_DB_IMAGE:-mariadb:11.4}
+    labels: *labels
+    environment:
+      MARIADB_ROOT_PASSWORD: m2t-root
+    command: [--max_allowed_packet=64M, --optimizer_use_condition_selectivity=1, --optimizer_switch=rowid_filter=off, --log_bin_trust_function_creators=1, --skip-log-bin]
+    tmpfs:
+      - /var/lib/mysql:size=${M2T_DB_TMPFS_SIZE:-2g}
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+
+  search:
+    image: ${M2T_SEARCH_IMAGE:-opensearchproject/opensearch:3}
+    labels: *labels
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: 'true'
+      DISABLE_INSTALL_DEMO_CONFIG: 'true'
+      OPENSEARCH_JAVA_OPTS: -Xms${M2T_SEARCH_HEAP:-512m} -Xmx${M2T_SEARCH_HEAP:-512m}
+    healthcheck:
+      test: [CMD-SHELL, "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+
+  amqp:
+    image: ${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}
+    labels: *labels
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 3s
+      timeout: 10s
+      retries: 60
+
+  valkey:
+    image: ${M2T_VALKEY_IMAGE:-valkey/valkey:8.1-alpine}
+    labels: *labels
+    healthcheck:
+      test: [CMD, valkey-cli, ping]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+networks:
+  default:
+    labels: *labels
+volumes:
+  vendor:
+    external: true
+    name: ${M2T_VENDOR_VOLUME:?}
+  app:
+    labels: *labels
+  generated:
+    labels: *labels
+  var:
+    labels: *labels
