@@ -44,6 +44,10 @@ Each run directory SHALL capture the combined CLI output log, the phase timings 
 - **WHEN** an instance has a previous JUnit and the new GraphQL run fails before or during `prepare`
 - **THEN** the new record marks JUnit absent/unverified with no counts, never attributes the prior report, and preserves the actual exit code
 
+#### Scenario: GraphQL preparation and test share timings
+- **WHEN** a GraphQL run executes both `prepare` and `test` after an earlier run left JUnit and `graphql-timings.tsv` in the runner
+- **THEN** this run clears both old files before preparation, preserves its preparation timings on entry to `test`, appends test and hygiene timings, clears only JUnit again before PHPUnit, and captures no prior run's JUnit or timing rows
+
 ### Requirement: Code identity of the tested working tree
 The record SHALL identify the tested repository (credential-free), worktree, HEAD and branch. Its fingerprint SHALL include staged changes, tracked edits, deletions, renames, symlinks and untracked non-ignored content in the snapshot scope. Identity SHALL be `clean`, `dirty`, `ambiguous` or `unavailable`; an unavailable identity SHALL NOT be presented as exact proof or fail the test command.
 
@@ -76,8 +80,12 @@ The record SHALL identify the tested repository (credential-free), worktree, HEA
 - **THEN** the exact output file alone is excluded consistently from the run's before/after fingerprints; writing it does not make the code identity `ambiguous`, and `m2t runs fingerprint --run <id>` can compare the same scope
 
 #### Scenario: Existing report path is a code input
-- **WHEN** a declared destination was already tracked, staged, untracked or ignored at invocation start, or points through a symlink to a source input
-- **THEN** it is not excluded; a content change is detected as `ambiguous` and no parent directory or neighboring code path is omitted
+- **WHEN** a declared destination was already tracked, staged or non-ignored untracked at invocation start, or resolves through a symlink to a fingerprintable source input
+- **THEN** it is not excluded; a monitored content change is detected as `ambiguous` and no parent directory or neighboring code path is omitted
+
+#### Scenario: Existing ignored report path copied into snapshot
+- **WHEN** a declared destination already exists as an ignored-but-copied file and its content changes during the run
+- **THEN** it is not excluded, identity remains conservatively `unavailable` with no claim to hash or detect its content, and no neighboring code path is omitted
 
 ### Requirement: Concurrent change detection
 The fingerprint SHALL be captured before the worktree snapshot is taken, after it completes and after test execution. When captures differ or a capture finds the HEAD/index changing mid-read, the record SHALL mark the identity `ambiguous` with available fingerprints; the tested code SHALL NOT be reported as either version. This comparison does not promise detection of a transient edit reverted between captures; consumers must use an otherwise stable checkout for definitive evidence.
