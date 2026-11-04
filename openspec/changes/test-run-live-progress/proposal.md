@@ -26,8 +26,13 @@ codes or the `--junit`/`--timings` reports.
   and post-run hygiene (GraphQL). Stages that do not run are not announced.
 - A failed stage is named in its result line (`<stage>: failed after <d>s
   (status N)`), next to the original command diagnostics that are already
-  printed; the GraphQL host summary `GraphQL phase failed (status N)` names the
-  stage. Exit codes and the GraphQL service-log diagnostics are unchanged.
+  printed; the GraphQL host summary names the actual failed stage, including
+  post-test hygiene instead of mislabelling it PHPUnit. An ephemeral
+  runner-to-host failure-stage signal distinguishes cleanup status from an
+  earlier PHPUnit exit code; unavailable signals get a generic summary.
+  Exit codes, `DIRTY` quarantine and GraphQL service-log diagnostics are
+  unchanged. Empty/skipped-only GraphQL discovery ends the PHPUnit stage as
+  failed with the existing status 64, not as succeeded.
 - PHPUnit (>= 10) emits one live line per test start and one per outcome on
   stderr, using PHPUnit's own event wording and native test identity, e.g.
   `Test Started (Vendor\Module\Test\FooTest::testBar)` / `Test Failed (...)`,
@@ -80,3 +85,6 @@ run log or run registry (owned by #12); no AMQP readiness recovery changes
   10.5 in the candidate image; real Rancho runs for end-to-end no-TTY evidence;
   the opt-in GraphQL consumer example asserts live lines in its log.
 - No new runtime dependency, service, credential or network access.
+- Implementation sequencing: merge #14 first, then rebase #11 on its merged
+  code, review the revised exact proposal revision and strictly validate it
+  again before Apply; no rebase or implementation is included in this plan.

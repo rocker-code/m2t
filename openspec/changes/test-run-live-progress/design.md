@@ -104,7 +104,12 @@ invalidated ...`, `reusing installation ...`, `GraphQL state: ...`,
   process still exits with PHPUnit's original status. A cleanup failure shows
   its own failure status even when an earlier PHPUnit failure takes precedence
   for the final process status. Close a failed nested restore explicitly in
-  conditional recovery flows before closing hygiene.
+  conditional recovery flows before closing hygiene. Close the runner's
+  `PHPUnit` stage only after the JUnit nonempty-discovery guard: an otherwise
+  successful PHPUnit process with zero non-skipped tests produces `PHPUnit:
+  failed ... (status 64)` and retains the existing final status 64. Hygiene
+  still runs afterward exactly as today; never report PHPUnit success before
+  the discovery guard finishes.
 
 The prerequisites check stays unannounced (sub-second, no user wait).
 Host `preparation` brackets runner lines in separate processes; the stage
@@ -180,11 +185,40 @@ filtering a stream with grep (buffering and dropped diagnostics).
 ### D5. Failure naming on the GraphQL host
 
 `cmd_graphql.sh` keeps a local `failed_stage` set by each host stage that
-fails (`services`, `snapshot sync`, `preparation`, `HTTP readiness`,
-`PHPUnit`) and replaces `GraphQL phase failed (status N)` with
-`GraphQL <stage> failed (status N); service diagnostics follow`. The service
-and Magento log excerpts, JUnit and timings export and the returned status are
-unchanged. `m2t_record_last_run` stays where it is.
+fails (`services`, `snapshot sync`, `preparation`, `HTTP readiness`). After
+`m2t-graphql test`, the runner may have failed during PHPUnit, the empty-suite
+guard or post-test hygiene. Its exit status alone does not identify which:
+`runner/bin/m2t-graphql` preserves an earlier PHPUnit failure even when a
+subsequent restore fails. Do not assign `failed_stage=PHPUnit` merely because
+the runner command returned nonzero.
+
+The host generates a per-invocation, non-secret freshness token and passes it
+to `m2t-graphql test` through its existing `docker compose exec` environment.
+The runner clears `/m2t/out/test-failure-stage` (the existing per-instance
+tmpfs, not a persistent run log or registry) at the start of each `test`
+invocation and atomically writes a bounded
+`v1<TAB><token><TAB>PHPUnit<TAB><status>` marker when PHPUnit or the
+empty-discovery guard fails. A later hygiene failure overwrites it with
+`v1<TAB><token><TAB>data hygiene<TAB><hygiene-status>` before runner exit.
+The marker is advisory observability only: failure to write it cannot change
+the run's status, reports or cleanup. The host reads it under the existing
+instance lock only after a nonzero runner return and accepts only the current
+token, these exact stage names and a decimal nonzero stage status. A missing,
+malformed or stale marker (including when Docker never starts the runner)
+falls back to `test run`, never an assumed PHPUnit failure. Neither the host
+nor the runner changes `DIRTY` to `READY` after failed restore; existing
+quarantine and later recovery remain authoritative. No test selection or
+consumer file is changed.
+
+The summary is `GraphQL <stage> failed (status N); service diagnostics follow`
+when stage status equals the final run status, or `GraphQL <stage> failed
+(stage status S; run status N); service diagnostics follow` when an earlier
+PHPUnit failure N takes precedence over a later hygiene failure S. Preserve
+the failing command's diagnostic, the service and Magento log excerpts, JUnit
+and timings export and the original return code. `m2t_record_last_run` stays
+where it is. The stage result lines in the runner are independent of this
+host summary and show hygiene failure even when the final exit code remains
+the earlier PHPUnit code.
 
 ### D6. Test plan (risk-based, per TEST_STRATEGY)
 
@@ -196,7 +230,9 @@ unchanged. `m2t_record_last_run` stays where it is.
 | `m2t test` services fail via `m2t_die 69` | Stage-named failure, exit 69 | CLI (Bats) | `progress.bats` |
 | GraphQL probe failure | Readiness named, exit 69, no PHPUnit call | CLI (Bats) | Extend `tests/cli/graphql-command.bats` |
 | GraphQL preparation failure; failing PHPUnit with reports | Stage named; reports and status preserved | CLI (Bats) | Extend the two existing report tests in `graphql-command.bats` |
-| PHPUnit fails but GraphQL restore succeeds | Hygiene says done; earlier PHPUnit status 1 and JUnit/TSV retained | Runner live + CLI (Bats) | `tests/live/live-progress.sh` for test behavior; extend report test in `graphql-command.bats` and verify hygiene in Rancho run |
+| PHPUnit fails but GraphQL restore succeeds | Hygiene says done, marker remains PHPUnit; earlier status 1 and JUnit/TSV retained | Runner live + CLI (Bats) | `tests/live/live-progress.sh` for test behavior; extend report test in `graphql-command.bats` and verify hygiene in Rancho run |
+| PHPUnit passes but empty JUnit discovery guard rejects selection | PHPUnit stage ends after guard as failed 64, never done; hygiene and reports preserved | Runner (controlled JUnit fixture) + CLI (Bats) | Extend `tests/live/graphql-state.sh` or a focused runner fixture and `tests/cli/graphql-command.bats` to assert marker/summary, exact status 64 and no false success line |
+| Baseline restore fails after PHPUnit, with and without an earlier PHPUnit failure | Restore and hygiene failure lines with actual stage status, original restore diagnostic, DIRTY quarantine, JUnit and partial TSV retained; final 69 without earlier failure or original PHPUnit status when earlier failure exists; host names hygiene, not PHPUnit | Runner live (controlled restore fault) + CLI (Bats) | Extend `tests/live/graphql-state.sh` fault-injection fixture and `tests/cli/graphql-command.bats` for valid/missing marker, differing stage/run statuses, unchanged export and status |
 | AMQP one-retry succeeds | Exactly one `services` result line (subshell risk) | CLI (Bats) | Extend existing AMQP test in `graphql-command.bats` |
 | Prologue: missing autoloader -> one warning, script exit code kept; non-`phpunit` argv -> silent; fake PHPUnit event API stub -> exact line format, no message text; PHP syntax | Fail-open; line format; no leaks | Runner (Bats, php in test image) | New `tests/runner/live-progress.bats` with a fake `vendor/` in `$BATS_TEST_TMPDIR` |
 | Image ships the loader at `/m2t/lib` and it lints | Payload present, not shadowed by tmpfs | Image smoke | Extend `tests/image-smoke.sh` |
@@ -204,9 +240,10 @@ unchanged. `m2t_record_last_run` stays where it is.
 | Payload removed from a derived image | Fail-open end to end | Live | Same script, second phase |
 | Real Rancho GraphQL (cold and warm) and integration runs piped through `cat` (no TTY) | End-to-end live output, Magento bootstrap coexistence, restore/hygiene lines | Live (manual, Docker + Rancho worktree) | Recorded in the PR; the opt-in `graphql-consumer-example.yml` greps `run.log` for selection, stage and `Test Started (` lines |
 
-Runner stage placement inside `m2t-graphql` and `m2t-run` is not unit-testable
-without a database; it is proven by the real Rancho runs and reviewed against
-D2. No existing test is removed or weakened.
+Runner stage placement inside `m2t-graphql` and `m2t-run` is not fully
+unit-testable without a database; cover the empty-discovery and restore
+failure transitions with existing controlled live GraphQL fixtures, then
+verify the full path in Rancho. No existing test is removed or weakened.
 
 ## Risks / Trade-offs
 
@@ -226,11 +263,16 @@ D2. No existing test is removed or weakened.
   issue requires always-on output.
 - [One-time rebuild] New image ID invalidates the vendor cache key and the
   GraphQL fingerprint -> expected one cold run; noted in README.
-- [Concurrent milestone work] #12 (run registry, will capture this output),
-  #14 (integration services/AMQP in `cmd_test.sh`, `instance.sh`,
-  `cmd_graphql.sh`) and #15 (grouped runs over `cmd_test.sh`) touch the same
-  functions -> serialize: merge #11 first or rebase the later one; #13 touches
-  `m2t-sync`/`m2t-vendor-build` and only possibly `runner/Dockerfile`.
+- [Concurrent milestone work] #14 (integration services/AMQP in
+  `cmd_test.sh`, `instance.sh`, `cmd_graphql.sh`) must merge first. Hold #11
+  Apply until then; rebase #11's branch on the merged #14 baseline, inspect
+  the changed service and error paths, revise any affected OpenSpec artifacts,
+  obtain a new review and rerun strict validation against the resulting exact
+  proposal revision before implementation. Do not reuse this revision's
+  review/validation for a rebased or revised plan. #12 (run registry) and
+  #15 (grouped runs) also touch nearby functions and need conflict
+  coordination; #13 touches `m2t-sync`/`m2t-vendor-build` and possibly
+  `runner/Dockerfile`.
 
 ## Migration Plan
 

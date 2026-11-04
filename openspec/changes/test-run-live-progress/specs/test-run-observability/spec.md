@@ -51,10 +51,10 @@ The announced stages SHALL cover runner image acquisition, vendor cache preparat
 
 #### Scenario: Sandbox restore after tests is visible
 - **WHEN** a GraphQL test run leaves data that differs from the clean baseline
-- **THEN** stderr shows the data hygiene result and a baseline restore start line and result line with its duration
+- **THEN** stderr shows data hygiene starting, baseline restore starting and ending with its duration, and the data hygiene result after restore
 
 ### Requirement: Stage-named failure diagnostics
-When an announced stage fails, its result line SHALL name the stage and the failing status, the original diagnostics of the failing command SHALL still be printed, and the command SHALL exit with the same status as before this change. A failing stage SHALL NOT be reported as succeeded and later stages that do not run SHALL NOT be announced. The GraphQL failure summary SHALL name the failed stage before its existing service and Magento log excerpts.
+When an announced stage fails, its result line SHALL name the stage and its failure status, and the original command diagnostics SHALL remain visible. A failing stage SHALL NOT be reported as succeeded, and later stages that do not run SHALL NOT be announced. The final exit code SHALL preserve existing precedence: an earlier PHPUnit failure takes priority over a later GraphQL hygiene failure.
 
 #### Scenario: HTTP readiness failure names the stage
 - **WHEN** the GraphQL endpoint does not return valid `storeConfig` JSON within the probe timeout
@@ -67,6 +67,21 @@ When an announced stage fails, its result line SHALL name the stage and the fail
 #### Scenario: Integration service startup failure
 - **WHEN** the integration instance does not become healthy within the startup timeout
 - **THEN** stderr shows the services start line, the existing health diagnostic naming failed services and a services failure line, and `m2t test` exits 69
+
+### Requirement: GraphQL failure attribution and quarantine preserved
+The GraphQL host summary SHALL identify a verified failing stage before its existing service and Magento log excerpts, never mislabel a post-test hygiene failure as PHPUnit. If the stage status differs from the final run status, it SHALL report both. If the ephemeral runner stage signal is unavailable or invalid, the summary SHALL use generic `test run`; that signal SHALL NOT alter the status, reports or sandbox state.
+
+#### Scenario: Post-test baseline restore fails after a passing PHPUnit process
+- **WHEN** GraphQL PHPUnit produced JUnit successfully but restoring a dirty baseline fails
+- **THEN** stderr contains baseline restore start and failure lines with duration and its actual failure status, the original restore diagnostic and quarantine warning, a data hygiene failure line and a host summary naming data hygiene rather than PHPUnit; the sandbox remains `DIRTY`, available JUnit and partial timings export as before, and the command exits 69
+
+#### Scenario: Restore fails after an earlier PHPUnit failure
+- **WHEN** GraphQL PHPUnit exits 1 and subsequent baseline restore fails with a different status
+- **THEN** stderr names both baseline restore and data hygiene as failed, the host summary names data hygiene and distinguishes its stage status from the final status, the sandbox remains `DIRTY`, available JUnit and partial timings are retained, and the command still exits with the original PHPUnit status 1
+
+#### Scenario: Missing or stale runner signal
+- **WHEN** the test runner fails without an attributable signal for this invocation
+- **THEN** the host uses `test run` in the failure summary without assuming PHPUnit failed, still prints existing diagnostics and returns the original status
 
 ### Requirement: Live per-test PHPUnit progress
 When the project runs PHPUnit 10 or later, both commands SHALL print on stderr, while PHPUnit is running, one line when each test starts and one line for each outcome PHPUnit reports for it, with no TTY, no user flag and no change to the consumer's PHPUnit configuration. A test PHPUnit skips before preparing it MAY show only its outcome line.
@@ -106,11 +121,15 @@ PHPUnit's native stdout SHALL be unchanged: progress, totals, duration and origi
 - **THEN** stdout contains PHPUnit's failure summary with the assertion message, diff and file and line, the totals line and the duration, and the command exits 1
 
 ### Requirement: Reports and exit codes preserved
-Exit codes, JUnit export, the GraphQL empty-discovery guard and the `--timings` report (header, phase names, number format and exit-code column) SHALL keep their current semantics, on success and on failure.
+Exit codes, JUnit export, the GraphQL empty-discovery guard and the `--timings` report (header, phase names, number format and exit-code column) SHALL keep their current semantics, on success and on failure. The GraphQL PHPUnit stage SHALL close only after the empty-discovery guard has run; an empty or skipped-only selection returning 64 SHALL NOT produce a PHPUnit success stage line.
 
 #### Scenario: Reports exported on failure
 - **WHEN** a GraphQL run with `--junit` and `--timings` has a failing test
 - **THEN** the JUnit file and the timings report are written on the host as before and the command exits 1
+
+#### Scenario: PHPUnit exits zero but discovers no executable tests
+- **WHEN** a GraphQL filter selects no tests, or only skipped tests, and PHPUnit exits 0
+- **THEN** stderr prints the existing empty-discovery diagnostic and a PHPUnit stage failure line with status 64 rather than a success line; hygiene still runs, the JUnit and requested timings retain their existing semantics, and the command exits 64
 
 #### Scenario: Timings report unchanged
 - **WHEN** an operator passes `--timings` to `m2t test`
