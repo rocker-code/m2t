@@ -55,8 +55,13 @@ Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 | Acesso ao repositório e ao package `rocker-code/m2t` (privados) | `gh repo view rocker-code/m2t` |
 | Memória: cerca de 1,5 GB por instância ociosa, mais o PHP durante a execução | `free -h` |
 
-Os arquivos da worktree precisam ser legíveis por outros usuários, porque o runner os lê com um
-usuário fixo sem privilégios. As permissões padrão do git (0644/0755) já atendem.
+As entradas necessárias da worktree precisam ser legíveis por outros usuários, porque o build do
+vendor usa um usuário fixo sem privilégios. As permissões padrão do git (0644/0755) já atendem.
+O m2t **não lê nem copia** os arquivos runtime do host `src/app/etc/env.php`, `src/auth.json`,
+`src/.env`, `src/nginx.conf`, `src/dev/tests/integration/etc/install-config-mysql.php`,
+`src/dev/tests/api-functional/config/install-config-mysql.php` e o `.env` da raiz: podem ser
+protegidos (0600). Os templates versionados (`*.dist`, `*.sample`, `*.template`) continuam sendo
+copiados; a configuração dos testes é gerada no sandbox isolado.
 
 O projeto testado precisa ter o layout com `src/composer.json`, `src/composer.lock` e
 `src/dev/tests/integration`.
@@ -534,7 +539,7 @@ suíte por partes.
 | --- | --- |
 | `not inside a Magento worktree` (65) | Rode dentro da worktree ou use `--worktree`. Ela precisa ter `src/composer.json` e `src/dev/tests/integration`. |
 | `building the vendor cache needs Composer repository credentials` (70) | Defina `M2T_COMPOSER_AUTH_FILE` ou `COMPOSER_AUTH`. |
-| `vendor cache build failed` (70) | A saída do Composer aparece acima. Corrija (credenciais, rede, lock) e rode de novo. Builds falhos ou interrompidos nunca são usados. |
+| `vendor cache build failed` (70) | Consulte a saída acima (preflight ou Composer), corrija a causa e rode de novo. Builds falhos ou interrompidos nunca são usados. |
 | `cannot pull runner image ... docker login ghcr.io` (78) | Faça o login do passo 4 da [opção A](#opção-a-pela-skill-skillssh), ou confira se a tag existe. |
 | `did not become healthy` (69) | `docker compose -p <instância> logs <serviço>`. Causas comuns: pouca memória para o OpenSearch (reduza `M2T_SEARCH_HEAP`) ou download lento de imagem (aumente `M2T_STARTUP_TIMEOUT`). |
 | `Allowed memory size of ... exhausted` | Aumente `M2T_PHP_MEMORY_LIMIT` (`6G` ou `-1`) ou rode menos módulos por vez. |
@@ -542,6 +547,7 @@ suíte por partes.
 | `waiting for instance ...` | Outra execução na mesma worktree está em andamento. Espere, ou use `--no-wait`; `m2t status` mostra o que está ocupado. |
 | Sandbox quebrado ou meio instalado | `m2t reset` e rode de novo. Se o container do banco reiniciou (perdendo o tmpfs), o m2t percebe sozinho e limpa o sandbox antigo. |
 | `cannot read the worktree` | Os arquivos da worktree precisam ser legíveis por outros usuários. |
+| `cannot read required input src/<caminho>` (70 no vendor, 78 no snapshot) | A fase indicada não pode ler uma entrada necessária. Torne esse arquivo ou diretório legível para o runner, sem alterar os arquivos runtime protegidos listados em [Requisitos](#requisitos). O build falho não grava marker de cache. |
 | `docker: permission denied` | Seu usuário precisa estar no grupo `docker` (`sudo usermod -aG docker $USER` e um novo login). |
 
 ## Como funciona
@@ -564,7 +570,8 @@ suíte por partes.
 - **Runner:** `runner/Dockerfile` (PHP 8.4 CLI com as extensões do CI do Rancho, Composer 2,
   cliente MariaDB e rsync), rodando como o usuário `m2t` (UID 10001).
 - **Cópia da worktree:** antes de cada execução, `rsync -a --delete` de `/src` para `/app`,
-  excluindo os caminhos que são volumes.
+  excluindo os caminhos que são volumes e os arquivos runtime listados em Requisitos; cópias
+  antigas desses arquivos no volume da instância são removidas nos dois escopos.
 - **Vendor:** a chave são os 16 primeiros dígitos hex de
   `sha256(sha256(composer.json) + sha256(composer.lock) + ID da imagem)`. O build copia `src/`
   para uma pasta descartável, roda `composer install` lá e guarda só o `vendor/` no volume. O
@@ -600,7 +607,7 @@ tests/live/graphql-amqp.sh <imagem-candidata>         # AMQP fresco/cookie priva
 tests/live/graphql-adapter.sh <imagem-candidata> <Rancho-pinned>  # template seguro
 tests/live/graphql-inputs.sh <imagem-candidata> <Rancho-pinned>   # classificação
 tests/live/graphql-state.sh <imagem-candidata>         # marcador de baseline
-tests/live/graphql-sync.sh <imagem-candidata>          # módulos transitórios após interrupção
+tests/live/graphql-sync.sh <imagem-candidata>          # exclusões runtime, cópias antigas, entradas ilegíveis e módulos transitórios
 tests/live/vendor-build.sh <worktree A> <worktree B>          # builds concorrentes e interrompidos
 tests/live/no-credentials.sh ~/.composer/auth.json [log...]   # nenhuma credencial vazada
 ```

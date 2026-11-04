@@ -4,31 +4,29 @@
 set -euo pipefail
 # shellcheck source=m2t-lib.sh
 source /m2t/bin/m2t-lib.sh
+# shellcheck source=m2t-snapshot-lib.sh
+source /m2t/bin/m2t-snapshot-lib.sh
 
 if ! find /src -maxdepth 0 -readable >/dev/null 2>&1 || [[ ! -r /src/src/composer.json ]]; then
   m2t_die "$M2T_EX_CONFIG" "cannot read the worktree; its files must be readable by other users"
 fi
 
-# Functional snapshots never import a checkout's ignored development/production env.php.
-# This filter also deletes a stale snapshot copy; the adapter creates a fresh sandbox-only file.
-filters=()
+# Host runtime files (env.php, auth.json, .env, nginx.conf, generated install configs) are never
+# read or copied in either scope, and a copy left in a reused snapshot by an earlier m2t is
+# deleted: rsync --delete keeps excluded receiver files. Test configuration comes only from
+# m2t-install-config (integration) and the GraphQL adapter's rendering of the templates.
+mapfile -t runtime < <(m2t_snapshot_runtime_paths /src/)
+rm -f "${runtime[@]/#//app}"
+skipped=("${runtime[@]}" /.git /src/vendor /src/generated /src/var /src/dev/tests/integration/tmp)
 if [[ ${M2T_SCOPE:-integration} == graphql ]]; then
-  filters+=(--filter='- /src/app/etc/env.php' --filter='- /src/auth.json' \
-    --filter='- /src/.env' --filter='- /.env' \
-    --filter='- /src/dev/tests/api-functional/config/install-config-mysql.php')
-  rm -f /app/src/app/etc/env.php /app/src/auth.json /app/src/.env /app/.env \
-    /app/src/dev/tests/api-functional/config/install-config-mysql.php
+  phase="GraphQL snapshot"
 else
+  phase="integration snapshot"
   # Integration keeps its separately deployed Magento test modules intact.
-  filters+=(--exclude=/src/app/code/Magento)
+  skipped+=(/src/app/code/Magento)
 fi
-rsync -a --delete --chown=m2t:m2t "${filters[@]}" \
-  --exclude=/.git \
-  --exclude=/src/vendor \
-  --exclude=/src/generated \
-  --exclude=/src/var \
-  --exclude=/src/dev/tests/integration/tmp \
-  /src/ /app/ \
+m2t_snapshot_preflight "$phase" "$M2T_EX_CONFIG" /src "" "${skipped[@]}"
+rsync -a --delete --chown=m2t:m2t "${skipped[@]/#/--exclude=}" /src/ /app/ \
   || m2t_die "$M2T_EX_CONFIG" "cannot snapshot the worktree; its files must be readable by other users"
 
 # API-functional PHPUnit can deploy partial Magento/TestModule* trees and be killed before
