@@ -69,22 +69,31 @@ assert_snapshot
   || { echo 'interrupted GraphQL test module survived synchronization' >&2; exit 1; }
 
 # Root normally bypasses DAC restrictions, so remove both capabilities to exercise preflight.
-printf 'required input\n' >"$tmp/src/src/app/code/Rancho/Locked.php"
-chmod 600 "$tmp/src/src/app/code/Rancho/Locked.php"
-locked_state=$(source_state)
-for scope in integration graphql; do
-  phase="integration snapshot"
+assert_unreadable_input() {
+  local scope=$1 path=$2 expected_state=$3 phase="integration snapshot" output status
   [[ $scope == graphql ]] && phase="GraphQL snapshot"
   if output=$(docker run --rm --network none --user root \
     --cap-drop DAC_OVERRIDE --cap-drop DAC_READ_SEARCH -e M2T_SCOPE="$scope" \
     -v "$tmp/src:/src:ro" -v "$tmp/app:/app" "$image" m2t-sync 2>&1); then
-    echo "$scope unexpectedly synchronized an unreadable required input" >&2
+    echo "$scope unexpectedly synchronized unreadable $path" >&2
     exit 1
   else
     status=$?
   fi
-  [[ $status -eq 78 && $output == *"$phase: cannot read required input src/app/code/Rancho/Locked.php"* ]] \
+  [[ $status -eq 78 && $output == *"$phase: cannot read required input $path;"* ]] \
     || { printf 'unexpected %s failure (%s): %s\n' "$scope" "$status" "$output" >&2; exit 1; }
-  [[ $locked_state == "$(source_state)" ]] || { echo 'source changed on failure' >&2; exit 1; }
+  [[ $expected_state == "$(source_state)" ]] || { echo 'source changed on failure' >&2; exit 1; }
+}
+printf 'required input\n' >"$tmp/src/src/app/code/Rancho/Locked.php"
+chmod 600 "$tmp/src/src/app/code/Rancho/Locked.php"
+locked_state=$(source_state)
+for scope in integration graphql; do
+  assert_unreadable_input "$scope" src/app/code/Rancho/Locked.php "$locked_state"
+done
+chmod 644 "$tmp/src/src/app/code/Rancho/Locked.php"
+chmod 600 "$tmp/src/src/composer.json"
+locked_state=$(source_state)
+for scope in integration graphql; do
+  assert_unreadable_input "$scope" src/composer.json "$locked_state"
 done
 echo 'Both scopes exclude runtime files, remove stale copies and report unreadable required inputs'

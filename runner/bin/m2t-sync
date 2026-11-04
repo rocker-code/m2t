@@ -7,10 +7,6 @@ source /m2t/bin/m2t-lib.sh
 # shellcheck source=m2t-snapshot-lib.sh
 source /m2t/bin/m2t-snapshot-lib.sh
 
-if ! find /src -maxdepth 0 -readable >/dev/null 2>&1 || [[ ! -r /src/src/composer.json ]]; then
-  m2t_die "$M2T_EX_CONFIG" "cannot read the worktree; its files must be readable by other users"
-fi
-
 # Host runtime files (env.php, auth.json, .env, nginx.conf, generated install configs) are never
 # read or copied in either scope, and a copy left in a reused snapshot by an earlier m2t is
 # deleted: rsync --delete keeps excluded receiver files. Test configuration comes only from
@@ -26,6 +22,9 @@ else
   skipped+=(/src/app/code/Magento)
 fi
 m2t_snapshot_preflight "$phase" "$M2T_EX_CONFIG" /src "" "${skipped[@]}"
+if [[ ! -r /src/src/composer.json ]]; then
+  m2t_die "$M2T_EX_CONFIG" "cannot read the worktree; its files must be readable by other users"
+fi
 rsync -a --delete --chown=m2t:m2t "${skipped[@]/#/--exclude=}" /src/ /app/ \
   || m2t_die "$M2T_EX_CONFIG" "cannot snapshot the worktree; its files must be readable by other users"
 
