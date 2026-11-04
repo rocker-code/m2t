@@ -36,6 +36,14 @@ Each run directory SHALL capture the combined CLI output log, the phase timings 
 - **WHEN** `--junit <host-path>` and `--timings <host-path>` are given
 - **THEN** those paths receive the same reports as before this change and the run directory also holds its own copies
 
+#### Scenario: Old report after early integration failure
+- **WHEN** an instance has a previous JUnit and the new integration run fails during image, vendor, services or snapshot before PHPUnit starts
+- **THEN** the new record marks JUnit absent/unverified with no counts, never copies the prior report, and preserves the actual exit code
+
+#### Scenario: Old report after early GraphQL failure
+- **WHEN** an instance has a previous JUnit and the new GraphQL run fails before or during `prepare`
+- **THEN** the new record marks JUnit absent/unverified with no counts, never attributes the prior report, and preserves the actual exit code
+
 ### Requirement: Code identity of the tested working tree
 The record SHALL identify the tested repository (credential-free), worktree, HEAD and branch. Its fingerprint SHALL include staged changes, tracked edits, deletions, renames, symlinks and untracked non-ignored content in the snapshot scope. Identity SHALL be `clean`, `dirty`, `ambiguous` or `unavailable`; an unavailable identity SHALL NOT be presented as exact proof or fail the test command.
 
@@ -62,6 +70,14 @@ The record SHALL identify the tested repository (credential-free), worktree, HEA
 #### Scenario: Ignored file copied into the snapshot
 - **WHEN** an ignored file outside the sync exclusions is present
 - **THEN** the identity is `unavailable` with a generic reason that does not disclose the ignored file name or contents
+
+#### Scenario: Newly created declared report in the worktree
+- **WHEN** a declared `--timings` or `--junit` destination was absent at invocation start and the run creates it inside the worktree
+- **THEN** the exact output file alone is excluded consistently from the run's before/after fingerprints; writing it does not make the code identity `ambiguous`, and `m2t runs fingerprint --run <id>` can compare the same scope
+
+#### Scenario: Existing report path is a code input
+- **WHEN** a declared destination was already tracked, staged, untracked or ignored at invocation start, or points through a symlink to a source input
+- **THEN** it is not excluded; a content change is detected as `ambiguous` and no parent directory or neighboring code path is omitted
 
 ### Requirement: Concurrent change detection
 The fingerprint SHALL be captured before the worktree snapshot is taken, after it completes and after test execution. When captures differ or a capture finds the HEAD/index changing mid-read, the record SHALL mark the identity `ambiguous` with available fingerprints; the tested code SHALL NOT be reported as either version. This comparison does not promise detection of a transient edit reverted between captures; consumers must use an otherwise stable checkout for definitive evidence.
@@ -90,11 +106,15 @@ Each record SHALL expose exactly one state: `preparing`, `running`, `detached`, 
 - **THEN** the run is not reported as active on that basis
 
 ### Requirement: Reconciliation after abrupt loss
-A query SHALL reconcile a run whose original CLI is gone. A verified orphan lock holder or correctly attributed live runner SHALL yield `detached`; otherwise persist provisional `incomplete` with unknown result and verification details. `incomplete` SHALL remain re-verifiable (`terminal: false`); only an observed CLI exit can finalize a result.
+A query SHALL reconcile a run whose original CLI is gone. Only a correctly attributed live runner SHALL yield `detached`; an orphan lock holder alone SHALL yield provisional `incomplete` with its source and unknown result. `incomplete` SHALL remain re-verifiable (`terminal: false`); only an observed CLI exit can finalize a result.
 
 #### Scenario: CLI killed while the runner continues
 - **WHEN** the host CLI is killed with SIGKILL while PHPUnit keeps running in the runner
-- **THEN** a query reports `detached` (source `orphaned-client` while an orphaned child of the CLI still holds the run lock, else `runner-session`) and no result
+- **THEN** a query reports `detached` with `verification.runner: alive` only after proving the matching runner ID, session ID and process start identity, and reports no test result
+
+#### Scenario: Orphaned tee without a runner
+- **WHEN** the original CLI is gone and an orphaned tee or Compose child still holds its run lock but no matching runner session is proven alive
+- **THEN** the state is provisional `incomplete` with source `orphaned-client`, runner `gone` or `unverified`, null exit code and no claim that PHPUnit is active
 
 #### Scenario: CLI and runner both gone
 - **WHEN** the host CLI was killed and no runner session with that run ID is alive
@@ -122,6 +142,10 @@ On every exit path the CLI SHALL finalize its record with the original exit code
 #### Scenario: PHPUnit failure with report
 - **WHEN** PHPUnit fails tests and writes JUnit
 - **THEN** the record is `failed` with exit code 1 and JUnit counts for tests, assertions, failures, errors and skipped
+
+#### Scenario: Registry I/O fails
+- **WHEN** registry directory creation, lock acquisition, forwarding tee's log-file write, JSON or checksum write fails while the command runs under `set -euo pipefail`
+- **THEN** registry handling warns, records missing or partial evidence when possible and never masks the original test/GraphQL exit code or live output; an unqueryable run ID is not announced
 
 ### Requirement: Run query interface
 `m2t runs` SHALL list runs newest first and `m2t runs show <run-id>` SHALL describe one run, both in human-readable form by default and as `m2t.run` JSON with `--json`. Every answer SHALL include when and how the state was verified. An unknown run ID SHALL exit 64.
@@ -176,7 +200,7 @@ Run records SHALL NOT contain credentials, Composer auth contents or paths, envi
 - **THEN** it is accessible only by the owning user
 
 ### Requirement: Portable export and integrity verification
-`m2t runs export <run-id> <dest-dir>` SHALL write a private portable directory with sanitized metadata, relative artifact names and `SHA256SUMS`. Logs and JUnit SHALL be excluded by default; opt-in flags SHALL warn that they need review. `m2t runs verify <run-id|dir>` SHALL check included artifact hashes (0 intact, 1 missing/mismatch) without treating missing evidence as test success.
+`m2t runs export <run-id> <dest-dir>` SHALL write a private portable directory with sanitized metadata, relative artifact names and `SHA256SUMS` covering the exact exported `run.json` and included artifacts. Logs and JUnit SHALL be excluded by default; opt-in flags SHALL warn that they need review. `m2t runs verify <run-id|dir>` SHALL check metadata and included artifact hashes (0 intact, 1 missing/mismatch). Checksums SHALL NOT be presented as authenticity or proof of test sufficiency.
 
 #### Scenario: Verify from another directory
 - **WHEN** an exported run is moved to another directory or host and verified there
@@ -185,6 +209,14 @@ Run records SHALL NOT contain credentials, Composer auth contents or paths, envi
 #### Scenario: Tampered or missing artifact
 - **WHEN** an exported artifact's content changes or a file declared present is missing
 - **THEN** verify exits 1 and names the artifact
+
+#### Scenario: Tampered metadata
+- **WHEN** `run.json` is changed or removed without changing its `SHA256SUMS` entry, in either the local record or a portable export
+- **THEN** `runs verify` exits 1 and names `run.json` before trusting its contents
+
+#### Scenario: Rewritten manifest is not authentication
+- **WHEN** a consumer receives a bundle whose files and `SHA256SUMS` could both have been replaced
+- **THEN** a matching checksum proves only consistency of those bytes, not their trusted origin or that tests passed; the consumer checks provenance and required gates separately
 
 #### Scenario: Logs excluded by default
 - **WHEN** export runs without `--include-logs`
