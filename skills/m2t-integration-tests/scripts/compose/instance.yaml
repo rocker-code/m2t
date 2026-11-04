@@ -104,6 +104,19 @@ services:
   amqp:
     image: ${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}
     labels: *resource-labels
+    # Pre-create a private test-only cookie owned by the rabbitmq uid before the broker starts,
+    # as graphql.yaml does: otherwise the root healthcheck's Erlang CLI can create a root-owned
+    # cookie first and the broker fails with eacces. The image's data volume is kept; the chown
+    # also repairs a cookie left root-owned by an earlier boot.
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        if [ ! -s /var/lib/rabbitmq/.erlang.cookie ]; then
+          head -c 32 /dev/urandom | base64 > /var/lib/rabbitmq/.erlang.cookie
+        fi
+        chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie
+        chmod 0400 /var/lib/rabbitmq/.erlang.cookie
+        exec docker-entrypoint.sh rabbitmq-server
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 3s

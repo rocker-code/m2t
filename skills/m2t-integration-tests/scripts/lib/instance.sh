@@ -17,6 +17,103 @@ m2t_startup_timeout() {
   printf '%s\n' "$timeout"
 }
 
+# Only the active Compose profile belongs to the readiness set. In particular, an
+# intentionally stopped GraphQL HTTP container may still appear in `ps -a`.
+m2t_service_states() {
+  local services states
+  services=$(m2t_compose config --services 2>/dev/null) || return 1
+  states=$(m2t_compose ps -a --format '{{.Service}}	{{.State}}	{{.Health}}' 2>/dev/null) || return 1
+  awk -F '\t' 'NR == FNR { if ($1 != "") { wanted[$1] = 1; order[++n] = $1 }; next }
+    $1 in wanted || n == 0 { state[$1] = $2; health[$1] = $3; seen[$1] = 1;
+      if (n == 0) raw[++r] = $0 }
+    END { if (n == 0) { for (i = 1; i <= r; i++) print raw[i] }
+      else for (i = 1; i <= n; i++) {
+        s = order[i]; printf "%s\t%s\t%s\n", s, (s in seen ? state[s] : "missing"), health[s]
+      } }' <(printf '%s\n' "$services") <(printf '%s\n' "$states")
+}
+
+# Redact config values and URL userinfo without masking the Erlang cookie path.
+m2t_redact() {
+  sed -E \
+    -e 's@([[:alpha:]][[:alnum:].+-]*://)[^/@[:space:]]+\@@\1[REDACTED]\@@g' \
+    -e "s@(^|[^[:alnum:]_./])([\"']?)(([[:alnum:]_]+_)*authorization)\\2([[:space:]]*[:=][[:space:]]*[\"']?)(Bearer|Basic)[[:space:]]+[^\"',[:space:]]+@\\1\\2\\3\\2\\5[REDACTED]@Ig" \
+    -e "s@(^|[^[:alnum:]_./])([\"']?)(([[:alnum:]_]+_)*(password|passwd|pwd|secret|token|cookie|authorization|api[_-]?key))\\2([[:space:]]*[:=][[:space:]]*[\"']?)[^\"',[:space:]]+@\\1\\2\\3\\2\\6[REDACTED]@Ig"
+}
+
+# Print only services which failed or are still starting. Never read the cookie file.
+m2t_service_diagnostics() {
+  local states=$1 service state health id output logs
+  while IFS=$'\t' read -r service state health; do
+    [[ -n $service ]] || continue
+    if [[ $state == running && $health != unhealthy && $health != starting ]]; then
+      continue
+    fi
+    id=$(m2t_compose ps -a -q "$service" 2>/dev/null) || id=
+    output='no healthcheck'
+    if [[ -n $id ]]; then
+      output=$(docker inspect --format '{{if .State.Health}}{{range .State.Health.Log}}{{.Output}}{{end}}{{else}}no healthcheck{{end}}' "$id" 2>/dev/null) || output='healthcheck unavailable'
+    fi
+    logs=$(m2t_compose logs --tail 40 "$service" 2>/dev/null) || logs='logs unavailable'
+    {
+      printf '  %s: state=%s health=%s\n' "$service" "$state" "${health:-none}"
+      printf '  last healthcheck output:\n%s\n' "$output" | tail -n 12
+      printf '  last 40 log lines:\n%s\n' "$logs"
+    } | m2t_redact >&2
+  done <<<"$states"
+}
+
+# Returns instead of exiting, allowing callers to record a failed services phase.
+# Both callers hold their instance lock before invoking this helper.
+m2t_services_ready() {
+  local started status=0 states='' failed='' amqp_log='' cause=unknown actions=none first_err
+  started=$(date +%s%3N)
+  first_err="$M2T_TMP/readiness-first.err"
+  (m2t_instance_up) 2>"$first_err" || status=$?
+  if ((status == M2T_EX_SERVICE)); then
+    if ! docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+      cause='Docker daemon became unreachable during readiness'
+    else
+      states=$(m2t_service_states) || states=
+      failed=$(awk -F '\t' '$2 != "running" || $3 == "unhealthy" { print $1 }' <<<"$states")
+      if [[ $failed == amqp ]]; then
+        amqp_log=$(m2t_compose logs --tail 100 amqp 2>/dev/null) || amqp_log=
+        if grep -Fq 'Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces' <<<"$amqp_log"; then
+          cause='AMQP Erlang cookie unreadable (eacces)'
+          actions='amqp restart x1'
+          m2t_warn "services: $cause; restarting only AMQP of instance $M2T_INSTANCE (1/1)"
+          if m2t_compose restart amqp >/dev/null 2>"$M2T_TMP/readiness-restart.err"; then
+            status=0
+            (m2t_instance_up) 2>"$M2T_TMP/readiness-second.err" || status=$?
+          fi
+          if ((status != 0)); then
+            # The daemon may disappear during restart or the second readiness proof.
+            # Retain the one attempted action; never turn this into another retry.
+            if ! docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+              cause='Docker daemon became unreachable during readiness'
+            fi
+            status=$M2T_EX_SERVICE
+          fi
+        fi
+      fi
+    fi
+  fi
+  local elapsed=$(($(date +%s%3N) - started))
+  if ((status != 0)); then
+    { cat "$first_err"; [[ ! -f $M2T_TMP/readiness-second.err ]] || cat "$M2T_TMP/readiness-second.err";
+      [[ ! -f $M2T_TMP/readiness-restart.err ]] || cat "$M2T_TMP/readiness-restart.err"; } | m2t_redact >&2
+    if ((status == M2T_EX_SERVICE)); then
+      if [[ $cause != 'Docker daemon became unreachable during readiness' ]]; then
+        states=$(m2t_service_states) || states=
+        m2t_service_diagnostics "$states"
+      fi
+      m2t_error "services phase failed after $((elapsed / 1000)).$(printf '%03d' "$((elapsed % 1000))")s; cause: $cause; recovery attempted: $actions"
+    fi
+  elif [[ $actions != none ]]; then
+    m2t_log "services ready after recovery in $((elapsed / 1000)).$(printf '%03d' "$((elapsed % 1000))")s"
+  fi
+  return "$status"
+}
+
 # Creates the instance or reuses it (Compose leaves unchanged running services alone), and
 # waits until every service is healthy. Exits 69 naming the services that are not.
 m2t_instance_up() {
@@ -25,7 +122,7 @@ m2t_instance_up() {
   if m2t_compose up -d --wait --wait-timeout "$timeout" --quiet-pull >/dev/null 2>"$M2T_TMP/up.log"; then
     return 0
   fi
-  states=$(m2t_compose ps -a --format '{{.Service}}	{{.State}}	{{.Health}}' 2>/dev/null || true)
+  states=$(m2t_service_states || true)
   failed=$(awk -F'\t' '$2 != "running" || $3 == "unhealthy" { printf "%s%s (%s%s)", sep, $1, $2, ($3 == "" ? "" : ", " $3); sep = ", " }' <<<"$states")
   starting=$(awk -F'\t' '$2 == "running" && $3 == "starting" { printf "%s%s", sep, $1; sep = ", " }' <<<"$states")
   sed 's/^/  /' "$M2T_TMP/up.log" >&2

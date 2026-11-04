@@ -71,7 +71,7 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
 | 2 | PHPUnit error/exception | Usually a test or bootstrap error; read the output. |
 | 64 | invalid arguments | Check paths are relative to `src/` and exist (globs quoted). |
 | 65 | not a Magento worktree | `cd` into the worktree or pass `--worktree <path>`. |
-| 69 | service startup failed | Message names the failed service. Retry once; if it persists, check `docker compose -p <instance> logs <service>` and host memory, then report. |
+| 69 | service readiness failed (or Docker was lost during readiness) | m2t already restarts only the current instance's AMQP once for the identified cookie `eacces` failure and proves readiness again. Do not blindly retry. Read the redacted state/healthcheck/log diagnostics, cause and attempted action; correct a persistent service or Docker failure before a new run. |
 | 70 | vendor build failed | Missing credentials (ask the user, see above) or Composer error printed above. |
 | 73 | instance busy (`--no-wait`) | Another run in this worktree is in progress. Wait or retry without `--no-wait`. |
 | 76 | platform mismatch | The lock needs a PHP version or extension the runner lacks. Report it; do not edit the lock to work around it. |
