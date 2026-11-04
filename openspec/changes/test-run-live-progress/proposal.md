@@ -30,8 +30,9 @@ codes or the `--junit`/`--timings` reports.
   post-test hygiene instead of mislabelling it PHPUnit. An ephemeral
   runner-to-host failure-stage signal distinguishes cleanup status from an
   earlier PHPUnit exit code; unavailable signals get a generic summary.
-  Exit codes, `DIRTY` quarantine and GraphQL service-log diagnostics are
-  unchanged. Empty/skipped-only GraphQL discovery ends the PHPUnit stage as
+  Exit codes, `DIRTY` quarantine and the merged #14 readiness diagnostics
+  (including redaction and bounded AMQP recovery) are unchanged.
+  Empty/skipped-only GraphQL discovery ends the PHPUnit stage as
   failed with the existing status 64, not as succeeded.
 - PHPUnit (>= 10) emits one live line per test start and one per outcome on
   stderr, using PHPUnit's own event wording and native test identity, e.g.
@@ -51,8 +52,8 @@ Non-goals: no change to test selection, configuration precedence, provisioning,
 locks, sandbox lifecycle/hygiene rules, JUnit/TSV formats, exit codes or the
 consumer's PHPUnit configuration; no new CLI flag or quiet mode; no streaming
 of PHPUnit's raw event log or `--debug`/TeamCity/TestDox output; no persistent
-run log or run registry (owned by #12); no AMQP readiness recovery changes
-(owned by #14); no snapshot/vendor exclusion changes (owned by #13).
+run log or run registry (owned by #12); no changes to #14's merged AMQP
+readiness/recovery/redaction or #13's merged snapshot/vendor exclusions.
 
 ## Capabilities
 
@@ -72,7 +73,8 @@ run log or run registry (owned by #12); no AMQP readiness recovery changes
 - Host CLI: `skills/m2t-integration-tests/scripts/lib/common.sh` (stage
   helpers, also copied into the runner image), `cmd_test.sh`, `cmd_graphql.sh`
   and `cli.sh` (help). `image.sh`, `vendor.sh`, `lock.sh` and `instance.sh`
-  keep their behavior; they are wrapped at the call sites.
+  keep their behavior; wrap the existing `m2t_services_ready` call sites,
+  not the old `m2t_instance_up` or AMQP retry logic.
 - Runner: `runner/bin/m2t-run`, `m2t-install-config` (generated prepend gains a
   guarded loader include), `m2t-graphql`, `m2t-graphql-probe`, a new
   `runner/php/m2t-live-progress.php` installed at `/m2t/lib/` (not `/m2t/etc`,
@@ -85,6 +87,7 @@ run log or run registry (owned by #12); no AMQP readiness recovery changes
   10.5 in the candidate image; real Rancho runs for end-to-end no-TTY evidence;
   the opt-in GraphQL consumer example asserts live lines in its log.
 - No new runtime dependency, service, credential or network access.
-- Implementation sequencing: merge #14 first, then rebase #11 on its merged
-  code, review the revised exact proposal revision and strictly validate it
-  again before Apply; no rebase or implementation is included in this plan.
+- Implementation sequencing: merged #14 (PR #17, `238ec220`) and #13 are
+  incorporated through a non-fast-forward merge into this published issue
+  branch (no rebase/force-push). Re-review and strictly validate the resulting
+  exact proposal revision before Apply; no implementation is included here.

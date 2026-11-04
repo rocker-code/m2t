@@ -38,6 +38,10 @@ For every applicable long stage that actually runs, the CLI SHALL print an Engli
 - **WHEN** the instance services take time to become healthy and then succeed
 - **THEN** stderr shows a services start line before the wait and a success line with the wait duration after it
 
+#### Scenario: Bounded AMQP recovery succeeds
+- **WHEN** either command's service readiness recovers the sole failed AMQP service on its one allowed retry
+- **THEN** stderr shows one services start line and one success result after the retry, while the existing recovery announcement remains visible and no failed services result is printed for the first attempt
+
 #### Scenario: Warm GraphQL run reuses the installation
 - **WHEN** a GraphQL run finds valid, unchanged installation inputs and a clean baseline
 - **THEN** no source dump import, upgrade, DI compile or baseline capture stage is announced, and the existing reuse decision line is still printed
@@ -66,7 +70,11 @@ When an announced stage fails, its result line SHALL name the stage and its fail
 
 #### Scenario: Integration service startup failure
 - **WHEN** the integration instance does not become healthy within the startup timeout
-- **THEN** stderr shows the services start line, the existing health diagnostic naming failed services and a services failure line, and `m2t test` exits 69
+- **THEN** stderr shows the services start line, the existing bounded and redacted readiness diagnostic naming failed services and recovery attempts, one services failure result line, and `m2t test` exits 69
+
+#### Scenario: Snapshot source cannot be read
+- **WHEN** integration or GraphQL snapshot synchronization cannot read a required source file
+- **THEN** stderr shows one snapshot failure result and retains the existing diagnostic naming the snapshot scope and path; the command exits 78 without announcing later preparation, while existing report-export semantics remain unchanged
 
 ### Requirement: GraphQL failure attribution and quarantine preserved
 The GraphQL host summary SHALL identify a verified failing stage before its existing service and Magento log excerpts, never mislabel a post-test hygiene failure as PHPUnit. If the stage status differs from the final run status, it SHALL report both. If the ephemeral runner stage signal is unavailable or invalid, the summary SHALL use generic `test run`; that signal SHALL NOT alter the status, reports or sandbox state.

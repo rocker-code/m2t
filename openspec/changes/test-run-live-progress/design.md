@@ -3,7 +3,8 @@
 ## Context
 
 See proposal.md for motivation and specs/test-run-observability/spec.md for
-the behavior contract. Current state at `eb40523`:
+the behavior contract. Planning baseline: `238ec220` (merged #14 and #13),
+integrated without rewriting the already published #11 commits:
 
 - Host CLI (`cmd_test.sh`, `cmd_graphql.sh`) runs every stage in the
   foreground under `set -euo pipefail` and forwards runner stdout/stderr via
@@ -14,9 +15,21 @@ the behavior contract. Current state at `eb40523`:
   `--timings` sets `M2T_TIMING_FILE`. GraphQL measures prerequisites and lock
   wait by hand before the TSV exists.
 - Some stages already log a line (vendor build, lock wait, image build/pull,
-  probe success, GraphQL state and reuse/invalidation decisions); services,
-  snapshot, dump import, upgrade, DI compile, reindex, baseline capture and
-  restore have no start/end line or duration.
+  probe success, GraphQL state and reuse/invalidation decisions); the merged
+  `m2t_services_ready` now times readiness, bounds one AMQP recovery and emits
+  redacted cause, failed-service diagnostics and recovery actions on failure.
+  The integration CLI records a `services` TSV row and returns the original
+  status; GraphQL does likewise, saving `failed_services` to choose later
+  redacted log excerpts. Neither command emits a stage start/result pair yet.
+  Integration runner now writes `/m2t/out/phase` (`preparation` before the
+  `setsid` re-exec, `phpunit` before invoking PHPUnit), and the host clears
+  stale `/m2t/out/phase`, JUnit and runner timings before invoking it. Preserve
+  these markers and cleanup and the host's existing phase failure summary.
+  Snapshot failures now identify scope/path and return 78; vendor input
+  failures return 70, under the merged #13 source-copy exclusions. The
+  remaining silent stages include snapshot, dump import, upgrade, DI compile,
+  reindex, baseline capture and restore, which have no start/end pair or
+  always-on duration.
 - Integration PHPUnit runs as `php -d auto_prepend_file=/m2t/etc/prepend.php
   vendor/bin/phpunit -c <config>`; the prepend is generated per run by
   `m2t-install-config`. GraphQL runs `php -d memory_limit=4G vendor/bin/phpunit
@@ -49,7 +62,9 @@ the behavior contract. Current state at `eb40523`:
 Add to `common.sh`:
 
 - `m2t_stage_start <label>`: prints `m2t: <label>: started`, stores the label
-  in `M2T_STAGE` and the start time (`date +%s%3N`) in `M2T_STAGE_STARTED`.
+  in `M2T_STAGE`, the start time (`date +%s%3N`) in `M2T_STAGE_STARTED` and
+  the owning shell's `BASHPID`. An inherited stage in a subshell belongs to
+  its parent and MUST NOT be ended or printed by the child.
 - `m2t_stage_end [status]`: prints `m2t: <label>: done in <s.d>s` for status 0
   or `m2t: <label>: failed after <s.d>s (status <N>)` otherwise, then clears
   the active stage and restores any outer stage. Always returns 0 and is a
@@ -58,9 +73,12 @@ Add to `common.sh`:
 - `m2t_die` prints its existing `m2t: error:` line, then, when `M2T_STAGE` is
   set, failure lines for every active stage (innermost first) with the exit
   code, then exits with the same
-  code. This covers stages that end through `m2t_die` (for example
-  `m2t_instance_up` exit 69, runner `m2t_die` calls) without wrapping commands
-  in conditionals, so errexit semantics and statuses are unchanged.
+  code. This covers stages that end through `m2t_die` (for example runner
+  `m2t_die` calls) without wrapping those commands in conditionals, so
+  errexit semantics and statuses are unchanged. Host readiness calls
+  `m2t_services_ready` and handles its returned status; `m2t_instance_up`
+  exits only inside that helper's subshell and MUST NOT emit a second stage
+  result there.
 - An exit finalizer closes any still-active stage with the original nonzero
   exit status (including bare command failures under `set -e`, interruption
   and explicit `exit`). Chain it with the existing host `m2t_main` EXIT
@@ -74,10 +92,15 @@ Add to `common.sh`:
 
 Durations use one decimal of seconds. The helpers use their own variables and
 never touch `M2T_TIMING_STARTED` or `M2T_TIMING_FILE`, so the TSV is
-byte-compatible. Where a stage runs in a subshell whose failure the caller
-handles (GraphQL `(m2t_instance_up)` with the AMQP retry), the subshell is run
-with `M2T_STAGE` cleared and the caller emits the single result line after
-the retry decision.
+byte-compatible. For both host commands, start `services` immediately before
+the existing `m2t_services_ready` call and end it only after that helper
+returns, keeping its one-attempt AMQP recovery, status, diagnostic ordering,
+lock and TSV recording untouched. Its internal `(m2t_instance_up)` subshell
+must not print or close its parent's active stage (`BASHPID` owner check): the
+first failed attempt that recovers is not a failed services result. On final
+failure emit exactly one
+stage failure result in addition to #14's existing redacted diagnostics and
+host phase summary; do not mask or duplicate healthcheck/log values.
 
 Alternative rejected: printing from `m2t_timing_record` (it is a no-op without
 `--timings`, and making it always measure would couple the always-on log to
@@ -97,8 +120,13 @@ the result line). Runner, GraphQL (`m2t-graphql`): `installation fingerprint`,
 `cache flush and reindex`, `baseline capture`, `baseline restore` (inside
 `restore()`, so it appears both during preparation recovery and after tests),
   `PHPUnit`, `data hygiene`. The existing decision lines (`installation
-invalidated ...`, `reusing installation ...`, `GraphQL state: ...`,
-  `GraphQL endpoint ready after N attempt(s)`) are kept. `data hygiene`
+  invalidated ...`, `reusing installation ...`, `GraphQL state: ...`,
+  `GraphQL endpoint ready after N attempt(s)`) are kept. Integration runner's
+  existing `/m2t/out/phase` remains `preparation` during the platform,
+  database and install-configuration stage lines, then `phpunit`; retain
+  `cmd_test.sh`'s current parent summary on failure and its pre-run stale
+  report/marker cleanup. Do not replace the phase marker with stage labels.
+  `data hygiene`
   reports cleanup's own result, not a pre-existing PHPUnit failure: a failing
   PHPUnit followed by successful restore ends hygiene as `done`, while the
   process still exits with PHPUnit's original status. A cleanup failure shows
@@ -112,6 +140,11 @@ invalidated ...`, `reusing installation ...`, `GraphQL state: ...`,
   the discovery guard finishes.
 
 The prerequisites check stays unannounced (sub-second, no user wait).
+Integration host `runner image` and `vendor cache` precede its lock; GraphQL
+takes the lock before image/vendor and stops HTTP before readiness. Neither
+order may change. A snapshot-stage failure retains #13's scope/path
+diagnostic and status 78 and cannot start the runner; #14's integration
+pre-run report invalidation and early-failure behavior remain unchanged.
 Host `preparation` brackets runner lines in separate processes; the stage
 stack only handles in-process nesting such as hygiene and restore.
 
@@ -218,7 +251,13 @@ the failing command's diagnostic, the service and Magento log excerpts, JUnit
 and timings export and the original return code. `m2t_record_last_run` stays
 where it is. The stage result lines in the runner are independent of this
 host summary and show hygiene failure even when the final exit code remains
-the earlier PHPUnit code.
+the earlier PHPUnit code. Keep #14's `failed_services` condition: when
+readiness itself fails, `m2t_services_ready` already printed bounded,
+redacted failed-service output, so do not reintroduce a raw blanket Compose
+log dump. For failures after successful readiness, retain the current redacted
+service/Magento excerpts and JUnit/timings export. The ephemeral failure
+stage signal supplements only the GraphQL test result and never replaces the
+integration runner's `/m2t/out/phase` marker.
 
 ### D6. Test plan (risk-based, per TEST_STRATEGY)
 
@@ -227,7 +266,10 @@ the earlier PHPUnit code.
 | Stage line format, duration, `m2t_die` and bare errexit with active/nested stage, original EXIT cleanup, helpers return 0 and do not touch TSV | Exactly one outcome per stage, no changed status or cleanup | Unit (Bats) | New cases in `tests/runner/lib.bats` |
 | Selection line precedes the first docker call, for `test` and `graphql`; none on usage error | Selection announced; usage errors unchanged | CLI (Bats, stubbed docker) | New `tests/cli/progress.bats` |
 | `m2t test` stage order start/done for image, vendor, lock, services, snapshot; with `--timings` TSV phases unchanged | Live stages; TSV compatibility | CLI (Bats) | Extend `tests/cli/timings.bats` (exact phase list) + `progress.bats` |
-| `m2t test` services fail via `m2t_die 69` | Stage-named failure, exit 69 | CLI (Bats) | `progress.bats` |
+| `m2t test` services return 69 after `m2t_services_ready` exhausts recovery | Stage-named failure alongside existing redacted diagnostic, exit 69 | CLI (Bats) | Extend `tests/cli/readiness.bats` and new `progress.bats` |
+| Integration/GraphQL readiness recovers AMQP on the bounded retry | Exactly one services start/result pair after retry; no false first-attempt failure and unchanged #14 recovery/redacted diagnostics | CLI (Bats) | Extend `tests/cli/readiness.bats` and `tests/cli/graphql-command.bats` |
+| Final readiness failure, daemon loss or snapshot input unreadable | One failed services/snapshot stage with original 69/78, #14 redaction and #13 path diagnostic, no later stage; preserve integration stale-report guard | CLI (Bats) | Extend `tests/cli/readiness.bats`, `tests/cli/timings.bats` and `progress.bats` |
+| Integration preparation versus PHPUnit failure, stale runner marker | Granular runner lines coexist with #14 `preparation`/`phpunit` summary and pre-run output invalidation; status/TSV unchanged | CLI (Bats) | Extend `tests/cli/timings.bats` and `tests/runner/args.bats` |
 | GraphQL probe failure | Readiness named, exit 69, no PHPUnit call | CLI (Bats) | Extend `tests/cli/graphql-command.bats` |
 | GraphQL preparation failure; failing PHPUnit with reports | Stage named; reports and status preserved | CLI (Bats) | Extend the two existing report tests in `graphql-command.bats` |
 | PHPUnit fails but GraphQL restore succeeds | Hygiene says done, marker remains PHPUnit; earlier status 1 and JUnit/TSV retained | Runner live + CLI (Bats) | `tests/live/live-progress.sh` for test behavior; extend report test in `graphql-command.bats` and verify hygiene in Rancho run |
@@ -263,16 +305,14 @@ verify the full path in Rancho. No existing test is removed or weakened.
   issue requires always-on output.
 - [One-time rebuild] New image ID invalidates the vendor cache key and the
   GraphQL fingerprint -> expected one cold run; noted in README.
-- [Concurrent milestone work] #14 (integration services/AMQP in
-  `cmd_test.sh`, `instance.sh`, `cmd_graphql.sh`) must merge first. Hold #11
-  Apply until then; rebase #11's branch on the merged #14 baseline, inspect
-  the changed service and error paths, revise any affected OpenSpec artifacts,
-  obtain a new review and rerun strict validation against the resulting exact
-  proposal revision before implementation. Do not reuse this revision's
-  review/validation for a rebased or revised plan. #12 (run registry) and
-  #15 (grouped runs) also touch nearby functions and need conflict
-  coordination; #13 touches `m2t-sync`/`m2t-vendor-build` and possibly
-  `runner/Dockerfile`.
+- [Concurrent milestone work] #14 and #13 have merged and their code is now
+  in this published branch through a merge commit, not a rebase. Instrument
+  the existing `m2t_services_ready`, redacted diagnostics and `m2t-run`
+  marker without replacing them or changing #13's copy/exclusion behavior.
+  Review and strict validation of the new exact proposal revision remain
+  required before Apply; the previous `65dbda3` review is not transferable.
+  #12 (run registry) and #15 (grouped runs) touch nearby functions and need
+  conflict coordination if they merge before #11 implementation.
 
 ## Migration Plan
 
