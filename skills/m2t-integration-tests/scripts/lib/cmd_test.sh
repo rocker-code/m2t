@@ -68,11 +68,27 @@ m2t_cmd_test() {
   m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
   m2t_timing_record lock_wait
   m2t_log "instance $M2T_INSTANCE for $M2T_WORKTREE"
-  m2t_instance_up
-  m2t_timing_record services
+  m2t_services_ready || status=$?
+  m2t_timing_record services "$status"
+  if ((status != 0)); then
+    m2t_error "services phase failed (status $status)"
+    return "$status"
+  fi
 
-  m2t_compose exec -T -u root runner m2t-sync
-  m2t_timing_record snapshot
+  m2t_compose exec -T -u root runner m2t-sync || status=$?
+  m2t_timing_record snapshot "$status"
+  if ((status != 0)); then
+    m2t_error "snapshot phase failed (status $status)"
+    return "$status"
+  fi
+
+  # /m2t/out persists across runs. Invalidate all reports before m2t-run so a
+  # failed Compose exec cannot export a previous run's JUnit or timing rows.
+  m2t_compose exec -T runner rm -f /m2t/out/phase /m2t/out/timings.tsv /m2t/out/junit.xml || status=$?
+  if ((status != 0)); then
+    m2t_error "runner phase failed (status $status)"
+    return "$status"
+  fi
 
   local run=(m2t-run)
   [[ -z $config ]] || run+=(--config "$config")
@@ -84,6 +100,12 @@ m2t_cmd_test() {
   m2t_compose exec -T -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" runner "${run[@]}" || status=$?
   trap - INT TERM
   m2t_timing_record runner_wall "$status"
+  if ((status != 0)); then
+    local phase
+    phase=$(m2t_compose exec -T runner cat /m2t/out/phase 2>/dev/null) || phase=
+    [[ $phase == preparation || $phase == phpunit ]] || phase=runner
+    m2t_error "$phase phase failed (status $status)"
+  fi
   if [[ -n $timings ]]; then
     # The runner clears this file before each timed run. Stream from tmpfs.
     if m2t_compose exec -T runner cat /m2t/out/timings.tsv >"$M2T_TMP/runner-timings.tsv"; then
@@ -109,4 +131,3 @@ m2t_cmd_test() {
   m2t_record_last_run
   return "$status"
 }
-

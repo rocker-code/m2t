@@ -6,5 +6,7 @@ FROM ${RUNNER_IMAGE}
 USER root
 COPY --from=bats /opt/bats /opt/bats
 RUN ln -s /opt/bats/bin/bats /usr/local/bin/bats
+# tests/runner/snapshot.bats runs m2t-vendor-build against a fixture at its fixed /src mount.
+RUN mkdir -p /src && chown m2t:m2t /src
 USER m2t
 WORKDIR /code

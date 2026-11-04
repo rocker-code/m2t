@@ -4,6 +4,7 @@
 set -euo pipefail
 # shellcheck source=m2t-lib.sh
 source /m2t/bin/m2t-lib.sh
+printf 'preparation\n' >/m2t/out/phase
 
 readonly SRC=/app/src
 readonly ITEST=$SRC/dev/tests/integration
@@ -57,8 +58,8 @@ php_args=(-d auto_prepend_file=/m2t/etc/prepend.php)
 [[ -z ${M2T_PHP_MEMORY_LIMIT:-} ]] || php_args+=(-d "memory_limit=$M2T_PHP_MEMORY_LIMIT")
 status=0
 m2t_timing_start
+printf 'phpunit\n' >/m2t/out/phase
 php "${php_args[@]}" "$SRC/vendor/bin/phpunit" -c "$config" "${M2T_PHPUNIT_ARGS[@]}" || status=$?
 m2t_timing_record phpunit "$status"
 rm -f "$SID_FILE"
 exit "$status"
-
