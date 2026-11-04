@@ -22,7 +22,7 @@ setup() {
 stub_readiness() {
   stub_docker '
     case "$*" in
-      "version --format "*) [[ $SCENARIO != lost ]] ;;
+      "version --format "*) [[ $SCENARIO != lost && ! -e $BATS_TEST_TMPDIR/daemon-lost ]] ;;
       *" config --services") printf "runner\ndb\nsearch\namqp\n" ;;
       *" ps -a --format "*)
         case $SCENARIO in
@@ -32,14 +32,23 @@ stub_readiness() {
         esac ;;
       *" up -d --wait "*)
         printf "attempt\n" >>"$BATS_TEST_TMPDIR/attempts"
+        if [[ $SCENARIO == proof-lost && $(wc -l <"$BATS_TEST_TMPDIR/attempts") -gt 1 ]]; then
+          touch "$BATS_TEST_TMPDIR/daemon-lost"
+        fi
         if [[ $SCENARIO == cookie && $(wc -l <"$BATS_TEST_TMPDIR/attempts") -gt 1 ]]; then exit 0; fi
         echo "service unhealthy" >&2; exit 1 ;;
       *" logs --tail 100 amqp")
         if [[ $SCENARIO != other ]]; then echo "Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces"; fi ;;
-      *" logs --tail 40 "*) echo "password=hidden-secret and amqp://user:pass@host" ;;
+      *" logs --tail 40 "*) echo "MARIADB_ROOT_PASSWORD=hidden-secret and https://log-token@host" ;;
       *" ps -a -q "*) echo container-id ;;
-      "inspect --format "*) echo "token: very-secret" ;;
-      *" restart amqp") printf "restart\n" >>"$BATS_TEST_TMPDIR/restarts" ;;
+      "inspect --format "*) echo "M2T_DB_PASSWORD=very-secret" ;;
+      *" restart amqp")
+        printf "restart\n" >>"$BATS_TEST_TMPDIR/restarts"
+        if [[ $SCENARIO == restart-lost ]]; then
+          touch "$BATS_TEST_TMPDIR/daemon-lost"
+          echo "Docker daemon gone" >&2
+          exit 1
+        fi ;;
       *"cat /m2t/out/phase") echo phpunit ;;
       *) exit 0 ;;
     esac'
@@ -81,7 +90,9 @@ stub_readiness() {
   [[ $stderr == *'db: state=running health=unhealthy'* ]]
   [[ $stderr == *'last healthcheck output:'* ]]
   [[ $stderr == *'recovery attempted: none'* ]]
-  [[ $stderr != *'hidden-secret'* && $stderr != *'very-secret'* && $stderr != *'user:pass'* ]]
+  [[ $stderr != *'hidden-secret'* && $stderr != *'very-secret'* && $stderr != *'log-token'* ]]
+  [[ $stderr == *'MARIADB_ROOT_PASSWORD=[REDACTED]'* ]]
+  [[ $stderr == *'M2T_DB_PASSWORD=[REDACTED]'* ]]
   [ ! -e "$BATS_TEST_TMPDIR/restarts" ]
 }
 
@@ -102,6 +113,24 @@ stub_readiness() {
   [ ! -e "$BATS_TEST_TMPDIR/restarts" ]
 }
 
+@test "Docker lost during AMQP restart replaces the cookie cause without a second attempt" {
+  export SCENARIO=restart-lost
+  run --separate-stderr m2t_services_ready
+  [ "$status" -eq 69 ]
+  [[ $stderr == *'cause: Docker daemon became unreachable during readiness; recovery attempted: amqp restart x1'* ]]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/attempts")" -eq 1 ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/restarts")" -eq 1 ]
+}
+
+@test "Docker lost on the second readiness proof reports Docker and never retries again" {
+  export SCENARIO=proof-lost
+  run --separate-stderr m2t_services_ready
+  [ "$status" -eq 69 ]
+  [[ $stderr == *'cause: Docker daemon became unreachable during readiness; recovery attempted: amqp restart x1'* ]]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/attempts")" -eq 2 ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/restarts")" -eq 1 ]
+}
+
 @test "Docker unavailable before the run remains a prerequisite error 78" {
   export SCENARIO=lost
   stub_docker '
@@ -118,9 +147,11 @@ stub_readiness() {
 }
 
 @test "redaction masks key/value and URL credentials but preserves the cookie error" {
-  run m2t_redact <<< $'password=abc\n"token": "xyz"\napi-key: secret\nauthorization: Bearer private-token\namqp://u:p@host\nError when reading /var/lib/rabbitmq/.erlang.cookie: eacces'
+  run m2t_redact <<< $'password=abc\nM2T_DB_PASSWORD=db-private\nMARIADB_ROOT_PASSWORD=root-private\n"token": "xyz"\napi-key: secret\nauthorization: Bearer private-token\namqp://u:p@host\nhttps://url-token@host/path\nhttps://host:8443/path\nError when reading /var/lib/rabbitmq/.erlang.cookie: eacces'
   [ "$status" -eq 0 ]
-  [[ $output != *'abc'* && $output != *'xyz'* && $output != *'u:p'* && $output != *'private-token'* ]]
+  [[ $output != *'abc'* && $output != *'xyz'* && $output != *'u:p'* && $output != *'db-private'* && $output != *'root-private'* && $output != *'url-token'* && $output != *'private-token'* ]]
   [[ $output == *'[REDACTED]'* ]]
+  [[ $output == *'M2T_DB_PASSWORD=[REDACTED]'* && $output == *'MARIADB_ROOT_PASSWORD=[REDACTED]'* ]]
+  [[ $output == *'https://[REDACTED]@host/path'* && $output == *'https://host:8443/path'* ]]
   [[ $output == *'Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces'* ]]
 }

@@ -82,9 +82,9 @@ m2t_cmd_test() {
     return "$status"
   fi
 
-  # /m2t/out is tmpfs shared across runs; a marker from a previous run must
-  # never make an early runner failure look like a PHPUnit failure.
-  m2t_compose exec -T runner rm -f /m2t/out/phase || status=$?
+  # /m2t/out persists across runs. Invalidate all reports before m2t-run so a
+  # failed Compose exec cannot export a previous run's JUnit or timing rows.
+  m2t_compose exec -T runner rm -f /m2t/out/phase /m2t/out/timings.tsv /m2t/out/junit.xml || status=$?
   if ((status != 0)); then
     m2t_error "runner phase failed (status $status)"
     return "$status"

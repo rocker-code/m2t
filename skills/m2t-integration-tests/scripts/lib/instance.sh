@@ -35,9 +35,9 @@ m2t_service_states() {
 # Redact config values and URL userinfo without masking the Erlang cookie path.
 m2t_redact() {
   sed -E \
-    -e 's@([[:alpha:]][[:alnum:].+-]*://)[^/@[:space:]]+:[^/@[:space:]]+@\1[REDACTED]@g' \
-    -e "s@(^|[^[:alnum:]_./])([\"']?)(authorization)\\2([[:space:]]*[:=][[:space:]]*[\"']?)(Bearer|Basic)[[:space:]]+[^\"',[:space:]]+@\\1\\2\\3\\2\\4[REDACTED]@Ig" \
-    -e "s@(^|[^[:alnum:]_./])([\"']?)(password|passwd|pwd|secret|token|cookie|authorization|api[_-]?key)\\2([[:space:]]*[:=][[:space:]]*[\"']?)[^\"',[:space:]]+@\\1\\2\\3\\2\\4[REDACTED]@Ig"
+    -e 's@([[:alpha:]][[:alnum:].+-]*://)[^/@[:space:]]+\@@\1[REDACTED]\@@g' \
+    -e "s@(^|[^[:alnum:]_./])([\"']?)(([[:alnum:]_]+_)*authorization)\\2([[:space:]]*[:=][[:space:]]*[\"']?)(Bearer|Basic)[[:space:]]+[^\"',[:space:]]+@\\1\\2\\3\\2\\5[REDACTED]@Ig" \
+    -e "s@(^|[^[:alnum:]_./])([\"']?)(([[:alnum:]_]+_)*(password|passwd|pwd|secret|token|cookie|authorization|api[_-]?key))\\2([[:space:]]*[:=][[:space:]]*[\"']?)[^\"',[:space:]]+@\\1\\2\\3\\2\\6[REDACTED]@Ig"
 }
 
 # Print only services which failed or are still starting. Never read the cookie file.
@@ -85,8 +85,14 @@ m2t_services_ready() {
             status=0
             (m2t_instance_up) 2>"$M2T_TMP/readiness-second.err" || status=$?
           fi
-          # A failed restart or second readiness proof is always a service error.
-          ((status == 0)) || status=$M2T_EX_SERVICE
+          if ((status != 0)); then
+            # The daemon may disappear during restart or the second readiness proof.
+            # Retain the one attempted action; never turn this into another retry.
+            if ! docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+              cause='Docker daemon became unreachable during readiness'
+            fi
+            status=$M2T_EX_SERVICE
+          fi
         fi
       fi
     fi

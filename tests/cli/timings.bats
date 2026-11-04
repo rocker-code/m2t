@@ -64,12 +64,14 @@ test_phase_setup() {
     printf '%s\n' "$*" >>"$BATS_TEST_TMPDIR/compose-calls"
     case "$*" in
       *'m2t-sync') [[ ${SNAPSHOT_OK:-1} == 1 ]] ;;
-      *'rm -f /m2t/out/phase') [[ ${CLEAR_OK:-1} == 1 ]] ;;
+      *'rm -f /m2t/out/phase /m2t/out/timings.tsv /m2t/out/junit.xml')
+        [[ ${CLEAR_OK:-1} == 1 ]] || return 1
+        rm -f "$BATS_TEST_TMPDIR/remote-timings" "$BATS_TEST_TMPDIR/remote-junit" ;;
       *m2t-run*) return "${RUN_STATUS:-0}" ;;
       *'cat /m2t/out/phase') [[ -n ${PHASE:-} ]] && printf '%s\n' "$PHASE" ;;
-      *'cat /m2t/out/timings.tsv') echo 'platform 0.001 0' ;;
-      *'test -f /m2t/out/junit.xml') return 0 ;;
-      *'cat /m2t/out/junit.xml') echo stale-junit ;;
+      *'cat /m2t/out/timings.tsv') [[ -f $BATS_TEST_TMPDIR/remote-timings ]] && cat "$BATS_TEST_TMPDIR/remote-timings" ;;
+      *'test -f /m2t/out/junit.xml') [[ -f $BATS_TEST_TMPDIR/remote-junit ]] ;;
+      *'cat /m2t/out/junit.xml') cat "$BATS_TEST_TMPDIR/remote-junit" ;;
     esac
   }
 }
@@ -109,6 +111,23 @@ test_phase_setup() {
   run --separate-stderr m2t_cmd_test app/code/Test
   [ "$status" -eq 1 ]
   [[ $stderr == *'runner phase failed (status 1)'* ]]
+}
+
+@test "failed runner exec before marker cannot export stale JUnit or timings" {
+  test_phase_setup
+  printf 'old timings\n' >"$BATS_TEST_TMPDIR/remote-timings"
+  printf 'old junit\n' >"$BATS_TEST_TMPDIR/remote-junit"
+  export RUN_STATUS=69
+  run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" \
+    --junit "$BATS_TEST_TMPDIR/junit.xml" app/code/Test
+  [ "$status" -eq 69 ]
+  [[ $stderr == *'runner phase failed (status 69)'* ]]
+  grep -q 'rm -f /m2t/out/phase /m2t/out/timings.tsv /m2t/out/junit.xml' "$BATS_TEST_TMPDIR/compose-calls"
+  [ ! -e "$BATS_TEST_TMPDIR/remote-timings" ]
+  [ ! -e "$BATS_TEST_TMPDIR/remote-junit" ]
+  [ ! -e "$BATS_TEST_TMPDIR/junit.xml" ]
+  ! grep -q 'old timings\|old junit' "$BATS_TEST_TMPDIR/phases.tsv"
+  grep -q $'^runner_wall\t[0-9.]*\t69$' "$BATS_TEST_TMPDIR/phases.tsv"
 }
 
 @test "marker writes in m2t-run precede session re-exec and PHPUnit respectively" {
