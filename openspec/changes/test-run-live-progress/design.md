@@ -1,0 +1,250 @@
+# Design
+
+## Context
+
+See proposal.md for motivation and specs/test-run-observability/spec.md for
+the behavior contract. Current state at `eb40523`:
+
+- Host CLI (`cmd_test.sh`, `cmd_graphql.sh`) runs every stage in the
+  foreground under `set -euo pipefail` and forwards runner stdout/stderr via
+  `docker compose exec -T`. `m2t_log`/`m2t_warn`/`m2t_error` already write
+  `m2t:`-prefixed English lines to stderr; stdout is PHPUnit's.
+- `m2t_timing_start`/`m2t_timing_record` (common.sh, also copied into the image
+  at `/m2t/lib/common.sh`) mark the same stage boundaries but are no-ops unless
+  `--timings` sets `M2T_TIMING_FILE`. GraphQL measures prerequisites and lock
+  wait by hand before the TSV exists.
+- Some stages already log a line (vendor build, lock wait, image build/pull,
+  probe success, GraphQL state and reuse/invalidation decisions); services,
+  snapshot, dump import, upgrade, DI compile, reindex, baseline capture and
+  restore have no start/end line or duration.
+- Integration PHPUnit runs as `php -d auto_prepend_file=/m2t/etc/prepend.php
+  vendor/bin/phpunit -c <config>`; the prepend is generated per run by
+  `m2t-install-config`. GraphQL runs `php -d memory_limit=4G vendor/bin/phpunit
+  -c phpunit-rancho-graphql.xml.dist --log-junit ...` with no prepend.
+- `/m2t/etc` and `/m2t/out` are tmpfs mounts in both Compose projects, so any
+  file baked into the image there is hidden at runtime; `/m2t/bin` and
+  `/m2t/lib` are image paths.
+- The consumer (Rancho, Magento 2.4.8) runs PHPUnit 10.5. PHPUnit's
+  `--debug` replaces the default progress and result printers, TeamCity
+  output inlines failure messages, and `--log-events-text` prints assertion
+  values, telemetry and full event payloads; none satisfies the spec.
+
+## Goals / Non-Goals
+
+**Goals:**
+- One small stage-progress API used identically by host and runner scripts.
+- Per-test live lines with zero consumer configuration and fail-open loading.
+- Unchanged stdout, exit codes, JUnit and TSV.
+
+**Non-Goals:**
+- Refactoring stage functions (`m2t_instance_up`, `m2t_ensure_vendor`, ...)
+  beyond wrapping their call sites.
+- Changing `--timings` phase names, nesting or accounting.
+- A quiet/verbose flag, colors, spinners or TTY detection.
+
+## Decisions
+
+### D1. Stage helpers in common.sh, independent of timings
+
+Add to `common.sh`:
+
+- `m2t_stage_start <label>`: prints `m2t: <label>: started`, stores the label
+  in `M2T_STAGE` and the start time (`date +%s%3N`) in `M2T_STAGE_STARTED`.
+- `m2t_stage_end [status]`: prints `m2t: <label>: done in <s.d>s` for status 0
+  or `m2t: <label>: failed after <s.d>s (status <N>)` otherwise, then clears
+  the active stage and restores any outer stage. Always returns 0 and is a
+  no-op when no stage is active. Preserve outer timing when `baseline restore`
+  nests inside `data hygiene`.
+- `m2t_die` prints its existing `m2t: error:` line, then, when `M2T_STAGE` is
+  set, failure lines for every active stage (innermost first) with the exit
+  code, then exits with the same
+  code. This covers stages that end through `m2t_die` (for example
+  `m2t_instance_up` exit 69, runner `m2t_die` calls) without wrapping commands
+  in conditionals, so errexit semantics and statuses are unchanged.
+- An exit finalizer closes any still-active stage with the original nonzero
+  exit status (including bare command failures under `set -e`, interruption
+  and explicit `exit`). Chain it with the existing host `m2t_main` EXIT
+  cleanup and GraphQL runner `run.sid` cleanup; do not replace either trap.
+  Explicitly end handled failures in GraphQL's conditional branches and clear
+  the active stage so the finalizer cannot print twice. It closes nested
+  stages innermost first, is silent if none are active and never changes the
+  exit status. Do not wrap functions
+  relying on `errexit` in `if`/`||` merely to capture their status: Bash
+  suppresses errexit inside those functions.
+
+Durations use one decimal of seconds. The helpers use their own variables and
+never touch `M2T_TIMING_STARTED` or `M2T_TIMING_FILE`, so the TSV is
+byte-compatible. Where a stage runs in a subshell whose failure the caller
+handles (GraphQL `(m2t_instance_up)` with the AMQP retry), the subshell is run
+with `M2T_STAGE` cleared and the caller emits the single result line after
+the retry decision.
+
+Alternative rejected: printing from `m2t_timing_record` (it is a no-op without
+`--timings`, and making it always measure would couple the always-on log to
+the opt-in report and its nesting rules).
+
+### D2. Stage labels and placement
+
+Labels are human-readable English, not TSV keys. Host (both commands, call
+sites only): `runner image`, `vendor cache`, `instance lock`, `services`,
+`snapshot sync`; GraphQL adds `preparation` (wrapping `m2t-graphql prepare`),
+`HTTP readiness` (HTTP `up --wait` plus `m2t-graphql-probe`) and the host
+`PHPUnit` stage is the runner's. Runner, integration (`m2t-run`):
+`platform check`, `database provisioning`, `install configuration`, `PHPUnit`
+(start line keeps today's `running PHPUnit with <config>` text, followed by
+the result line). Runner, GraphQL (`m2t-graphql`): `installation fingerprint`,
+`source dump import`, `config import and upgrade`, `DI compile`,
+`cache flush and reindex`, `baseline capture`, `baseline restore` (inside
+`restore()`, so it appears both during preparation recovery and after tests),
+  `PHPUnit`, `data hygiene`. The existing decision lines (`installation
+invalidated ...`, `reusing installation ...`, `GraphQL state: ...`,
+  `GraphQL endpoint ready after N attempt(s)`) are kept. `data hygiene`
+  reports cleanup's own result, not a pre-existing PHPUnit failure: a failing
+  PHPUnit followed by successful restore ends hygiene as `done`, while the
+  process still exits with PHPUnit's original status. A cleanup failure shows
+  its own failure status even when an earlier PHPUnit failure takes precedence
+  for the final process status. Close a failed nested restore explicitly in
+  conditional recovery flows before closing hygiene.
+
+The prerequisites check stays unannounced (sub-second, no user wait).
+Host `preparation` brackets runner lines in separate processes; the stage
+stack only handles in-process nesting such as hygiene and restore.
+
+### D3. Selection line on the host
+
+After all argument validation and before `m2t_require_docker`:
+
+- `m2t: integration tests | selection: <args>`
+- `m2t: GraphQL tests (adapter rancho, config <config>) | selection: <args>`
+
+`<args>` is the normalized argument list, each element rendered with
+`printf %q` only when it contains characters that need quoting, joined by
+spaces. `<config>` is `--config` or the adapter default
+`phpunit-rancho-graphql.xml.dist`. Integration does not resolve its
+configuration on the host: `m2t_select_config` in the runner stays the only
+resolver and keeps logging it, avoiding a duplicated precedence rule
+(the earlier draft's host-side mirror is dropped).
+
+### D4. Per-test progress through a PHPUnit event tracer prologue
+
+A self-contained PHP file `runner/php/m2t-live-progress.php` is installed at
+`/m2t/lib/m2t-live-progress.php`. When loaded as an `auto_prepend_file` it:
+
+1. Activates only in the main PHPUnit process: the script is the PHPUnit
+   binary (`basename($_SERVER['argv'][0]) === 'phpunit'`). Any other PHP
+   process, including PHPUnit's separate-process children, is a silent no-op.
+   This matters because PHPUnit treats any stderr output of an isolated child
+   as a test error, and children never receive the parent's events anyway.
+2. Requires the project autoloader at `dirname(argv[0]) . '/../autoload.php'`
+   (Composer's `vendor/bin` to `vendor/autoload.php`; Composer's loader is
+   idempotent, so PHPUnit's own later require is harmless).
+3. Checks the PHPUnit 10+ event API exists (`PHPUnit\Event\Facade` and
+   `PHPUnit\Event\Tracer\Tracer`) and registers one tracer for
+   `Test\PreparationStarted`, `Test\Passed`,
+   `Test\Failed`, `Test\Errored`, `Test\Skipped`, `Test\MarkedIncomplete`,
+   `Test\ConsideredRisky` and `Test\PreparationFailed` (where present).
+   Registration before PHPUnit seals the facade is supported: events queue in
+   PHPUnit's deferring dispatcher until the runner starts. The tracer ignores
+   all other events without serializing or reading their data; one atomic
+   registration avoids a partially installed subscriber set on failure.
+4. Writes with `fwrite(STDERR, ...)` (unbuffered in the PHP CLI) exactly:
+   `Test Started (<id>)`, `Test Passed (<id>)`, `Test Failed (<id>)`,
+   `Test Errored (<id>)`, `Test Skipped (<id>)`, `Test Marked Incomplete
+   (<id>)`, `Test Considered Risky (<id>)`, `Test Preparation Failed (<id>)`,
+   where `<id>` is `$event->test()->id()` (PHPUnit's native identity, as in its
+   summary and JUnit, including `#<data set>`). It never reads messages,
+   throwables, values or telemetry from the event.
+5. Any missing piece or `Throwable` during 2-3 prints one line
+   `m2t: warning: per-test progress disabled (<reason>)` and returns; nothing
+   is thrown or registered partially. The tracer's `trace()` body also
+   swallows its own errors so it can never alter a test result.
+
+Wiring, guarded at the call site so a missing payload never makes PHP fail at
+startup:
+
+- Integration: `m2t-install-config` appends to the generated
+  `/m2t/etc/prepend.php`, after the existing `TESTS_INSTALL_CONFIG_FILE`
+  definition, `if (is_readable('/m2t/lib/m2t-live-progress.php')) { require
+  ...; } else { <one warning, only in the phpunit process> }`.
+- GraphQL: `m2t-graphql test` adds `-d
+  auto_prepend_file=/m2t/lib/m2t-live-progress.php` only when that file is
+  readable; otherwise it prints the one warning itself.
+
+Alternatives rejected: `--debug` (replaces the native summary and printers),
+`--log-events-text`/`--log-events-verbose-text` (assertion values, telemetry,
+full payloads), `--teamcity` (inlines messages and diffs, replaces printers),
+`--testdox` (changes stdout), editing or overlaying the consumer XML with an
+`<extensions>` entry (consumer-owned file; GraphQL `check_xml` contract),
+filtering a stream with grep (buffering and dropped diagnostics).
+
+### D5. Failure naming on the GraphQL host
+
+`cmd_graphql.sh` keeps a local `failed_stage` set by each host stage that
+fails (`services`, `snapshot sync`, `preparation`, `HTTP readiness`,
+`PHPUnit`) and replaces `GraphQL phase failed (status N)` with
+`GraphQL <stage> failed (status N); service diagnostics follow`. The service
+and Magento log excerpts, JUnit and timings export and the returned status are
+unchanged. `m2t_record_last_run` stays where it is.
+
+### D6. Test plan (risk-based, per TEST_STRATEGY)
+
+| Scenario | Acceptance criterion / risk | Layer | Proving test |
+|---|---|---|---|
+| Stage line format, duration, `m2t_die` and bare errexit with active/nested stage, original EXIT cleanup, helpers return 0 and do not touch TSV | Exactly one outcome per stage, no changed status or cleanup | Unit (Bats) | New cases in `tests/runner/lib.bats` |
+| Selection line precedes the first docker call, for `test` and `graphql`; none on usage error | Selection announced; usage errors unchanged | CLI (Bats, stubbed docker) | New `tests/cli/progress.bats` |
+| `m2t test` stage order start/done for image, vendor, lock, services, snapshot; with `--timings` TSV phases unchanged | Live stages; TSV compatibility | CLI (Bats) | Extend `tests/cli/timings.bats` (exact phase list) + `progress.bats` |
+| `m2t test` services fail via `m2t_die 69` | Stage-named failure, exit 69 | CLI (Bats) | `progress.bats` |
+| GraphQL probe failure | Readiness named, exit 69, no PHPUnit call | CLI (Bats) | Extend `tests/cli/graphql-command.bats` |
+| GraphQL preparation failure; failing PHPUnit with reports | Stage named; reports and status preserved | CLI (Bats) | Extend the two existing report tests in `graphql-command.bats` |
+| PHPUnit fails but GraphQL restore succeeds | Hygiene says done; earlier PHPUnit status 1 and JUnit/TSV retained | Runner live + CLI (Bats) | `tests/live/live-progress.sh` for test behavior; extend report test in `graphql-command.bats` and verify hygiene in Rancho run |
+| AMQP one-retry succeeds | Exactly one `services` result line (subshell risk) | CLI (Bats) | Extend existing AMQP test in `graphql-command.bats` |
+| Prologue: missing autoloader -> one warning, script exit code kept; non-`phpunit` argv -> silent; fake PHPUnit event API stub -> exact line format, no message text; PHP syntax | Fail-open; line format; no leaks | Runner (Bats, php in test image) | New `tests/runner/live-progress.bats` with a fake `vendor/` in `$BATS_TEST_TMPDIR` |
+| Image ships the loader at `/m2t/lib` and it lints | Payload present, not shadowed by tmpfs | Image smoke | Extend `tests/image-smoke.sh` |
+| Real PHPUnit 10.5: pass, assertion failure with diff, data set, skip, error, risky, separate process, sleeping test proves lines arrive before exit, secret sentinel absent from stderr; JUnit written; exit 1 | Live per-test lines; native summary; isolation; leaks | Live (Docker, network for Composer) | New `tests/live/live-progress.sh <image>` with pinned `tests/fixtures/phpunit10/composer.{json,lock}` |
+| Payload removed from a derived image | Fail-open end to end | Live | Same script, second phase |
+| Real Rancho GraphQL (cold and warm) and integration runs piped through `cat` (no TTY) | End-to-end live output, Magento bootstrap coexistence, restore/hygiene lines | Live (manual, Docker + Rancho worktree) | Recorded in the PR; the opt-in `graphql-consumer-example.yml` greps `run.log` for selection, stage and `Test Started (` lines |
+
+Runner stage placement inside `m2t-graphql` and `m2t-run` is not unit-testable
+without a database; it is proven by the real Rancho runs and reviewed against
+D2. No existing test is removed or weakened.
+
+## Risks / Trade-offs
+
+- [Early autoload in Magento bootstrap] Loading Composer's autoloader before
+  PHPUnit could interact with Magento's `app/autoload.php` or its PHPUnit
+  subscribers -> loader is idempotent; real Rancho integration and GraphQL runs
+  are mandatory before merge; fail-open keeps tests running if activation throws.
+- [Isolated children] Child stderr output becomes a test error -> argv-based
+  activation makes children silent; the live script runs a separate-process test.
+- [PHPUnit 11/12 API drift] -> check the tracer interface, registration API
+  and required event classes before registering; absent or incompatible API
+  fails open with one warning. Real PHPUnit 10.5 is the supported proof;
+  versions not exercised in CI receive no compatibility guarantee.
+- [Interleaving] PHPUnit stdout dots and stderr lines interleave in merged
+  logs -> cosmetic; each line is written whole.
+- [Log volume] about two lines per test plus stage lines -> accepted; the
+  issue requires always-on output.
+- [One-time rebuild] New image ID invalidates the vendor cache key and the
+  GraphQL fingerprint -> expected one cold run; noted in README.
+- [Concurrent milestone work] #12 (run registry, will capture this output),
+  #14 (integration services/AMQP in `cmd_test.sh`, `instance.sh`,
+  `cmd_graphql.sh`) and #15 (grouped runs over `cmd_test.sh`) touch the same
+  functions -> serialize: merge #11 first or rebase the later one; #13 touches
+  `m2t-sync`/`m2t-vendor-build` and only possibly `runner/Dockerfile`.
+
+## Migration Plan
+
+No data migration. The next run builds (checkout) or pulls (published) the new
+runner image and rebuilds vendor and the GraphQL sandbox once. Rollback:
+revert the change or pin the previous image; no consumer file is modified.
+
+Expected touched files (for orchestration):
+`skills/m2t-integration-tests/scripts/lib/{common,cmd_test,cmd_graphql,cli}.sh`,
+`skills/m2t-integration-tests/SKILL.md`, `README.md`,
+`runner/bin/{m2t-run,m2t-install-config,m2t-graphql}` (and
+`m2t-graphql-probe` only if its messages need the stage helpers),
+`runner/php/m2t-live-progress.php`, `runner/Dockerfile`,
+`tests/runner/{lib,live-progress}.bats`,
+`tests/cli/{progress,timings,graphql-command}.bats`, `tests/image-smoke.sh`,
+`tests/live/live-progress.sh`, `tests/fixtures/phpunit10/`,
+`.github/workflows/graphql-consumer-example.yml`.
