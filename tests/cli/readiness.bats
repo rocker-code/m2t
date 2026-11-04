@@ -1,0 +1,126 @@
+#!/usr/bin/env bats
+bats_require_minimum_version 1.5.0
+load helpers
+
+setup() {
+  common_setup
+  load_libs
+  M2T_TMP=$BATS_TEST_TMPDIR
+  M2T_INSTANCE=m2t-readiness-smoke
+  M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
+  export M2T_VENDOR_KEY=k M2T_VENDOR_VOLUME=vendor-k M2T_RUNNER_IMAGE=r
+  export SCENARIO=cookie
+  m2t_select_worktree() { :; }
+  m2t_require_docker() { :; }
+  m2t_ensure_runner_image() { :; }
+  m2t_ensure_vendor() { :; }
+  m2t_lock_instance() { :; }
+  m2t_record_last_run() { printf 'recorded\n' >"$BATS_TEST_TMPDIR/recorded"; }
+  stub_readiness
+}
+
+stub_readiness() {
+  stub_docker '
+    case "$*" in
+      "version --format "*) [[ $SCENARIO != lost ]] ;;
+      *" config --services") printf "runner\ndb\nsearch\namqp\n" ;;
+      *" ps -a --format "*)
+        case $SCENARIO in
+          db) printf "runner\trunning\thealthy\ndb\trunning\tunhealthy\nsearch\trunning\thealthy\namqp\trunning\tunhealthy\n" ;;
+          search) printf "runner\trunning\thealthy\ndb\trunning\thealthy\nsearch\texited\nhttp\texited\namqp\trunning\thealthy\n" ;;
+          *) printf "runner\trunning\thealthy\ndb\trunning\thealthy\nsearch\trunning\tstarting\namqp\texited\tunhealthy\nhttp\texited\n" ;;
+        esac ;;
+      *" up -d --wait "*)
+        printf "attempt\n" >>"$BATS_TEST_TMPDIR/attempts"
+        if [[ $SCENARIO == cookie && $(wc -l <"$BATS_TEST_TMPDIR/attempts") -gt 1 ]]; then exit 0; fi
+        echo "service unhealthy" >&2; exit 1 ;;
+      *" logs --tail 100 amqp")
+        if [[ $SCENARIO != other ]]; then echo "Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces"; fi ;;
+      *" logs --tail 40 "*) echo "password=hidden-secret and amqp://user:pass@host" ;;
+      *" ps -a -q "*) echo container-id ;;
+      "inspect --format "*) echo "token: very-secret" ;;
+      *" restart amqp") printf "restart\n" >>"$BATS_TEST_TMPDIR/restarts" ;;
+      *"cat /m2t/out/phase") echo phpunit ;;
+      *) exit 0 ;;
+    esac'
+}
+
+@test "cookie recovery is scoped, retried once, then test proceeds without an error line" {
+  run --separate-stderr m2t_cmd_test app/code/Test
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/attempts")" -eq 2 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/restarts")" = restart ]
+  [[ $stderr == *'services ready after recovery'* ]]
+  [[ $stderr != *'error:'* ]]
+  grep -q -- 'compose -p m2t-readiness-smoke -f /code/skills/m2t-integration-tests/scripts/compose/instance.yaml restart amqp' "$DOCKER_LOG"
+  [ -e "$BATS_TEST_TMPDIR/recorded" ]
+}
+
+@test "a second cookie failure exits 69 and reports cause, one action and time" {
+  export SCENARIO=persistent
+  run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" \
+    --junit "$BATS_TEST_TMPDIR/junit.xml" app/code/Test
+  [ "$status" -eq 69 ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/attempts")" -eq 2 ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/restarts")" -eq 1 ]
+  [[ $stderr == *'AMQP Erlang cookie unreadable (eacces)'* ]]
+  [[ $stderr == *'recovery attempted: amqp restart x1'* ]]
+  [[ $stderr == *'services phase failed after '*'s;'* ]]
+  [[ $stderr == *'services phase failed (status 69)'* ]]
+  grep -q $'^services\t[0-9.]*\t69$' "$BATS_TEST_TMPDIR/phases.tsv"
+  ! grep -q '^snapshot\|^runner_wall' "$BATS_TEST_TMPDIR/phases.tsv"
+  ! grep -q '/m2t/out/\|m2t-sync\|m2t-run' "$DOCKER_LOG"
+  [ ! -e "$BATS_TEST_TMPDIR/junit.xml" ]
+  [ ! -e "$BATS_TEST_TMPDIR/recorded" ]
+}
+
+@test "database failure takes precedence over a cookie log and prints redacted diagnostics" {
+  export SCENARIO=db
+  run --separate-stderr m2t_cmd_test app/code/Test
+  [ "$status" -eq 69 ]
+  [[ $stderr == *'db: state=running health=unhealthy'* ]]
+  [[ $stderr == *'last healthcheck output:'* ]]
+  [[ $stderr == *'recovery attempted: none'* ]]
+  [[ $stderr != *'hidden-secret'* && $stderr != *'very-secret'* && $stderr != *'user:pass'* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/restarts" ]
+}
+
+@test "exited search and intentionally stopped HTTP do not trigger AMQP recovery" {
+  export SCENARIO=search
+  run --separate-stderr m2t_services_ready
+  [ "$status" -eq 69 ]
+  [[ $stderr == *'search: state=exited'* ]]
+  [[ $stderr != *'http: state='* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/restarts" ]
+}
+
+@test "Docker lost during readiness is reported as 69 without restarting" {
+  export SCENARIO=lost
+  run --separate-stderr m2t_services_ready
+  [ "$status" -eq 69 ]
+  [[ $stderr == *'Docker daemon became unreachable during readiness'* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/restarts" ]
+}
+
+@test "Docker unavailable before the run remains a prerequisite error 78" {
+  export SCENARIO=lost
+  stub_docker '
+    case "$*" in
+      "compose version") exit 0 ;;
+      "version --format "*) exit 1 ;;
+      *) echo unexpected >&2; exit 1 ;;
+    esac'
+  source "$M2T_SCRIPTS/lib/cli.sh"
+  run --separate-stderr m2t_cmd_test app/code/Test
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'cannot reach the Docker daemon'* ]]
+  ! grep -q ' up -d ' "$DOCKER_LOG"
+}
+
+@test "redaction masks key/value and URL credentials but preserves the cookie error" {
+  run m2t_redact <<< $'password=abc\n"token": "xyz"\napi-key: secret\nauthorization: Bearer private-token\namqp://u:p@host\nError when reading /var/lib/rabbitmq/.erlang.cookie: eacces'
+  [ "$status" -eq 0 ]
+  [[ $output != *'abc'* && $output != *'xyz'* && $output != *'u:p'* && $output != *'private-token'* ]]
+  [[ $output == *'[REDACTED]'* ]]
+  [[ $output == *'Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces'* ]]
+}

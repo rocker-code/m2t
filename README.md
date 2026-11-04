@@ -368,7 +368,7 @@ A worktree é a pasta ancestral mais próxima que contém `src/composer.json` e
 | 2 | erro ou exceção do PHPUnit | ler a saída; geralmente é erro no teste ou no bootstrap |
 | 64 | argumentos inválidos (inclusive caminho que não existe) | conferir se os caminhos são relativos a `src/` |
 | 65 | não é uma worktree Magento | entrar na worktree ou usar `--worktree` |
-| 69 | serviço não ficou saudável (a mensagem diz qual) | ver os logs do serviço e a memória livre |
+| 69 | serviço não ficou saudável (ou Docker caiu durante readiness) | ler estado, healthcheck, logs redigidos, causa e ações tentadas; a recuperação conhecida do cookie AMQP já foi tentada uma vez |
 | 70 | falha no build do vendor (inclusive falta de credenciais) | configurar credenciais ou ler a saída do Composer |
 | 73 | instância ocupada (`--no-wait`) | esperar ou rodar sem `--no-wait` |
 | 76 | o lock exige PHP ou extensão que o runner não tem | atualizar `runner/Dockerfile` |
@@ -536,7 +536,8 @@ suíte por partes.
 | `building the vendor cache needs Composer repository credentials` (70) | Defina `M2T_COMPOSER_AUTH_FILE` ou `COMPOSER_AUTH`. |
 | `vendor cache build failed` (70) | A saída do Composer aparece acima. Corrija (credenciais, rede, lock) e rode de novo. Builds falhos ou interrompidos nunca são usados. |
 | `cannot pull runner image ... docker login ghcr.io` (78) | Faça o login do passo 4 da [opção A](#opção-a-pela-skill-skillssh), ou confira se a tag existe. |
-| `did not become healthy` (69) | `docker compose -p <instância> logs <serviço>`. Causas comuns: pouca memória para o OpenSearch (reduza `M2T_SEARCH_HEAP`) ou download lento de imagem (aumente `M2T_STARTUP_TIMEOUT`). |
+| `services phase failed` (69) | A saída indica estado/healthcheck, últimos logs (redigidos), causa, recuperação tentada e duração. Se só o AMQP falhar com `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`, o m2t reinicia **somente** o AMQP da instância, uma única vez, e prova readiness novamente. Falha persistente, DB/OpenSearch ou perda do Docker não recebem retry. Consulte `docker compose -p <instância> -f skills/m2t-integration-tests/scripts/compose/instance.yaml logs <serviço>` (para GraphQL, use `graphql.yaml`); verifique memória do host e `M2T_STARTUP_TIMEOUT`. Não repita cegamente. Se a instalação/sandbox estiver inválida depois de corrigir a causa, use `m2t reset` (GraphQL: `m2t reset --scope graphql --sandbox-id <id>`); `m2t down` (GraphQL: `m2t down --scope graphql --sandbox-id <id>`) descarta a instância inteira somente quando necessário. |
+| `snapshot/preparation/phpunit/runner phase failed (status N)` | O teste conserva o código N original: snapshot não exporta relatórios antigos; preparation precede o PHPUnit; runner significa que a imagem não forneceu marcador da fase. |
 | `Allowed memory size of ... exhausted` | Aumente `M2T_PHP_MEMORY_LIMIT` (`6G` ou `-1`) ou rode menos módulos por vez. |
 | `platform mismatch` (76) | O lock exige um PHP ou extensão que o runner não tem. Atualize `runner/Dockerfile`. |
 | `waiting for instance ...` | Outra execução na mesma worktree está em andamento. Espere, ou use `--no-wait`; `m2t status` mostra o que está ocupado. |
@@ -596,7 +597,7 @@ openspec/                               especificação e design
 tests/run.sh                    # suítes bats dentro de uma imagem de testes; só precisa de Docker
 tests/run.sh tests/cli/lock.bats
 tests/image-smoke.sh            # smoke test da imagem do runner
-tests/live/graphql-amqp.sh <imagem-candidata>         # AMQP fresco/cookie privado
+tests/live/graphql-amqp.sh <imagem-candidata>         # AMQP GraphQL + integração: boot, reparo, isolamento
 tests/live/graphql-adapter.sh <imagem-candidata> <Rancho-pinned>  # template seguro
 tests/live/graphql-inputs.sh <imagem-candidata> <Rancho-pinned>   # classificação
 tests/live/graphql-state.sh <imagem-candidata>         # marcador de baseline
@@ -672,11 +673,14 @@ Inspect `m2t status`, `docker compose -p <instance> -f
 skills/m2t-integration-tests/scripts/compose/graphql.yaml logs http db search`
 for readiness errors; use `reset --scope graphql` for an invalid installation
 and `down --scope graphql` for a full teardown. Neither removes vendor caches.
-The functional AMQP service initializes a private test-only Erlang cookie on its
-own tmpfs before dropping privileges; on a first-boot cookie permission error,
-the runner retries **only** that identified AMQP failure once under the job lock
-and reports service logs if readiness still fails. It never retries unrelated
-service or Magento errors blindly.
+Both functional and integration AMQP initialize a private test-only Erlang cookie
+before dropping privileges (GraphQL on tmpfs, integration on its existing data
+volume). Both commands recover **only** an identified cookie `eacces` failure
+when AMQP is the sole failed service, with one scoped restart under the job lock
+and a second full readiness proof. Persistent or unrelated service/Magento failures
+are not retried. A failed readiness reports redacted per-service diagnostics;
+`m2t test` also identifies services, snapshot, preparation or PHPUnit failure
+without changing the original exit status.
 Before synchronizing, the runner must stop any interrupted preparation or
 PHPUnit session. Functional synchronization removes stale Magento test modules
 left by interrupted fixture deployment; integration keeps its existing test

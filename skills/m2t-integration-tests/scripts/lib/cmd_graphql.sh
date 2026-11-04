@@ -88,24 +88,9 @@ m2t_cmd_graphql() {
   [[ -z $(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
     --filter label=com.docker.compose.service=http) ]] \
     || m2t_die "$M2T_EX_SERVICE" 'HTTP process remained running; refusing to synchronize live Magento snapshot'
-  (m2t_instance_up) || status=$?
-  # On a fresh Docker host the RabbitMQ image can race while creating its Erlang cookie.
-  # Give only that identified AMQP failure one scoped recovery attempt; a second
-  # failure remains a service error with diagnostics, not an unbounded retry loop.
-  local amqp_log=
-  if ((status == M2T_EX_SERVICE)); then
-    amqp_log=$(m2t_compose logs --tail 100 amqp 2>/dev/null) || true
-  fi
-  if ((status == M2T_EX_SERVICE)) &&
-    grep -Fq 'Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces' <<<"$amqp_log"; then
-    m2t_warn 'RabbitMQ first boot left an unreadable test cookie; restarting only this job AMQP once'
-    if m2t_compose restart amqp >/dev/null && (m2t_instance_up); then
-      status=0
-    else
-      status=$M2T_EX_SERVICE
-    fi
-  fi
+  m2t_services_ready || status=$?
   m2t_timing_record services "$status"
+  local failed_services=$status
   if ((status == 0)); then
     [[ -z $(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
       --filter label=com.docker.compose.service=http) ]] \
@@ -142,8 +127,10 @@ m2t_cmd_graphql() {
   fi
   if ((status != 0)); then
     m2t_warn "GraphQL phase failed (status $status); service diagnostics follow"
-    m2t_compose logs --tail 80 http db search valkey amqp >&2 || true
-    m2t_compose exec -T runner sh -c 'tail -n 50 /app/src/var/log/*.log 2>/dev/null' >&2 || true
+    if ((failed_services == 0)); then
+      m2t_compose logs --tail 80 http db search valkey amqp 2>&1 | m2t_redact >&2 || true
+    fi
+    m2t_compose exec -T runner sh -c 'tail -n 50 /app/src/var/log/*.log 2>/dev/null' 2>&1 | m2t_redact >&2 || true
   fi
   if [[ -n $junit ]]; then
     if m2t_compose exec -T runner test -f /m2t/out/junit.xml; then
