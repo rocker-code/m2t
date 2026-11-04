@@ -64,7 +64,7 @@ m2t_vendor_build() {
   case $status in
     0) m2t_log "vendor cache $key is ready" ;;
     "$M2T_EX_PLATFORM") exit "$M2T_EX_PLATFORM" ;;
-    *) m2t_die "$M2T_EX_VENDOR" "vendor cache build failed (exit $status); see the Composer output above" ;;
+    *) m2t_die "$M2T_EX_VENDOR" "vendor cache build failed (exit $status); see the output above" ;;
   esac
 }
 

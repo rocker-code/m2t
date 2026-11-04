@@ -4,6 +4,8 @@
 set -euo pipefail
 # shellcheck source=m2t-lib.sh
 source /m2t/bin/m2t-lib.sh
+# shellcheck source=m2t-snapshot-lib.sh
+source /m2t/bin/m2t-snapshot-lib.sh
 
 out=/m2t/vendor-out
 marker=$out/.m2t-complete
@@ -13,8 +15,11 @@ rm -f "$marker"
 find "$out" -mindepth 1 -delete
 
 # Build in a throwaway copy so plugins and scripts that write outside vendor/ touch nothing kept.
-rsync -a --exclude=/vendor --exclude=/generated --exclude=/var \
-  --exclude=/dev/tests/integration/tmp /src/src/ /build/
+# Host runtime files (env.php, nginx.conf, ...) are never read; every other input must be.
+mapfile -t skipped < <(m2t_snapshot_runtime_paths /)
+skipped+=(/vendor /generated /var /dev/tests/integration/tmp)
+m2t_snapshot_preflight "vendor build" "$M2T_EX_VENDOR" /src/src src/ "${skipped[@]}"
+rsync -a "${skipped[@]/#/--exclude=}" /src/src/ /build/
 cd /build
 
 m2t_check_platform /build
