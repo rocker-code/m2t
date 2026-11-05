@@ -42,4 +42,9 @@ php -d auto_prepend_file= -r '
 cat >/m2t/etc/prepend.php <<'PHP'
 <?php
 define('TESTS_INSTALL_CONFIG_FILE', '../../../../../m2t/etc/install-config-mysql.php');
+if (is_readable('/m2t/lib/m2t-live-progress.php')) {
+    require '/m2t/lib/m2t-live-progress.php';
+} elseif (basename($_SERVER['argv'][0] ?? '') === 'phpunit') {
+    fwrite(STDERR, "m2t: warning: per-test progress disabled (payload unavailable)\n");
+}
 PHP

@@ -38,6 +38,11 @@ Test options:
   --junit <path>      Write a JUnit XML report to <path> on the host.
   --timings <path>    Write phase timings (TSV) to <path> on the host.
 
+Progress: test and graphql print selection, stage start/result and (PHPUnit 10+)
+          per-test start/outcome lines to stderr by default, also without a TTY.
+          PHPUnit stdout, --junit, --timings and exit codes are unchanged.
+          If per-test tracing is unavailable, one warning is printed; tests still run.
+
 Exit codes:
 EOF
   m2t_exit_code_table
@@ -61,7 +66,7 @@ m2t_require_docker() {
 
 m2t_main() {
   M2T_TMP=$(mktemp -d "${TMPDIR:-/tmp}/m2t.XXXXXX")
-  trap 'rm -rf "$M2T_TMP"' EXIT
+  trap 'm2t_stage_fail "$?"; rm -rf "$M2T_TMP"' EXIT
   M2T_WORKTREE_ARG=
   while [[ $# -gt 0 ]]; do
     case $1 in

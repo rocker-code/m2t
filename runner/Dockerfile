@@ -28,6 +28,7 @@ RUN groupadd --gid "$M2T_UID" m2t \
 
 COPY --chmod=0755 runner/bin/ /m2t/bin/
 COPY skills/m2t-integration-tests/scripts/lib/common.sh /m2t/lib/common.sh
+COPY runner/php/m2t-live-progress.php /m2t/lib/m2t-live-progress.php
 
 ENV M2T_OPCACHE_CLI=1 \
     PATH=/m2t/bin:$PATH \

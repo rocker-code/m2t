@@ -76,6 +76,15 @@ test_phase_setup() {
   }
 }
 
+@test "live stage lines do not change the host TSV phase list" {
+  test_phase_setup
+  run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Test
+  [ "$status" -eq 0 ]
+  [ "$(cut -f1 "$BATS_TEST_TMPDIR/phases.tsv" | paste -sd, -)" = \
+    'phase,prerequisites,image,vendor,lock_wait,services,snapshot,runner_wall' ]
+  [[ $stderr == *'runner image: started'* ]]
+}
+
 @test "failed snapshot records host timings but does not export stale runner artifacts or record a run" {
   test_phase_setup
   export SNAPSHOT_OK=0

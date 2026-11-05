@@ -50,8 +50,14 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
   `--filter X` or `--group slow`.
 - The configuration is `phpunit-rancho.xml.dist` when present, else `phpunit.xml.dist`.
   Override it with `--config <file>` (relative to `src/dev/tests/integration`).
-- Output streams live. The exit code is PHPUnit's (0 pass, 1 failures, 2 errors) when PHPUnit
-  ran, or one of m2t's own codes below.
+- By default, stderr names the selection, applicable stage start/result with duration, and
+  for PHPUnit 10+ each test's `Test Started (<id>)` / `Test Passed (<id>)` (or failure
+  outcome) as it occurs, even without a TTY. Native PHPUnit stdout (including failure
+  diffs and totals), `--junit`, `--timings` and exit codes are unchanged. If tracing
+  cannot activate, one `m2t: warning:` line appears and the suite still runs.
+- The exit code is PHPUnit's (0 pass, 1 failures, 2 errors) when PHPUnit ran, or one of
+  m2t's own codes below. A new runner image rebuilds vendor and the GraphQL sandbox
+  on the first run after an upgrade; subsequent runs reuse them.
 - Prefer focused runs (a module directory plus `--filter`). Every run reinstalls the sandbox
   (`TESTS_CLEANUP=enabled`), which costs about 1–2 minutes before the first test.
 - The first run in a worktree is slower: it may build the runner image and the vendor cache
