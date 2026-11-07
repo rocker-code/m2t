@@ -4,32 +4,50 @@ set -euo pipefail
 image=${1:?usage: tests/live/live-progress.sh <runner-image>}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp/opencode}/m2t-progress.XXXXXX")
+chmod 0777 "$tmp" # The image user writes reports into this disposable directory.
 missing_image="m2t-live-progress-missing:$$"
 trap 'docker image rm "$missing_image" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 
-# Lint the exact generated prepend block without needing a Magento checkout.
-sed -n '/^<?php$/,/^PHP$/p' "$root/runner/bin/m2t-install-config" | sed '$d' >"$tmp/prepend.php"
-docker run --rm -v "$tmp/prepend.php:/tmp/prepend.php:ro" "$image" php -l /tmp/prepend.php >/dev/null
-
 run_fixture() {
-  local tag=$1 name=$2 expected=$3 filter=${4:-} status=0 pid attempts
-  docker run --rm -u "$(id -u):$(id -g)" -e COMPOSER_HOME=/tmp/composer -e "FILTER=$filter" \
+  local tag=$1 name=$2 expected=$3 filter=${4:-} entry=${5:-integration} status=0 pid attempts
+  docker run --rm -e COMPOSER_HOME=/tmp/composer -e "FILTER=$filter" -e "ENTRY=$entry" \
     -v "$root/tests/fixtures/phpunit10:/fixture:ro" -v "$tmp:/results" "$tag" bash -c '
     set -e
-    mkdir -p /tmp/live
-    cp /fixture/composer.json /fixture/composer.lock /fixture/LiveProgressTest.php /tmp/live/
-    cd /tmp/live
+    mkdir -p /app/src/app /app/src/dev/tests/integration/{etc,framework}
+    cp /fixture/composer.json /fixture/composer.lock /fixture/LiveProgressTest.php /app/src/
+    cd /app/src
     composer install --no-interaction --no-scripts --no-plugins --no-progress >/dev/null 2>&1
-    args=()
-    if test -r /m2t/lib/m2t-live-progress.php; then
-      args=(-d auto_prepend_file=/m2t/lib/m2t-live-progress.php)
-    else
-      echo "m2t: warning: per-test progress disabled (payload unavailable)" >&2
-    fi
+    # Generate the real integration prepend, not a copy of its payload guard.
+    printf "<?php\n" > app/autoload.php
+    printf "<?php\n" > dev/tests/integration/framework/autoload.php
+    printf "<?php return [];\n" > dev/tests/integration/etc/install-config-mysql.php.dist
+    m2t-install-config
+    php -l /m2t/etc/prepend.php >/dev/null
     status=0
-    php "${args[@]}" vendor/bin/phpunit --no-configuration \
-      --log-junit /tmp/live/junit.xml ${FILTER:+--filter "$FILTER"} LiveProgressTest.php || status=$?
-    cp /tmp/live/junit.xml "/results/'"$name"'-junit.xml"
+    if [[ $ENTRY == integration ]]; then
+      php -d auto_prepend_file=/m2t/etc/prepend.php vendor/bin/phpunit --no-configuration \
+        --log-junit /m2t/out/junit.xml ${FILTER:+--filter "$FILTER"} LiveProgressTest.php || status=$?
+    else
+      # Only service boundaries are stubbed; the command, guard and PHPUnit are real.
+      # Real Magento restore/guard coverage is a separate consumer sandbox gate.
+      mkdir -p /tmp/services /app/src/bin /app/src/dev/tests/api-functional
+      printf "<phpunit/>\n" > dev/tests/api-functional/phpunit-rancho-graphql.xml.dist
+      printf "<?php\n" > bin/magento
+      printf "fixture baseline\n" > /m2t/state/baseline.sql
+      (cd /m2t/state && sha256sum baseline.sql > baseline.sha256)
+      printf "%064d\n" 0 > /m2t/state/search.sha256
+      echo fixture > /m2t/state/inputs
+      echo READY > /m2t/state/phase
+      printf "#!/bin/bash\ncase \"\$*\" in *information_schema.tables*) echo 101;; *setup_module*) echo 1;; esac\ncat >/dev/null\n" > /tmp/services/mariadb
+      printf "#!/bin/bash\ncat /m2t/state/baseline.sql\n" > /tmp/services/mariadb-dump
+      printf "#!/bin/bash\ncat /m2t/state/search.sha256\n" > /tmp/services/m2t-search-digest
+      printf "#!/bin/bash\necho 200\n" > /tmp/services/curl
+      printf "#!/bin/bash\nif [[ \$* == *flushAll* ]]; then exit 0; fi\nexec /usr/local/bin/php \"\$@\"\n" > /tmp/services/php
+      chmod +x /tmp/services/*
+      PATH=/tmp/services:$PATH M2T_DB_ROOT_PASSWORD=fixture M2T_DB_PASSWORD=fixture M2T_DB_USER=fixture \
+        m2t-graphql test -- LiveProgressTest.php ${FILTER:+--filter "$FILTER"} || status=$?
+    fi
+    cp /m2t/out/junit.xml "/results/'"$name"'-junit.xml"
     exit "$status"
     ' >"$tmp/$name.stdout" 2>"$tmp/$name.stderr" &
   pid=$!
@@ -81,13 +99,18 @@ grep -Fqx 'Test Failed (LiveProgressTest::testFailed)' "$tmp/assertion.stderr"
 # The runner's missing-payload guard must be exercised at the actual command site.
 printf 'FROM %s\nUSER root\nRUN rm /m2t/lib/m2t-live-progress.php\nUSER m2t\n' "$image" | docker build -q -t "$missing_image" -f - "$root" >/dev/null
 docker run --rm "$missing_image" bash -c 'test ! -e /m2t/lib/m2t-live-progress.php'
-run_fixture "$missing_image" missing 2
-[[ $(grep -c '^m2t: warning: per-test progress disabled (payload unavailable)$' "$tmp/missing.stderr") == 1 ]]
-[[ $(grep -c '^m2t: warning:' "$tmp/missing.stderr") == 1 ]]
-if grep -q '^Test Started (' "$tmp/missing.stderr"; then
-  echo 'per-test events emitted without a payload' >&2
-  exit 1
-fi
-grep -q 'fixture diff message' "$tmp/missing.stdout"
-[ "$(grep '^Tests: ' "$tmp/normal.stdout" | tail -1)" = "$(grep '^Tests: ' "$tmp/missing.stdout" | tail -1)" ]
+for entry in integration graphql; do
+  run_fixture "$missing_image" "missing-$entry" 2 '' "$entry"
+  [[ $(grep -c '^m2t: warning: per-test progress disabled (payload unavailable)$' "$tmp/missing-$entry.stderr") == 1 ]]
+  [[ $(grep -c '^m2t: warning:' "$tmp/missing-$entry.stderr") == 1 ]]
+  if grep -q '^Test Started (' "$tmp/missing-$entry.stderr"; then
+    echo 'per-test events emitted without a payload' >&2
+    exit 1
+  fi
+  [ "$(grep '^Tests: ' "$tmp/normal.stdout" | tail -1)" = "$(grep '^Tests: ' "$tmp/missing-$entry.stdout" | tail -1)" ]
+  diff <(grep -o 'name="test[^"]*"' "$tmp/normal-junit.xml") \
+    <(grep -o 'name="test[^"]*"' "$tmp/missing-$entry-junit.xml")
+  grep -q 'fixture diff message' "$tmp/missing-$entry-junit.xml"
+  grep -q 'fixture error' "$tmp/missing-$entry-junit.xml"
+done
 echo 'real PHPUnit live progress and missing-payload fail-open passed'
