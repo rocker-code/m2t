@@ -22,9 +22,16 @@ Commands:
             GraphQL: remove only the selected functional instance's mutable resources.
             Both preserve shared vendor caches; --sandbox-id requires --scope graphql.
   status    List every instance: worktree, state, last run, vendor key, orphan marker.
-  gc [--idle <duration>]
+  runs [--json] [--limit N] [--tag key=value]
+            List durable run history (verified state and time).
+  runs show <id> [--json]
+  runs export <id> <dest-dir> [--include-reports] [--include-logs]
+  runs verify <id|dir>
+  runs fingerprint [--json] [--run <id>]
+  gc [--idle <duration>] | gc --runs-older-than <duration>
             Remove instances whose worktree is gone (with --idle, also instances with no
-            run in that period, e.g. 30m, 12h, 2d), then unused vendor caches.
+             run in that period, e.g. 30m, 12h, 2d), then unused vendor caches.
+             --runs-older-than prunes only old terminal run records (no Docker work).
   help      Show this help.
 
 Global options:
@@ -37,6 +44,7 @@ Test options:
                       (default: phpunit-rancho.xml.dist, then phpunit.xml.dist).
   --junit <path>      Write a JUnit XML report to <path> on the host.
   --timings <path>    Write phase timings (TSV) to <path> on the host.
+  --tag key=value    Correlate runs: workflow_run, issue, stage (repeatable).
 
 Progress: test and graphql print selection, stage start/result and (PHPUnit 10+)
           per-test start/outcome lines to stderr by default, also without a TTY.
@@ -66,7 +74,7 @@ m2t_require_docker() {
 
 m2t_main() {
   M2T_TMP=$(mktemp -d "${TMPDIR:-/tmp}/m2t.XXXXXX")
-  trap 'm2t_stage_fail "$?"; rm -rf "$M2T_TMP"' EXIT
+  trap 'm2t_cli_exit "$?"' EXIT
   M2T_WORKTREE_ARG=
   while [[ $# -gt 0 ]]; do
     case $1 in
@@ -103,7 +111,21 @@ m2t_main() {
     down) m2t_cmd_down "$@" ;;
     reset) m2t_cmd_reset "$@" ;;
     status) m2t_cmd_status "$@" ;;
+    runs) m2t_cmd_runs "$@" ;;
     gc) m2t_cmd_gc "$@" ;;
     *) m2t_die "$M2T_EX_USAGE" "unknown command '$command' (see m2t --help)" ;;
   esac
+}
+
+m2t_cli_exit() {
+  local status=$1
+  trap - EXIT
+  # Once EXIT captured the result, a second signal cannot interrupt publication
+  # and turn that recorded status into a different process result. Docker probes
+  # have a KILL fallback, so ignored TERM cannot make cleanup unbounded.
+  trap '' INT TERM
+  m2t_stage_fail "$status" || true
+  m2t_run_finalize "$status" || true
+  rm -rf -- "$M2T_TMP" || true
+  exit "$status"
 }

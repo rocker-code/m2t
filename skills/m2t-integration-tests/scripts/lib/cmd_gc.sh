@@ -33,9 +33,14 @@ m2t_last_activity() {
 }
 
 m2t_cmd_gc() {
-  local idle=
+  local idle='' runs_age=''
   while [[ $# -gt 0 ]]; do
     case $1 in
+      --runs-older-than)
+        [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" '--runs-older-than needs a duration'
+        runs_age=$(m2t_parse_duration "$2") || exit
+        shift ;;
+      --runs-older-than=*) runs_age=$(m2t_parse_duration "${1#*=}") || exit ;;
       --idle)
         [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--idle needs a duration"
         idle=$(m2t_parse_duration "$2") || exit
@@ -46,6 +51,10 @@ m2t_cmd_gc() {
     esac
     shift
   done
+  if [[ -n $runs_age ]]; then
+    m2t_runs_prune "$runs_age"
+    return
+  fi
   m2t_require_docker
 
   local now instance worktree key reason fd build_fd size freed=0 instances_removed=0 vendors_removed=0
@@ -101,4 +110,26 @@ m2t_cmd_gc() {
 
   m2t_log "gc: removed $instances_removed instance(s) and $vendors_removed vendor cache(s)," \
     "freed $(m2t_human_bytes "$freed")"
+}
+
+m2t_runs_prune() {
+  local age=$1 root dir removed=0 now finished result
+  root=$(m2t_run_root); now=$(date +%s)
+  [[ -d $root && ! -L $root ]] || { m2t_log 'gc: removed 0 run(s)'; return 0; }
+  while IFS= read -r -d '' dir; do
+    m2t_run_id_valid "${dir##*/}" || continue
+    result=$(
+      local life_fd update_fd
+      [[ ! -L $dir/lock && ! -L $dir/update.lock ]] || exit 0
+      exec {life_fd}>"$dir/lock" && flock -n "$life_fd" || exit 0
+      exec {update_fd}>"$dir/update.lock" && flock -w 2 "$update_fd" && m2t_run_record_read "$dir" || exit 0
+      [[ ${R[terminal]} == true && ( ${R[state]} == passed || ${R[state]} == failed || ${R[state]} == interrupted ) && -n ${R[finished_at]:-} ]] || exit 0
+      finished=$(date -d "${R[finished_at]}" +%s) || exit 0
+      ((now - finished > age)) || exit 0
+      # Only a verified registry directory, never arbitrary paths or instances.
+      rm -r -- "$dir" && printf removed
+    )
+    [[ $result != removed ]] || removed=$((removed + 1))
+  done < <(find "$root" -mindepth 1 -maxdepth 1 -type d -name 'run-*' -print0)
+  m2t_log "gc: removed $removed run(s)"
 }

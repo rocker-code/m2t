@@ -15,6 +15,15 @@ fi
 if [[ $phase == test || $phase == prepare ]]; then
   echo $$ >/m2t/out/run.sid
   trap 'm2t_stage_fail "$?"; rm -f /m2t/out/run.sid' EXIT
+  # Preparation owns the full timing lifecycle; test appends to it. Both
+  # sessions reset JUnit before any selection/config/READY validation.
+  rm -f /m2t/out/junit.xml /m2t/out/run.tuple
+  [[ $phase != prepare ]] || rm -f /m2t/out/graphql-timings.tsv
+  if [[ ${M2T_RUN_ID:-} =~ ^run-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$ ]]; then
+    stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; read -r -a fields <<<"$stat"
+    printf 'v1\t%s\t%s\t%s\n' "$M2T_RUN_ID" "$$" "${fields[19]}" >/m2t/out/run.tuple.tmp
+    mv -f /m2t/out/run.tuple.tmp /m2t/out/run.tuple
+  fi
 fi
 
 sql() { MYSQL_PWD="$M2T_DB_ROOT_PASSWORD" mariadb --skip-ssl -h db -uroot "$@"; }

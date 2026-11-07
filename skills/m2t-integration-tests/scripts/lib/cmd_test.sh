@@ -3,8 +3,11 @@
 
 m2t_cmd_test() {
   local no_wait=0 config='' junit='' timings='' args=() status=0
+  M2T_RUN_TAGS=()
   while [[ $# -gt 0 ]]; do
     case $1 in
+      --tag) [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" '--tag needs key=value'; m2t_run_tag "$2"; shift ;;
+      --tag=*) m2t_run_tag "${1#*=}" ;;
       --no-wait) no_wait=1 ;;
       --config)
         [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--config needs a file"
@@ -56,7 +59,11 @@ m2t_cmd_test() {
     [[ -d $(dirname -- "$timings") && $timings != "$junit" ]] \
       || m2t_die "$M2T_EX_USAGE" "--timings needs an existing directory and a path different from --junit"
     M2T_TIMING_FILE=$timings
+  fi
+  m2t_run_begin integration "$config" '' "$junit" "$timings" "${args[@]}"
+  if [[ -n $M2T_TIMING_FILE ]]; then
     printf 'phase\tseconds\texit_code\n' >"$M2T_TIMING_FILE"
+    m2t_run_update exported timings
   fi
   m2t_timing_start
   m2t_log "integration tests | selection: $(m2t_selection "${args[@]}")"
@@ -92,6 +99,7 @@ m2t_cmd_test() {
     m2t_error "snapshot phase failed (status $status)"
     return "$status"
   fi
+  m2t_run_update snapshot
 
   # /m2t/out persists across runs. Invalidate all reports before m2t-run so a
   # failed Compose exec cannot export a previous run's JUnit or timing rows.
@@ -103,13 +111,14 @@ m2t_cmd_test() {
 
   local run=(m2t-run)
   [[ -z $config ]] || run+=(--config "$config")
-  [[ -z $junit ]] || run+=(--junit)
-  [[ -z $timings ]] || run+=(--timings)
+  run+=(--junit --timings)
   run+=(-- "${args[@]}")
   # No TTY: Ctrl-C must reach this process, whose trap stops the run inside the instance.
   trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
-  m2t_compose exec -T -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" runner "${run[@]}" || status=$?
-  trap - INT TERM
+  m2t_run_reports_eligible
+  m2t_run_update running
+  m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" runner "${run[@]}" || status=$?
+  m2t_run_restore_traps
   m2t_timing_record runner_wall "$status"
   if ((status != 0)); then
     local phase
@@ -131,6 +140,7 @@ m2t_cmd_test() {
     # /m2t/out is a tmpfs, which `docker cp` cannot read: stream the report out instead.
     if m2t_compose exec -T runner test -f /m2t/out/junit.xml; then
       if m2t_compose exec -T runner cat /m2t/out/junit.xml >"$junit"; then
+        m2t_run_update exported junit
         m2t_log "JUnit report written to $junit"
       else
         m2t_warn "could not write the JUnit report to $junit"

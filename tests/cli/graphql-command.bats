@@ -260,12 +260,60 @@ fake_adapter() {
   m2t_compose() { :; }
   run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php --filter MyCase
   [ "$status" -eq 0 ]
-  [[ $stderr == m2t:\ GraphQL\ tests* ]]
+  [[ $stderr == m2t:\ run\ run-* ]]
+  [[ $stderr == *$'\nm2t: GraphQL tests'* ]]
   [[ $stderr == *'adapter rancho, config phpunit-rancho-graphql.xml.dist'* ]]
   [[ $stderr == *'selection: app/code/Rancho/Test.php --filter MyCase'* ]]
   for label in 'instance lock' 'runner image' 'vendor cache' services 'snapshot sync' preparation 'HTTP readiness'; do
     [[ $stderr == *"m2t: $label: started"* ]]
     [[ $stderr == *"m2t: $label: done in "* ]]
+  done
+}
+
+graphql_registry_cli() {
+  local result=0
+  m2t_main --worktree "$BATS_TEST_TMPDIR/wt" graphql --adapter rancho \
+    --junit "$BATS_TEST_TMPDIR/current.xml" --timings "$BATS_TEST_TMPDIR/current.tsv" \
+    app/code/Rancho/Test.php || result=$?
+  exit "$result"
+}
+
+@test "GraphQL registry keeps guard and restore verdicts independent of passing JUnit and combines current timings" {
+  fake_adapter
+  m2t_lock_instance() { :; }
+  m2t_services_ready() { :; }
+  m2t_compose() {
+    case "$*" in
+      *'rm -f /m2t/out/junit.xml'*) rm -f /m2t/out/junit.xml /m2t/out/graphql-timings.tsv ;;
+      *'m2t-graphql prepare') printf 'current-prepare\t0.01\t0\n' >/m2t/out/graphql-timings.tsv ;;
+      *'m2t-graphql test '*)
+        printf '<testsuites><testsuite tests="1" assertions="1" failures="0" errors="0" skipped="0"/></testsuites>\n' >/m2t/out/junit.xml
+        printf 'current-test\t0.02\t%s\n' "$mock_status" >>/m2t/out/graphql-timings.tsv
+        return "$mock_status" ;;
+      *'test -f /m2t/out/junit.xml') test -f /m2t/out/junit.xml ;;
+      *'cat /m2t/out/junit.xml') cat /m2t/out/junit.xml ;;
+      *'cat /m2t/out/graphql-timings.tsv') cat /m2t/out/graphql-timings.tsv ;;
+    esac
+    return 0
+  }
+  m2t_run_runner_exec() {
+    case "$*" in 'cat /m2t/out/run.tuple') printf 'v1\t%s\t123\t999' "${R[run_id]}" ;; *) command "$@" ;; esac
+  }
+  for mock_status in 64 69 1; do
+    printf old-junit >/m2t/out/junit.xml
+    printf old-timings >/m2t/out/graphql-timings.tsv
+    run graphql_registry_cli
+    [[ $status == "$mock_status" ]]
+    id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
+    dir=$(m2t_run_root)/$id
+    m2t_run_record_read "$dir"
+    [[ ${R[state]} == failed && ${R[terminal]} == true && ${R[exit_code]} == "$mock_status" ]]
+    [[ ${R[counts]} == '{"tests":1,"assertions":1,"failures":0,"errors":0,"skipped":0}' ]]
+    [[ ${R[exports]} == *'"written":true'* ]]
+    grep -q '^current-prepare' "$dir/timings.tsv"
+    grep -q '^current-test' "$dir/timings.tsv"
+    ! grep -q old-timings "$dir/timings.tsv"
+    m2t_runs_verify_dir "$dir"
   done
 }
 
