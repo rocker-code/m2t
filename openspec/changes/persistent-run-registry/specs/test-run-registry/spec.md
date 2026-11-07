@@ -48,6 +48,10 @@ Each run directory SHALL capture the combined CLI output log, the phase timings 
 - **WHEN** a GraphQL run executes both `prepare` and `test` after an earlier run left JUnit and `graphql-timings.tsv` in the runner
 - **THEN** this run clears both old files before preparation, preserves its preparation timings on entry to `test`, appends test and hygiene timings, clears only JUnit again before PHPUnit, and captures no prior run's JUnit or timing rows
 
+#### Scenario: GraphQL test validation fails before PHPUnit
+- **WHEN** GraphQL test argument or READY validation fails before PHPUnit starts
+- **THEN** the registry records the original failure with no JUnit counts from an earlier invocation; verified preparation timings from this run may remain partial
+
 ### Requirement: Code identity of the tested working tree
 The record SHALL identify the tested repository (credential-free), worktree, HEAD and branch. Its fingerprint SHALL include staged changes, tracked edits, deletions, renames, symlinks and untracked non-ignored content in the snapshot scope. Identity SHALL be `clean`, `dirty`, `ambiguous` or `unavailable`; an unavailable identity SHALL NOT be presented as exact proof or fail the test command.
 
@@ -98,12 +102,27 @@ The fingerprint SHALL be captured before the worktree snapshot is taken, after i
 - **WHEN** the working tree changes between the post-snapshot capture and the end of execution
 - **THEN** the record shows identity `ambiguous` without changing the test exit code
 
+### Requirement: Delivered snapshot boundary preserved
+Code identity SHALL use the existing scope-specific snapshot exclusions, never reading excluded host runtime secrets or treating templates and other copied inputs as runtime exclusions.
+
+#### Scenario: Only an excluded runtime file changes
+- **WHEN** only a runtime-catalog file excluded by the selected snapshot scope changes or is unreadable
+- **THEN** identity capture does not read it, its content does not affect the fingerprint, and it does not by itself make identity unavailable
+
+#### Scenario: Versioned template changes
+- **WHEN** a copied template such as `env.php.template`, a `.dist` file or `app/etc/config.php` changes
+- **THEN** its change affects code identity rather than being hidden by the runtime exclusion policy
+
 ### Requirement: Verified run state
 Each record SHALL expose exactly one state: `preparing`, `running`, `detached`, `passed`, `failed`, `interrupted` or `incomplete`. `preparing`/`running` SHALL require the run's live lock holder and its original CLI process; containers, stale lock files, reused PIDs or report files alone SHALL NOT prove activity or success.
 
 #### Scenario: Active run
 - **WHEN** a run's CLI process tree is alive in preparation or PHPUnit execution
 - **THEN** a query reports `preparing` or `running` with verification source `host-process`
+
+#### Scenario: Runner invocation is not PHPUnit liveness
+- **WHEN** a verified runner invocation is preparing integration configuration or performing GraphQL post-test hygiene
+- **THEN** `running` or `detached` describes that invocation with its last observed phase, not a claim that PHPUnit is still executing
 
 #### Scenario: Finished run is no longer announced as active
 - **WHEN** a run's CLI has exited normally or by error
@@ -150,6 +169,18 @@ On every exit path the CLI SHALL finalize its record with the original exit code
 #### Scenario: PHPUnit failure with report
 - **WHEN** PHPUnit fails tests and writes JUnit
 - **THEN** the record is `failed` with exit code 1 and JUnit counts for tests, assertions, failures, errors and skipped
+
+#### Scenario: GraphQL pass followed by failed restoration
+- **WHEN** PHPUnit produced a passing JUnit but GraphQL baseline restore fails with 69
+- **THEN** the record is `failed` with exit code 69, retains passing JUnit counts as test evidence only, preserves data hygiene diagnostics and leaves the sandbox's DIRTY quarantine unchanged
+
+#### Scenario: GraphQL assertion and restoration both fail
+- **WHEN** PHPUnit exits 1 and subsequent GraphQL hygiene fails with 69
+- **THEN** the record remains `failed` with exit code 1, preserves the distinct hygiene failure in diagnostics and never replaces the earlier failure with a reporting or cleanup status
+
+#### Scenario: Empty or skipped-only GraphQL selection
+- **WHEN** PHPUnit returns zero but the GraphQL discovery guard rejects zero executable tests
+- **THEN** the run is `failed` with exit code 64, never `passed` from the JUnit or per-test events, and hygiene and available report capture retain their existing behavior
 
 #### Scenario: Registry I/O fails
 - **WHEN** registry directory creation, lock acquisition, forwarding tee's log-file write, JSON or checksum write fails while the command runs under `set -euo pipefail`
@@ -255,6 +286,18 @@ The registry SHALL NOT change PHPUnit stdout, live streaming of output, exit cod
 #### Scenario: Live output unchanged
 - **WHEN** a test run prints PHPUnit progress
 - **THEN** it appears on the terminal or CI log while the run executes, in addition to being captured
+
+#### Scenario: Stage finalization and progress fail-open
+- **WHEN** a run fails through bare shell exit, is interrupted, or cannot activate the PHPUnit progress payload
+- **THEN** existing owned stage failure lines, original diagnostics and fail-open warning behavior remain intact without duplicate finalization, while registry cleanup preserves the original status
+
+#### Scenario: Readiness or snapshot failure before runner work
+- **WHEN** service readiness fails or snapshot synchronization rejects unreadable input
+- **THEN** existing recovery limits, status 69 or 78, isolation and no-early-report-export behavior are unchanged; the new host registry records the failed attempt without reading a previous runner report or updating the legacy last-run marker
+
+#### Scenario: Advisory stage signal is not run proof
+- **WHEN** a missing, stale or invalid runner progress-stage token is observed
+- **THEN** the registry does not use it to prove activity, success or report ownership, and the existing generic failure-summary fallback remains unchanged
 
 #### Scenario: Existing suites
 - **WHEN** the existing CLI, timings, status, lock and GraphQL command suites run

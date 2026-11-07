@@ -25,7 +25,7 @@
 
 ### Modified Capabilities
 
-(none — existing `graphql-functional-execution` and `test-job-lifecycle` requirements on exit status, reports and cleanup are preserved unchanged and regression-tested.)
+(none — existing `graphql-functional-execution`, `test-job-lifecycle`, `test-run-observability`, `test-service-readiness` and `worktree-snapshot-boundaries` requirements are preserved unchanged and regression-tested.)
 
 ## Impact
 
@@ -34,4 +34,5 @@
 - Tests: new Bats suites under `tests/cli/`, `tests/cli/helpers.bash` lib list; existing timings/status/lock/graphql-command suites must keep passing.
 - Docs: README (pt), SKILL.md.
 - Consumers: my-ai-skills #31/#32 and M2T #15 consume `m2t.run` v1 after this merges (final contract freeze against merged code). No change to other repositories.
-- Overlap: #11 (live output) and #14 (AMQP readiness) edit `cmd_test.sh`/`cmd_graphql.sh`/runner scripts; hooks here are additive and listed in design.md for serialization.
+- Baseline: `origin/main` at `1130e676ba2e674370786e15e8717fd5a0995cf6` includes #13/#14 and merged #11/PR #18 (final reviewed head `5ac20d53d853d1a2e54556322ae8a64f28cbe44f`). Incorporated by normal merge, not rebase/force-push. The old plan review at `8c9598772d3a77cd8b178ae2c279bbedca4aa055` does not approve this revision.
+- Reconciliation: retain stage finalization, native non-TTY progress, GraphQL empty/skipped-only discovery rejection, baseline restoration/quarantine and earlier-failure precedence, bounded AMQP recovery and exact runtime snapshot exclusions. The #11 failure-stage token remains advisory; the new run attribution is a separate proof boundary. Detailed AC1–AC7/T1–T5 mapping and fresh-session gates are in design.md.
