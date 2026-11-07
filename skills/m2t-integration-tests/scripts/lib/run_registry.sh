@@ -447,9 +447,9 @@ m2t_run_begin() {
   exec {M2T_RUN_STDOUT}>&1 {M2T_RUN_STDERR}>&2
   # GNU tee continues forwarding after a log-file write failure. Its own
   # diagnostics bypass the pipe so disk-full cannot recurse or hide stdout.
-  exec > >(tee --ignore-interrupts --output-error=warn -a "$M2T_RUN_DIR/output.log" 1>&"$M2T_RUN_STDOUT" 2>&"$M2T_RUN_STDERR")
+  exec > >(exec tee --ignore-interrupts --output-error=warn -a "$M2T_RUN_DIR/output.log" 1>&"$M2T_RUN_STDOUT" 2>&"$M2T_RUN_STDERR")
   M2T_RUN_TEE_OUT=$!
-  exec 2> >(tee --ignore-interrupts --output-error=warn -a "$M2T_RUN_DIR/output.log" 1>&"$M2T_RUN_STDERR" 2>&"$M2T_RUN_STDERR")
+  exec 2> >(exec tee --ignore-interrupts --output-error=warn -a "$M2T_RUN_DIR/output.log" 1>&"$M2T_RUN_STDERR" 2>&"$M2T_RUN_STDERR")
   M2T_RUN_TEE_ERR=$!
   return 0
 }
@@ -556,7 +556,9 @@ m2t_run_finalize() {
   exec {M2T_RUN_STDOUT}>&- {M2T_RUN_STDERR}>&-
   for pid in "$M2T_RUN_TEE_OUT" "$M2T_RUN_TEE_ERR"; do
     for ((i=0; i<40; i++)); do m2t_run_pid_ticks "$pid" >/dev/null 2>&1 || break; sleep .05; done
-    if m2t_run_pid_ticks "$pid" >/dev/null 2>&1; then kill "$pid" 2>/dev/null || true; partial=true; fi
+    # A forwarder can inherit ignored TERM (including CI signal policy). Once
+    # the bounded drain expires, KILL guarantees wait cannot block forever.
+    if m2t_run_pid_ticks "$pid" >/dev/null 2>&1; then kill -KILL "$pid" 2>/dev/null || true; partial=true; fi
     wait "$pid" 2>/dev/null || partial=true
   done
   (

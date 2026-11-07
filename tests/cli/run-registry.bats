@@ -340,7 +340,7 @@ killed_forwarder() {
   trap 'm2t_cli_exit "$?"' EXIT
   M2T_TMP=$(mktemp -d "$BATS_TEST_TMPDIR/cli.XXXXXX")
   m2t_run_begin integration '' '' '' '' Test.php
-  kill -TERM "$M2T_RUN_TEE_OUT"
+  kill -KILL "$M2T_RUN_TEE_OUT"
   wait "$M2T_RUN_TEE_OUT" 2>/dev/null || true
   # Do not pretend stdout sent to a dead process can be recovered. The still
   # live stderr channel carries the diagnostic; final evidence must be partial.
@@ -373,4 +373,36 @@ killed_forwarder() {
     m2t_run_fingerprint_capture "$M2T_WORKTREE"
     [[ $F_IDENTITY == ambiguous && $F_REASON == git-changed-during-capture ]]
   done
+}
+
+@test "bounded finalization survives ignored TERM and an inherited pipe writer" {
+  cat >"$STUB_BIN/tee" <<'SH'
+#!/usr/bin/env bash
+trap '' TERM
+exec /usr/bin/tee "$@"
+SH
+  chmod +x "$STUB_BIN/tee"
+  cat >"$BATS_TEST_TMPDIR/ignored-term.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+trap '' TERM
+source /code/skills/m2t-integration-tests/scripts/lib/common.sh
+source /code/skills/m2t-integration-tests/scripts/lib/worktree.sh
+source "${M2T_REGISTRY_LIBRARY:-/code/skills/m2t-integration-tests/scripts/lib/run_registry.sh}"
+M2T_TMP=$1/scratch; mkdir -p "$M2T_TMP"
+M2T_WORKTREE=$1/project
+m2t_run_begin integration '' '' '' '' Test.php
+dir=$M2T_RUN_DIR
+sleep 30 &
+writer=$!
+m2t_run_finalize 1
+kill -KILL "$writer" 2>/dev/null || true
+wait "$writer" 2>/dev/null || true
+m2t_run_record_read "$dir"
+[[ ${R[exit_code]} == 1 && ${R[terminal]} == true && ${R[artifacts]} == *'"partial":true'* ]]
+SH
+  # This is a deadlock guard, not a performance target. KILL bounds the test
+  # even when the environment deliberately ignores TERM throughout its tree.
+  run timeout --signal=KILL 10 bash "$BATS_TEST_TMPDIR/ignored-term.sh" "$BATS_TEST_TMPDIR"
+  [[ $status == 0 ]]
 }
