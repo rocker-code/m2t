@@ -676,6 +676,34 @@ Start with a focused test, then broaden. Separate vendor/service, snapshot,
 Magento preparation, readiness and PHPUnit failures; a failing test preserves
 PHPUnit's status, while zero tests fail explicitly. `--junit` and `--timings`
 export reports to existing host directories even on failure where produced.
+Both commands now print selection and stage start/result lines with elapsed seconds
+to **stderr by default**, even when piped into a non-TTY CI log. For PHPUnit 10+
+they also print live per-test start/outcome lines (without assertion values).
+For example, these lines were captured from a cold, non-TTY Rancho GraphQL run
+(elapsed times vary by machine):
+
+```text
+m2t: GraphQL tests (adapter rancho, config phpunit-rancho-graphql.xml.dist) | selection: app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
+m2t: services: started
+m2t: services: done in 107.6s
+m2t: preparation: started
+m2t: source dump import: started
+m2t: source dump import: done in 1.4s
+m2t: preparation: done in 254.1s
+m2t: PHPUnit: started
+Test Started (Rancho\Club\Test\ApiFunctional\GraphQl\PointsExclusiveAddToCartTest::testAddProductsToCartRejectsPointsExclusiveProduct)
+Test Passed (Rancho\Club\Test\ApiFunctional\GraphQl\PointsExclusiveAddToCartTest::testAddProductsToCartRejectsPointsExclusiveProduct)
+m2t: PHPUnit: done in 17.4s
+m2t: data hygiene: started
+m2t: data hygiene: done in 23.9s
+```
+
+PHPUnit's native **stdout** retains progress, totals, duration, failure messages,
+diffs and locations; `--junit`, `--timings` and exit codes remain unchanged. If
+the per-test tracer cannot activate (including PHPUnit older than 10), one
+`m2t: warning: per-test progress disabled (...)` line appears and tests still run
+normally with stage progress. Upgrading the runner image changes its ID, so the
+first run rebuilds the vendor cache and GraphQL installation once.
 Inspect `m2t status`, `docker compose -p <instance> -f
 skills/m2t-integration-tests/scripts/compose/graphql.yaml logs http db search`
 for readiness errors; use `reset --scope graphql` for an invalid installation

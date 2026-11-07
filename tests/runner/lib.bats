@@ -44,3 +44,78 @@ setup() {
     [[ "$output" == *"  $code "* ]]
   done
 }
+
+# --- Live stage progress (test-run-live-progress task 1.1) -------------------
+
+@test "stage start and done lines are exact and on stderr" {
+  run --separate-stderr bash -c 'set -e; source /m2t/bin/m2t-lib.sh; m2t_stage_start "runner image"; m2t_stage_end 0'
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [[ $stderr =~ ^m2t:\ runner\ image:\ started$'\n'm2t:\ runner\ image:\ done\ in\ [0-9]+\.[0-9]s$ ]]
+}
+
+@test "stage failure line carries the status" {
+  run --separate-stderr bash -c 'source /m2t/bin/m2t-lib.sh; m2t_stage_start "vendor cache"; m2t_stage_end 69'
+  [ "$status" -eq 0 ]
+  [[ $stderr =~ m2t:\ vendor\ cache:\ failed\ after\ [0-9]+\.[0-9]s\ \(status\ 69\) ]]
+}
+
+@test "stage end with no active stage is a silent no-op" {
+  run --separate-stderr bash -c 'source /m2t/bin/m2t-lib.sh; m2t_stage_end 3'
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}
+
+@test "stage helpers return 0 under errexit" {
+  run bash -c 'set -e; source /m2t/bin/m2t-lib.sh; m2t_stage_start x; m2t_stage_end 0; m2t_stage_end 9'
+  [ "$status" -eq 0 ]
+}
+
+@test "m2t_die 69 with an active stage prints one failure result and keeps its code" {
+  run --separate-stderr bash -c 'source /m2t/bin/m2t-lib.sh; m2t_stage_start services; m2t_die 69 boom'
+  [ "$status" -eq 69 ]
+  [[ $stderr == *$'m2t: error: boom\n'm2t:\ services:\ failed\ after\ *' (status 69)'* ]]
+  [ "$(grep -c 'failed after' <<<"$stderr")" -eq 1 ]
+}
+
+@test "a bare errexit failure with an active stage prints one failure result and keeps its code" {
+  run --separate-stderr bash -c 'set -e; trap "m2t_stage_fail \$?; true" EXIT; source /m2t/bin/m2t-lib.sh; m2t_stage_start "snapshot sync"; false'
+  [ "$status" -eq 1 ]
+  [[ $stderr =~ m2t:\ snapshot\ sync:\ failed\ after\ [0-9]+\.[0-9]s\ \(status\ 1\) ]]
+  [ "$(grep -c 'failed after' <<<"$stderr")" -eq 1 ]
+}
+
+@test "EXIT stage finalization preserves a pre-existing cleanup and exit status" {
+  run --separate-stderr bash -c '
+    set -e
+    source /m2t/bin/m2t-lib.sh
+    trap '\''m2t_stage_fail "$?"; printf "cleanup ran\n" >"$1"'\'' EXIT
+    m2t_stage_start preparation
+    exit 69
+  ' _ "$BATS_TEST_TMPDIR/cleaned"
+  [ "$status" -eq 69 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/cleaned")" = 'cleanup ran' ]
+  [ "$(grep -c 'preparation: failed after' <<<"$stderr")" -eq 1 ]
+}
+
+@test "a child subshell m2t_die does not print the parent stage result" {
+  run --separate-stderr bash -c 'source /m2t/bin/m2t-lib.sh; m2t_stage_start services; (m2t_die 69 inner) 2>/dev/null || true; m2t_stage_end 0'
+  [ "$status" -eq 0 ]
+  [[ $stderr != *'failed after'* ]]
+  [[ $stderr == *'m2t: services: done in '* ]]
+  [ "$(grep -c 'services:' <<<"$stderr")" -eq 2 ]
+}
+
+@test "nested stages close innermost first, then the outer stage" {
+  run --separate-stderr bash -c 'source /m2t/bin/m2t-lib.sh; m2t_stage_start "data hygiene"; m2t_stage_start "baseline restore"; m2t_stage_end 0; m2t_stage_end 0'
+  [ "$status" -eq 0 ]
+  [[ $stderr =~ m2t:\ data\ hygiene:\ started$'\n'm2t:\ baseline\ restore:\ started$'\n'm2t:\ baseline\ restore:\ done\ in ]]
+  [[ $stderr == *'m2t: data hygiene: done in '* ]]
+}
+
+@test "stage helpers leave M2T_TIMING_FILE and M2T_TIMING_STARTED unchanged" {
+  run --separate-stderr bash -c 'source /m2t/bin/m2t-lib.sh; M2T_TIMING_FILE=$1; M2T_TIMING_STARTED=12345; m2t_stage_start "vendor cache"; m2t_stage_end 0; echo "timing_started=$M2T_TIMING_STARTED"; m2t_timing_record foo 1; cat "$M2T_TIMING_FILE"' _ "$BATS_TEST_TMPDIR/timings.tsv"
+  [ "$status" -eq 0 ]
+  [[ $output == *'timing_started=12345'* ]]
+  [[ $output == *$'foo\t'* ]]
+}

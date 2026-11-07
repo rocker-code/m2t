@@ -14,7 +14,7 @@ if [[ ( $phase == test || $phase == prepare ) && ${M2T_IN_SESSION:-} != 1 ]]; th
 fi
 if [[ $phase == test || $phase == prepare ]]; then
   echo $$ >/m2t/out/run.sid
-  trap 'rm -f /m2t/out/run.sid' EXIT
+  trap 'm2t_stage_fail "$?"; rm -f /m2t/out/run.sid' EXIT
 fi
 
 sql() { MYSQL_PWD="$M2T_DB_ROOT_PASSWORD" mariadb --skip-ssl -h db -uroot "$@"; }
@@ -55,7 +55,7 @@ clean_state() {
   rm -f "$state/reuse-db.tmp" "$state/reuse-search.tmp"
   return "$clean"
 }
-restore() {
+restore_body() {
   baseline_valid && [[ -s $state/inputs ]] || { m2t_error 'missing or corrupt clean baseline; m2t reset --scope graphql'; return "$M2T_EX_CONFIG"; }
   m2t_log 'restoring clean installed database baseline (not the source dump)'
   sql -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\`; GRANT ALL ON \`$db\`.* TO 'magento'@'%';" \
@@ -76,6 +76,20 @@ restore() {
     m2t_error 'restored baseline integrity check failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"
   fi
   mark READY
+}
+restore() {
+  local restore_status=0
+  m2t_stage_start 'baseline restore'
+  restore_body || restore_status=$?
+  m2t_stage_end "$restore_status"
+  return "$restore_status"
+}
+progress_failure() {
+  local label=$1 code=$2 token=${M2T_PROGRESS_TOKEN:-} marker=/m2t/out/test-failure-stage
+  [[ $token =~ ^[a-zA-Z0-9._-]{1,80}$ && $code =~ ^[1-9][0-9]{0,2}$ ]] || return 0
+  { printf 'v1\t%s\t%s\t%s\n' "$token" "$label" "$code" >"$marker.$BASHPID" &&
+    mv -f "$marker.$BASHPID" "$marker"; } 2>/dev/null || true
+  return 0
 }
 inputs() {
   # An unknown install input is conservatively rebuilt. Business/test PHP is deliberately
@@ -206,7 +220,9 @@ case $phase in
     render_functional_config
     M2T_TIMING_FILE=/m2t/out/graphql-timings.tsv
     m2t_timing_start
+    m2t_stage_start 'installation fingerprint'
     current=$(inputs)
+    m2t_stage_end
     m2t_timing_record fingerprint
     sql -e "CREATE DATABASE IF NOT EXISTS \`$db\`; CREATE USER IF NOT EXISTS 'magento'@'%' IDENTIFIED BY 'magento'; GRANT ALL ON \`$db\`.* TO 'magento'@'%';" \
       || m2t_die "$M2T_EX_SERVICE" 'functional database provisioning failed'
@@ -233,19 +249,28 @@ case $phase in
       || m2t_die "$M2T_EX_SERVICE" 'Valkey reset before rebuild failed'
     reset_search || m2t_die "$M2T_EX_SERVICE" 'functional search reset failed during preparation'
     sql -e "DROP DATABASE IF EXISTS \`$db\`; CREATE DATABASE \`$db\`; GRANT ALL ON \`$db\`.* TO 'magento'@'%';"
+    m2t_stage_start 'source dump import'
     dbsql < /app/docker/db/dump.sql || m2t_die "$M2T_EX_SERVICE" 'source dump import failed; reset GraphQL sandbox'
+    m2t_stage_end
     m2t_timing_record source_dump
     render_env
+    m2t_stage_start 'config import and upgrade'
     magento app:config:import --no-interaction || m2t_die "$M2T_EX_SERVICE" 'Magento config import failed; reset GraphQL sandbox'
     magento setup:upgrade --keep-generated --no-interaction || m2t_die "$M2T_EX_SERVICE" 'Magento setup upgrade failed; reset GraphQL sandbox'
+    m2t_stage_end
     m2t_timing_record config_and_upgrade
     magento config:set web/unsecure/base_url http://magento.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento base URL setup failed'
     magento config:set web/secure/base_url http://magento.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento secure base URL setup failed'
+    m2t_stage_start 'DI compile'
     magento setup:di:compile || m2t_die "$M2T_EX_SERVICE" 'Magento DI compile failed'
+    m2t_stage_end
     m2t_timing_record di_compile
+    m2t_stage_start 'cache flush and reindex'
     flush || m2t_die "$M2T_EX_SERVICE" 'Magento cache flush failed during preparation'
     magento indexer:reindex || m2t_die "$M2T_EX_SERVICE" 'Magento reindex failed during preparation'
+    m2t_stage_end
     m2t_timing_record cache_and_reindex
+    m2t_stage_start 'baseline capture'
     (dbdump >"$state/baseline.tmp" && test -s "$state/baseline.tmp" && mv "$state/baseline.tmp" "$state/baseline.sql") \
       || m2t_die "$M2T_EX_SERVICE" 'cannot capture clean baseline'
     (cd "$state" && sha256sum baseline.sql > baseline.sha256.tmp && mv baseline.sha256.tmp baseline.sha256)
@@ -255,9 +280,11 @@ case $phase in
     printf '%s\n' "$current" >"$state/inputs.tmp" && mv "$state/inputs.tmp" "$state/inputs"
     installed || m2t_die "$M2T_EX_SERVICE" 'installation has no valid Magento setup/module schema'
     mark READY
+    m2t_stage_end
     m2t_timing_record baseline_capture
     ;;
   test)
+    rm -f /m2t/out/test-failure-stage || true
     M2T_TIMING_FILE=/m2t/out/graphql-timings.tsv
     config=phpunit-rancho-graphql.xml.dist
     if [[ ${1:-} == --config ]]; then config=$2; shift 2; fi
@@ -280,7 +307,14 @@ case $phase in
     m2t_timing_start
     m2t_log "running functional PHPUnit ($config)"
     status=0
-    (cd "$src/dev/tests/api-functional" && php -d memory_limit=4G "$src/vendor/bin/phpunit" \
+    php_args=(-d memory_limit=4G)
+    if [[ -r /m2t/lib/m2t-live-progress.php ]]; then
+      php_args+=(-d auto_prepend_file=/m2t/lib/m2t-live-progress.php)
+    else
+      m2t_warn 'per-test progress disabled (payload unavailable)'
+    fi
+    m2t_stage_start PHPUnit
+    (cd "$src/dev/tests/api-functional" && php "${php_args[@]}" "$src/vendor/bin/phpunit" \
       -c "$config" --log-junit /m2t/out/junit.xml "${M2T_PHPUNIT_ARGS[@]}") || status=$?
     m2t_timing_record phpunit_process "$status"
     # PHPUnit 10 places counts on child testsuites, not necessarily on the root.
@@ -292,6 +326,10 @@ case $phase in
       m2t_error 'PHPUnit discovered zero tests; not a successful GraphQL validation'
       status=64
     fi
+    m2t_stage_end "$status"
+    if ((status != 0)); then progress_failure PHPUnit "$status"; fi
+    m2t_stage_start 'data hygiene'
+    hygiene_status=0
     # Exact baseline comparison covers HTTP mutations that PHPUnit fixture transactions cannot
     # roll back. A changed DB requires restoring the installed baseline and rebuilding indexes.
     if [[ -s $state/baseline.sql ]] && dbdump >"$state/after.tmp"; then
@@ -301,21 +339,25 @@ case $phase in
       fi
       if ((status == 0 && search_clean == 1)) && cmp -s "$state/baseline.sql" "$state/after.tmp"; then
         m2t_log 'database and functional search baselines match; flushing mutable cache'
-        if flush; then mark READY; else mark DIRTY; ((status != 0)) || status=$M2T_EX_SERVICE; fi
+        if flush; then mark READY; else mark DIRTY; hygiene_status=$M2T_EX_SERVICE; ((status != 0)) || status=$M2T_EX_SERVICE; fi
       else
         m2t_log 'HTTP/fixture data differs from clean baseline; restoring before reuse'
         mark DIRTY
         if ! restore; then
           m2t_warn 'baseline restore failed; state quarantined'
+          hygiene_status=$M2T_EX_SERVICE
           ((status != 0)) || status=$M2T_EX_SERVICE
         fi
       fi
     else
       mark DIRTY
       m2t_warn 'could not verify database hygiene; state quarantined'
+      hygiene_status=$M2T_EX_SERVICE
       ((status != 0)) || status=$M2T_EX_SERVICE
     fi
     rm -f "$state/after.tmp" "$state/search-after.tmp"
+    m2t_stage_end "$hygiene_status"
+    if ((hygiene_status != 0)); then progress_failure 'data hygiene' "$hygiene_status"; fi
     m2t_timing_record hygiene "$status"
     exit "$status"
     ;;

@@ -59,23 +59,34 @@ m2t_cmd_test() {
     printf 'phase\tseconds\texit_code\n' >"$M2T_TIMING_FILE"
   fi
   m2t_timing_start
+  m2t_log "integration tests | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker
   m2t_timing_record prerequisites
+  m2t_stage_start 'runner image'
   m2t_ensure_runner_image
+  m2t_stage_end
   m2t_timing_record image
+  m2t_stage_start 'vendor cache'
   m2t_ensure_vendor "$M2T_WORKTREE"
+  m2t_stage_end
   m2t_timing_record vendor
+  m2t_stage_start 'instance lock'
   m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
+  m2t_stage_end
   m2t_timing_record lock_wait
   m2t_log "instance $M2T_INSTANCE for $M2T_WORKTREE"
+  m2t_stage_start services
   m2t_services_ready || status=$?
+  m2t_stage_end "$status"
   m2t_timing_record services "$status"
   if ((status != 0)); then
     m2t_error "services phase failed (status $status)"
     return "$status"
   fi
 
+  m2t_stage_start 'snapshot sync'
   m2t_compose exec -T -u root runner m2t-sync || status=$?
+  m2t_stage_end "$status"
   m2t_timing_record snapshot "$status"
   if ((status != 0)); then
     m2t_error "snapshot phase failed (status $status)"

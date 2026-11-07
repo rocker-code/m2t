@@ -20,6 +20,7 @@ if [[ ${M2T_IN_SESSION:-} != 1 ]]; then
   M2T_IN_SESSION=1 exec setsid --wait "$0" "$@"
 fi
 echo $$ >"$SID_FILE"
+trap 'm2t_stage_fail "$?"; rm -f "$SID_FILE"' EXIT
 
 config='' junit=0 timings=0
 while [[ $# -gt 0 ]]; do
@@ -42,17 +43,24 @@ m2t_timing_start
 m2t_expand_test_args "$SRC" "$@"
 config=$(m2t_select_config "$ITEST" "$config")
 
+m2t_stage_start 'platform check'
 m2t_check_platform "$SRC"
+m2t_stage_end
 m2t_timing_record platform
+m2t_stage_start 'database provisioning'
 m2t-provision-db
+m2t_stage_end
 m2t_timing_record database
+m2t_stage_start 'install configuration'
 m2t-install-config
+m2t_stage_end
 m2t_timing_record install_config
 
 rm -f /m2t/out/junit.xml
 [[ $junit == 0 ]] || M2T_PHPUNIT_ARGS=(--log-junit /m2t/out/junit.xml "${M2T_PHPUNIT_ARGS[@]}")
 
 m2t_log "running PHPUnit with $config"
+m2t_stage_start PHPUnit
 cd "$ITEST"
 php_args=(-d auto_prepend_file=/m2t/etc/prepend.php)
 [[ -z ${M2T_PHP_MEMORY_LIMIT:-} ]] || php_args+=(-d "memory_limit=$M2T_PHP_MEMORY_LIMIT")
@@ -60,6 +68,7 @@ status=0
 m2t_timing_start
 printf 'phpunit\n' >/m2t/out/phase
 php "${php_args[@]}" "$SRC/vendor/bin/phpunit" -c "$config" "${M2T_PHPUNIT_ARGS[@]}" || status=$?
+m2t_stage_end "$status"
 m2t_timing_record phpunit "$status"
 rm -f "$SID_FILE"
 exit "$status"
