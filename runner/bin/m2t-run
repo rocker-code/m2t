@@ -21,6 +21,14 @@ if [[ ${M2T_IN_SESSION:-} != 1 ]]; then
 fi
 echo $$ >"$SID_FILE"
 trap 'm2t_stage_fail "$?"; rm -f "$SID_FILE"' EXIT
+# Reset before argument/config/preparation failures, then atomically attribute
+# this session. The completed tuple remains for report ownership, not liveness.
+rm -f /m2t/out/junit.xml /m2t/out/timings.tsv /m2t/out/run.tuple
+if [[ ${M2T_RUN_ID:-} =~ ^run-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$ ]]; then
+  stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; read -r -a fields <<<"$stat"
+  printf 'v1\t%s\t%s\t%s\n' "$M2T_RUN_ID" "$$" "${fields[19]}" >/m2t/out/run.tuple.tmp
+  mv -f /m2t/out/run.tuple.tmp /m2t/out/run.tuple
+fi
 
 config='' junit=0 timings=0
 while [[ $# -gt 0 ]]; do

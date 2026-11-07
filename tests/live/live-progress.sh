@@ -3,10 +3,11 @@
 set -euo pipefail
 image=${1:?usage: tests/live/live-progress.sh <runner-image>}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-tmp=$(mktemp -d "${TMPDIR:-/tmp/opencode}/m2t-progress.XXXXXX")
+tmp=${M2T_PROGRESS_EVIDENCE_DIR:-$(mktemp -d "${TMPDIR:-/tmp/opencode}/m2t-progress.XXXXXX")}
+mkdir -p "$tmp"
 chmod 0777 "$tmp" # The image user writes reports into this disposable directory.
 missing_image="m2t-live-progress-missing:$$"
-trap 'docker image rm "$missing_image" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+trap 'docker image rm "$missing_image" >/dev/null 2>&1 || true; if [[ -n ${M2T_PROGRESS_EVIDENCE_DIR:-} ]]; then chmod 700 "$tmp"; else rm -rf "$tmp"; fi' EXIT
 
 run_fixture() {
   local tag=$1 name=$2 expected=$3 filter=${4:-} entry=${5:-integration} status=0 pid attempts

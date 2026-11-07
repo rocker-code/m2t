@@ -21,7 +21,8 @@ setup() {
 @test "integration selection precedes Docker and stages are ordered" {
   run --separate-stderr m2t_cmd_test 'app/code/My Test' --filter Example
   [ "$status" -eq 0 ]
-  [[ $stderr == m2t:\ integration\ tests\ \|\ selection:* ]]
+  [[ $stderr == m2t:\ run\ run-* ]]
+  [[ $stderr == *$'\nm2t: integration tests | selection:'* ]]
   [[ $stderr == *'app/code/My\ Test --filter Example'* ]]
   [[ $stderr == *$'docker checked\nm2t: runner image: started'* ]]
   for label in 'runner image' 'vendor cache' 'instance lock' services 'snapshot sync'; do
@@ -36,6 +37,69 @@ setup() {
   [ "$status" -eq 64 ]
   [[ $stderr != *'selection:'* ]]
   [[ $stderr != *'docker checked'* ]]
+}
+
+integration_registry_cli() {
+  local result=0
+  m2t_main test Test.php || result=$?
+  exit "$result"
+}
+
+@test "registry detects a real command snapshot mutation without changing its success status" {
+  make_worktree "$M2T_WORKTREE"
+  git -C "$M2T_WORKTREE" init -q
+  git -C "$M2T_WORKTREE" add src
+  git -C "$M2T_WORKTREE" -c user.name=Test -c user.email=test@example.invalid commit -qm initial
+  m2t_compose() {
+    case "$*" in
+      *'m2t-sync') printf snapshot-change >>"$M2T_WORKTREE/src/composer.json" ;;
+      *'m2t-run '*) printf execution-change >>"$M2T_WORKTREE/src/composer.lock" ;;
+    esac
+    return 0
+  }
+  m2t_run_runner_exec() { return 1; }
+  run integration_registry_cli
+  [[ $status == 0 ]]
+  id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
+  m2t_run_record_read "$(m2t_run_root)/$id"
+  [[ ${R[state]} == passed && ${R[identity]} == ambiguous && ${R[fingerprint]} != "${R[fingerprint_after_snapshot]}" ]]
+}
+
+@test "registry captures services failure without inspecting any prior runner report" {
+  m2t_services_ready() { return 69; }
+  m2t_run_runner_exec() { printf unsafe >"$BATS_TEST_TMPDIR/unsafe-report-read"; return 0; }
+  run integration_registry_cli
+  [[ $status == 69 ]]
+  id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
+  dir=$(m2t_run_root)/$id
+  m2t_run_record_read "$dir"
+  [[ ${R[state]} == failed && ${R[exit_code]} == 69 && ${R[counts]} == null && ! -e $dir/junit.xml && ! -e $BATS_TEST_TMPDIR/unsafe-report-read ]]
+}
+
+@test "bare image and vendor failures finalize the registry with the original status and no reports" {
+  make_worktree "$M2T_WORKTREE"
+  cat >"$BATS_TEST_TMPDIR/bare-failure.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+M2T_HOME=/code/skills/m2t-integration-tests/scripts
+M2T_SOURCE=/code
+for lib in common cli worktree lock image vendor instance run_registry cmd_runs cmd_test cmd_graphql cmd_down cmd_reset cmd_status cmd_gc; do source "$M2T_HOME/lib/$lib.sh"; done
+failure=$2
+m2t_require_docker() { :; }
+m2t_ensure_runner_image() { if [[ $failure == image ]]; then return 78; fi; }
+m2t_ensure_vendor() { return 70; }
+m2t_main --worktree "$1" test Test.php
+SH
+  for phase in image vendor; do
+    expected=78; [[ $phase != vendor ]] || expected=70
+    run bash "$BATS_TEST_TMPDIR/bare-failure.sh" "$M2T_WORKTREE" "$phase"
+    [[ $status == "$expected" ]]
+    id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
+    dir=$(m2t_run_root)/$id
+    m2t_run_record_read "$dir"
+    [[ ${R[state]} == failed && ${R[exit_code]} == "$expected" && ${R[counts]} == null && ! -e $dir/junit.xml ]]
+    [[ ! -e $DOCKER_LOG ]]
+  done
 }
 
 @test "services failure keeps status and announces one failure" {

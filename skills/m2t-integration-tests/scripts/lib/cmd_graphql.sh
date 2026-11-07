@@ -1,10 +1,13 @@
 # shellcheck shell=bash
 # Functional project is independent of integration, including its lock and tmpfs database.
 m2t_cmd_graphql() {
-  local no_wait=0 adapter=${M2T_GRAPHQL_ADAPTER:-} sandbox_id='' config='' junit='' timings='' status=0 args=() prefix i
+  local no_wait=0 adapter=${M2T_GRAPHQL_ADAPTER:-} sandbox_id='' config='' junit='' timings='' status=0 args=() prefix i reports_ready=0
   local prerequisites_started prerequisites_ms lock_started lock_ms failed_stage='test run' stage_status=0
+  M2T_RUN_TAGS=()
   while (($#)); do
     case $1 in
+      --tag) (($# >= 2)) || m2t_die "$M2T_EX_USAGE" '--tag needs key=value'; m2t_run_tag "$2"; shift ;;
+      --tag=*) m2t_run_tag "${1#*=}" ;;
       --no-wait) no_wait=1 ;;
       --sandbox-id|--adapter|--config|--junit|--timings)
         (($# >= 2)) && [[ -n $2 ]] || m2t_die "$M2T_EX_USAGE" "$1 needs a value"
@@ -61,6 +64,7 @@ m2t_cmd_graphql() {
   M2T_COMPOSE_FILE=graphql.yaml M2T_SCOPE=graphql
   export M2T_COMPOSE_FILE M2T_SCOPE
   M2T_TIMING_FILE=$timings
+  m2t_run_begin graphql "$config" "$adapter" "$junit" "$timings" "${args[@]}"
   prerequisites_started=$(date +%s%3N)
   m2t_log "GraphQL tests (adapter $adapter, config ${config:-phpunit-rancho-graphql.xml.dist}) | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker
@@ -78,6 +82,12 @@ m2t_cmd_graphql() {
     printf 'prerequisites\t%d.%03d\t0\nlock_wait\t%d.%03d\t0\n' \
       "$((prerequisites_ms / 1000))" "$((prerequisites_ms % 1000))" \
       "$((lock_ms / 1000))" "$((lock_ms % 1000))" >>"$timings"
+    m2t_run_update exported timings
+  fi
+  if [[ -n ${M2T_RUN_TIMING_FILE:-} ]]; then
+    printf 'prerequisites\t%d.%03d\t0\nlock_wait\t%d.%03d\t0\n' \
+      "$((prerequisites_ms / 1000))" "$((prerequisites_ms % 1000))" \
+      "$((lock_ms / 1000))" "$((lock_ms % 1000))" >>"$M2T_RUN_TIMING_FILE" || m2t_warn 'run timing mirror unavailable'
   fi
   m2t_timing_start
   m2t_stage_start 'runner image'
@@ -118,8 +128,15 @@ m2t_cmd_graphql() {
   fi
   local run=(m2t-graphql prepare)
   if ((status == 0)); then
+    m2t_run_update snapshot
+    # Invalidate old reports only after successful sync under the instance lock.
+    m2t_compose exec -T runner rm -f /m2t/out/junit.xml /m2t/out/graphql-timings.tsv /m2t/out/run.tuple || status=$?
+  fi
+  if ((status == 0)); then
+    m2t_run_reports_eligible
+    reports_ready=1
     m2t_stage_start preparation
-    m2t_compose exec -T runner "${run[@]}" || status=$?
+    m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" runner "${run[@]}" || status=$?
     m2t_stage_end "$status"
     m2t_timing_record preparation "$status"
     if ((status != 0)); then failed_stage=preparation; stage_status=$status; fi
@@ -141,8 +158,9 @@ m2t_cmd_graphql() {
       local token marker version marker_token marker_stage marker_status rest expected_marker
       token="$(date +%s%N)-$BASHPID-$RANDOM"
       trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
-      m2t_compose exec -T -e "M2T_PROGRESS_TOKEN=$token" runner "${run[@]}" || status=$?
-      trap - INT TERM
+      m2t_run_update running
+      m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_PROGRESS_TOKEN=$token" runner "${run[@]}" || status=$?
+      m2t_run_restore_traps
       m2t_timing_record phpunit "$status"
       if ((status != 0)); then
         marker=$(m2t_compose exec -T runner head -c 256 /m2t/out/test-failure-stage 2>/dev/null) || marker=
@@ -168,14 +186,15 @@ m2t_cmd_graphql() {
     fi
     m2t_compose exec -T runner sh -c 'tail -n 50 /app/src/var/log/*.log 2>/dev/null' 2>&1 | m2t_redact >&2 || true
   fi
-  if [[ -n $junit ]]; then
+  if [[ -n $junit && $reports_ready == 1 ]]; then
     if m2t_compose exec -T runner test -f /m2t/out/junit.xml; then
-      m2t_compose exec -T runner cat /m2t/out/junit.xml >"$junit" || m2t_warn "cannot export JUnit to $junit"
+      if m2t_compose exec -T runner cat /m2t/out/junit.xml >"$junit"; then m2t_run_update exported junit
+      else m2t_warn "cannot export JUnit to $junit"; fi
     else
       m2t_warn 'no JUnit produced'
     fi
   fi
-  if [[ -n $timings ]]; then
+  if [[ -n $timings && $reports_ready == 1 ]]; then
     m2t_compose exec -T runner cat /m2t/out/graphql-timings.tsv >>"$timings" 2>/dev/null || true
   fi
   m2t_record_last_run

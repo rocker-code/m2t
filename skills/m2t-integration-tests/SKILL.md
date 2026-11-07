@@ -68,6 +68,48 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
   with `Allowed memory size ... exhausted`, rerun with `M2T_PHP_MEMORY_LIMIT=6G` (or `-1`), or
   split the run by module.
 
+## Durable run evidence
+
+Every validated integration/GraphQL invocation announces `m2t: run <id>` before
+preparation and keeps private host history in `$XDG_STATE_HOME/m2t/runs` (default
+`~/.local/state/m2t/runs`). Output, timings and attributable JUnit are captured
+without report flags; explicit `--junit`/`--timings` keep their existing exports.
+Native live output/status, locking, readiness and GraphQL restoration/quarantine
+remain authoritative. Registry I/O only warns and never overrides the command exit.
+
+- Correlate with repeatable `--tag workflow_run=wf-example --tag issue=12 --tag stage=apply`.
+  Only these keys and bounded safe identifiers are accepted; never pass secrets.
+- Query `m2t runs [--json] [--limit N] [--tag issue=12]` or `m2t runs show <id> --json`.
+  `m2t.run` schema version 1 reports state, phase, original exit, UTC observation
+  time/source, code identity, selection, environment, counts and artifact integrity.
+  Ignore additive fields; state/type/meaning changes require a new schema version.
+- `preparing`/`running` require the original live CLI plus its lifetime lock.
+  `detached` requires the attributed live runner ID/SID/start identity; neither
+  state promises PHPUnit itself is still executing. Orphan locks/PID reuse are
+  not proof. `incomplete` is non-terminal unknown, re-verifiable later, not success.
+  Only witnessed CLI exit yields passed (0), interrupted (130), or failed (other).
+  Passing JUnit counts never override a GraphQL restore failure or earlier error.
+- `m2t runs fingerprint [--json] [--run <id>]` honors `--worktree`. Identity covers
+  staged, tracked and nonignored untracked bytes without writing Git/index, excludes
+  exactly the delivered snapshot runtime catalog, but includes templates/config/dump.
+  Ignored-but-copied inputs yield unavailable without names/contents. Before/after
+  snapshot/execution differences yield ambiguous. A transient A→B→A edit may escape
+  detection: use a stable/immutable checkout. Only newly declared exact report outputs
+  are excluded; preexisting inputs remain monitored. `--run` replays the recorded
+  kind and exclusions; without it, fingerprint uses the integration scope.
+- `m2t runs export <id> <new-or-empty-dir>` makes a private portable bundle with
+  sanitized local-only paths and relative artifacts. Logs **and JUnit are sensitive,
+  unredacted and excluded by default**. Explicit `--include-logs`/`--include-reports`
+  warn; review all content, including private metadata, before sharing.
+  `m2t runs verify <id|dir>` checks `run.json` first and every included artifact
+  against `SHA256SUMS` (0 intact, 1 missing/mismatch); active/incomplete records
+  cannot pass completed integrity verification. Checksums do not prove authenticity,
+  trusted origin or test sufficiency. No Composer auth values/paths or arbitrary
+  secret environment/selection values belong in metadata. Modes: dirs 0700/files 0600.
+- `down`, `reset` and ordinary `gc` retain records. Only explicit
+  `m2t gc --runs-older-than 30d` prunes old terminal unlocked history, never an active,
+  detached or incomplete record. There is no automatic history deletion.
+
 ## Exit codes and what to do
 
 | Code | Meaning | Action |

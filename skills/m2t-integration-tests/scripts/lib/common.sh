@@ -62,6 +62,7 @@ _m2t_stage_elapsed() {
 
 m2t_stage_start() {
   local label=$1
+  [[ -z ${M2T_RUN_DIR:-} ]] || m2t_run_update phase "$label"
   m2t_log "$label: started"
   if [[ -n ${M2T_STAGE:-} ]]; then
     M2T_STAGE_OUTER=$M2T_STAGE
@@ -121,15 +122,22 @@ m2t_selection() {
 # Optional sequential phase measurements. No command is wrapped in a conditional: the
 # caller's errexit behavior and original exit status must remain unchanged.
 m2t_timing_start() {
-  [[ -n ${M2T_TIMING_FILE:-} ]] || return 0
+  [[ -n ${M2T_TIMING_FILE:-}${M2T_RUN_TIMING_FILE:-} ]] || return 0
   M2T_TIMING_STARTED=$(date +%s%3N)
 }
 
 m2t_timing_record() {
-  [[ -n ${M2T_TIMING_FILE:-} ]] || return 0
+  [[ -n ${M2T_TIMING_FILE:-}${M2T_RUN_TIMING_FILE:-} ]] || return 0
   local now elapsed
   now=$(date +%s%3N)
   elapsed=$((now - M2T_TIMING_STARTED))
-  printf '%s\t%d.%03d\t%s\n' "$1" "$((elapsed / 1000))" "$((elapsed % 1000))" "${2:-0}" >>"$M2T_TIMING_FILE"
+  if [[ -n ${M2T_TIMING_FILE:-} ]]; then
+    printf '%s\t%d.%03d\t%s\n' "$1" "$((elapsed / 1000))" "$((elapsed % 1000))" "${2:-0}" >>"$M2T_TIMING_FILE"
+  fi
+  if [[ -n ${M2T_RUN_TIMING_FILE:-} ]]; then
+    printf '%s\t%d.%03d\t%s\n' "$1" "$((elapsed / 1000))" "$((elapsed % 1000))" "${2:-0}" >>"$M2T_RUN_TIMING_FILE" \
+      || m2t_warn 'run timing mirror unavailable'
+    m2t_run_update phase "$1"
+  fi
   M2T_TIMING_STARTED=$now
 }
