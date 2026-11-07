@@ -68,6 +68,18 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
   with `Allowed memory size ... exhausted`, rerun with `M2T_PHP_MEMORY_LIMIT=6G` (or `-1`), or
   split the run by module.
 
+## Integration batches
+
+For a project-authored explicit selection, use `m2t test --manifest <json>` and
+`m2t batches show <id> --json`. Read [batches.md](batches.md) before writing a
+manifest or using explicit `--resume <id>`: exact file partition, global filters,
+private evidence, conservative equivalence and recovery apply. The project owns
+risk selection and full-suite policy; reported files/skips are not proof that
+all methods or the full suite passed. GraphQL grouping is not supported.
+
+Lotes de integração: consulte o mesmo contrato bilíngue; seleção e obrigação da
+suíte completa continuam sob responsabilidade do projeto consumidor.
+
 ## Durable run evidence
 
 Every validated integration/GraphQL invocation announces `m2t: run <id>` before

@@ -290,6 +290,15 @@ Dicas:
 - **O código de saída** é o do PHPUnit (0, 1 ou 2), ou um dos códigos próprios do m2t (64 a 78)
   quando os testes nem chegaram a rodar.
 
+### Lotes de integração / integration batches
+
+`m2t test --manifest <json> [--resume <batch-id>]` executa uma seleção explícita
+do projeto em grupos ordenados, com partição exata e evidência privada durável.
+Consulte [manifesto, resultados, retomada e retenção](skills/m2t-integration-tests/batches.md).
+Um subconjunto verde não comprova a suíte completa. / Runs a project-owned explicit
+selection in ordered groups with an exact partition and durable private evidence;
+see the bilingual contract above. A green subset does not prove the full suite.
+
 ## Histórico de execuções
 
 `test` e `graphql` anunciam `m2t: run <id>` no stderr antes da preparação.

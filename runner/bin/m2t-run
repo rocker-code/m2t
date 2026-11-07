@@ -23,19 +23,20 @@ echo $$ >"$SID_FILE"
 trap 'm2t_stage_fail "$?"; rm -f "$SID_FILE"' EXIT
 # Reset before argument/config/preparation failures, then atomically attribute
 # this session. The completed tuple remains for report ownership, not liveness.
-rm -f /m2t/out/junit.xml /m2t/out/timings.tsv /m2t/out/run.tuple
+rm -f /m2t/out/junit.xml /m2t/out/timings.tsv /m2t/out/run.tuple /m2t/out/selection.json
 if [[ ${M2T_RUN_ID:-} =~ ^run-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$ ]]; then
   stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; read -r -a fields <<<"$stat"
   printf 'v1\t%s\t%s\t%s\n' "$M2T_RUN_ID" "$$" "${fields[19]}" >/m2t/out/run.tuple.tmp
   mv -f /m2t/out/run.tuple.tmp /m2t/out/run.tuple
 fi
 
-config='' junit=0 timings=0
+config='' junit=0 timings=0 selection_receipt=0
 while [[ $# -gt 0 ]]; do
   case $1 in
     --config) config=$2; shift 2 ;;
     --junit) junit=1; shift ;;
     --timings) timings=1; shift ;;
+    --selection-receipt) selection_receipt=1; shift ;;
     --) shift; break ;;
     *) m2t_die "$M2T_EX_USAGE" "m2t-run: unexpected argument '$1'" ;;
   esac
@@ -64,6 +65,9 @@ m2t-install-config
 m2t_stage_end
 m2t_timing_record install_config
 
+if [[ $selection_receipt == 1 ]]; then
+  php /m2t/bin/m2t-batch-report.php receipt "$config" "${M2T_PHPUNIT_ARGS[@]}"
+fi
 rm -f /m2t/out/junit.xml
 [[ $junit == 0 ]] || M2T_PHPUNIT_ARGS=(--log-junit /m2t/out/junit.xml "${M2T_PHPUNIT_ARGS[@]}")
 

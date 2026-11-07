@@ -2,6 +2,19 @@
 # m2t test (design.md Decision 9).
 
 m2t_cmd_test() {
+  local arg
+  for arg in "$@"; do
+    [[ $arg != -- ]] || break
+    case $arg in --manifest|--manifest=*|--resume|--resume=*) m2t_cmd_batch "$@"; return ;; esac
+  done
+  m2t_test_single '' '' "$@"
+}
+
+# Internal call contract: only the batch supervisor supplies a held descriptor
+# and a private regular-file control channel. No public lock-bypass switch.
+m2t_test_single() {
+  local held_lock=$1 control=$2
+  shift 2
   local no_wait=0 config='' junit='' timings='' args=() status=0
   M2T_RUN_TAGS=()
   while [[ $# -gt 0 ]]; do
@@ -61,6 +74,9 @@ m2t_cmd_test() {
     M2T_TIMING_FILE=$timings
   fi
   m2t_run_begin integration "$config" '' "$junit" "$timings" "${args[@]}"
+  if [[ -n $control && -n ${M2T_RUN_ID:-} ]]; then
+    (umask 077; printf '%s\n' "$M2T_RUN_ID" >"$control.tmp" && mv -- "$control.tmp" "$control")
+  fi
   if [[ -n $M2T_TIMING_FILE ]]; then
     printf 'phase\tseconds\texit_code\n' >"$M2T_TIMING_FILE"
     m2t_run_update exported timings
@@ -78,7 +94,12 @@ m2t_cmd_test() {
   m2t_stage_end
   m2t_timing_record vendor
   m2t_stage_start 'instance lock'
-  m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
+  if [[ -n $held_lock ]]; then
+    if [[ ! $held_lock =~ ^[0-9]+$ || ! /proc/self/fd/$held_lock -ef $(m2t_state_dir)/locks/$M2T_INSTANCE.lock ]] ||
+      ! flock -n "$held_lock"; then m2t_die "$M2T_EX_BUSY" 'invalid internal batch lock'; fi
+  else
+    m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
+  fi
   m2t_stage_end
   m2t_timing_record lock_wait
   m2t_log "instance $M2T_INSTANCE for $M2T_WORKTREE"
@@ -110,6 +131,7 @@ m2t_cmd_test() {
   fi
 
   local run=(m2t-run)
+  [[ -z $control ]] || run+=(--selection-receipt)
   [[ -z $config ]] || run+=(--config "$config")
   run+=(--junit --timings)
   run+=(-- "${args[@]}")
