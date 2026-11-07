@@ -37,7 +37,84 @@ m2t_die() {
   local code=$1
   shift
   m2t_error "$*"
+  m2t_stage_fail "$code"
   exit "$code"
+}
+
+# Live stage progress, independent of the opt-in --timings report. The actor
+# stage stack is single-process state: a subshell inherits it but never owns
+# it, so a child exiting (for example m2t_instance_up inside m2t_services_ready
+# is subshell-only) cannot print or close the parent's stage. The exit
+# finalizer closes a locally owned stage on bare errexit failure,
+# interruption or explicit exit. Helpers never touch M2T_TIMING_*.
+#
+# Stack layout (env-independent):
+#   M2T_STAGE          innermost stage label
+#   M2T_STAGE_OUTER    previous label when nested
+#   M2T_STAGE_STARTED  start time in ms of the innermost stage
+#   M2T_STAGE_OUTER_STARTED  outer start time when nested
+#   M2T_STAGE_OWNER    BASHPID of the shell that started the innermost stage
+
+_m2t_stage_elapsed() {
+  local now=$(( $(date +%s%3N) - M2T_STAGE_STARTED ))
+  printf '%d.%d' "$((now / 1000))" "$(( now % 1000 / 100 ))"
+}
+
+m2t_stage_start() {
+  local label=$1
+  m2t_log "$label: started"
+  if [[ -n ${M2T_STAGE:-} ]]; then
+    M2T_STAGE_OUTER=$M2T_STAGE
+    M2T_STAGE_OUTER_STARTED=$M2T_STAGE_STARTED
+    M2T_STAGE_OUTER_OWNER=$M2T_STAGE_OWNER
+  else
+    unset M2T_STAGE_OUTER M2T_STAGE_OUTER_STARTED M2T_STAGE_OUTER_OWNER
+  fi
+  M2T_STAGE=$label
+  M2T_STAGE_STARTED=$(date +%s%3N)
+  M2T_STAGE_OWNER=$BASHPID
+  return 0
+}
+
+m2t_stage_end() {
+  local status=${1:-0}
+  [[ -n ${M2T_STAGE:-} && ${M2T_STAGE_OWNER:-} == "$BASHPID" ]] || return 0
+  local label=$M2T_STAGE elapsed
+  elapsed=$(_m2t_stage_elapsed)
+  if [[ -n ${M2T_STAGE_OUTER:-} ]]; then
+    M2T_STAGE=$M2T_STAGE_OUTER
+    M2T_STAGE_STARTED=$M2T_STAGE_OUTER_STARTED
+    M2T_STAGE_OWNER=${M2T_STAGE_OUTER_OWNER:-$BASHPID}
+    unset M2T_STAGE_OUTER M2T_STAGE_OUTER_STARTED M2T_STAGE_OUTER_OWNER
+  else
+    unset M2T_STAGE M2T_STAGE_STARTED
+  fi
+  if ((status == 0)); then
+    m2t_log "$label: done in ${elapsed}s"
+  else
+    m2t_log "$label: failed after ${elapsed}s (status $status)"
+  fi
+  return 0
+}
+
+# Used by m2t_die before exiting: prints failure lines for every locally
+# owned active stage, innermost first, with the die status.
+m2t_stage_fail() {
+  local status=$1
+  while [[ -n ${M2T_STAGE:-} && ${M2T_STAGE_OWNER:-} == "$BASHPID" ]]; do
+    m2t_stage_end "$status"
+  done
+  return 0
+}
+
+m2t_selection() {
+  local arg rendered=() quoted
+  for arg in "$@"; do
+    printf -v quoted '%q' "$arg"
+    rendered+=("$quoted")
+  done
+  local IFS=' '
+  printf '%s' "${rendered[*]}"
 }
 
 

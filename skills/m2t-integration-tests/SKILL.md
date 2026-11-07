@@ -50,8 +50,14 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
   `--filter X` or `--group slow`.
 - The configuration is `phpunit-rancho.xml.dist` when present, else `phpunit.xml.dist`.
   Override it with `--config <file>` (relative to `src/dev/tests/integration`).
-- Output streams live. The exit code is PHPUnit's (0 pass, 1 failures, 2 errors) when PHPUnit
-  ran, or one of m2t's own codes below.
+- By default, stderr names the selection, applicable stage start/result with duration, and
+  for PHPUnit 10+ each test's `Test Started (<id>)` / `Test Passed (<id>)` (or failure
+  outcome) as it occurs, even without a TTY. Native PHPUnit stdout (including failure
+  diffs and totals), `--junit`, `--timings` and exit codes are unchanged. If tracing
+  cannot activate, one `m2t: warning:` line appears and the suite still runs.
+- The exit code is PHPUnit's (0 pass, 1 failures, 2 errors) when PHPUnit ran, or one of
+  m2t's own codes below. A new runner image rebuilds vendor and the GraphQL sandbox
+  on the first run after an upgrade; subsequent runs reuse them.
 - Prefer focused runs (a module directory plus `--filter`). Every run reinstalls the sandbox
   (`TESTS_CLEANUP=enabled`), which costs about 1–2 minutes before the first test.
 - The first run in a worktree is slower: it may build the runner image and the vendor cache
@@ -71,7 +77,7 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
 | 2 | PHPUnit error/exception | Usually a test or bootstrap error; read the output. |
 | 64 | invalid arguments | Check paths are relative to `src/` and exist (globs quoted). |
 | 65 | not a Magento worktree | `cd` into the worktree or pass `--worktree <path>`. |
-| 69 | service startup failed | Message names the failed service. Retry once; if it persists, check `docker compose -p <instance> logs <service>` and host memory, then report. |
+| 69 | service readiness failed (or Docker was lost during readiness) | m2t already restarts only the current instance's AMQP once for the identified cookie `eacces` failure and proves readiness again. Do not blindly retry. Read the redacted state/healthcheck/log diagnostics, cause and attempted action; correct a persistent service or Docker failure before a new run. |
 | 70 | vendor build failed | Missing credentials (ask the user, see above) or Composer error printed above. |
 | 73 | instance busy (`--no-wait`) | Another run in this worktree is in progress. Wait or retry without `--no-wait`. |
 | 76 | platform mismatch | The lock needs a PHP version or extension the runner lacks. Report it; do not edit the lock to work around it. |

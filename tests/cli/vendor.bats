@@ -43,6 +43,14 @@ setup() {
   [ "$(m2t_vendor_key "$BATS_TEST_TMPDIR/b" "$image")" != "$before" ]
 }
 
+@test "a change only to an excluded runtime file keeps the key" {
+  before=$(m2t_vendor_key "$BATS_TEST_TMPDIR/b" "$image")
+  mkdir -p "$BATS_TEST_TMPDIR/b/src/app/etc"
+  printf '<?php return ["db" => "changed"];\n' >"$BATS_TEST_TMPDIR/b/src/app/etc/env.php"
+  chmod 600 "$BATS_TEST_TMPDIR/b/src/app/etc/env.php"
+  [ "$(m2t_vendor_key "$BATS_TEST_TMPDIR/b" "$image")" = "$before" ]
+}
+
 @test "a runner image change changes the key" {
   [ "$(m2t_vendor_key "$BATS_TEST_TMPDIR/a" sha256:1111)" != "$(m2t_vendor_key "$BATS_TEST_TMPDIR/a" sha256:2222)" ]
 }

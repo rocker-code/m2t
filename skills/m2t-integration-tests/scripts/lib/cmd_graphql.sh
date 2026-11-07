@@ -2,7 +2,7 @@
 # Functional project is independent of integration, including its lock and tmpfs database.
 m2t_cmd_graphql() {
   local no_wait=0 adapter=${M2T_GRAPHQL_ADAPTER:-} sandbox_id='' config='' junit='' timings='' status=0 args=() prefix i
-  local prerequisites_started prerequisites_ms lock_started lock_ms
+  local prerequisites_started prerequisites_ms lock_started lock_ms failed_stage='test run' stage_status=0
   while (($#)); do
     case $1 in
       --no-wait) no_wait=1 ;;
@@ -62,12 +62,15 @@ m2t_cmd_graphql() {
   export M2T_COMPOSE_FILE M2T_SCOPE
   M2T_TIMING_FILE=$timings
   prerequisites_started=$(date +%s%3N)
+  m2t_log "GraphQL tests (adapter $adapter, config ${config:-phpunit-rancho-graphql.xml.dist}) | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker
   lock_started=$(date +%s%3N)
   prerequisites_ms=$((lock_started - prerequisites_started))
   # Acquire the job's lock before expensive vendor work as well as snapshot/HTTP work:
   # --no-wait must not wait for or build dependencies of an already busy job.
-  m2t_lock_instance "$M2T_INSTANCE" "$no_wait" || return $?
+  m2t_stage_start 'instance lock'
+  m2t_lock_instance "$M2T_INSTANCE" "$no_wait" || { status=$?; m2t_stage_end "$status"; return "$status"; }
+  m2t_stage_end
   lock_ms=$(($(date +%s%3N) - lock_started))
   [[ -z $junit ]] || rm -f -- "$junit"
   if [[ -n $timings ]]; then
@@ -77,9 +80,13 @@ m2t_cmd_graphql() {
       "$((lock_ms / 1000))" "$((lock_ms % 1000))" >>"$timings"
   fi
   m2t_timing_start
+  m2t_stage_start 'runner image'
   m2t_ensure_runner_image
+  m2t_stage_end
   m2t_timing_record image
+  m2t_stage_start 'vendor cache'
   m2t_ensure_vendor "$M2T_WORKTREE"
+  m2t_stage_end
   m2t_timing_record vendor
   m2t_log "GraphQL instance $M2T_INSTANCE for $M2T_WORKTREE (adapter rancho)"
   # Never let HTTP read a partially synchronized snapshot. An interrupted run has its
@@ -88,28 +95,17 @@ m2t_cmd_graphql() {
   [[ -z $(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
     --filter label=com.docker.compose.service=http) ]] \
     || m2t_die "$M2T_EX_SERVICE" 'HTTP process remained running; refusing to synchronize live Magento snapshot'
-  (m2t_instance_up) || status=$?
-  # On a fresh Docker host the RabbitMQ image can race while creating its Erlang cookie.
-  # Give only that identified AMQP failure one scoped recovery attempt; a second
-  # failure remains a service error with diagnostics, not an unbounded retry loop.
-  local amqp_log=
-  if ((status == M2T_EX_SERVICE)); then
-    amqp_log=$(m2t_compose logs --tail 100 amqp 2>/dev/null) || true
-  fi
-  if ((status == M2T_EX_SERVICE)) &&
-    grep -Fq 'Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces' <<<"$amqp_log"; then
-    m2t_warn 'RabbitMQ first boot left an unreadable test cookie; restarting only this job AMQP once'
-    if m2t_compose restart amqp >/dev/null && (m2t_instance_up); then
-      status=0
-    else
-      status=$M2T_EX_SERVICE
-    fi
-  fi
+  m2t_stage_start services
+  m2t_services_ready || status=$?
+  m2t_stage_end "$status"
   m2t_timing_record services "$status"
+  local failed_services=$status
+  if ((status != 0)); then failed_stage=services; stage_status=$status; fi
   if ((status == 0)); then
     [[ -z $(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
       --filter label=com.docker.compose.service=http) ]] \
       || m2t_die "$M2T_EX_SERVICE" 'HTTP restarted during service readiness; refusing to synchronize live snapshot'
+    m2t_stage_start 'snapshot sync'
     if ! m2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1; then
       m2t_error 'cannot stop an interrupted GraphQL preparation/test session; refusing to synchronize live snapshot'
       status=$M2T_EX_SERVICE
@@ -117,33 +113,60 @@ m2t_cmd_graphql() {
       m2t_compose exec -T -u root runner m2t-sync || status=$?
       m2t_timing_record snapshot "$status"
     fi
+    m2t_stage_end "$status"
+    if ((status != 0)); then failed_stage='snapshot sync'; stage_status=$status; fi
   fi
   local run=(m2t-graphql prepare)
   if ((status == 0)); then
+    m2t_stage_start preparation
     m2t_compose exec -T runner "${run[@]}" || status=$?
+    m2t_stage_end "$status"
     m2t_timing_record preparation "$status"
+    if ((status != 0)); then failed_stage=preparation; stage_status=$status; fi
   fi
   if ((status == 0)); then
+    m2t_stage_start 'HTTP readiness'
     if ! m2t_compose --profile http up -d --wait --wait-timeout "$(m2t_startup_timeout)" http; then
       status=$M2T_EX_SERVICE
     elif ! m2t_compose exec -T runner m2t-graphql-probe; then
       status=$M2T_EX_SERVICE
     fi
+    m2t_stage_end "$status"
+    if ((status != 0)); then failed_stage='HTTP readiness'; stage_status=$status; fi
     if ((status == 0)); then
       m2t_timing_record http_readiness
       run=(m2t-graphql test)
       [[ -z $config ]] || run+=(--config "$config")
       run+=(-- "${args[@]}")
+      local token marker version marker_token marker_stage marker_status rest expected_marker
+      token="$(date +%s%N)-$BASHPID-$RANDOM"
       trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
-      m2t_compose exec -T runner "${run[@]}" || status=$?
+      m2t_compose exec -T -e "M2T_PROGRESS_TOKEN=$token" runner "${run[@]}" || status=$?
       trap - INT TERM
       m2t_timing_record phpunit "$status"
+      if ((status != 0)); then
+        marker=$(m2t_compose exec -T runner head -c 256 /m2t/out/test-failure-stage 2>/dev/null) || marker=
+        IFS=$'\t' read -r version marker_token marker_stage marker_status rest <<<"$marker"
+        printf -v expected_marker 'v1\t%s\t%s\t%s' "$token" "$marker_stage" "$marker_status"
+        if [[ $marker == "$expected_marker" && $version == v1 && $marker_token == "$token" && -z $rest &&
+              ( $marker_stage == PHPUnit || $marker_stage == 'data hygiene' ) &&
+              $marker_status =~ ^[1-9][0-9]{0,2}$ ]]; then
+          failed_stage=$marker_stage
+          stage_status=$marker_status
+        fi
+      fi
     fi
   fi
   if ((status != 0)); then
-    m2t_warn "GraphQL phase failed (status $status); service diagnostics follow"
-    m2t_compose logs --tail 80 http db search valkey amqp >&2 || true
-    m2t_compose exec -T runner sh -c 'tail -n 50 /app/src/var/log/*.log 2>/dev/null' >&2 || true
+    if ((stage_status != 0 && stage_status != status)); then
+      m2t_warn "GraphQL $failed_stage failed (stage status $stage_status; run status $status); service diagnostics follow"
+    else
+      m2t_warn "GraphQL $failed_stage failed (status $status); service diagnostics follow"
+    fi
+    if ((failed_services == 0)); then
+      m2t_compose logs --tail 80 http db search valkey amqp 2>&1 | m2t_redact >&2 || true
+    fi
+    m2t_compose exec -T runner sh -c 'tail -n 50 /app/src/var/log/*.log 2>/dev/null' 2>&1 | m2t_redact >&2 || true
   fi
   if [[ -n $junit ]]; then
     if m2t_compose exec -T runner test -f /m2t/out/junit.xml; then

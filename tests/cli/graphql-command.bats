@@ -18,7 +18,12 @@ fake_adapter() {
     echo x >"$M2T_WORKTREE_ARG/$file"
   done
   git() { return 0; }
-  docker() { :; }
+  docker() {
+    case "$*" in
+      'version --format '*) printf '27\n' ;;
+      'inspect --format '*) printf 'password=health-secret\n' ;;
+    esac
+  }
   M2T_TMP=$BATS_TEST_TMPDIR
   m2t_require_docker() { :; }
   m2t_ensure_runner_image() { :; }
@@ -102,10 +107,14 @@ fake_adapter() {
   }
   m2t_compose() {
     case "$*" in
+      'config --services') printf 'runner\ndb\nsearch\namqp\n' ;;
+      'ps -a --format '*) printf 'runner\trunning\thealthy\ndb\trunning\thealthy\nsearch\trunning\tstarting\namqp\texited\tunhealthy\nhttp\texited\n' ;;
+      'ps -a -q amqp') printf 'amqp-container\n' ;;
       'logs --tail 100 amqp') echo 'Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces' ;;
       'restart amqp') printf 'restart\n' >>"$BATS_TEST_TMPDIR/restarts" ;;
     esac
   }
+  [ "$(m2t_service_states | cut -f1 | tr '\n' ' ')" = 'runner db search amqp ' ]
   m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$(wc -l <"$BATS_TEST_TMPDIR/up-attempts")" -eq 2 ]
   [ "$(cat "$BATS_TEST_TMPDIR/restarts")" = restart ]
@@ -117,13 +126,20 @@ fake_adapter() {
   m2t_instance_up() { printf 'attempt\n' >>"$BATS_TEST_TMPDIR/up-attempts"; return 69; }
   m2t_compose() {
     case "$*" in
+      'config --services') printf 'runner\ndb\nsearch\namqp\n' ;;
+      'ps -a --format '*) printf 'runner\trunning\thealthy\ndb\trunning\tunhealthy\nsearch\trunning\thealthy\namqp\trunning\thealthy\nhttp\texited\n' ;;
+      'ps -a -q db') printf 'db-container\n' ;;
       'logs --tail 100 amqp') echo 'unrelated error' ;;
+      'logs --tail 40 db') echo 'token: log-secret' ;;
+      'logs --tail 80 http db search valkey amqp') printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe" ;;
       'restart amqp') printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe" ;;
     esac
   }
-  run m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$status" -eq 69 ]
   [ "$(wc -l <"$BATS_TEST_TMPDIR/up-attempts")" -eq 1 ]
+  [[ $stderr == *'db: state=running health=unhealthy'* ]]
+  [[ $stderr != *'health-secret'* && $stderr != *'log-secret'* ]]
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
 }
 
@@ -235,4 +251,63 @@ fake_adapter() {
   [ ! -e "$BATS_TEST_TMPDIR/junit.xml" ]
   grep -q $'^preparation\t[0-9.]*\t69$' "$BATS_TEST_TMPDIR/phases.tsv"
   ! grep -q '^phpunit' "$BATS_TEST_TMPDIR/phases.tsv"
+}
+
+@test "GraphQL selection and ordered stages stream without a TTY" {
+  fake_adapter
+  m2t_lock_instance() { :; }
+  m2t_instance_up() { :; }
+  m2t_compose() { :; }
+  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php --filter MyCase
+  [ "$status" -eq 0 ]
+  [[ $stderr == m2t:\ GraphQL\ tests* ]]
+  [[ $stderr == *'adapter rancho, config phpunit-rancho-graphql.xml.dist'* ]]
+  [[ $stderr == *'selection: app/code/Rancho/Test.php --filter MyCase'* ]]
+  for label in 'instance lock' 'runner image' 'vendor cache' services 'snapshot sync' preparation 'HTTP readiness'; do
+    [[ $stderr == *"m2t: $label: started"* ]]
+    [[ $stderr == *"m2t: $label: done in "* ]]
+  done
+}
+
+@test "GraphQL host trusts only a fresh marker and distinguishes hygiene status from run status" {
+  fake_adapter
+  m2t_lock_instance() { :; }
+  m2t_instance_up() { :; }
+  m2t_compose() {
+    case "$*" in
+      *'M2T_PROGRESS_TOKEN='*'m2t-graphql test '*)
+        local joined="$*" suffix
+        suffix=${joined#*M2T_PROGRESS_TOKEN=}
+        printf '%s\n' "${suffix%% *}" >"$BATS_TEST_TMPDIR/token"
+        return 1 ;;
+      *'head -c 256 /m2t/out/test-failure-stage')
+        printf 'v1\t%s\tdata hygiene\t69\n' "$(cat "$BATS_TEST_TMPDIR/token")" ;;
+    esac
+  }
+  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'GraphQL data hygiene failed (stage status 69; run status 1)'* ]]
+  m2t_compose() {
+    case "$*" in
+      *'m2t-graphql test '*) return 1 ;;
+      *'head -c 256 /m2t/out/test-failure-stage') printf 'v1\tstale\tPHPUnit\t1\n' ;;
+    esac
+  }
+  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'GraphQL test run failed (status 1)'* ]]
+  m2t_compose() {
+    case "$*" in
+      *'M2T_PROGRESS_TOKEN='*'m2t-graphql test '*)
+        local joined="$*" suffix
+        suffix=${joined#*M2T_PROGRESS_TOKEN=}
+        printf '%s\n' "${suffix%% *}" >"$BATS_TEST_TMPDIR/token"
+        return 1 ;;
+      *'head -c 256 /m2t/out/test-failure-stage')
+        printf 'v1\t%s\tdata hygiene\t69\t\n' "$(cat "$BATS_TEST_TMPDIR/token")" ;;
+    esac
+  }
+  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  [ "$status" -eq 1 ]
+  [[ $stderr == *'GraphQL test run failed (status 1)'* ]]
 }

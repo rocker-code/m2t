@@ -55,8 +55,13 @@ Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 | Acesso ao repositório e ao package `rocker-code/m2t` (privados) | `gh repo view rocker-code/m2t` |
 | Memória: cerca de 1,5 GB por instância ociosa, mais o PHP durante a execução | `free -h` |
 
-Os arquivos da worktree precisam ser legíveis por outros usuários, porque o runner os lê com um
-usuário fixo sem privilégios. As permissões padrão do git (0644/0755) já atendem.
+As entradas necessárias da worktree precisam ser legíveis por outros usuários, porque o build do
+vendor usa um usuário fixo sem privilégios. As permissões padrão do git (0644/0755) já atendem.
+O m2t **não lê nem copia** os arquivos runtime do host `src/app/etc/env.php`, `src/auth.json`,
+`src/.env`, `src/nginx.conf`, `src/dev/tests/integration/etc/install-config-mysql.php`,
+`src/dev/tests/api-functional/config/install-config-mysql.php` e o `.env` da raiz: podem ser
+protegidos (0600). Os templates versionados (`*.dist`, `*.sample`, `*.template`) continuam sendo
+copiados; a configuração dos testes é gerada no sandbox isolado.
 
 O projeto testado precisa ter o layout com `src/composer.json`, `src/composer.lock` e
 `src/dev/tests/integration`.
@@ -368,7 +373,7 @@ A worktree é a pasta ancestral mais próxima que contém `src/composer.json` e
 | 2 | erro ou exceção do PHPUnit | ler a saída; geralmente é erro no teste ou no bootstrap |
 | 64 | argumentos inválidos (inclusive caminho que não existe) | conferir se os caminhos são relativos a `src/` |
 | 65 | não é uma worktree Magento | entrar na worktree ou usar `--worktree` |
-| 69 | serviço não ficou saudável (a mensagem diz qual) | ver os logs do serviço e a memória livre |
+| 69 | serviço não ficou saudável (ou Docker caiu durante readiness) | ler estado, healthcheck, logs redigidos, causa e ações tentadas; a recuperação conhecida do cookie AMQP já foi tentada uma vez |
 | 70 | falha no build do vendor (inclusive falta de credenciais) | configurar credenciais ou ler a saída do Composer |
 | 73 | instância ocupada (`--no-wait`) | esperar ou rodar sem `--no-wait` |
 | 76 | o lock exige PHP ou extensão que o runner não tem | atualizar `runner/Dockerfile` |
@@ -534,14 +539,16 @@ suíte por partes.
 | --- | --- |
 | `not inside a Magento worktree` (65) | Rode dentro da worktree ou use `--worktree`. Ela precisa ter `src/composer.json` e `src/dev/tests/integration`. |
 | `building the vendor cache needs Composer repository credentials` (70) | Defina `M2T_COMPOSER_AUTH_FILE` ou `COMPOSER_AUTH`. |
-| `vendor cache build failed` (70) | A saída do Composer aparece acima. Corrija (credenciais, rede, lock) e rode de novo. Builds falhos ou interrompidos nunca são usados. |
+| `vendor cache build failed` (70) | Consulte a saída acima (preflight ou Composer), corrija a causa e rode de novo. Builds falhos ou interrompidos nunca são usados. |
 | `cannot pull runner image ... docker login ghcr.io` (78) | Faça o login do passo 4 da [opção A](#opção-a-pela-skill-skillssh), ou confira se a tag existe. |
-| `did not become healthy` (69) | `docker compose -p <instância> logs <serviço>`. Causas comuns: pouca memória para o OpenSearch (reduza `M2T_SEARCH_HEAP`) ou download lento de imagem (aumente `M2T_STARTUP_TIMEOUT`). |
+| `services phase failed` (69) | A saída indica estado/healthcheck, últimos logs (redigidos), causa, recuperação tentada e duração. Se só o AMQP falhar com `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`, o m2t reinicia **somente** o AMQP da instância, uma única vez, e prova readiness novamente. Falha persistente, DB/OpenSearch ou perda do Docker não recebem retry. Consulte `docker compose -p <instância> -f skills/m2t-integration-tests/scripts/compose/instance.yaml logs <serviço>` (para GraphQL, use `graphql.yaml`); verifique memória do host e `M2T_STARTUP_TIMEOUT`. Não repita cegamente. Se a instalação/sandbox estiver inválida depois de corrigir a causa, use `m2t reset` (GraphQL: `m2t reset --scope graphql --sandbox-id <id>`); `m2t down` (GraphQL: `m2t down --scope graphql --sandbox-id <id>`) descarta a instância inteira somente quando necessário. |
+| `snapshot/preparation/phpunit/runner phase failed (status N)` | O teste conserva o código N original: snapshot não exporta relatórios antigos; preparation precede o PHPUnit; runner significa que a imagem não forneceu marcador da fase. |
 | `Allowed memory size of ... exhausted` | Aumente `M2T_PHP_MEMORY_LIMIT` (`6G` ou `-1`) ou rode menos módulos por vez. |
 | `platform mismatch` (76) | O lock exige um PHP ou extensão que o runner não tem. Atualize `runner/Dockerfile`. |
 | `waiting for instance ...` | Outra execução na mesma worktree está em andamento. Espere, ou use `--no-wait`; `m2t status` mostra o que está ocupado. |
 | Sandbox quebrado ou meio instalado | `m2t reset` e rode de novo. Se o container do banco reiniciou (perdendo o tmpfs), o m2t percebe sozinho e limpa o sandbox antigo. |
 | `cannot read the worktree` | Os arquivos da worktree precisam ser legíveis por outros usuários. |
+| `cannot read required input src/<caminho>` (70 no vendor, 78 no snapshot) | A fase indicada não pode ler uma entrada necessária. Torne esse arquivo ou diretório legível para o runner, sem alterar os arquivos runtime protegidos listados em [Requisitos](#requisitos). O build falho não grava marker de cache. |
 | `docker: permission denied` | Seu usuário precisa estar no grupo `docker` (`sudo usermod -aG docker $USER` e um novo login). |
 
 ## Como funciona
@@ -564,7 +571,8 @@ suíte por partes.
 - **Runner:** `runner/Dockerfile` (PHP 8.4 CLI com as extensões do CI do Rancho, Composer 2,
   cliente MariaDB e rsync), rodando como o usuário `m2t` (UID 10001).
 - **Cópia da worktree:** antes de cada execução, `rsync -a --delete` de `/src` para `/app`,
-  excluindo os caminhos que são volumes.
+  excluindo os caminhos que são volumes e os arquivos runtime listados em Requisitos; cópias
+  antigas desses arquivos no volume da instância são removidas nos dois escopos.
 - **Vendor:** a chave são os 16 primeiros dígitos hex de
   `sha256(sha256(composer.json) + sha256(composer.lock) + ID da imagem)`. O build copia `src/`
   para uma pasta descartável, roda `composer install` lá e guarda só o `vendor/` no volume. O
@@ -596,11 +604,11 @@ openspec/                               especificação e design
 tests/run.sh                    # suítes bats dentro de uma imagem de testes; só precisa de Docker
 tests/run.sh tests/cli/lock.bats
 tests/image-smoke.sh            # smoke test da imagem do runner
-tests/live/graphql-amqp.sh <imagem-candidata>         # AMQP fresco/cookie privado
+tests/live/graphql-amqp.sh <imagem-candidata>         # AMQP GraphQL + integração: boot, reparo, isolamento
 tests/live/graphql-adapter.sh <imagem-candidata> <Rancho-pinned>  # template seguro
 tests/live/graphql-inputs.sh <imagem-candidata> <Rancho-pinned>   # classificação
 tests/live/graphql-state.sh <imagem-candidata>         # marcador de baseline
-tests/live/graphql-sync.sh <imagem-candidata>          # módulos transitórios após interrupção
+tests/live/graphql-sync.sh <imagem-candidata>          # exclusões runtime, cópias antigas, entradas ilegíveis e módulos transitórios
 tests/live/vendor-build.sh <worktree A> <worktree B>          # builds concorrentes e interrompidos
 tests/live/no-credentials.sh ~/.composer/auth.json [log...]   # nenhuma credencial vazada
 ```
@@ -668,15 +676,46 @@ Start with a focused test, then broaden. Separate vendor/service, snapshot,
 Magento preparation, readiness and PHPUnit failures; a failing test preserves
 PHPUnit's status, while zero tests fail explicitly. `--junit` and `--timings`
 export reports to existing host directories even on failure where produced.
+Both commands now print selection and stage start/result lines with elapsed seconds
+to **stderr by default**, even when piped into a non-TTY CI log. For PHPUnit 10+
+they also print live per-test start/outcome lines (without assertion values).
+For example, these lines were captured from a cold, non-TTY Rancho GraphQL run
+(elapsed times vary by machine):
+
+```text
+m2t: GraphQL tests (adapter rancho, config phpunit-rancho-graphql.xml.dist) | selection: app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
+m2t: services: started
+m2t: services: done in 107.6s
+m2t: preparation: started
+m2t: source dump import: started
+m2t: source dump import: done in 1.4s
+m2t: preparation: done in 254.1s
+m2t: PHPUnit: started
+Test Started (Rancho\Club\Test\ApiFunctional\GraphQl\PointsExclusiveAddToCartTest::testAddProductsToCartRejectsPointsExclusiveProduct)
+Test Passed (Rancho\Club\Test\ApiFunctional\GraphQl\PointsExclusiveAddToCartTest::testAddProductsToCartRejectsPointsExclusiveProduct)
+m2t: PHPUnit: done in 17.4s
+m2t: data hygiene: started
+m2t: data hygiene: done in 23.9s
+```
+
+PHPUnit's native **stdout** retains progress, totals, duration, failure messages,
+diffs and locations; `--junit`, `--timings` and exit codes remain unchanged. If
+the per-test tracer cannot activate (including PHPUnit older than 10), one
+`m2t: warning: per-test progress disabled (...)` line appears and tests still run
+normally with stage progress. Upgrading the runner image changes its ID, so the
+first run rebuilds the vendor cache and GraphQL installation once.
 Inspect `m2t status`, `docker compose -p <instance> -f
 skills/m2t-integration-tests/scripts/compose/graphql.yaml logs http db search`
 for readiness errors; use `reset --scope graphql` for an invalid installation
 and `down --scope graphql` for a full teardown. Neither removes vendor caches.
-The functional AMQP service initializes a private test-only Erlang cookie on its
-own tmpfs before dropping privileges; on a first-boot cookie permission error,
-the runner retries **only** that identified AMQP failure once under the job lock
-and reports service logs if readiness still fails. It never retries unrelated
-service or Magento errors blindly.
+Both functional and integration AMQP initialize a private test-only Erlang cookie
+before dropping privileges (GraphQL on tmpfs, integration on its existing data
+volume). Both commands recover **only** an identified cookie `eacces` failure
+when AMQP is the sole failed service, with one scoped restart under the job lock
+and a second full readiness proof. Persistent or unrelated service/Magento failures
+are not retried. A failed readiness reports redacted per-service diagnostics;
+`m2t test` also identifies services, snapshot, preparation or PHPUnit failure
+without changing the original exit status.
 Before synchronizing, the runner must stop any interrupted preparation or
 PHPUnit session. Functional synchronization removes stale Magento test modules
 left by interrupted fixture deployment; integration keeps its existing test

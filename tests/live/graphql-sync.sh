@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Interrupted PHPUnit test modules are removed only in the functional snapshot.
+# Check both snapshot scopes, including host runtime exclusions, stale copies and source integrity.
 set -euo pipefail
 image=${1:?pass the candidate image}
 tmp=$(mktemp -d /tmp/opencode/m2t-graphql-sync.XXXXXX)
@@ -10,22 +10,90 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$tmp/src/src/app/code/Rancho" "$tmp/app/src/app/code/Magento/TestModuleGraphQlQuery" \
-  "$tmp/src/src/dev/tests/integration/tmp" "$tmp/src/src/generated" "$tmp/src/src/var" \
+  "$tmp/src/src/app/etc" "$tmp/src/src/dev/tests/api-functional/config" \
+  "$tmp/src/src/dev/tests/integration/etc" "$tmp/src/src/dev/tests/integration/tmp" \
+  "$tmp/src/src/generated" "$tmp/src/src/var" \
   "$tmp/app/src/generated" "$tmp/app/src/var" "$tmp/app/src/dev/tests/integration/tmp"
 printf '{}\n' >"$tmp/src/src/composer.json"
 printf '<?php // source\n' >"$tmp/src/src/app/code/Rancho/Source.php"
 printf '<?php // interrupted fixture\n' >"$tmp/app/src/app/code/Magento/TestModuleGraphQlQuery/registration.php"
-source_hash=$(sha256sum "$tmp/src/src/app/code/Rancho/Source.php")
+runtime=(src/app/etc/env.php src/auth.json src/.env src/nginx.conf
+  src/dev/tests/integration/etc/install-config-mysql.php
+  src/dev/tests/api-functional/config/install-config-mysql.php .env)
+for path in "${runtime[@]}"; do
+  mkdir -p "$(dirname "$tmp/src/$path")"
+  printf 'protected-%s\n' "$path" >"$tmp/src/$path"
+  chmod 600 "$tmp/src/$path"
+done
+printf '<?php // template\n' >"$tmp/src/src/app/etc/env.php.template"
+printf '<?php // dist\n' >"$tmp/src/src/dev/tests/api-functional/config/install-config-mysql.php.dist"
+printf '<?php // config\n' >"$tmp/src/src/app/etc/config.php"
+source_state() {
+  find "$tmp/src" -type f -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' path; do
+    stat -c '%n %a %u %g' "$path"
+    sha256sum "$path"
+  done
+}
+before=$(source_state)
+seed_stale() {
+  # After the first sync /app belongs to uid 10001; seed as container root, not the host user.
+  docker run --rm --network none --user root -v "$tmp/app:/app" "$image" \
+    bash -c 'for path do mkdir -p "/app/$(dirname "$path")"; printf "stale-%s\n" "$path" >"/app/$path"; done' \
+    bash "${runtime[@]}"
+}
+assert_snapshot() {
+  local path
+  for path in "${runtime[@]}"; do
+    [[ ! -e $tmp/app/$path ]] || { echo "stale runtime copy survived: $path" >&2; exit 1; }
+  done
+  cmp "$tmp/src/src/app/etc/env.php.template" "$tmp/app/src/app/etc/env.php.template"
+  cmp "$tmp/src/src/dev/tests/api-functional/config/install-config-mysql.php.dist" \
+    "$tmp/app/src/dev/tests/api-functional/config/install-config-mysql.php.dist"
+  cmp "$tmp/src/src/app/etc/config.php" "$tmp/app/src/app/etc/config.php"
+  cmp "$tmp/src/src/app/code/Rancho/Source.php" "$tmp/app/src/app/code/Rancho/Source.php"
+  [[ $before == "$(source_state)" ]] || { echo 'source worktree changed' >&2; exit 1; }
+}
 run_sync() {
   docker run --rm --network none --user root -e M2T_SCOPE="$1" \
     -v "$tmp/src:/src:ro" -v "$tmp/app:/app" "$image" m2t-sync
 }
+seed_stale
 run_sync integration
+assert_snapshot
 [[ -e $tmp/app/src/app/code/Magento/TestModuleGraphQlQuery/registration.php ]] \
   || { echo 'integration test-module exclusion changed' >&2; exit 1; }
+seed_stale
 run_sync graphql
+assert_snapshot
 [[ ! -e $tmp/app/src/app/code/Magento/TestModuleGraphQlQuery/registration.php ]] \
   || { echo 'interrupted GraphQL test module survived synchronization' >&2; exit 1; }
-[[ -e $tmp/app/src/app/code/Rancho/Source.php ]] || exit 1
-[[ $source_hash == "$(sha256sum "$tmp/src/src/app/code/Rancho/Source.php")" ]] || exit 1
-echo 'GraphQL sync removed interrupted test modules; integration and source unchanged'
+
+# Root normally bypasses DAC restrictions, so remove both capabilities to exercise preflight.
+assert_unreadable_input() {
+  local scope=$1 path=$2 expected_state=$3 phase="integration snapshot" output status
+  [[ $scope == graphql ]] && phase="GraphQL snapshot"
+  if output=$(docker run --rm --network none --user root \
+    --cap-drop DAC_OVERRIDE --cap-drop DAC_READ_SEARCH -e M2T_SCOPE="$scope" \
+    -v "$tmp/src:/src:ro" -v "$tmp/app:/app" "$image" m2t-sync 2>&1); then
+    echo "$scope unexpectedly synchronized unreadable $path" >&2
+    exit 1
+  else
+    status=$?
+  fi
+  [[ $status -eq 78 && $output == *"$phase: cannot read required input $path;"* ]] \
+    || { printf 'unexpected %s failure (%s): %s\n' "$scope" "$status" "$output" >&2; exit 1; }
+  [[ $expected_state == "$(source_state)" ]] || { echo 'source changed on failure' >&2; exit 1; }
+}
+printf 'required input\n' >"$tmp/src/src/app/code/Rancho/Locked.php"
+chmod 600 "$tmp/src/src/app/code/Rancho/Locked.php"
+locked_state=$(source_state)
+for scope in integration graphql; do
+  assert_unreadable_input "$scope" src/app/code/Rancho/Locked.php "$locked_state"
+done
+chmod 644 "$tmp/src/src/app/code/Rancho/Locked.php"
+chmod 600 "$tmp/src/src/composer.json"
+locked_state=$(source_state)
+for scope in integration graphql; do
+  assert_unreadable_input "$scope" src/composer.json "$locked_state"
+done
+echo 'Both scopes exclude runtime files, remove stale copies and report unreadable required inputs'
