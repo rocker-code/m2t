@@ -79,6 +79,44 @@ teardown() {
   [ "$status" = 64 ]
 }
 
+@test "excluded resolved config is rejected before hashing readable or unreadable runtime content" {
+  local config=etc/install-config-mysql.php mode
+  local sentinel=$M2T_WORKTREE/src/dev/tests/integration/$config
+  local hash_read=$BATS_TEST_TMPDIR/config-hash-read
+  mkdir -p "${sentinel%/*}"
+  printf 'synthetic runtime sentinel\n' >"$sentinel"
+  sed 's@"groups":@"config":"etc/install-config-mysql.php","groups":@' "$manifest" >"$manifest.config"
+  m2t_run_excluded "src/dev/tests/integration/$config"
+  sha256sum() {
+    if [[ /proc/self/fd/0 -ef $sentinel ]]; then
+      touch "$hash_read"
+      return 97
+    fi
+    command sha256sum "$@"
+  }
+  for mode in 600 000; do
+    chmod "$mode" "$sentinel"
+    if [[ $mode == 000 ]]; then [ ! -r "$sentinel" ]; fi
+    run --separate-stderr m2t_batch_manifest "$manifest.config"
+    [ "$status" = 64 ]
+    [[ "$stderr" == *'excluded runtime config'* ]]
+    [[ "$stderr" != *'Permission denied'* ]]
+    [ ! -e "$hash_read" ]
+  done
+}
+
+@test "non-runtime custom XML config retains its path and content digest" {
+  local config=etc/custom-phpunit.xml
+  mkdir -p "$M2T_WORKTREE/src/dev/tests/integration/etc"
+  printf '<phpunit/>\n' >"$M2T_WORKTREE/src/dev/tests/integration/$config"
+  sed 's@"groups":@"config":"etc/custom-phpunit.xml","groups":@' "$manifest" >"$manifest.config"
+  m2t_batch_manifest "$manifest.config"
+  [ "$B_CONFIG" = "$config" ]
+  local expected
+  expected=$(sha256sum <"$M2T_WORKTREE/src/dev/tests/integration/$config")
+  [ "$B_CONFIG_DIGEST" = "${expected%% *}" ]
+}
+
 @test "manifest options preserve exact regex and repeatable group order" {
   sed 's@"groups":@"phpunit":{"filter":"testA|testB","group":["slow","db"],"exclude_group":[]},"groups":@' "$manifest" >"$manifest.options"
   m2t_batch_manifest "$manifest.options"

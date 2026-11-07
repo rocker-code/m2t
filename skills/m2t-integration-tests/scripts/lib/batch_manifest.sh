@@ -123,6 +123,7 @@ m2t_batch_manifest() {
   fi
   m2t_batch_path "$config" "$M2T_WORKTREE/src/dev/tests/integration" &&
     [[ -f $M2T_WORKTREE/src/dev/tests/integration/$config ]] || m2t_batch_invalid 'missing or unsafe config'
+  if m2t_run_excluded "src/dev/tests/integration/$config"; then m2t_batch_invalid 'excluded runtime config'; fi
   B_CONFIG=$config
   B_CONFIG_DIGEST=$(sha256sum <"$M2T_WORKTREE/src/dev/tests/integration/$config"); B_CONFIG_DIGEST=${B_CONFIG_DIGEST%% *}
   m2t_batch_array /selection
