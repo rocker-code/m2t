@@ -39,6 +39,19 @@ setup() {
   [[ $stderr != *'docker checked'* ]]
 }
 
+@test "unavailable clock retains integration command streams status phases and ownership" {
+  date() { case "${*: -1}" in +%s%N|+%Y-%m-%dT%H:%M:%S.%NZ) printf secret-clock-output; return 1 ;; *) command date "$@" ;; esac; }
+  for code in 0 2 69 130; do
+    m2t_compose() { case "$*" in *m2t-run*) printf 'native stdout\n'; printf 'native stderr\n' >&2; return "$code" ;; esac; }
+    run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" Test.php
+    [ "$status" = "$code" ]
+    [ "$output" = 'native stdout' ]
+    [[ $stderr == *'native stderr'* && $stderr == *'duration unavailable'* && $stderr != *secret-clock-output* ]]
+    grep -q $'^runner_wall\tinvalid\t'"$code"'$' "$BATS_TEST_TMPDIR/phases.tsv"
+    [ "$(grep -c 'services: done (duration unavailable)' <<<"$stderr")" = 1 ]
+  done
+}
+
 integration_registry_cli() {
   local result=0
   m2t_main test Test.php || result=$?

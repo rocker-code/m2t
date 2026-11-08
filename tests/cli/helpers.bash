@@ -41,3 +41,20 @@ load_libs() {
     source "$M2T_SCRIPTS/lib/$lib.sh"
   done
 }
+
+# Fixed full-width clock observations, shared across command substitutions.
+# All other date uses (IDs etc.) retain the test image's real GNU toolchain.
+clock_sequence() {
+  printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/clock-values"
+  date() {
+    case "${*: -1}" in
+      +%s%N|+%Y-%m-%dT%H:%M:%S.%NZ)
+        local value
+        IFS= read -r value <"$BATS_TEST_TMPDIR/clock-values" || return 1
+        sed -i '1d' "$BATS_TEST_TMPDIR/clock-values"
+        [[ $value != FAIL ]] || return 1
+        printf '%s\n' "$value" ;;
+      *) command date "$@" ;;
+    esac
+  }
+}

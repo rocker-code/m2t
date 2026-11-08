@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+bats_require_minimum_version 1.5.0
 load helpers
 
 setup() {
@@ -214,4 +215,49 @@ fixture_run() {
   ln -s "$BATS_TEST_TMPDIR/unrelated" "$dir/update.lock"
   run m2t_run_reconcile "$dir"
   [[ $status == 1 && $(cat "$BATS_TEST_TMPDIR/unrelated") == preserved ]]
+}
+
+@test "UTC leading zeros remain v1 compatible through query verify and export" {
+  date() { case "${*: -1}" in +%Y-%m-%dT%H:%M:%S.%NZ) printf '2026-11-08T20:06:07.070999999Z\n' ;; *) command date "$@" ;; esac; }
+  fixture_run
+  [ "${R[created_at]}" = 2026-11-08T20:06:07.070Z ]
+  run m2t_cmd_runs --json
+  [ "$status" = 0 ]; [[ $output == *'"verified_at":"2026-11-08T20:06:07.070Z"'* ]]
+  m2t_runs_verify_dir "$dir"
+  m2t_runs_export "${R[run_id]}" "$BATS_TEST_TMPDIR/clock-export"
+  m2t_runs_verify_dir "$BATS_TEST_TMPDIR/clock-export"
+}
+
+@test "queries explicitly reject failed UTC before verification printing even in conditional callers" {
+  fixture_run
+  local id=${R[run_id]} before
+  before=$(sha256sum "$dir/run.json" "$dir/record")
+  for fault in failed malformed; do
+    date() { if [[ $fault == failed ]]; then return 1; else printf secret-clock-output; fi; }
+    for mode in list show show_json; do
+      guarded_query() {
+        local result=0
+        case $mode in
+          list) m2t_cmd_runs --json || result=$? ;;
+          show) m2t_cmd_runs show "$id" || result=$? ;;
+          show_json) m2t_cmd_runs show "$id" --json || result=$? ;;
+        esac
+        return "$result"
+      }
+      run --separate-stderr guarded_query
+      [ "$status" = 1 ]; [ -z "$output" ]
+      [[ $stderr != *secret-clock-output* ]]
+    done
+    [ "$(sha256sum "$dir/run.json" "$dir/record")" = "$before" ]
+  done
+}
+
+@test "human show guards its own UTC read after successful reconciliation" {
+  fixture_run
+  local id=${R[run_id]}
+  # Isolate the second reader from reconciliation: printf cannot hide failure.
+  m2t_run_reconcile() { printf '{}\n'; }
+  m2t_run_now() { return 1; }
+  run m2t_cmd_runs show "$id"
+  [ "$status" = 1 ]; [ -z "$output" ]
 }

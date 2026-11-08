@@ -2,6 +2,8 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+import json
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location('benchmark', Path(__file__).with_name('run.py'))
 benchmark = importlib.util.module_from_spec(spec)
@@ -9,6 +11,58 @@ spec.loader.exec_module(benchmark)
 
 
 class ReportsTest(unittest.TestCase):
+    def test_real_report_parser_rejects_invalid_clocks_and_preserves_raw_evidence(self):
+        for seconds, child_status in [('-0.356', 2), ('invalid', 2), ('0.356', 0), ('0.356', 2)]:
+            with self.subTest(seconds=seconds, status=child_status), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / 'reports'
+                raw = ('phase\tseconds\texit_code\nprerequisites\t' + seconds + '\t0\n' +
+                       ''.join(f'{phase}\t0.001\t0\n' for phase in
+                               ('image', 'vendor', 'lock_wait', 'services', 'snapshot',
+                                'platform', 'database', 'install_config', 'phpunit')))
+
+                def process(args, **kwargs):
+                    Path(args[args.index('--timings') + 1]).write_text(raw)
+                    Path(args[args.index('--junit') + 1]).write_text(
+                        '<testsuite><testcase/><testcase/></testsuite>')
+                    return Mock(stdout=['native output\n'], wait=Mock(return_value=child_status))
+
+                def command(*args):
+                    if args[:2] == ('docker', 'ps'):
+                        return 'runner\ndb'
+                    if args[:2] == ('docker', 'inspect'):
+                        if args[3] == '{{.Config.WorkingDir}}':
+                            return '/app' if args[-1] == 'runner' else '/db'
+                        if 'com.docker.compose.service' in args[3]:
+                            return args[-1]
+                        return '{}'
+                    if args[:2] == ('docker', 'exec'):
+                        return json.dumps({'seconds': 0.001, 'cleanup': 'enabled', 'completed': True,
+                                           'opcache_cli': '1', 'opcache_enabled': True})
+                    return 'synthetic-sha'
+
+                with patch.object(benchmark.sys, 'argv', ['run.py', directory, str(out)]), \
+                     patch.object(benchmark, 'prepare', return_value='scenario.php'), \
+                     patch.object(benchmark, 'command', side_effect=command), \
+                     patch.object(benchmark.subprocess, 'Popen', side_effect=process), \
+                     patch.object(benchmark.subprocess, 'run'), \
+                     patch.dict(benchmark.os.environ, {'M2T_OPCACHE_CLI': '1', 'GITHUB_STEP_SUMMARY': ''}):
+                    if seconds in ('-0.356', 'invalid'):
+                        with self.assertRaises(ValueError):
+                            benchmark.main()
+                    elif child_status:
+                        with self.assertRaisesRegex(RuntimeError, 'M2T exited with 2'):
+                            benchmark.main()
+                    else:
+                        self.assertEqual(benchmark.main(), 0)
+                self.assertEqual((out / 'first.tsv').read_text(), raw)
+                self.assertEqual((out / 'first.log').read_text(), 'native output\n')
+                result = json.loads((out / 'runs.json').read_text())[0]
+                self.assertEqual(result['exit_code'], child_status)
+                if seconds == '0.356':
+                    self.assertEqual(result['prerequisites'], 0.356)
+                else:
+                    self.assertNotIn('prerequisites', result)
+
     def test_junit_aggregates_cases_once_and_exposes_failures_and_skips(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / 'junit.xml'

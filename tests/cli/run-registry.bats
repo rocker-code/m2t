@@ -406,3 +406,61 @@ SH
   run timeout --signal=KILL 10 bash "$BATS_TEST_TMPDIR/ignored-term.sh" "$BATS_TEST_TMPDIR"
   [[ $status == 0 ]]
 }
+
+@test "fingerprint clock endpoints retain 356 integer ms and genuine signed delta" {
+  clock_sequence 1794168367070000000 1794168367426000000
+  m2t_run_fingerprint_capture "$M2T_WORKTREE"
+  [ "$F_MS" = 356 ]; [ "$F_IDENTITY" = clean ]
+  clock_sequence 1794168367426000000 1794168367070000000
+  m2t_run_fingerprint_capture "$M2T_WORKTREE"
+  [ "$F_MS" = -356 ]; [ "$F_IDENTITY" = clean ]
+  clock_sequence 1794168367070000000 secret-clock-output
+  run m2t_run_fingerprint_capture "$M2T_WORKTREE"
+  [ "$status" = 1 ]; [[ $output != *secret-clock-output* ]]
+}
+
+registry_fixed_interval() {
+  m2t_clock_ms() { printf 1794168367070; }
+  m2t_run_begin integration '' '' '' '' Test.php
+  local dir=$M2T_RUN_DIR
+  m2t_clock_ms() { printf '%s' "$end"; }
+  m2t_run_finalize 2
+  m2t_run_record_read "$dir"
+  [ "${R[duration_ms]}" = "$expected" ]
+  [ "${R[exit_code]}" = 2 ]
+  m2t_runs_verify_dir "$dir"
+}
+
+@test "run duration remains signed integer milliseconds without changing witnessed failure" {
+  end=1794168367426 expected=356
+  run registry_fixed_interval
+  [ "$status" = 0 ]
+  end=1794168366714 expected=-356
+  run registry_fixed_interval
+  [ "$status" = 0 ]
+}
+
+@test "malformed registry reads warn without publication or owning the functional status" {
+  date() { case "${*: -1}" in +%Y-%m-%dT%H:%M:%S.%NZ) printf secret-clock-output ;; *) command date "$@" ;; esac; }
+  run registry_invocation 2
+  [ "$status" = 2 ]
+  [[ $output == *'registry unavailable'* && $output == *'native stdout'* && $output == *'native stderr'* && $output != *secret-clock-output* ]]
+  [ -z "$(find "$(m2t_run_root)" -name run.json -print)" ]
+}
+
+registry_failed_final_clock() {
+  m2t_run_begin integration '' '' '' '' Test.php
+  local dir=$M2T_RUN_DIR before
+  before=$(sha256sum "$dir/run.json" "$dir/record")
+  date() { case "${*: -1}" in +%s%N|+%Y-%m-%dT%H:%M:%S.%NZ) printf secret-clock-output ;; *) command date "$@" ;; esac; }
+  m2t_run_update running
+  m2t_run_finalize 2
+  [ "$(sha256sum "$dir/run.json" "$dir/record")" = "$before" ]
+  exit 2
+}
+
+@test "failed update and final clocks retain prior evidence and original failure" {
+  run registry_failed_final_clock
+  [ "$status" = 2 ]
+  [[ $output == *'run registry update unavailable'* && $output == *'run finalization unavailable'* && $output != *secret-clock-output* ]]
+}

@@ -49,6 +49,33 @@ fake_adapter() {
   [ "$(cat "$BATS_TEST_TMPDIR/events")" = $'lock\nstop\nservices\nstop-session\nsync\nprepare\nprobe\ntest' ]
 }
 
+@test "GraphQL inline clocks preserve leading zeros phase order and matching mirrors" {
+  fake_adapter
+  m2t_run_begin() { M2T_RUN_TIMING_FILE=$BATS_TEST_TMPDIR/mirror.tsv; printf 'phase\tseconds\texit_code\n' >"$M2T_RUN_TIMING_FILE"; }
+  m2t_run_update() { :; }
+  m2t_lock_instance() { :; }
+  m2t_ensure_runner_image() { exit 78; }
+  clock_sequence 1794168367070000000 1794168367426000000 1794168367426000000 1794168367426000000 1794168367427000000
+  run m2t_cmd_graphql --adapter rancho --timings "$BATS_TEST_TMPDIR/explicit.tsv" Test.php
+  [ "$status" = 78 ]
+  printf 'phase\tseconds\texit_code\nprerequisites\t0.356\t0\nlock_wait\t0.001\t0\n' >"$BATS_TEST_TMPDIR/expected"
+  cmp "$BATS_TEST_TMPDIR/explicit.tsv" "$BATS_TEST_TMPDIR/expected"
+  cmp "$BATS_TEST_TMPDIR/explicit.tsv" "$BATS_TEST_TMPDIR/mirror.tsv"
+}
+
+@test "GraphQL inline malformed clock evidence is invalid without changing preparation status" {
+  fake_adapter
+  m2t_run_begin() { :; }
+  m2t_lock_instance() { :; }
+  m2t_ensure_runner_image() { exit 78; }
+  clock_sequence FAIL 1794168367426000000 1794168367426000000 1794168367426000000 secret-clock-output
+  run --separate-stderr m2t_cmd_graphql --adapter rancho --timings "$BATS_TEST_TMPDIR/invalid.tsv" Test.php
+  [ "$status" = 78 ]
+  grep -q $'^prerequisites\tinvalid\t0$' "$BATS_TEST_TMPDIR/invalid.tsv"
+  grep -q $'^lock_wait\tinvalid\t0$' "$BATS_TEST_TMPDIR/invalid.tsv"
+  [[ $stderr == *'clock measurement unavailable'* && $stderr != *secret-clock-output* ]]
+}
+
 @test "GraphQL never starts HTTP or PHPUnit after a failed snapshot" {
   fake_adapter
   m2t_lock_instance() { :; }

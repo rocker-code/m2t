@@ -559,6 +559,126 @@ supervisor_setup() {
   ! grep -q child- "$DOCKER_LOG"
 }
 
+# Only the clock is injected; the real renderer, publication and supervisor run.
+batch_clock_fault() {
+  date() {
+    if [[ ${*: -1} == +%Y-%m-%dT%H:%M:%S.%NZ ]]; then
+      local fail=false
+      case $fault in
+        created) [[ -n ${B_ID:-} ]] || fail=true ;;
+        initial) [[ ${B_STATUS:-} != preparing ]] || fail=true ;;
+        finish)
+          if [[ -n ${B_ID:-} && ${FUNCNAME[*]} != *m2t_batch_render* && ! -e $BATS_TEST_TMPDIR/clock-failed ]]; then fail=true; fi ;;
+        final_render|final_publish)
+          if [[ ${B_TERMINAL:-false} == true ]]; then
+            printf 'terminal\n' >>"$BATS_TEST_TMPDIR/terminal-reads"
+            local ordinal
+            ordinal=$(wc -l <"$BATS_TEST_TMPDIR/terminal-reads")
+            if [[ ( $fault == final_render && $ordinal == 1 ) || ( $fault == final_publish && $ordinal == 2 ) ]]; then fail=true; fi
+          fi ;;
+      esac
+      if [[ $fail == true ]]; then
+        touch "$BATS_TEST_TMPDIR/clock-failed"
+        printf secret-clock-output
+        return 1
+      fi
+      printf '2026-11-08T20:06:07.070999999Z\n'
+    else command date "$@"; fi
+  }
+}
+
+@test "batch creation and real initial renderer clock failures start no child" {
+  supervisor_setup
+  for fault in created initial; do
+    batch_clock_fault
+    run --separate-stderr m2t_cmd_batch --manifest "$manifest"
+    [ "$status" = 69 ]
+    ! grep -q child- "$DOCKER_LOG"
+    [[ $stderr != *secret-clock-output* ]]
+    [ -z "$(find "$(m2t_batch_root)" -name batch.json -size +0c -print 2>/dev/null)" ]
+  done
+}
+
+@test "batch final UTC failures never publish newly passed completion even after later recovery" {
+  supervisor_setup
+  for fault in finish final_render final_publish; do
+    rm -f "$BATS_TEST_TMPDIR/clock-failed" "$BATS_TEST_TMPDIR/terminal-reads"
+    batch_clock_fault
+    run --separate-stderr m2t_cmd_batch --manifest "$manifest"
+    [ "$status" = 69 ]
+    [[ $stderr != *secret-clock-output* ]]
+    id=$(sed -n 's/^m2t: batch \(batch-[^ ]*\) |.*/\1/p' <<<"$stderr")
+    dir=$(m2t_batch_root)/$id
+    m2t_json_read "$dir/batch.json"
+    [ "${M2T_JSON[/terminal]}" = false ]
+    [ "${M2T_JSON[/state]}" != passed ]
+    if [[ -s $dir/attempts/1/batch.json ]]; then
+      m2t_json_read "$dir/attempts/1/batch.json"
+      [ "${M2T_JSON[/state]}" != passed ]
+    fi
+    [ -f "$BATS_TEST_TMPDIR/clock-failed" ]
+    [ "$(m2t_run_now)" = 2026-11-08T20:06:07.070Z ]
+    [ -s "$dir/attempts/1/groups/first/junit.xml" ]
+  done
+}
+
+@test "batch finish clock failure preserves prior child 76 and applicable cancellation 130" {
+  supervisor_setup
+  fault=finish
+  batch_clock_fault
+  FAKE_CHILD_EXIT=76
+  run m2t_cmd_batch --manifest "$manifest"
+  [ "$status" = 76 ]
+  [ -f "$BATS_TEST_TMPDIR/clock-failed" ]
+  rm "$BATS_TEST_TMPDIR/clock-failed"
+  FAKE_CHILD_EXIT=0
+  identity_checks=0
+  m2t_batch_inputs_equal() {
+    identity_checks=$((identity_checks + 1))
+    if ((identity_checks == 3)); then B_CANCELLED=true; fi
+    return 0
+  }
+  run m2t_cmd_batch --manifest "$manifest"
+  [ "$status" = 130 ]
+  [ -f "$BATS_TEST_TMPDIR/clock-failed" ]
+}
+
+@test "batch UTC .070 remains compatible and query clock failures explicitly return one" {
+  supervisor_setup
+  fault=none
+  batch_clock_fault
+  run m2t_cmd_batch --manifest "$manifest"
+  [ "$status" = 0 ]
+  dir=$(find "$(m2t_batch_root)" -mindepth 1 -maxdepth 1 -type d)
+  m2t_batch_verify "$dir"
+  [ "${M2T_JSON[/times/created_at]}" = 2026-11-08T20:06:07.070Z ]
+  [ "${M2T_JSON[/verification/verified_at]}" = 2026-11-08T20:06:07.070Z ]
+  for malformed in false true; do
+    date() { if [[ $malformed == true ]]; then printf secret-clock-output; else return 1; fi; }
+    guarded_batch_query() { m2t_cmd_batches show "${dir##*/}" "$@" || return $?; }
+    for mode in human json; do
+      if [[ $mode == json ]]; then run --separate-stderr guarded_batch_query --json
+      else run --separate-stderr guarded_batch_query; fi
+      [ "$status" = 1 ]; [ -z "$output" ]
+      [[ $stderr != *secret-clock-output* ]]
+    done
+  done
+}
+
+@test "renderer rejects UTC failure before JSON under errexit and conditional invocation" {
+  run --separate-stderr bash -c '
+    set -euo pipefail
+    source /code/skills/m2t-integration-tests/scripts/lib/common.sh
+    source /code/skills/m2t-integration-tests/scripts/lib/run_registry.sh
+    source /code/skills/m2t-integration-tests/scripts/lib/cmd_batch.sh
+    date() { return 1; }
+    result=0
+    m2t_batch_render || result=$?
+    exit "$result"
+  '
+  [ "$status" = 1 ]; [ -z "$output" ]
+}
+
 @test "capture verifies private v1 artifacts and stable runner receipt without sanitizing identity" {
   M2T_TMP=$BATS_TEST_TMPDIR/scratch
   mkdir "$M2T_TMP"

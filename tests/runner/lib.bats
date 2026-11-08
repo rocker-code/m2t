@@ -119,3 +119,44 @@ setup() {
   [[ $output == *'timing_started=12345'* ]]
   [[ $output == *$'foo\t'* ]]
 }
+
+@test "invalid clock never owns EXIT status streams cleanup or exactly-once stage finalization" {
+  for code in 0 2 69 130; do
+    run --separate-stderr bash -c '
+      set -euo pipefail
+      source /m2t/bin/m2t-lib.sh
+      date() { printf secret-clock-output; return 1; }
+      trap '\''m2t_stage_fail "$?"; printf cleanup >"$1"'\'' EXIT
+      M2T_TIMING_STARTED=12345
+      m2t_stage_start preparation
+      printf "native stdout\n"
+      printf "native stderr\n" >&2
+      if [[ $2 == 0 ]]; then m2t_stage_end 0; fi
+      [[ $M2T_TIMING_STARTED == 12345 ]]
+      exit "$2"
+    ' _ "$BATS_TEST_TMPDIR/cleaned" "$code"
+    [ "$status" = "$code" ]
+    [ "$output" = 'native stdout' ]
+    [[ $stderr == *'native stderr'* && $stderr == *'duration unavailable'* && $stderr != *secret-clock-output* ]]
+    [ "$(grep -c 'preparation: .*duration unavailable' <<<"$stderr")" = 1 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/cleaned")" = cleanup ]
+  done
+}
+
+@test "backwards stage clock is unavailable and nested owners restore independent starts" {
+  run --separate-stderr bash -c '
+    set -euo pipefail
+    source /m2t/bin/m2t-lib.sh
+    m2t_clock_ms() { printf 1794168367426; }
+    m2t_stage_start outer
+    m2t_clock_ms() { printf 1794168367070; }
+    m2t_stage_start inner
+    (m2t_stage_fail 69)
+    m2t_stage_end 0
+    [[ $M2T_STAGE == outer && $M2T_STAGE_STARTED == 1794168367426 ]]
+    m2t_stage_end 2
+  '
+  [ "$status" = 0 ]
+  [[ $stderr == *'inner: done in 0.0s'* && $stderr == *'outer: failed (duration unavailable; status 2)'* ]]
+  [ "$(grep -c 'inner: done' <<<"$stderr")" = 1 ]
+}
