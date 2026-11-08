@@ -42,7 +42,7 @@ For every applicable long stage that actually runs, the CLI SHALL print an Engli
 - **THEN** no source dump import, upgrade, DI compile or baseline capture stage is announced, and the existing reuse decision line is still printed
 
 ### Requirement: Reports and exit codes preserved
-Exit codes, JUnit export, the GraphQL empty-discovery guard and valid `--timings` reports (header, phase names, number format and exit-code column) SHALL keep their current semantics, on success and on failure. Invalid clock evidence SHALL use the explicit invalid-measurement behavior, never become valid benchmark evidence. The GraphQL PHPUnit stage SHALL close only after the empty-discovery guard has run; an empty or skipped-only selection returning 64 SHALL NOT produce a PHPUnit success stage line.
+Exit codes, JUnit export, the GraphQL empty-discovery guard and valid `--timings` reports (header, phase names, number format and exit-code column) SHALL keep their semantics, on success and on failure. Invalid clock evidence SHALL use the explicit invalid-measurement behavior, never become valid benchmark evidence. The GraphQL PHPUnit stage SHALL close only after the empty-discovery guard has run; an empty or skipped-only selection returning 64 SHALL NOT produce a PHPUnit success stage line.
 
 #### Scenario: Reports exported on failure
 - **WHEN** a GraphQL run with `--junit` and `--timings` has a failing test
