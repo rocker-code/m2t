@@ -218,6 +218,18 @@ class ReportsTest(unittest.TestCase):
             self.assertNotIn('php', result['configuration'])
             self.assertIn('optional_metadata_unavailable:php:OSError', result['diagnostics'])
 
+    def test_phase_names_cannot_overwrite_native_status_or_diagnostic_fields(self):
+        for field, status in [('exit_code', 76), ('wall_seconds', 0), ('tests', 0)]:
+            with self.subTest(field=field, status=status), tempfile.TemporaryDirectory() as directory:
+                with synthetic(directory, status=status, raw=timing() + f'{field}\t0\t0\n') as (out, _, _):
+                    self.assertEqual(benchmark.main(), 1)
+                result = json.loads((out / 'runs.json').read_text())[0]
+                self.assertEqual(result['exit_code'], status)
+                self.assertIs(type(result['exit_code']), int)
+                budget = json.loads((out / 'budget.json').read_text())
+                self.assertEqual(budget['child_statuses'], {'first': status})
+                self.assertEqual(budget['outcome'], 'command_failure' if status else 'invalid_measurement')
+
     def test_workflow_always_uploads_and_cleans_without_bypassing_failure(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/benchmark.yml').read_text()
         self.assertEqual(workflow.count('if: always()'), 2)

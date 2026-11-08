@@ -14,6 +14,8 @@ from budget import (ConfigurationError, METRIC, SCENARIO, WARNING, duration,
 
 REQUIRED_PHASES = {'image', 'vendor', 'lock_wait', 'services', 'snapshot', 'platform',
                    'database', 'install_config', 'phpunit'}
+RESULT_FIELDS = {'exit_code', 'wall_seconds', 'tests', 'failed', 'skipped', 'case_seconds',
+                 'bootstrap_seconds', 'cleanup', 'opcache_cli'}
 
 
 def phase_rows(path):
@@ -25,6 +27,8 @@ def phase_rows(path):
     names = [row['phase'] for row in rows]
     if any(not name for name in names) or len(names) != len(set(names)):
         raise ValueError('Missing or duplicate phase')
+    if RESULT_FIELDS.intersection(names):
+        raise ValueError('Phase name collides with native result fields')
     if any(None in row or any(value is None for value in row.values()) for row in rows):
         raise ValueError('Incomplete timing row')
     for row in rows:

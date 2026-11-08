@@ -15,7 +15,7 @@ Official `openspec status`/`instructions apply` used schema `spec-driven`.
 | T3 missing/malformed/nonfinite/negative/duplicate/incomplete evidence | `run.py:phase_rows/timing_result/junit_result`, bootstrap/cleanup/OPcache validation | Real parser/main timing, JUnit/bootstrap and missing-report fixture families; no performance verdict; raw evidence unchanged |
 | Fixed configuration before work | `budget.py:validate_configuration`; `run.py` preflight | Pure fixture/scenario/mode mismatch tests and actual-main OPcache mismatch: zero prepare/child calls |
 | Available runner diagnostics are descriptive, not hidden gates | `run.py:optional_metadata` | Actual-main missing optional PHP diagnostic still passes valid metric; unavailable field omitted and diagnostic retained |
-| T4 original failure/status first, report error secondary | `run.py:command_failure`, capture immediately after wait; explicit unknown attribution | Actual-main child2 failing PHPUnit with slow/broken timing; preparation phase69; unknown76; original statuses retained and repeat absent |
+| T4 original failure/status first, report error secondary | `run.py:command_failure`, capture immediately after wait; reject phase names colliding with native fields; explicit unknown attribution | Actual-main child2 failing PHPUnit with slow/broken timing; preparation phase69; unknown76; original statuses retained and repeat absent; reserved-name regression is RED on51c749a and GREEN after fix |
 | T5 evaluator/early prepare/storage failures | Outer try/finally, independent artifact writes, raw bootstrap export; drain/wait on log-sink error | Actual-main evaluator/prepare/budget-write fixtures preserve available results/native files; log-sink failure retains functional status2; missing measurements null |
 | AC4 actionable outcomes and evidence | `budget_summary`, additive `budget.json`, exact native statuses in `runs.json` | Summary/result assertions, nullable invalid metrics, policy/scenario/runner, no overlapping phase sum |
 | AC6 workflow preserves upload/down/nonzero | Existing single command and two independent `always()` steps unchanged; only approved input descriptions/default change | Static test; parsed YAML semantic equality to pinned base except those three fields; harmless pass/fail measure→upload/down command graph with stubs (NOT Actions execution) |
@@ -40,7 +40,7 @@ Builds use only existing supported dependency registry access.
 
 | Gate | Result |
 |---|---|
-| `python3 -m unittest discover -s tests/benchmark -p '*_test.py'` | PASS, 17 tests (5 existing + 12 added); injected storage failures expected |
+| `python3 -m unittest discover -s tests/benchmark -p '*_test.py'` | PASS, 18 tests (5 existing + 13 added); injected storage failures expected |
 | `tests/run.sh` | PASS, full233 Bats, no failure/skip; all consumed Bats/runtime/image input bytes unchanged throughout this run |
 | Exact unchanged CI ShellCheck command/exclusions/file set | PASS |
 | `tests/image-smoke.sh m2t-runner:dev` | PASS |
