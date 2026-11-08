@@ -5,10 +5,13 @@ performance limit or implementation**. No runtime, workflow, isolation, cleanup,
 OPcache or sandbox policy is changed by this report.
 
 **Outcome: BLOCKED — insufficient empirical evidence for a budget proposal.**
-Two valid measurements exist (one fresh instance and one repeat), not three
-comparable repeat samples. A third native test command passed but its timing
-report was invalid. Collection stopped rather than repairing reports, changing
-runtime or repeatedly running under severe host memory pressure.
+Two reports passed the then-current parser (one fresh instance and one repeat),
+but their affected shell timings/timestamps are now **uncertified**, not reliable
+calibration samples. A third native test command passed but its timing report
+was invalid. Collection stopped rather than repairing reports, changing runtime
+or repeatedly running under severe host memory pressure. The later synthetic
+diagnosis below supersedes the original assertion that parser acceptance alone
+made the first two measurements valid; raw values remain unchanged.
 
 ## Scope and prior evidence
 
@@ -153,8 +156,9 @@ Wrapper SHA-256:
 
 ## Actual results and exclusions
 
-All values below are seconds. Only the first two rows are valid benchmark
-measurements. Each native command passed **2 tests / 2 assertions**, no
+All values below are seconds. The first two rows were parser-accepted, but are
+not certified baseline measurements after the date-format diagnosis. Each native
+command passed **2 tests / 2 assertions**, no
 failures/errors/skips. This is three executions of two unique tests, not six
 distinct tests or a full application suite.
 
@@ -171,7 +175,7 @@ JUnit/bootstrap validation for that command. Native run registry/JUnit separatel
 establish the functional pass; a forensic bootstrap copy was retained privately.
 No phase was clamped, dropped, replaced with zero or reconstructed as a valid report.
 
-| Setup phase | Fresh first | Valid repeat |
+| Setup phase (uncertified shell durations) | Fresh first | Parser-accepted repeat |
 |---|---:|---:|
 | Image | 2.905 | 0.262 |
 | Vendor | 336.267 | 1.613 |
@@ -182,10 +186,14 @@ No phase was clamped, dropped, replaced with zero or reconstructed as a valid re
 | Database provisioning | 0.111 | 0.077 |
 | Install configuration | 0.749 | 0.230 |
 
-The largest measured fresh preparation phase was vendor construction. The repeat
+The largest reported fresh preparation phase was vendor construction. The repeat
 was dominated by PHPUnit, with bootstrap nested inside it. These are observations,
 not an improvement claim or proof of the cause of historical timing differences.
-**Repeat n=1: dispersion and a useful multi-sample median are not estimated.**
+**Parser-accepted repeat n=1; certified comparable repeats n=0.** Dispersion and
+a useful multi-sample median are not estimated. Python monotonic command wall,
+PHP bootstrap `hrtime` and JUnit are independent sources, not automatically
+invalidated by the shell-format defect, but do not replace the affected shell
+metric or certify an otherwise comparable benchmark sample.
 Do not pool the fresh first or the invalid third command to manufacture n=3.
 
 ### UTC boundaries from the native final records
@@ -196,7 +204,8 @@ Do not pool the fresh first or the invalid third command to manufacture n=3.
 | `run-20261108T200217Z-fd77b11c` | 20:02:17.766Z | 20:02:24.124Z | 20:04:49.890Z |
 | `run-20261108T200607Z-5a6b0452` | 20:06:07.294Z | 20:06:12.741Z | 20:07:24.545Z |
 
-All dates are 2026-11-08. Wrapper command wall uses Python monotonic time; native
+All dates are 2026-11-08. Native millisecond fractions above are preserved raw,
+not certified accurate. Wrapper command wall uses Python monotonic time; native
 record timestamps and TSV timers use wall clock and have different boundaries.
 Do not replace one duration with the other.
 
@@ -204,25 +213,99 @@ Do not replace one duration with the other.
 
 1. **Invalid measurement, not application failure:** the existing phase timer
    (`common.sh`, `m2t_timing_start` / `m2t_timing_record`) subtracts epoch
-   milliseconds from `date`. A negative delta can render `0.-274`; this does not
-   establish why that delta occurred. Chrony/timedatectl reported synchronized
+   milliseconds from `date`. The subsequent fixed-instant reproduction below
+   identifies a date-format defect capable of producing exactly `0.-274` without
+   backwards real time. Chrony/timedatectl reported synchronized
    time; a subsequent 30-second realtime-versus-monotonic probe (301 samples)
    saw no backwards delta and only about 33 microseconds disagreement per interval.
-   No contemporaneous clock-step evidence was recovered. Root cause remains
-   **unconfirmed**; do not label it a proven NTP step, fix runtime here, or retry
-   blindly until a report happens to pass.
+   No contemporaneous clock-step evidence was recovered. Confidence in the
+   formatting defect/mechanism is **high**; attribution to this original event
+   is **probable, not definitive**, because its raw endpoints were not logged.
+   Do not label it a proven NTP step, fix runtime in this report, or retry blindly
+   until a report happens to pass.
 2. **Resource suitability:** 69 host samples from 19:54:17Z to 20:11:20Z included
-   just **241180 KiB (~235.5 MiB) available** at 20:04:18Z, during the valid repeat.
+   just **241180 KiB (~235.5 MiB) available** at 20:04:18Z, during the accepted repeat.
    Memory PSI `some avg10` reached **43.15%**, swap was nearly full, and swap I/O
    occurred. The sampled `oom_kill` counter did not increase (not a peak/OOM
    guarantee outside the sampled window). This is a pressure-contaminated desktop
-   observation, not a stable low-contention calibration host. The slow valid
+   observation, not a stable low-contention calibration host. The slow accepted
    repeat remains in the evidence; it is not discarded as an inconvenient outlier.
 3. **Cost/scope:** the first pair already ran for approximately 12 minutes; a
    third native command was then measured. Further heavy repeats would not resolve
-   the unexplained invalid timer or transferability gap. Stop after diagnosis,
+   the invalid timer or transferability gap. Stop after diagnosis,
    rather than change clock settings, reduce services/memory/cleanup, substitute
    another timer or add a report/budget guard in an exploration-only session.
+
+### Safe synthetic date-format diagnosis (no benchmark or clock-setting change)
+
+Durable diagnosis: [issue comment](https://github.com/rocker-code/m2t/issues/1#issuecomment-6726614103).
+Planning-session reproduction used the unchanged runtime helper in this branch;
+no production patch, application access, new dependency or host setting change.
+`date --version` returned `date (uutils coreutils) 0.12.0`.
+
+Run these read-only commands for each fixed instant:
+
+```bash
+date -u -d @1794168367.070 +%s%3N
+date -u -d @1794168367.426 +%s%3N
+date -u -d @1794168367.070 +%s%N
+date -u -d @1794168367.426 +%s%N
+```
+
+Outputs, respectively: `1794168367700`, `1794168367426`,
+`1794168367070000000`, `1794168367426000000`. Truncating six trailing
+characters from each full-width output yields `1794168367070` and
+`1794168367426`: correct delta **356 ms**, versus defective **-274 ms**.
+These are synthetic instant conversions, not before/after runtime performance.
+
+| Fixed epoch instant | Host `%s%3N` (defective) | Full `%s%N`, then truncate six digits | Full UTC `%N`, then truncate to milliseconds |
+|---|---|---|---|
+| 1794168367.070 | 1794168367700 | 1794168367070 | 2026-11-08T20:06:07.070Z |
+| 1794168367.426 | 1794168367426 | 1794168367426 | 2026-11-08T20:06:07.426Z |
+| 1794168367.007 | 1794168367700 | 1794168367007 | 2026-11-08T20:06:07.007Z |
+| 1794168367.999 | 1794168367999 | 1794168367999 | 2026-11-08T20:06:07.999Z |
+| 1794168368.001 | 1794168368100 | 1794168368001 | 2026-11-08T20:06:08.001Z |
+
+For a safe helper reproduction from repository root, source only common.sh and
+substitute the clock read, not the timing implementation:
+
+```bash
+source skills/m2t-integration-tests/scripts/lib/common.sh
+M2T_TIMING_FILE=$(mktemp /tmp/opencode/issue1-clock-synthetic.XXXXXX)
+date() {
+  if [[ ${1:-} == +%s%3N ]]; then
+    command date -u -d "@$instant" +%s%3N
+  else
+    command date "$@"
+  fi
+}
+instant=1794168367.070
+m2t_timing_start
+printf 'start=%s\n' "$M2T_TIMING_STARTED"
+instant=1794168367.426
+m2t_timing_record prerequisites 0
+cat "$M2T_TIMING_FILE"
+```
+
+Observed `start=1794168367700`, followed by
+`prerequisites<TAB>0.-274<TAB>0`. Private synthetic output is retained at
+`/tmp/opencode/issue1-clock-synthetic.59ydDK`, not a durable public artifact.
+An initial attempt using `/dev/stdout` as the append destination failed in this
+tool environment; the reproduction above used a private regular file instead.
+
+Upstream uutils 0.12.0 formatting strips leading zeros before applying the `%N`
+width. The actual host fixed-instant outputs establish the relevant mechanism
+without relying on an assumed NTP event. No evidence supports variable clobber
+or timer concurrency; native TSV and persistent mirror agreed. GNU runner date
+may be unaffected. Numerically plausible host phase durations and UTC fractions
+can still be distorted, so parser acceptance does not certify their precision.
+Do not rewrite, clamp, discard or retrospectively repair any raw sample.
+
+The narrow proposed prerequisite is
+`openspec/changes/portable-millisecond-instrumentation/`: use full-width output
+and explicit truncation across affected epoch/UTC consumers, preserve civil
+clock semantics, schemas, phase boundaries, statuses, cleanup and invalid-report
+rejection. This is a planning contract, not an implemented fix or budget policy.
 
 ### Source identity and cleanup verification
 
@@ -292,8 +375,9 @@ Validate effective cleanup and OPcache identity before comparisons. Preserve
 original failure precedence and mandatory cleanup; performance success must
 never turn a functional or report-validation failure into success.
 
-OpenSpec currently has the existing `benchmark-phase-timings` and
-`cli-opcache-experiment` changes, not an issue-1 budget contract. Existing live
+OpenSpec has the existing `benchmark-phase-timings` and
+`cli-opcache-experiment` changes and the new narrow instrumentation prerequisite,
+not an issue-1 budget contract. Existing live
 observability/readiness/snapshot/lifecycle requirements remain obligations to
 reuse, not modify for speed. A future separate budget change needs normal proposal
 review/validation and fresh Apply. This report does not complete those gates.
@@ -324,20 +408,24 @@ No claim is made that a local temporary directory is permanent storage.
 
 ## Exact handoff / readiness
 
-CI performance audit: **INSUFFICIENT EVIDENCE**. Exploration is **BLOCKED**;
-no numeric-budget proposal, validation, Apply or owner-approval request was created.
+CI performance audit: **DIAGNOSED** formatting mechanism; **INSUFFICIENT EVIDENCE**
+for budget calibration. Numeric-budget exploration remains **BLOCKED**; the
+separate prerequisite is specified for independent plan review, not Apply.
+No numeric-budget proposal, Apply or owner-approval request was created.
 No unresolved product decision is being disguised as an evidence gap.
 
 Next prerequisites, in order:
 
-1. Diagnose the negative phase interval in the current measurement environment
-   without accepting malformed reports. The later synchronized clock probe did
-   not reproduce or explain it. If runtime correction is necessary, it requires
-   its own authorized reviewed contract; this exploration cannot patch the timer.
+1. Independently review the narrow instrumentation prerequisite and validate its
+   exact revision before a fresh implementation session. Synthetic diagnosis is
+   complete; it does not certify the original endpoints or authorize this planning
+   session to patch runtime. Preserve rejection of malformed/backwards intervals.
 2. Resume only with sufficient existing resource headroom/low contention, without
    stopping DDEV or modifying user applications. Obtain at least three comparable
    valid local repeats with recorded inputs/cache/resource conditions. Preserve
-   these slow valid and invalid attempts instead of overwriting their directories.
+   these slow parser-accepted-but-uncertified and invalid attempts instead of
+   overwriting their directories. Collect only after instrumentation correctness
+   is verified; do not include the old affected values as certified repeats.
 3. For a **Blacksmith** limit, obtain independent compatible current-runtime
    hosted allocations as described above; local laptop repeats alone cannot
    replace that missing variability evidence. This session authorizes no paid or
