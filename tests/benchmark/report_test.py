@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 import json
+import io
+from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location('benchmark', Path(__file__).with_name('run.py'))
@@ -10,7 +12,234 @@ benchmark = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(benchmark)
 
 
+PHASES = sorted(benchmark.REQUIRED_PHASES)
+POLICY = benchmark.load_policy(Path(__file__).with_name('budget.json'))
+
+
+def timing(seconds='20', failing=None):
+    return 'phase\tseconds\texit_code\n' + ''.join(
+        f'{phase}\t{seconds if phase == "phpunit" else "0.001"}\t'
+        f'{2 if phase == failing else 0}\n' for phase in PHASES)
+
+
+@contextmanager
+def synthetic(directory, seconds='20', status=0, raw=None, xml=None, bootstrap=None):
+    """Only native CLI/Docker observations are mocked; parser/policy/finalizer are real."""
+    out = Path(directory) / 'reports'
+    processes = []
+
+    def process(args, **kwargs):
+        name = 'first' if not processes else 'repeat'
+        processes.append(args)
+        content = raw if raw is not None else timing('4' if name == 'first' else seconds)
+        Path(args[args.index('--timings') + 1]).write_text(content)
+        Path(args[args.index('--junit') + 1]).write_text(xml or
+            '<testsuite tests="2" assertions="2"><testcase time="0.1"/><testcase time="0.2"/></testsuite>')
+        return Mock(stdout=['native output\n'], wait=Mock(return_value=status))
+
+    def command(*args):
+        if args[:2] == ('git', '-C'):
+            return POLICY['fixture_sha']
+        if args[:2] == ('docker', 'ps'):
+            return 'runner\ndb'
+        if args[:2] == ('docker', 'inspect'):
+            if args[3] == '{{.Config.WorkingDir}}':
+                return '/app' if args[-1] == 'runner' else '/db'
+            if 'com.docker.compose.service' in args[3]:
+                return args[-1]
+            return '{}'
+        if args[:2] == ('docker', 'exec'):
+            return json.dumps(bootstrap if bootstrap is not None else {
+                'seconds': 0.001, 'cleanup': 'enabled', 'completed': True,
+                'opcache_cli': '1', 'opcache_enabled': True})
+        return ''
+
+    with patch.object(benchmark.sys, 'argv', ['run.py', directory, str(out)]), \
+         patch.object(benchmark, 'prepare', return_value=POLICY['scenario']) as prepare, \
+         patch.object(benchmark, 'command', side_effect=command), \
+         patch.object(benchmark.subprocess, 'Popen', side_effect=process), \
+         patch.object(benchmark.subprocess, 'run'), \
+         patch.dict(benchmark.os.environ, {'M2T_OPCACHE_CLI': '1', 'GITHUB_STEP_SUMMARY': ''}):
+        yield out, processes, prepare
+
+
 class ReportsTest(unittest.TestCase):
+    def test_actual_main_uses_only_repeat_phpunit_and_emits_actionable_result(self):
+        for seconds, expected in [('29.999', 'passed'), ('30.000', 'passed'),
+                                  ('30.001', 'performance_regression'), ('31', 'performance_regression')]:
+            with self.subTest(seconds=seconds), tempfile.TemporaryDirectory() as directory:
+                with synthetic(directory, seconds=seconds) as (out, processes, _):
+                    self.assertEqual(benchmark.main(), int(expected != 'passed'))
+                result = json.loads((out / 'budget.json').read_text())
+                self.assertEqual(result['outcome'], expected)
+                self.assertEqual(result['measured_seconds'], float(seconds))
+                self.assertEqual(result['limit_seconds'], 30)
+                self.assertEqual(result['child_statuses'], {'first': 0, 'repeat': 0})
+                self.assertEqual(len(processes), 2)
+                self.assertIn(POLICY['scenario'], (out / 'summary.md').read_text())
+                self.assertIn(POLICY['configured_runner'], (out / 'summary.md').read_text())
+                self.assertIn('best-effort', result['warning'].lower())
+                if seconds == '31':
+                    self.assertEqual(result['difference_seconds'], 1)
+                    self.assertIn('+1.000 s', (out / 'summary.md').read_text())
+
+    def test_invalid_timing_families_fail_without_mutating_raw_reports(self):
+        valid = timing()
+        variants = [valid.replace('phase\tseconds\texit_code', 'wrong\theader\tstatus'),
+                    valid.replace('phpunit\t20\t0\n', ''), valid + 'phpunit\t20\t0\n',
+                    valid.replace('phpunit\t20\t0', 'phpunit\t20'),
+                    valid.replace('phpunit\t20\t0', 'phpunit\t20\tunknown'),
+                    valid.replace('phpunit\t20\t0', 'phpunit\t20\t2')]
+        variants += [timing(value) for value in ['-0.001', 'NaN', 'Infinity', 'invalid', '3_0', '']]
+        for raw in variants:
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as directory:
+                with synthetic(directory, raw=raw) as (out, _, _):
+                    self.assertEqual(benchmark.main(), 1)
+                self.assertEqual((out / 'first.tsv').read_text(), raw)
+                result = json.loads((out / 'budget.json').read_text())
+                self.assertEqual(result['outcome'], 'invalid_measurement')
+                self.assertIsNone(result['measured_seconds'])
+                self.assertIsNone(result['difference_seconds'])
+
+    def test_missing_reports_and_incomplete_junit_or_bootstrap_never_pass(self):
+        xmls = ['<broken', '<testsuite/>',
+                '<testsuite tests="3"><testcase time="0"/><testcase time="0"/></testsuite>',
+                '<testsuite><testcase time="0"><skipped/></testcase><testcase time="0"/></testsuite>',
+                '<testsuite><testcase time="0"><failure/></testcase><testcase time="0"/></testsuite>',
+                '<testsuite><testcase time="NaN"/><testcase time="0"/></testsuite>',
+                '<testsuite><testcase/><testcase time="0"/></testsuite>']
+        for xml in xmls:
+            with self.subTest(xml=xml), tempfile.TemporaryDirectory() as directory:
+                with synthetic(directory, xml=xml) as (out, _, _):
+                    self.assertEqual(benchmark.main(), 1)
+                self.assertEqual(json.loads((out / 'budget.json').read_text())['outcome'], 'invalid_measurement')
+        base = {'seconds': 0.01, 'completed': True, 'cleanup': 'enabled',
+                'opcache_cli': '1', 'opcache_enabled': True}
+        for key, value in [('seconds', -1), ('seconds', float('inf')), ('completed', False),
+                           ('cleanup', 'disabled'), ('opcache_cli', '0'), ('opcache_enabled', False)]:
+            with self.subTest(key=key, value=value), tempfile.TemporaryDirectory() as directory:
+                with synthetic(directory, bootstrap=dict(base, **{key: value})) as (out, _, _):
+                    self.assertEqual(benchmark.main(), 1)
+                self.assertEqual(json.loads((out / 'budget.json').read_text())['outcome'], 'invalid_measurement')
+        for missing in ('first.tsv', 'first.xml'):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
+                original = benchmark.timing_result if missing.endswith('tsv') else benchmark.junit_result
+                def read(path):
+                    path.unlink()
+                    return original(path)
+                function = 'timing_result' if missing.endswith('tsv') else 'junit_result'
+                with synthetic(directory) as (out, _, _), patch.object(benchmark, function, side_effect=read):
+                    self.assertEqual(benchmark.main(), 1)
+                self.assertEqual(json.loads((out / 'budget.json').read_text())['outcome'], 'invalid_measurement')
+
+    def test_native_failure_precedes_broken_or_slow_reports(self):
+        for seconds, phase, status, outcome in [
+            ('31', 'phpunit', 2, 'functional_failure'),
+            ('invalid', 'phpunit', 2, 'functional_failure'),
+            ('invalid', 'database', 69, 'infrastructure_failure'),
+            ('invalid', None, 76, 'command_failure')]:
+            with self.subTest(seconds=seconds, phase=phase), tempfile.TemporaryDirectory() as directory:
+                with synthetic(directory, status=status, raw=timing(seconds, phase)) as (out, _, _):
+                    self.assertEqual(benchmark.main(), 1)
+                budget = json.loads((out / 'budget.json').read_text())
+                self.assertEqual(budget['outcome'], outcome)
+                self.assertEqual(budget['child_statuses'], {'first': status})
+                self.assertEqual(json.loads((out / 'runs.json').read_text())[0]['exit_code'], status)
+                self.assertIsNone(budget['measured_seconds'])
+                self.assertFalse((out / 'repeat.log').exists())
+                if seconds == 'invalid':
+                    self.assertTrue(budget['diagnostics'])
+
+    def test_early_prepare_evaluator_and_artifact_write_failures_preserve_evidence(self):
+        for failure in ('prepare', 'evaluate', 'write'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                with synthetic(directory) as (out, _, prepare):
+                    original = Path.write_text
+                    def write(path, *args, **kwargs):
+                        if path.name == 'budget.json':
+                            raise OSError('synthetic unavailable storage')
+                        return original(path, *args, **kwargs)
+                    if failure == 'prepare':
+                        prepare.side_effect = OSError('synthetic early failure')
+                    with patch.object(benchmark, 'evaluate', side_effect=RuntimeError('synthetic')) if failure == 'evaluate' else \
+                         patch.object(Path, 'write_text', write) if failure == 'write' else patch.object(benchmark.time, 'monotonic', wraps=benchmark.time.monotonic):
+                        self.assertEqual(benchmark.main(), 1)
+                self.assertTrue((out / 'metadata.json').exists())
+                self.assertTrue((out / 'runs.json').exists())
+                self.assertIn('infrastructure_failure', (out / 'summary.md').read_text())
+                if failure == 'prepare':
+                    self.assertEqual(json.loads((out / 'runs.json').read_text()), [])
+                    self.assertIsNone(json.loads((out / 'budget.json').read_text())['measured_seconds'])
+                else:
+                    self.assertTrue((out / 'first.tsv').exists())
+                    self.assertTrue((out / 'repeat.log').exists())
+
+    def test_configuration_mismatch_fails_before_preparation_or_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with synthetic(directory) as (out, processes, prepare), \
+                 patch.dict(benchmark.os.environ, {'M2T_OPCACHE_CLI': '0'}):
+                self.assertEqual(benchmark.main(), 1)
+            prepare.assert_not_called()
+            self.assertEqual(processes, [])
+            result = json.loads((out / 'budget.json').read_text())
+            self.assertEqual(result['outcome'], 'invalid_configuration')
+            self.assertEqual(result['child_statuses'], {})
+
+    def test_native_status_survives_log_sink_failure(self):
+        class BrokenLog(io.StringIO):
+            def write(self, value):
+                raise OSError('synthetic log storage failure')
+
+        original = Path.open
+        def open_path(path, *args, **kwargs):
+            return BrokenLog() if path.suffix == '.log' else original(path, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory:
+            with synthetic(directory, status=2, raw=timing('invalid', 'phpunit')) as (out, _, _), \
+                 patch.object(Path, 'open', open_path):
+                self.assertEqual(benchmark.main(), 1)
+            result = json.loads((out / 'budget.json').read_text())
+            self.assertEqual(result['outcome'], 'functional_failure')
+            self.assertEqual(result['child_statuses'], {'first': 2})
+            self.assertIn('artifact_write_failed:first.log', result['diagnostics'])
+
+    def test_missing_optional_runner_diagnostics_does_not_invalidate_metric(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with synthetic(directory) as (out, _, _):
+                original = benchmark.command.side_effect
+                def command(*args):
+                    if args[:4] == ('docker', 'exec', 'runner', 'php'):
+                        raise OSError('optional PHP diagnostic unavailable')
+                    return original(*args)
+                with patch.object(benchmark, 'command', side_effect=command):
+                    self.assertEqual(benchmark.main(), 0)
+            result = json.loads((out / 'budget.json').read_text())
+            self.assertEqual(result['outcome'], 'passed')
+            self.assertNotIn('php', result['configuration'])
+            self.assertIn('optional_metadata_unavailable:php:OSError', result['diagnostics'])
+
+    def test_phase_names_cannot_overwrite_native_status_or_diagnostic_fields(self):
+        for field, status in [('exit_code', 76), ('wall_seconds', 0), ('tests', 0)]:
+            with self.subTest(field=field, status=status), tempfile.TemporaryDirectory() as directory:
+                with synthetic(directory, status=status, raw=timing() + f'{field}\t0\t0\n') as (out, _, _):
+                    self.assertEqual(benchmark.main(), 1)
+                result = json.loads((out / 'runs.json').read_text())[0]
+                self.assertEqual(result['exit_code'], status)
+                self.assertIs(type(result['exit_code']), int)
+                budget = json.loads((out / 'budget.json').read_text())
+                self.assertEqual(budget['child_statuses'], {'first': status})
+                self.assertEqual(budget['outcome'], 'command_failure' if status else 'invalid_measurement')
+
+    def test_workflow_always_uploads_and_cleans_without_bypassing_failure(self):
+        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/benchmark.yml').read_text()
+        self.assertEqual(workflow.count('if: always()'), 2)
+        self.assertIn('run: python3 tests/benchmark/run.py benchmark-fixture benchmark-results', workflow)
+        self.assertIn('bin/m2t --worktree benchmark-fixture down', workflow)
+        self.assertIn('default: ' + POLICY['fixture_sha'], workflow)
+        self.assertIn('runs-on: ' + POLICY['configured_runner'], workflow)
+        self.assertNotIn('continue-on-error', workflow)
+        self.assertNotIn('|| true', workflow)
+
     def test_real_report_parser_rejects_invalid_clocks_and_preserves_raw_evidence(self):
         for seconds, child_status in [('-0.356', 2), ('invalid', 2), ('0.356', 0), ('0.356', 2)]:
             with self.subTest(seconds=seconds, status=child_status), tempfile.TemporaryDirectory() as directory:
@@ -20,40 +249,8 @@ class ReportsTest(unittest.TestCase):
                                ('image', 'vendor', 'lock_wait', 'services', 'snapshot',
                                 'platform', 'database', 'install_config', 'phpunit')))
 
-                def process(args, **kwargs):
-                    Path(args[args.index('--timings') + 1]).write_text(raw)
-                    Path(args[args.index('--junit') + 1]).write_text(
-                        '<testsuite><testcase/><testcase/></testsuite>')
-                    return Mock(stdout=['native output\n'], wait=Mock(return_value=child_status))
-
-                def command(*args):
-                    if args[:2] == ('docker', 'ps'):
-                        return 'runner\ndb'
-                    if args[:2] == ('docker', 'inspect'):
-                        if args[3] == '{{.Config.WorkingDir}}':
-                            return '/app' if args[-1] == 'runner' else '/db'
-                        if 'com.docker.compose.service' in args[3]:
-                            return args[-1]
-                        return '{}'
-                    if args[:2] == ('docker', 'exec'):
-                        return json.dumps({'seconds': 0.001, 'cleanup': 'enabled', 'completed': True,
-                                           'opcache_cli': '1', 'opcache_enabled': True})
-                    return 'synthetic-sha'
-
-                with patch.object(benchmark.sys, 'argv', ['run.py', directory, str(out)]), \
-                     patch.object(benchmark, 'prepare', return_value='scenario.php'), \
-                     patch.object(benchmark, 'command', side_effect=command), \
-                     patch.object(benchmark.subprocess, 'Popen', side_effect=process), \
-                     patch.object(benchmark.subprocess, 'run'), \
-                     patch.dict(benchmark.os.environ, {'M2T_OPCACHE_CLI': '1', 'GITHUB_STEP_SUMMARY': ''}):
-                    if seconds in ('-0.356', 'invalid'):
-                        with self.assertRaises(ValueError):
-                            benchmark.main()
-                    elif child_status:
-                        with self.assertRaisesRegex(RuntimeError, 'M2T exited with 2'):
-                            benchmark.main()
-                    else:
-                        self.assertEqual(benchmark.main(), 0)
+                with synthetic(directory, raw=raw, status=child_status):
+                    self.assertEqual(benchmark.main(), 1 if child_status or seconds in ('-0.356', 'invalid') else 0)
                 self.assertEqual((out / 'first.tsv').read_text(), raw)
                 self.assertEqual((out / 'first.log').read_text(), 'native output\n')
                 result = json.loads((out / 'runs.json').read_text())[0]
@@ -62,6 +259,9 @@ class ReportsTest(unittest.TestCase):
                     self.assertEqual(result['prerequisites'], 0.356)
                 else:
                     self.assertNotIn('prerequisites', result)
+                budget = json.loads((out / 'budget.json').read_text())
+                self.assertEqual(budget['outcome'], 'command_failure' if child_status else
+                                 ('invalid_measurement' if seconds in ('-0.356', 'invalid') else 'passed'))
 
     def test_junit_aggregates_cases_once_and_exposes_failures_and_skips(self):
         with tempfile.TemporaryDirectory() as directory:

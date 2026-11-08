@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "policy_id": "repeat-phpunit-operational-v1",
+  "scenario": "dev/tests/integration/testsuite/M2tBenchmark/EnvironmentTest.php",
+  "scenario_sha256": "e58c79135007f91507693564b17d94b14b7a176d81111d09f6aa74295d78c0db",
+  "fixture_sha": "ef8cdede65028640094c534202baf8d237681074",
+  "metric": "repeat.phpunit.seconds",
+  "limit_seconds": 30,
+  "opcache_cli": "1",
+  "configured_runner": "blacksmith-4vcpu-ubuntu-2404",
+  "reference": {
+    "runs": [
+      {"id": 42528505540, "attempt": 1, "repeat_seconds": 19.170},
+      {"id": 42528920203, "attempt": 1, "repeat_seconds": 22.565},
+      {"id": 42529275805, "attempt": 1, "repeat_seconds": 21.249}
+    ],
+    "runtime_sha": "3655d402a2221feca7d200e3186951f4c8855eb3",
+    "report_url": "https://github.com/rocker-code/m2t/blob/5628e5a79abf07df257b7bac6f1cb44206372cb0/docs/benchmark/issue-1-hosted-baseline.md"
+  },
+  "rationale": "Maximum 22.565 + span 3.395 = 25.960 seconds, rounded upward to a coarse 5-second operational boundary: 30 seconds. Extra rounding headroom 4.040 seconds avoids millisecond-tight tuning; total headroom 7.435 seconds (~32.95%). Mixed AMD/Intel observations are a best-effort operational reference, not statistical calibration or a false-positive guarantee. Change policy_id and document evidence/rationale when adjusting the versioned limit."
+}
