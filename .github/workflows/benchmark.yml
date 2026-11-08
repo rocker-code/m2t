@@ -1,16 +1,16 @@
 name: M2T benchmark
 
-# Manual while establishing the baseline: it installs Magento and uses Composer credentials.
+# Manual fixed-scenario operational guard; installs Magento and uses Composer credentials.
 on:
   workflow_dispatch:
     inputs:
       fixture_ref:
-        description: 'Ref do Rancho usado apenas como aplicação de teste (o SHA será registrado)'
+        description: 'Fixture do guard versionado; outro SHA falha por configuração incompatível'
         required: true
-        default: main
+        default: ef8cdede65028640094c534202baf8d237681074
         type: string
       opcache_cli:
-        description: 'OPcache no PHP CLI: 0 = referência, 1 = experimento'
+        description: 'OPcache CLI: guard atual exige 1; 0 requer política versionada compatível'
         required: true
         default: '1'
         type: choice
