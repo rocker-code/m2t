@@ -12,6 +12,11 @@ Commands:
   test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run integration tests. Paths are relative to the worktree's src/ and may be
             glob patterns. Arguments starting with "-" are passed to PHPUnit unchanged.
+  test --manifest <json> [--resume <batch-id>] [--no-wait] [--tag key=value]
+            Run an explicit integration file partition sequentially with durable evidence.
+            Reported/skipped files do not prove all methods or the consumer's full suite.
+  batches show <batch-id> [--json]
+            Verify private batch evidence and observe current completion/liveness.
   graphql [--sandbox-id <token>] [--adapter rancho] [--no-wait] [--config <file>]
           [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run real HTTP GraphQL tests in a separate functional sandbox.
@@ -112,6 +117,7 @@ m2t_main() {
     reset) m2t_cmd_reset "$@" ;;
     status) m2t_cmd_status "$@" ;;
     runs) m2t_cmd_runs "$@" ;;
+    batches) m2t_cmd_batches "$@" ;;
     gc) m2t_cmd_gc "$@" ;;
     *) m2t_die "$M2T_EX_USAGE" "unknown command '$command' (see m2t --help)" ;;
   esac
