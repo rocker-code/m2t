@@ -17,7 +17,7 @@ m2t_runs_summary() {
 }
 
 m2t_cmd_runs() {
-  local command=list json=false limit=20 dir id key value count=0 comma='' file
+  local command=list json=false limit=20 dir id key value count=0 comma='' file verified
   case ${1:-} in show|export|verify|fingerprint) command=$1; shift ;; esac
   case $command in
     verify) (($# == 1)) || m2t_die "$M2T_EX_USAGE" 'runs verify needs a run ID or directory'; m2t_runs_verify "$1"; return ;;
@@ -31,7 +31,8 @@ m2t_cmd_runs() {
       m2t_run_reconcile "$dir" >"$file" || return 1
       if [[ ${1:-} == --json ]]; then cat "$file"; else
         m2t_run_record_read "$dir" || return 1
-        R[verified_at]=$(m2t_run_now)
+        verified=$(m2t_run_now) || return 1
+        R[verified_at]=$verified
         printf 'RUN\tKIND\tSTATE\tEXIT\tSTART\tDURATION_MS\tIDENTITY\tWORKTREE\tVERIFIED\n'
         m2t_runs_summary
       fi
@@ -48,7 +49,8 @@ m2t_cmd_runs() {
     shift
   done
   if [[ $json == true ]]; then
-    printf '{"schema":"m2t.run-list","schema_version":1,"verified_at":'; m2t_run_json_string "$(m2t_run_now)"; printf ',"runs":['
+    verified=$(m2t_run_now) || return 1
+    printf '{"schema":"m2t.run-list","schema_version":1,"verified_at":'; m2t_run_json_string "$verified"; printf ',"runs":['
   else printf 'RUN\tKIND\tSTATE\tEXIT\tSTART\tDURATION_MS\tIDENTITY\tWORKTREE\tVERIFIED\n'
   fi
   local -a dirs=()

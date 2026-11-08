@@ -89,6 +89,16 @@ without report flags; explicit `--junit`/`--timings` keep their existing exports
 Native live output/status, locking, readiness and GraphQL restoration/quarantine
 remain authoritative. Registry I/O only warns and never overrides the command exit.
 
+Shell timing uses civil time (not monotonic), full nanoseconds explicitly truncated
+to milliseconds. Backwards TSV intervals stay signed; unreadable clocks produce
+`invalid` and a generic warning. Benchmark validation rejects both; live progress
+uses `duration unavailable` without changing the functional status. UTC keeps
+`.mmmZ`. Run telemetry failures never fabricate publication; queries instead fail
+with 1 if their required verification clock is unavailable. Batch evidence is
+mandatory: initial failure launches no child; unavailable final evidence yields
+69 absent an earlier child error or applicable interruption. Prior evidence is
+retained, not newly verified success. No old measurement is automatically certified.
+
 - Correlate with repeatable `--tag workflow_run=wf-example --tag issue=12 --tag stage=apply`.
   Only these keys and bounded safe identifiers are accepted; never pass secrets.
 - Query `m2t runs [--json] [--limit N] [--tag issue=12]` or `m2t runs show <id> --json`.

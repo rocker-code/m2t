@@ -8,7 +8,7 @@
 declare -gA R=() M2T_RUN_TAGS=()
 declare -ga M2T_RUN_EXACT_OUTPUTS=()
 
-m2t_run_now() { date -u +'%Y-%m-%dT%H:%M:%S.%3NZ'; }
+m2t_run_now() { m2t_clock_utc; }
 
 m2t_run_json_string() {
   local value=$1 char code i LC_ALL=C
@@ -244,7 +244,8 @@ m2t_run_fingerprint_capture() {
     ':(top,exclude)src/dev/tests/api-functional/config/install-config-mysql.php')
   [[ ${R[kind]:-integration} != integration ]] || scope+=(':(top,exclude)src/app/code/Magento')
   F_IDENTITY=unavailable F_REASON=git-unavailable F_HEAD='' F_BRANCH='' F_REPOSITORY='' F_FINGERPRINT='' F_CHANGED=0 F_MS=0
-  started=$(date +%s%3N) || return 1
+  F_CLOCK_FAILED=false
+  started=$(m2t_clock_ms) || { F_CLOCK_FAILED=true; return 1; }
   command -v git >/dev/null 2>&1 || return 0
   F_HEAD=$(GIT_OPTIONAL_LOCKS=0 "${git[@]}" rev-parse --verify HEAD 2>/dev/null) || { F_REASON=no-git-head; return 0; }
   [[ $F_HEAD =~ ^[a-f0-9]{40,64}$ ]] || { F_HEAD=''; F_REASON=no-git-head; return 0; }
@@ -319,7 +320,10 @@ m2t_run_fingerprint_capture() {
   head_after=$(GIT_OPTIONAL_LOCKS=0 "${git[@]}" rev-parse --verify HEAD 2>/dev/null) || head_after=
   index_after=$(GIT_OPTIONAL_LOCKS=0 "${git[@]}" ls-files --stage -z -- "${scope[@]}" 2>/dev/null | sha256sum) || index_after=
   if [[ $head_after != "$F_HEAD" || $index_after != "$index_before" ]]; then F_IDENTITY=ambiguous; F_REASON='git-changed-during-capture'; fi
-  F_MS=$(($(date +%s%3N) - started))
+  local finished
+  if ! finished=$(m2t_clock_ms) || ! F_MS=$(m2t_clock_elapsed "$started" "$finished"); then
+    F_CLOCK_FAILED=true; rm -rf -- "$scratch"; return 1
+  fi
   rm -rf -- "$scratch"
 }
 
@@ -391,7 +395,9 @@ m2t_run_init_record() {
   shift 6
   R=()
   R[run_id]=$id R[kind]=$kind R[state]=preparing R[terminal]=false R[phase]=prerequisites
-  R[created_at]=$(m2t_run_now) R[verified_at]=$(m2t_run_now) R[created_ms]=$(date +%s%3N)
+  R[created_at]=$(m2t_run_now) || return 1
+  R[verified_at]=$(m2t_run_now) || return 1
+  R[created_ms]=$(m2t_clock_ms) || return 1
   R[source]=host-process R[pid]=$host_pid R[ticks]=$(m2t_run_pid_ticks "$host_pid")
   R[host]=$(hostname) R[instance]=${M2T_INSTANCE:-} R[sandbox_id]=${M2T_SANDBOX_ID:-}
   R[worktree]=$M2T_WORKTREE R[junit_destination]=$junit R[timings_destination]=$timings
@@ -463,13 +469,14 @@ m2t_run_update() {
     exec {update_fd}>"$dir/update.lock" && flock -w 2 "$update_fd" && m2t_run_record_read "$dir" || exit 1
     case $event in
       snapshot) m2t_run_identity_update snapshot || exit 1 ;;
-      running) R[state]=running R[running_at]=$(m2t_run_now) ;;
+      running) R[running_at]=$(m2t_run_now) || exit 1; R[state]=running ;;
       phase) R[phase]=$2 ;;
       exported)
         case $2 in junit) R[junit_written]=true ;; timings) R[timings_written]=true ;; *) exit 1 ;; esac
         R[exports]=$(m2t_run_exports_json) ;;
     esac
-    R[verified_at]=$(m2t_run_now) R[source]=host-process R[environment]=$(m2t_run_environment_json)
+    R[verified_at]=$(m2t_run_now) || exit 1
+    R[source]=host-process R[environment]=$(m2t_run_environment_json)
     m2t_run_publish "$dir"
   ) 2>/dev/null || m2t_warn 'run registry update unavailable'
   return 0
@@ -567,10 +574,16 @@ m2t_run_finalize() {
     [[ ! -L $dir/update.lock ]] || exit 1
     exec {update_fd}>"$dir/update.lock" && flock -w 2 "$update_fd" && m2t_run_record_read "$dir" || exit 1
     m2t_run_collect "$dir" || partial=true
-    m2t_run_identity_update after || { R[identity]=unavailable R[identity_reason]=capture-failed; R[code]=$(m2t_run_code_json); }
+    if ! m2t_run_identity_update after; then
+      [[ ${F_CLOCK_FAILED:-false} != true ]] || exit 1
+      R[identity]=unavailable R[identity_reason]=capture-failed; R[code]=$(m2t_run_code_json)
+    fi
     case $status in 0) R[state]=passed ;; 130) R[state]=interrupted; partial=true ;; *) R[state]=failed ;; esac
-    R[terminal]=true R[exit_code]=$status R[finished_at]=$(m2t_run_now) R[verified_at]=$(m2t_run_now)
-    R[duration_ms]=$(($(date +%s%3N) - R[created_ms])) R[source]=final-record R[runner]='' R[verification_reason]=''
+    R[finished_at]=$(m2t_run_now) || exit 1
+    R[verified_at]=$(m2t_run_now) || exit 1
+    local finished
+    finished=$(m2t_clock_ms) && R[duration_ms]=$(m2t_clock_elapsed "${R[created_ms]}" "$finished") || exit 1
+    R[terminal]=true R[exit_code]=$status R[source]=final-record R[runner]='' R[verification_reason]=''
     R[environment]=$(m2t_run_environment_json) R[artifacts]=$(m2t_run_artifacts "$dir" "$partial")
     m2t_run_publish "$dir"
   ) 2>/dev/null || m2t_warn 'run finalization unavailable; use command exit status, not missing evidence'
@@ -589,7 +602,8 @@ m2t_run_reconcile() {
     if [[ ${R[terminal]} == true ]]; then
       # A terminal query verifies state from the witnessed final record; do not
       # rewrite its integrity boundary just to refresh the observation time.
-      R[verified_at]=$(m2t_run_now) R[source]=final-record
+      R[verified_at]=$(m2t_run_now) || exit 1
+      R[source]=final-record
       m2t_run_render
       exit
     fi
@@ -625,7 +639,7 @@ m2t_run_reconcile() {
       fi
       R[exit_code]=null R[finished_at]='' R[duration_ms]=null R[counts]=null
     fi
-    R[verified_at]=$(m2t_run_now)
+    R[verified_at]=$(m2t_run_now) || exit 1
     m2t_run_publish "$dir" && m2t_run_render
   )
 }

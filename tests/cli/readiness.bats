@@ -155,3 +155,20 @@ stub_readiness() {
   [[ $output == *'https://[REDACTED]@host/path'* && $output == *'https://host:8443/path'* ]]
   [[ $output == *'Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces'* ]]
 }
+
+@test "readiness full precision preserves recovery boundary and malformed clock preserves failure" {
+  clock_sequence 1794168367070000000 1794168367426000000
+  run --separate-stderr m2t_services_ready
+  [ "$status" = 0 ]
+  [[ $stderr == *'services ready after recovery in 0.356s'* ]]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/attempts")" = 2 ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/restarts")" = 1 ]
+  rm "$BATS_TEST_TMPDIR/attempts" "$BATS_TEST_TMPDIR/restarts"
+  SCENARIO=persistent
+  clock_sequence FAIL secret-clock-output
+  run --separate-stderr m2t_services_ready
+  [ "$status" = 69 ]
+  [[ $stderr == *'services phase failed after duration unavailable;'* && $stderr != *secret-clock-output* ]]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/attempts")" = 2 ]
+  [ "$(wc -l <"$BATS_TEST_TMPDIR/restarts")" = 1 ]
+}

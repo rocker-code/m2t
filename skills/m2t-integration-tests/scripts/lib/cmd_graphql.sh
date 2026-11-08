@@ -65,29 +65,29 @@ m2t_cmd_graphql() {
   export M2T_COMPOSE_FILE M2T_SCOPE
   M2T_TIMING_FILE=$timings
   m2t_run_begin graphql "$config" "$adapter" "$junit" "$timings" "${args[@]}"
-  prerequisites_started=$(date +%s%3N)
+  prerequisites_started=$(m2t_clock_ms) || prerequisites_started=''
   m2t_log "GraphQL tests (adapter $adapter, config ${config:-phpunit-rancho-graphql.xml.dist}) | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker
-  lock_started=$(date +%s%3N)
-  prerequisites_ms=$((lock_started - prerequisites_started))
+  lock_started=$(m2t_clock_ms) || lock_started=''
+  prerequisites_ms=$(m2t_clock_seconds "$prerequisites_started" "$lock_started")
   # Acquire the job's lock before expensive vendor work as well as snapshot/HTTP work:
   # --no-wait must not wait for or build dependencies of an already busy job.
   m2t_stage_start 'instance lock'
   m2t_lock_instance "$M2T_INSTANCE" "$no_wait" || { status=$?; m2t_stage_end "$status"; return "$status"; }
   m2t_stage_end
-  lock_ms=$(($(date +%s%3N) - lock_started))
+  local lock_finished
+  lock_finished=$(m2t_clock_ms) || lock_finished=''
+  lock_ms=$(m2t_clock_seconds "$lock_started" "$lock_finished")
   [[ -z $junit ]] || rm -f -- "$junit"
   if [[ -n $timings ]]; then
     printf 'phase\tseconds\texit_code\n' >"$timings"
-    printf 'prerequisites\t%d.%03d\t0\nlock_wait\t%d.%03d\t0\n' \
-      "$((prerequisites_ms / 1000))" "$((prerequisites_ms % 1000))" \
-      "$((lock_ms / 1000))" "$((lock_ms % 1000))" >>"$timings"
+    printf 'prerequisites\t%s\t0\nlock_wait\t%s\t0\n' \
+      "$prerequisites_ms" "$lock_ms" >>"$timings"
     m2t_run_update exported timings
   fi
   if [[ -n ${M2T_RUN_TIMING_FILE:-} ]]; then
-    printf 'prerequisites\t%d.%03d\t0\nlock_wait\t%d.%03d\t0\n' \
-      "$((prerequisites_ms / 1000))" "$((prerequisites_ms % 1000))" \
-      "$((lock_ms / 1000))" "$((lock_ms % 1000))" >>"$M2T_RUN_TIMING_FILE" || m2t_warn 'run timing mirror unavailable'
+    printf 'prerequisites\t%s\t0\nlock_wait\t%s\t0\n' \
+      "$prerequisites_ms" "$lock_ms" >>"$M2T_RUN_TIMING_FILE" || m2t_warn 'run timing mirror unavailable'
   fi
   m2t_timing_start
   m2t_stage_start 'runner image'

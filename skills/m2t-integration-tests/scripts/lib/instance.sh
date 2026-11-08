@@ -66,7 +66,7 @@ m2t_service_diagnostics() {
 # Both callers hold their instance lock before invoking this helper.
 m2t_services_ready() {
   local started status=0 states='' failed='' amqp_log='' cause=unknown actions=none first_err
-  started=$(date +%s%3N)
+  started=$(m2t_clock_ms) || started=''
   first_err="$M2T_TMP/readiness-first.err"
   (m2t_instance_up) 2>"$first_err" || status=$?
   if ((status == M2T_EX_SERVICE)); then
@@ -97,7 +97,11 @@ m2t_services_ready() {
       fi
     fi
   fi
-  local elapsed=$(($(date +%s%3N) - started))
+  local finished elapsed duration='duration unavailable'
+  finished=$(m2t_clock_ms) || finished=''
+  if elapsed=$(m2t_clock_elapsed "$started" "$finished") && ((elapsed >= 0)); then
+    duration="$(m2t_clock_seconds "$started" "$finished")s"
+  fi
   if ((status != 0)); then
     { cat "$first_err"; [[ ! -f $M2T_TMP/readiness-second.err ]] || cat "$M2T_TMP/readiness-second.err";
       [[ ! -f $M2T_TMP/readiness-restart.err ]] || cat "$M2T_TMP/readiness-restart.err"; } | m2t_redact >&2
@@ -106,10 +110,10 @@ m2t_services_ready() {
         states=$(m2t_service_states) || states=
         m2t_service_diagnostics "$states"
       fi
-      m2t_error "services phase failed after $((elapsed / 1000)).$(printf '%03d' "$((elapsed % 1000))")s; cause: $cause; recovery attempted: $actions"
+      m2t_error "services phase failed after $duration; cause: $cause; recovery attempted: $actions"
     fi
   elif [[ $actions != none ]]; then
-    m2t_log "services ready after recovery in $((elapsed / 1000)).$(printf '%03d' "$((elapsed % 1000))")s"
+    m2t_log "services ready after recovery in $duration"
   fi
   return "$status"
 }

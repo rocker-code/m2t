@@ -157,7 +157,8 @@ m2t_batch_read_paths() {
 }
 
 m2t_batch_render() {
-  local id key comma='' index file
+  local id key comma='' index file verified
+  verified=$(m2t_run_now) || return 1
   local -a submitted=() reported=() pending=() unobserved=() unexpected=() missing=()
   local -A observed=() sent=() total=([tests]=0 [assertions]=0 [failures]=0 [errors]=0 [skipped]=0)
   local partial=false complete=true
@@ -193,7 +194,7 @@ m2t_batch_render() {
   printf '{"schema":"m2t.batch","schema_version":1,"batch_id":"%s","kind":"integration","state":"%s","terminal":%s,"exit_code":%s' "$B_ID" "$B_STATUS" "$B_TERMINAL" "${B_RESULT:-null}"
   printf ',"times":{"created_at":"%s","finished_at":' "$B_CREATED"; m2t_run_nullable "${B_FINISHED:-}"; printf '}'
   printf ',"process":{"pid":%s,"pid_start_ticks":"%s","instance":' "$B_PID" "$B_TICKS"; m2t_run_json_string "$M2T_INSTANCE"; printf '}'
-  printf ',"verification":{"verified_at":"%s","source":"%s","reason":' "$(m2t_run_now)" "${B_SOURCE:-host-process}"; m2t_run_nullable "${B_VERIFY_REASON:-}"; printf '}'
+  printf ',"verification":{"verified_at":"%s","source":"%s","reason":' "$verified" "${B_SOURCE:-host-process}"; m2t_run_nullable "${B_VERIFY_REASON:-}"; printf '}'
   printf ',"selection":{"digest":"%s","config_digest":"%s","filter_digest":"%s","selected_files":' "$B_SELECTION_DIGEST" "$B_CONFIG_DIGEST" "$B_FILTER_DIGEST"
   m2t_batch_strings "${B_SELECTED[@]}"; printf '},"identity":%s,"groups":[' "$B_IDENTITY"
   for id in "${B_IDS[@]}"; do
@@ -464,7 +465,9 @@ m2t_cmd_batch() {
   root=$(m2t_batch_root)
   m2t_batch_safe_destination "$root" || m2t_die 69 'unsafe batch state directory'
   B_STATE=() B_CHILD=() B_EXIT=() B_REASON=() B_COUNTS=() B_EVIDENCE=() B_REUSED=() B_ATTEMPT=() B_CHILD_STATE=()
-  B_ORDINAL=1 B_PID=$BASHPID B_CREATED=$(m2t_run_now)
+  local created_at
+  created_at=$(m2t_run_now) || m2t_die 69 'batch creation clock unavailable'
+  B_ORDINAL=1 B_PID=$BASHPID B_CREATED=$created_at
   B_TICKS=$(m2t_run_pid_ticks "$B_PID")
   B_STATUS=preparing B_TERMINAL=false B_RESULT='' B_FINISHED='' B_SOURCE=host-process B_VERIFY_REASON=''
   if [[ -n $resume ]]; then
@@ -630,15 +633,29 @@ m2t_cmd_batch() {
     B_VERIFY_REASON=aggregate-unavailable
     ((status != 0)) || status=69
   fi
-  B_RESULT=$status B_TERMINAL=true B_FINISHED=$(m2t_run_now) B_SOURCE=final-record
+  local finished_at
+  if ! finished_at=$(m2t_run_now); then
+    ((status != 0)) || status=69
+    m2t_error 'batch completion clock unavailable; final evidence unavailable'
+    return "$status"
+  fi
+  B_RESULT=$status B_TERMINAL=true B_FINISHED=$finished_at B_SOURCE=final-record
   case $status in 0) B_STATUS=passed ;; 130) B_STATUS=interrupted ;; 69) B_STATUS=incomplete ;; *) B_STATUS=failed ;; esac
   # The immutable final attempt snapshot must exist before a terminal root can
   # claim success. A failed write never leaves a newly published passed root.
   if ! m2t_batch_render >"$B_DIR/attempts/$B_ORDINAL/batch.json"; then
     ((status != 0)) || status=69
-    B_RESULT=$status B_STATUS=incomplete
+    m2t_error 'batch final attempt unavailable'
+    return "$status"
   fi
-  m2t_batch_publish || { ((status != 0)) || status=69; }
+  if ! m2t_batch_publish; then
+    ((status != 0)) || status=69
+    # This attempt snapshot was just generated, not prior retained evidence.
+    # Without its root publication it must not stand as successful completion.
+    rm -f -- "$B_DIR/attempts/$B_ORDINAL/batch.json"
+    m2t_error 'batch final publication unavailable'
+    return "$status"
+  fi
   m2t_log "batch $B_ID: $B_STATUS (exit $status); evidence $B_DIR"
   return "$status"
 }
@@ -657,8 +674,9 @@ m2t_cmd_batches() {
   m2t_batch_observe || return 1
   if [[ ${3:-} == --json ]]; then m2t_batch_render
   else
-    local id key index
-    printf 'BATCH\tSTATE\tEXIT\tSOURCE\tVERIFIED\n%s\t%s\t%s\t%s\t%s\n' "$2" "$B_STATUS" "$B_RESULT" "$B_SOURCE" "$(m2t_run_now)"
+    local id key index verified
+    verified=$(m2t_run_now) || return 1
+    printf 'BATCH\tSTATE\tEXIT\tSOURCE\tVERIFIED\n%s\t%s\t%s\t%s\t%s\n' "$2" "$B_STATUS" "$B_RESULT" "$B_SOURCE" "$verified"
     printf 'GROUP\tSTATE\tCHILD\tCHILD_EXIT\tREASON\n'
     for id in "${B_IDS[@]}"; do
       printf '%s\t%s\t%s\t%s\t%s\n' "$id" "${B_STATE[$id]}" "${B_CHILD[$id]:--}" "${B_EXIT[$id]:--}" "${B_REASON[$id]:--}"

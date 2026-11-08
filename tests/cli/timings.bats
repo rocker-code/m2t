@@ -24,6 +24,59 @@ setup() {
   [ -z "${M2T_TIMING_STARTED:-}" ]
 }
 
+@test "full clock preserves uutils leading zeros and truncates real GNU observations" {
+  for fraction in 070 007 001; do
+    clock_sequence "1794168367${fraction}999999"
+    [ "$(m2t_clock_ms)" = "1794168367${fraction}" ]
+    # Exercise actual GNU date parsing/formatting, not only canned output.
+    date() { command date -d "@1794168367.${fraction}999999" "$@"; }
+    [ "$(m2t_clock_ms)" = "1794168367${fraction}" ]
+    [ "$(m2t_clock_utc)" = "2026-11-08T20:06:07.${fraction}Z" ]
+  done
+}
+
+@test "TSV endpoints cover reproduced advance rollover zero and signed backwards deltas" {
+  M2T_TIMING_FILE=$BATS_TEST_TMPDIR/explicit.tsv
+  M2T_RUN_TIMING_FILE=$BATS_TEST_TMPDIR/mirror.tsv
+  m2t_run_update() { :; }
+  clock_sequence 1794168367070000000 1794168367426000000 1794168367426000000 \
+    1794168367070000000 1794168366068000000 1794168367999999999 1794168368001999999
+  m2t_timing_start
+  m2t_timing_record prerequisites 0
+  m2t_timing_record equal 2
+  m2t_timing_record backwards 69
+  m2t_timing_record backwards_second 130
+  m2t_timing_start
+  m2t_timing_record rollover 0
+  printf 'prerequisites\t0.356\t0\nequal\t0.000\t2\nbackwards\t-0.356\t69\nbackwards_second\t-1.002\t130\nrollover\t0.002\t0\n' >"$BATS_TEST_TMPDIR/expected"
+  cmp "$M2T_TIMING_FILE" "$BATS_TEST_TMPDIR/expected"
+  cmp "$M2T_TIMING_FILE" "$M2T_RUN_TIMING_FILE"
+}
+
+@test "clock rejects failed partial literal multiline oversized and nonnumeric reads without raw leaks" {
+  for value in FAIL N 1794168367N 179416836 0000000000000000000 \
+    9999999999999999999999 $'1794168367070000000\nsecret-clock-output' $'1794168367070000000\n' secret-clock-output; do
+    date() { [[ $value != FAIL ]] || return 1; printf '%s\n' "$value"; }
+    run --separate-stderr m2t_clock_ms
+    [ "$status" = 1 ]; [ -z "$output" ]
+    [ "$stderr" = 'm2t: warning: clock measurement unavailable' ]
+    run --separate-stderr m2t_clock_utc
+    [ "$status" = 1 ]; [ -z "$output" ]
+    [ "$stderr" = 'm2t: warning: clock measurement unavailable' ]
+  done
+}
+
+@test "failed sequential endpoints stay invalid until a complete recovered interval" {
+  M2T_TIMING_FILE=$BATS_TEST_TMPDIR/invalid.tsv
+  clock_sequence 1794168367070000000 FAIL 1794168367426000000 1794168367427000000
+  m2t_timing_start
+  m2t_timing_record failed_read 2
+  m2t_timing_record invalid_start 69
+  m2t_timing_record recovered 0
+  printf 'failed_read\tinvalid\t2\ninvalid_start\tinvalid\t69\nrecovered\t0.001\t0\n' >"$BATS_TEST_TMPDIR/expected"
+  cmp "$M2T_TIMING_FILE" "$BATS_TEST_TMPDIR/expected"
+}
+
 @test "timed test command preserves a PHPUnit failure and streams runner phases" {
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt

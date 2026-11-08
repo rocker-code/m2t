@@ -577,6 +577,23 @@ Também é possível registrar fases localmente, sem Python no host:
 m2t test --timings /tmp/m2t-phases.tsv --junit /tmp/m2t-tests.xml app/code/Rancho/Club/Test/Integration
 ```
 
+O relógio shell é **civil, não monotônico**. Host e runner leem nanossegundos
+completos (`date %N`) e truncam explicitamente para milissegundos, preservando
+zeros fracionários (inclusive com uutils 0.12). Uma mudança real para trás mantém
+o sinal negativo no TSV; leitura indisponível/malformada gera `invalid` e warning
+genérico, sem expor a saída bruta. Ambos são rejeitados pelo benchmark, nunca
+corrigidos para zero. O progresso mostra `duration unavailable` sem mudar o
+resultado funcional. Saltos positivos de relógio continuam possíveis; a correção
+não certifica medições antigas nem cria uma baseline ou limite de desempenho.
+
+UTC mantém `.mmmZ` e os schemas run/batch v1. Falha de relógio na telemetria de
+um run apenas avisa e não publica valores fabricados; o status do comando segue
+autoritativo. Queries falham com 1 quando não podem obter a observação exigida.
+Um batch exige evidência: falha inicial não inicia filhos; falha de finalização
+não publica nova conclusão passada e retorna 69 se não houver erro anterior,
+preservando erro de filho e interrupção aplicável. Evidência anterior permanece
+retida, não é promovida a uma conclusão nova verificada.
+
 `--timings` grava TSV (`phase`, `seconds`, `exit_code`) com as fases concluídas. Em falhas de
 preparação, o arquivo pode ser parcial. `runner_wall` engloba as fases internas do runner;
 estas linhas se sobrepõem e não devem ser somadas. A opção não altera cleanup, isolamento,
