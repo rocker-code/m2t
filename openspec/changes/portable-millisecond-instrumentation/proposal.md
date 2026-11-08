@@ -30,13 +30,16 @@ None.
 - `test-run-observability`: accurate millisecond conversion and explicit invalid
   measurement behavior across sequential timings and live stage/readiness output.
 - `test-run-registry`: accurate UTC fractions and epoch-derived duration fields,
-  preserving existing v1 consumers and fail-open telemetry boundaries. Batch
-  timestamps inherit the same corrected helper without changing batch behavior.
+  preserving existing v1 consumers and fail-open run telemetry boundaries;
+  queries explicitly reject unavailable verification timestamps.
+- `grouped-test-execution`: guard batch clock reads before rendering/publication,
+  retaining mandatory evidence failure and original child/interruption precedence.
 
 ## Impact
 
-Bounded implementation targets are `common.sh`, `cmd_graphql.sh`, `instance.sh`
-and `run_registry.sh` under `skills/m2t-integration-tests/scripts/lib/`, their
+Bounded implementation targets are `common.sh`, `cmd_graphql.sh`, `instance.sh`,
+`run_registry.sh`, and local UTC failure guards in `cmd_runs.sh`/`cmd_batch.sh`
+under `skills/m2t-integration-tests/scripts/lib/`, their
 existing CLI/runner Bats suites, benchmark report unit tests, and documentation.
 The runner already copies common.sh; no new runtime dependency is required.
 Do not edit historical archived changes or unrelated active changes.

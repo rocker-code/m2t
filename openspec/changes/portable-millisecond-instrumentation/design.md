@@ -91,6 +91,35 @@ leave evidence unavailable/incomplete as with existing registry failures; a
 later witnessed/query record still follows existing liveness/integrity rules.
 Do not add a nullable `capture_ms`, change v1 semantics, or migrate old records.
 
+#### R1 correction: explicit consumer guards, three distinct failure boundaries
+
+Independent review [R1](https://github.com/rocker-code/m2t/issues/1#issuecomment-6726777384)
+is **VALID / MUST FIX**. Current `cmd_runs.sh:51` and `cmd_batch.sh:196,661`
+embed a clock substitution inside rendering commands. `printf` can succeed with
+an empty substitution even under `set -euo pipefail`; helper failure alone is
+insufficient. Also inspect assignment sites `cmd_runs.sh:34` and
+`cmd_batch.sh:467,633`. Explicitly obtain a successful validated timestamp into
+a local value **before** the relevant printf/render/publish or persistent state
+assignment; branch on failure and return/propagate it explicitly. Never rely on
+errexit, enclosing command status, or a previously retained timestamp. Format
+validation belongs to the shared reader; guards must honor its failure result.
+
+| Boundary | Required behavior on failed/malformed UTC read |
+|---|---|
+| Run telemetry initialization/update/finalization (`run_registry.sh`) | Existing warn-and-unavailable operation; no fabricated publication and no change to underlying single-run functional status |
+| Run queries (`cmd_runs.sh`, including human show and JSON list) | Explicit query failure (1), not an exit-0 document/summary claiming an empty or stale verification time; acquire the timestamp before printing its header/field. Reconciliation must propagate clock failure rather than rendering invalid evidence |
+| Batch renderer / query (`cmd_batch.sh`) | Renderer returns failure before emitting JSON if its required verification read fails; human query guards the read before its verified summary. Query returns 1 on clock failure, not a verified document; no new timestamp-null schema exception |
+| Batch initialization/publication/finalization (`cmd_batch.sh`) | Mandatory evidence, not optional telemetry: failed creation/read/publication stops progression (initial failure launches no child). Use existing incompleteness/69 path when no earlier nonzero status; preserve first nonzero child status and applicable interruption 130. A final timestamp/renderer failure must not publish a newly passed terminal root or successful final attempt, even if a subsequent clock read recovers |
+
+Use existing batch publication checks (`:533,574,618,637–641`) and status
+precedence (`:596,614,621`) rather than adding a new state, retry or lifecycle.
+At finalization, explicitly handle the finished-time read before terminal
+publication; retain prior evidence and report the unavailable final result via
+the existing failure path. A failed publication may leave an earlier valid
+record, but cannot claim that record is a fresh verified successful completion.
+This permits only local clock guards/error propagation in these two consumers,
+not batch redesign, child-status policy changes or new liveness assumptions.
+
 ### D3. Complete bounded consumer inventory
 
 All paths below are relative to `skills/m2t-integration-tests/scripts/lib/`.
@@ -105,7 +134,8 @@ Replace both endpoints together, keeping their present start/end locations.
 | `run_registry.sh` fingerprint capture | local interval, `F_MS` / `code.capture_ms` | Same reader; hashing/input scope and identity decisions unchanged |
 | `run_registry.sh` init/finalize | private `created_ms`, `times.duration_ms` | Same epoch reader on both ends, same integer-ms units |
 | `run_registry.sh::m2t_run_now` | created/running/finished/verified UTC | Delegate to shared full-precision UTC reader, same `.mmmZ` |
-| `cmd_runs.sh`, `cmd_batch.sh` via `m2t_run_now` | list/query and batch created/finished/verification UTC | Transitive fix only; no batch runtime or schema redesign |
+| `cmd_runs.sh` via `m2t_run_now` | human show verification and JSON list verification | Explicit successful-read guard before rendering; query failure 1, not fail-open success |
+| `cmd_batch.sh` via `m2t_run_now` | batch created/finished/renderer verification and human query UTC | Explicit local guards before assignment/render/publication; mandatory evidence failure and child/interruption status precedence per R1; no schema/lifecycle redesign |
 | runner integration/GraphQL scripts via common helpers | phase TSV/live progress | Same payload and source path; no per-script timer fork |
 
 `date +%s%N` progress tokens are uniqueness strings, not narrowed millisecond
@@ -132,6 +162,8 @@ no new service or heavyweight benchmark. Do not claim measured runtime savings.
 | inline GraphQL lock/prerequisite rows and mirrors | synthetic host command | `graphql-command.bats` / `run-registry.bats` fixed clock, unchanged phase order and identical mirrored rows |
 | registry UTC `.070Z`, capture/run 356 ms; malformed read guarded | private registry publication/query | Extend `run-registry.bats` / `runs.bats`; v1 parsing, signed integer delta, no raw invalid clock bytes, original result unaffected |
 | inherited batch timestamp and v1/equivalence compatibility | batch/runner synthetic fixtures | Existing `tests/cli/groups.bats`, `tests/runner/groups.bats`, registry verify/export checks; representative corrected UTC test, no new Magento workload |
+| UTC helper failure hidden by outer printf; query false verification | renderer/query unit and synthetic command | Extend `runs.bats` and `groups.bats`: stub UTC reader failure, assert query 1 and no empty/stale verified claim; batch renderer fails before JSON; retain valid `.070Z` proof. Exercise guarded/conditional callers as well as `set -euo pipefail`, so errexit cannot hide missing explicit returns |
+| UTC failure at initial publication or finalization after child completion | mandatory batch evidence / synthetic integration | Extend existing `groups.bats` initial-publication and first-child-failure fixtures: real renderer with only clock read injected failing; initial failure launches no child; final read/render failure after child 0 returns 69 without newly passed terminal evidence, after child 76 preserves 76, and controlled cancellation preserves applicable 130. Include recovery of a later read to prove a failed finish read is not forgotten; no full combinatorial matrix |
 
 Focused command after Apply:
 `tests/run.sh tests/cli/timings.bats tests/cli/progress.bats tests/cli/readiness.bats tests/cli/graphql-command.bats tests/cli/run-registry.bats tests/cli/runs.bats tests/cli/groups.bats tests/runner/lib.bats tests/runner/groups.bats`.
@@ -157,7 +189,7 @@ revised reviewed contract, not speculative heavy tests or weakened gates.
 | P1: incomplete consumer replacement / mixed precision | inventory above; change endpoint pairs together; runtime `%3N` audit and representative GraphQL/registry wiring proof |
 | P1: instrumentation owns `set -e` or original status | guard helper reads only; no conditional wrapping of functional commands; synthetic success/failure/EXIT tests, unchanged explicit report I/O semantics |
 | P1: silently fabricated successful measurement | signed backwards values and explicit malformed marker; existing benchmark rejects both; no zero/abs/stale fallback |
-| P1: registry truth/schema/liveness regression | no type/state/identity algorithm changes; clock errors use existing fail-open operation, verify/export and groups regressions |
+| P1: registry truth/schema/liveness regression | no type/state/identity algorithm changes; run telemetry remains fail-open, queries fail explicitly, mandatory batch evidence failure preserves child/interruption precedence; R1 synthetic guards plus verify/export/groups regressions |
 | P2: date unsupported, output arithmetic overflow or octal | strict bounded format validation before arithmetic, reject unsupported read; nine-digit full fractions and explicit base-10 interpretation |
 | P2: real civil clock steps / positive distortion | signed negatives observable; positive clock jumps remain possible and unprovable from two endpoints; no monotonic claim or automatic baseline certification |
 | P2: over-attributing original incident | retain raw data; high mechanism confidence but original endpoints absent, only probable event attribution |

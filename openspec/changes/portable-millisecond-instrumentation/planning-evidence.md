@@ -63,10 +63,53 @@ merge or release occurred during planning.
 ## Review boundary / handoff
 
 Status: **SPECIFIED / READY FOR PLAN REVIEW**, not PLAN_VALIDATED/READY FOR APPLY.
-An independent reviewer must inspect the pinned commit's proposal, both deltas,
+An independent reviewer must inspect the pinned commit's proposal, all three deltas,
 design, tasks and baseline reclassification. Review the single civil-clock API,
 complete consumer inventory, exceptional invalid-value contract and fail-open
 registry/status boundaries in particular. No sub-reviewer was spawned by this
 planner. After review, the coordinator records exact-revision approval/validation
 and transfers the same retained worktree to a fresh Apply session. Keep #1 open
 and the future budget gated; no routine owner yes/no checkpoint is pending.
+
+## R1 planning correction after independent review
+
+Review: [6726777384](https://github.com/rocker-code/m2t/issues/1#issuecomment-6726777384),
+against `92335fb0c598c7d2043896ba01fe0e1089a344d2`, **CHANGES REQUIRED**.
+Classification: **R1 VALID / MUST FIX**; addressed in planning only, pending a
+new independent exact-revision review. No PLAN_VALIDATED or runtime-fix claim.
+
+Read the full finding and decision/boundary matrix, refreshed all eight live
+issue comments (#1 remains OPEN), and inspected actual `cmd_runs.sh:19–83`,
+`cmd_batch.sh:193–229,467,533–641,646–678` plus existing runs/groups fixtures.
+The reviewer correctly distinguishes query/mandatory batch evidence from
+single-run optional telemetry. Reproduced independently in an isolated shell:
+
+```bash
+bash -c 'set -euo pipefail; m2t_run_now() { return 1; }; printf "{\"verification\":{\"verified_at\":\"%s\"}}\n" "$(m2t_run_now)"; printf "outer_status=%s\n" "$?"'
+```
+
+Output: `{"verification":{"verified_at":""}}` and `outer_status=0`.
+This is proof of the failure mechanism, not execution of proposed runtime code.
+
+| Resolution path | Artifact correction / planned proof |
+|---|---|
+| Scope excludes necessary local consumers | proposal Impact explicitly includes clock guards in cmd_runs.sh/cmd_batch.sh; no batch redesign |
+| Hidden command-substitution failure | design D2 R1 section requires successful validated local read before printf/render/publish/assignment and explicit failure branch, including conditional contexts where errexit is disabled |
+| Run telemetry versus query status | registry delta scopes fail-open to underlying single-run functional result; query requirement explicitly exits 1 without fabricated verification; tasks 2.3 and runs.bats |
+| Mandatory batch evidence | added grouped-test-execution delta, design boundary table and task 2.4: initial failure no child; final failure 69 if prior success, preserve child 76 / applicable interruption 130, no newly passed terminal publication even if a later read recovers |
+| Renderer/query/finalization test gaps | D4 matrix adds representative actual-renderer clock-injection and query failures, not only corrected `.070Z`; reuse runs.bats/groups.bats fixtures and existing complete gates |
+
+Exceptions retained deliberately: an earlier valid record may survive a failed
+publication but is not a fresh verified completion; missing required clock data
+is not replaced by null/new fields, stale time or an invented success. Optional
+run telemetry still cannot own the child result. Query command failure and
+mandatory batch incompleteness are intentional existing boundaries, not blanket
+fail-open behavior. Schemas/states, liveness, cleanup, clock origin and full CI
+obligations remain unchanged.
+
+Only proposal/design/tasks/planning evidence and the required registry/grouped
+deltas change in this correction. Observability delta and baseline report/raw
+data remain byte-for-byte unchanged; no numeric budget, runtime patch, Apply,
+heavy benchmark, hosted dispatch, secret/source/DDEV access or PR operation.
+Repeat strict validation/diff checks on the committed correction and publish its
+exact SHA; independent review is still required before PLAN_VALIDATED.

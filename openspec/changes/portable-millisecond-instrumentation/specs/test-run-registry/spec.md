@@ -14,7 +14,7 @@ Registry UTC timestamps and epoch-derived durations SHALL preserve fractional le
 - **THEN** the interval is 356 integer milliseconds and identity/state decisions do not change
 
 ### Requirement: Registry clock failure preserves evidence boundaries
-A genuinely backwards registry duration SHALL retain its signed integer delta, never zero or an absolute value. An unreadable or malformed registry clock SHALL use existing telemetry failure handling without publishing fabricated timestamps or numeric fields. Telemetry failure SHALL warn without raw clock output and SHALL NOT change command status, streams, cleanup or liveness evidence.
+A genuinely backwards registry duration SHALL retain its signed integer delta, never zero or an absolute value. An unreadable or malformed clock during run telemetry SHALL use existing failure handling without fabricated timestamps or numeric fields. Telemetry failure SHALL warn without raw clock output and SHALL NOT change the underlying single-run functional status, streams, cleanup or liveness evidence. Query failures SHALL NOT be treated as successful telemetry reads.
 
 #### Scenario: Backwards registry duration
 - **WHEN** an epoch-derived registry interval observes 1794168367.426 then 1794168367.070
@@ -27,3 +27,14 @@ A genuinely backwards registry duration SHALL retain its signed integer delta, n
 #### Scenario: Existing consumers
 - **WHEN** valid-clock run and batch documents and their artifacts are queried, exported, verified or reused by existing consumers
 - **THEN** v1 validation, integrity, equivalent-input checks, process identity and artifact attribution remain compatible without migrating old records
+
+### Requirement: Queries require a successful verification clock read
+Run queries SHALL obtain a successful valid UTC verification timestamp before rendering its field or verified summary. Failed or malformed reads SHALL cause explicit query failure with exit 1, never a successful empty, stale or invented verification timestamp. Failure of a clock substitution inside a rendering command SHALL NOT be inferred from that command's status or shell errexit.
+
+#### Scenario: JSON list verification clock fails
+- **WHEN** the UTC reader fails while a run list is requested as JSON
+- **THEN** the query exits 1 without emitting an empty or fabricated verification field, rather than returning an exit-0 run-list document
+
+#### Scenario: Human show verification clock fails
+- **WHEN** a required verification clock read fails for a human-readable run query
+- **THEN** the query exits 1 without claiming a fresh verified summary from an empty or stale timestamp, and the original run evidence is not rewritten as success
