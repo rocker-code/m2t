@@ -1,6 +1,6 @@
 ---
 name: m2t-integration-tests
-description: Run Magento 2 integration tests (src/dev/tests/integration) from a git worktree with m2t, which gives every worktree its own isolated Docker instance (PHP 8.4, MariaDB, OpenSearch, RabbitMQ) and never writes to the worktree. Use when asked to run, rerun or debug Magento/Rancho integration tests, when a worktree needs an integration test result, when tests fail with sandbox, install-config or database errors, or when cleaning up test instances. Prefer it over bin/test/integration or a shared docker-magento stack whenever several agents or worktrees may run tests at the same time.
+description: Run Magento 2 integration or unit tests from a git worktree with m2t without writing to the checkout. Integration has isolated PHP/services per worktree; unit uses a disposable service-free PHP container and compatible vendor cache. Use for Magento/Rancho test execution, reruns, isolated worktrees, sandbox/installation failures or instance cleanup. Prefer m2t over a shared stack when agents run tests concurrently.
 license: MIT
 compatibility: Linux host with Docker Engine and Docker Compose v2; m2t on PATH; repo.magento.com credentials for the first build of each composer.lock.
 metadata:
@@ -34,6 +34,33 @@ The worktree must use the layout where the Magento root is `src/` (it contains
    Never print, echo or write credential values yourself.
 
 ## Running tests
+
+### Magento unit tests
+
+Use `m2t unit app/code/Vendor/Module/Test/Unit/MyTest.php` or
+`m2t --worktree /path/to/worktree unit --config phpunit.xml.dist
+--junit /tmp/unit.xml app/code/Vendor/Module/Test/Unit --filter testMethod`.
+Paths are relative to `src/`; the default config is
+`src/dev/tests/unit/phpunit.xml.dist`, and `--config` is relative to its directory.
+No host PHP/Composer or integration services are needed. The unit process uses
+a new writable `/app` snapshot with a nested read-only vendor volume; `/src` remains
+read-only **but visible to executed test code**, so this is not a general secrets
+sandbox. The known runtime-secret files are excluded from `/app`, and Composer
+credentials are used only by the isolated vendor builder. Do not run untrusted
+test code with sensitive files accessible in `/src`.
+
+Image, vendor hit/build, snapshot, PHPUnit output, duration/status and cleanup
+are announced live even without TTY. A zero-test/skipped-only selection exits 64,
+not success; actual PHPUnit failure status is preserved. A host JUnit is written
+only with `--junit`, including on failure if PHPUnit produced it. Unit runs are
+not in `m2t runs` v1. Do not use `m2t reset`/`down` for the unit container:
+normal exit/Ctrl-C removes its anonymous volume. After SIGKILL inspect
+`docker ps -a --filter label=m2t.kind=unit` and remove only the verified orphan
+with `docker rm -f -v <exact-container-name>`. Never bulk-remove active tests.
+
+The worktree and Git index are never written; however, keep the checkout stable
+during the snapshot for reproducible evidence. See README for the permission,
+credential and `/src` visibility limits.
 
 Run from anywhere inside the worktree. Test paths are relative to the worktree's `src/`, not to
 the current directory.

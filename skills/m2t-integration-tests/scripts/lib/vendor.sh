@@ -75,6 +75,7 @@ m2t_vendor_build() {
 #   (M2T_VENDOR_LOCK_FD), so that gc, which needs it exclusively, cannot prune it mid-run.
 m2t_ensure_vendor() {
   local worktree=$1 locks build_fd
+  M2T_VENDOR_CACHE_HIT=1
   [[ -f $worktree/src/composer.lock ]] \
     || m2t_die "$M2T_EX_VENDOR" "$worktree/src/composer.lock is missing; the vendor cache is built from the lock file"
   M2T_VENDOR_KEY=$(m2t_vendor_key "$worktree" "$M2T_RUNNER_IMAGE_ID")
@@ -96,8 +97,10 @@ m2t_ensure_vendor() {
       flock -x "$build_fd"
     fi
     # Whoever got the build lock second finds the finished entry here.
-    m2t_vendor_complete "$M2T_VENDOR_VOLUME" \
-      || m2t_vendor_build "$worktree" "$M2T_VENDOR_KEY" "$M2T_VENDOR_VOLUME"
+    if ! m2t_vendor_complete "$M2T_VENDOR_VOLUME"; then
+      m2t_vendor_build "$worktree" "$M2T_VENDOR_KEY" "$M2T_VENDOR_VOLUME"
+      M2T_VENDOR_CACHE_HIT=0
+    fi
     exec {build_fd}>&-
   done
 }

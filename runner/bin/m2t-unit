@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Isolated Magento unit runner. Never reads host credentials or starts services.
+set -euo pipefail
+source /m2t/bin/m2t-lib.sh
+
+src=/app/src
+unit=$src/dev/tests/unit
+config=phpunit.xml.dist
+if [[ ${1:-} == --config ]]; then
+  (($# >= 2)) || m2t_die "$M2T_EX_USAGE" '--config needs a file'
+  config=$2; shift 2
+fi
+[[ ${1:-} == -- ]] || m2t_die "$M2T_EX_USAGE" 'm2t-unit needs -- and a selection'
+shift
+[[ -d $unit ]] || m2t_die "$M2T_EX_USAGE" 'src/dev/tests/unit is missing'
+[[ $config != /* ]] || m2t_die "$M2T_EX_USAGE" '--config must be relative to src/dev/tests/unit'
+unit_root=$(realpath -e -- "$unit")
+[[ $unit_root == "$src/"* ]] \
+  || m2t_die "$M2T_EX_USAGE" 'src/dev/tests/unit resolves outside the isolated source'
+config_file=$(realpath -e -- "$unit/$config" 2>/dev/null) \
+  || m2t_die "$M2T_EX_USAGE" "--config: $config not found in src/dev/tests/unit"
+[[ $config_file == "$unit_root/"* && -f $config_file ]] \
+  || m2t_die "$M2T_EX_USAGE" '--config escapes src/dev/tests/unit or is not a file'
+
+args=()
+paths=0
+while (($#)); do
+  arg=$1; shift
+  if [[ $arg == -* ]]; then
+    args+=("$arg")
+    if m2t_phpunit_takes_value "$arg"; then
+      (($#)) || m2t_die "$M2T_EX_USAGE" "$arg needs a value"
+      args+=("$1"); shift
+    fi
+    continue
+  fi
+  # Globs are intentionally expanded against the fresh snapshot, never by a shell eval.
+  [[ $arg != /* && $arg != -* ]] || m2t_die "$M2T_EX_USAGE" "unit path must be relative to src/: $arg"
+  mapfile -t matches < <(compgen -G "$src/$arg" | LC_ALL=C sort)
+  ((${#matches[@]})) || m2t_die "$M2T_EX_USAGE" "no unit test path matches '$arg' (relative to src/)"
+  for match in "${matches[@]}"; do
+    resolved=$(realpath -e -- "$match") || m2t_die "$M2T_EX_USAGE" "unit test path missing: $arg"
+    [[ $resolved == "$src/"* && ( -f $resolved || -d $resolved ) ]] \
+      || m2t_die "$M2T_EX_USAGE" "unit test path escapes src/: $arg"
+    args+=("$resolved"); ((paths+=1))
+  done
+done
+((paths)) || m2t_die "$M2T_EX_USAGE" 'm2t unit needs a src-relative test path'
+
+m2t_stage_start 'platform check'
+m2t_check_platform "$src"
+m2t_stage_end
+cd "$unit"
+rm -f /app/unit-junit.xml
+m2t_log "running Magento unit PHPUnit with $config"
+m2t_stage_start PHPUnit
+status=0
+"$src/vendor/bin/phpunit" -c "$config_file" --log-junit /app/unit-junit.xml "${args[@]}" || status=$?
+m2t_stage_end "$status"
+if ((status != 0)); then exit "$status"; fi
+[[ -s /app/unit-junit.xml ]] || m2t_die "$M2T_EX_USAGE" 'PHPUnit returned success without a JUnit receipt; no executable tests proven'
+php -r '
+  $dom = new DOMDocument();
+  if (!@$dom->load($argv[1], LIBXML_NONET)) exit(2);
+  $cases = (new DOMXPath($dom))->query("//testcase[not(skipped) and not(incomplete)]");
+  if ($cases === false) exit(2);
+  echo "m2t: executable unit tests: ", $cases->length, PHP_EOL;
+  exit($cases->length > 0 ? 0 : 1);
+' /app/unit-junit.xml || m2t_die "$M2T_EX_USAGE" 'no executable unit tests selected (empty filter or skipped-only selection)'

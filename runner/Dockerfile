@@ -23,7 +23,7 @@ RUN groupadd --gid "$M2T_UID" m2t \
     && useradd --uid "$M2T_UID" --gid m2t --home-dir /home/m2t --create-home --shell /bin/bash m2t \
     && mkdir -p /build /m2t/etc /m2t/out /m2t/state /m2t/vendor-out /home/m2t/.composer/cache \
         /app/src/vendor /app/src/generated /app/src/app/code/Magento \
-        /app/src/dev/tests/integration/tmp /app/src/var \
+        /app/src/dev/tests/integration/tmp /app/src/dev/tests/unit/tmp /app/src/var \
     && chown -R m2t:m2t /app /build /m2t /home/m2t/.composer
 
 COPY --chmod=0755 runner/bin/ /m2t/bin/
