@@ -15,6 +15,11 @@ Commands:
   test --manifest <json> [--resume <batch-id>] [--no-wait] [--tag key=value]
             Run an explicit integration file partition sequentially with durable evidence.
             Reported/skipped files do not prove all methods or the consumer's full suite.
+  unit [--config <file>] [--junit <host-path>] <src-relative-path>... [PHPUnit options]
+            Run Magento unit tests in a disposable service-free container. The default
+            config is src/dev/tests/unit/phpunit.xml.dist; --config is relative to
+            src/dev/tests/unit. --filter and other PHPUnit options retain their values.
+            Empty/skipped-only selections exit 64. No persistent run history is created.
   batches show <batch-id> [--json]
             Verify private batch evidence and observe current completion/liveness.
   graphql [--sandbox-id <token>] [--adapter rancho] [--no-wait] [--config <file>]
@@ -55,6 +60,8 @@ Progress: test and graphql print selection, stage start/result and (PHPUnit 10+)
           per-test start/outcome lines to stderr by default, also without a TTY.
           PHPUnit stdout, --junit, --timings and exit codes are unchanged.
           If per-test tracing is unavailable, one warning is printed; tests still run.
+          unit prints image, vendor, snapshot, PHPUnit and cleanup stages in non-TTY logs;
+          native PHPUnit output is streamed. Only --junit exports a host report.
 
 Exit codes:
 EOF
@@ -112,6 +119,7 @@ m2t_main() {
   case $command in
     help) m2t_usage ;;
     test) m2t_cmd_test "$@" ;;
+    unit) m2t_cmd_unit "$@" ;;
     graphql) m2t_cmd_graphql "$@" ;;
     down) m2t_cmd_down "$@" ;;
     reset) m2t_cmd_reset "$@" ;;
@@ -131,6 +139,11 @@ m2t_cli_exit() {
   # have a KILL fallback, so ignored TERM cannot make cleanup unbounded.
   trap '' INT TERM
   m2t_stage_fail "$status" || true
+  local cleanup_status=0
+  if [[ -n ${M2T_UNIT_CONTAINER:-} ]]; then
+    m2t_unit_cleanup || cleanup_status=$?
+  fi
+  if ((status == 0 && cleanup_status != 0)); then status=$cleanup_status; fi
   m2t_run_finalize "$status" || true
   rm -rf -- "$M2T_TMP" || true
   exit "$status"

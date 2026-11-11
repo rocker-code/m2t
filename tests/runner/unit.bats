@@ -1,0 +1,95 @@
+#!/usr/bin/env bats
+bats_require_minimum_version 1.5.0
+
+setup() {
+  mkdir -p /app/src/dev/tests/unit /app/src/vendor/bin
+  cat >/app/src/dev/tests/unit/phpunit.xml.dist <<'XML'
+<?xml version="1.0"?><phpunit bootstrap="bootstrap.php" />
+XML
+  touch /app/src/dev/tests/unit/bootstrap.php
+  # Override only the platform check in this fixture: runner behavior uses
+  # synthetic PHPUnit to isolate argv/status/JUnit receipt tests from Composer.
+  cat >/app/src/vendor/bin/phpunit <<'SH'
+#!/usr/bin/env bash
+printf 'native output before exit\n'
+printf 'native stderr before exit\n' >&2
+if [[ $* == *DELAY* ]]; then sleep 2; exit 1; fi
+if [[ $* == *FAIL* ]]; then exit 1; fi
+if [[ $* == *MISSING* ]]; then exit 0; fi
+count=1
+if [[ $* == *EMPTY* || $* == *SKIP* ]]; then count=0; fi
+if [[ $* == *SKIP* ]]; then
+  echo '<testsuite tests="1"><testcase name="skipped"><skipped/></testcase></testsuite>' >/app/unit-junit.xml
+else
+  printf '<testsuite tests="%s">' "$count" >/app/unit-junit.xml
+  if ((count)); then echo '<testcase name="ok" />' >>/app/unit-junit.xml; fi
+  echo '</testsuite>' >>/app/unit-junit.xml
+fi
+SH
+  chmod +x /app/src/vendor/bin/phpunit
+  # check-platform-reqs can run against a tiny project with lock metadata.
+  printf '{"name":"unit/fixture","require":{}}\n' >/app/src/composer.json
+  printf '{"packages":[],"packages-dev":[],"content-hash":"", "platform":{}}\n' >/app/src/composer.lock
+}
+
+@test "non-TTY PHPUnit output is visible before a delayed failure" {
+  touch /app/src/test.php
+  m2t-unit -- test.php --filter DELAY >"$BATS_TEST_TMPDIR/stdout" 2>"$BATS_TEST_TMPDIR/stderr" &
+  pid=$!
+  for _ in {1..100}; do
+    grep -q 'native output before exit' "$BATS_TEST_TMPDIR/stdout" 2>/dev/null && break
+    sleep 0.05
+  done
+  kill -0 "$pid"
+  grep -q 'native output before exit' "$BATS_TEST_TMPDIR/stdout"
+  grep -q 'native stderr before exit' "$BATS_TEST_TMPDIR/stderr"
+  grep -q 'PHPUnit: started' "$BATS_TEST_TMPDIR/stderr"
+  status=0
+  wait "$pid" || status=$?
+  [ "$status" -eq 1 ]
+  grep -q 'PHPUnit: failed' "$BATS_TEST_TMPDIR/stderr"
+  rm /app/src/test.php
+}
+
+teardown() {
+  rm -f /app/unit-junit.xml
+  rm -rf /app/src/dev/tests/unit /app/src/vendor/bin
+  rm -f /app/src/composer.json /app/src/composer.lock
+}
+
+@test "runner rejects absent config and path escapes" {
+  run m2t-unit --config missing.xml -- app/code
+  [ "$status" -eq 64 ]
+  run m2t-unit --config ../../../../etc/passwd -- app/code
+  [ "$status" -eq 64 ]
+  ln -s /etc/passwd /app/src/escaped
+  run m2t-unit -- escaped
+  [ "$status" -eq 64 ]
+  rm /app/src/escaped
+  mv /app/src/dev/tests/unit /app/src/dev/tests/unit-real
+  ln -s /etc /app/src/dev/tests/unit
+  run m2t-unit -- app/code
+  [ "$status" -eq 64 ]
+  [[ $output == *'resolves outside the isolated source'* ]]
+  rm /app/src/dev/tests/unit
+  mv /app/src/dev/tests/unit-real /app/src/dev/tests/unit
+}
+
+@test "runner streams output and requires an executable receipt" {
+  touch /app/src/test.php
+  run --separate-stderr m2t-unit -- test.php --filter 'a method'
+  [ "$status" -eq 0 ]
+  [[ $output == *'native output before exit'* ]]
+  [[ $stderr == *'PHPUnit: done'* ]]
+  run m2t-unit --config phpunit.xml.dist -- test.php --filter 'a method'
+  [ "$status" -eq 0 ]
+  run m2t-unit -- test.php --filter FAIL
+  [ "$status" -eq 1 ]
+  run m2t-unit -- test.php --filter EMPTY
+  [ "$status" -eq 64 ]
+  run m2t-unit -- test.php --filter SKIP
+  [ "$status" -eq 64 ]
+  run m2t-unit -- test.php --filter MISSING
+  [ "$status" -eq 64 ]
+  rm /app/src/test.php
+}

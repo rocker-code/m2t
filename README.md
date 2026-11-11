@@ -244,6 +244,59 @@ m2t down
 
 ## Uso no dia a dia
 
+### Testes unitários Magento (sem serviços)
+
+```sh
+m2t unit app/code/Rancho/PagBankPayment/Test/Unit/Model/Gateway/Command/PagBankOrderCommandTest.php
+m2t unit app/code/Vendor/Module/Test/Unit --filter 'testMethod'
+m2t --worktree /caminho/worktree unit --config phpunit.xml.dist \
+  --junit /tmp/unit.xml app/code/Vendor/Module/Test/Unit
+```
+
+Os caminhos de teste são relativos a `src/`, independentemente do diretório atual; aceitam
+glob entre aspas. `--config` é relativo a `src/dev/tests/unit` (padrão
+`phpunit.xml.dist`); `--filter` e as demais opções PHPUnit são repassadas como argumentos,
+sem avaliação por shell. `-c`/`--configuration`, `--bootstrap` e `--log-junit` não podem
+substituir a configuração/recibo privado; use `--config` e `--junit` do m2t.
+Configurações/caminhos ausentes ou que escapem de `src/` falham com 64.
+
+O comando resolve a worktree, imagem e cache de vendor existente (chave de
+`composer.json` + `composer.lock` + ID da imagem), e anuncia imagem, preparação/reuso,
+snapshot, PHPUnit, resultado com duração e limpeza **em tempo real no stderr**, mesmo em
+CI/pipes sem TTY. A saída nativa do PHPUnit é transmitida sem buffer do m2t.
+Falhas do PHPUnit preservam o status original; filtro vazio, somente skips ou ausência
+de recibo executável não são sucesso (64). `--junit` exporta o relatório do próprio
+run inclusive em falha, se produzido; sem a opção não há escrita de relatório no host.
+Não se registra `unit` no histórico `m2t runs` v1 de integração/GraphQL.
+
+Não há Compose, instalação Magento, banco, busca, broker nem cache de código mutável
+compartilhado: cada invocação usa um container `m2t-unit-*` com label `m2t.kind=unit`,
+`/src` vinculado à worktree somente para leitura, `/app` em volume anônimo gravável e
+`/app/src/vendor` sobreposto pelo volume compatível somente para leitura. O snapshot
+é atualizado a cada execução, incluindo mudanças ainda não commitadas. A worktree,
+seu Git index, dono e permissões não são alterados. A preparação Composer é a única
+fase que recebe `COMPOSER_AUTH`; o runner final não recebe variável/arquivo de auth
+nem socket Docker. **Limite:** o código executado pode ler o bind `/src` inteiro,
+inclusive arquivos locais legíveis ali: isto não é um sandbox geral de segredos.
+Arquivos runtime conhecidos (`env.php`, `auth.json`, `.env` etc.) não são copiados
+para `/app`, mas proteja a worktree de outros arquivos sensíveis antes de executar
+testes não confiáveis. Um checkout estável durante a cópia é necessário para prova
+reproduzível. Um teste unitário que requer serviços deve usar o fluxo apropriado.
+
+Na saída normal ou Ctrl-C o container e seu volume anônimo são removidos. Se o
+processo host for morto com SIGKILL, examine **apenas** containers órfãos desta
+invocação antes de remover um pelo nome exato (nunca limpe os ativos em lote):
+
+```sh
+docker ps -a --filter label=m2t.kind=unit --format '{{.Names}} {{.Status}}'
+docker rm -f -v <nome-m2t-unit-orfao-verificado>
+```
+
+Cache compartilhado de vendor não é removido pela limpeza unitária. Seu build no
+primeiro uso requer as credenciais Composer existentes; falta/falha de build retorna
+70, plataforma incompatível 76 e configuração/Docker inválido 78. O comando não
+exige PHP ou Composer instalados no host.
+
 ```sh
 # Um módulo inteiro
 m2t test app/code/Rancho/Club/Test/Integration
