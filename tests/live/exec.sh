@@ -244,6 +244,19 @@ git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.org commit --a
 linked=$fixture/'linked worktree'
 git -C "$repo" worktree add -qb linked "$linked" >/dev/null
 printf '{"name":"fixture/git"}\n' >"$linked/composer.json"
+gitdir=$(git -C "$linked" rev-parse --absolute-git-dir)
+alternate="$gitdir/alternate-index"
+cp "$(git -C "$linked" rev-parse --git-path index)" "$alternate"
+GIT_INDEX_FILE="$alternate" git -C "$linked" add composer.json
+GIT_INDEX_FILE="$alternate" "$cli" --worktree "$linked" exec --git -- git ls-files --stage composer.json >"$output" 2>"$fixture/stages"
+grep -q 'composer.json' "$output"
+test -z "$(git -C "$linked" diff --cached --name-only)"
+set +e
+GIT_INDEX_FILE="$fixture/outside-index" "$cli" --worktree "$linked" exec --git -- git status >"$output" 2>"$fixture/stages"
+status=$?
+set -e
+test "$status" -eq 64
+grep -q 'outside selected Git metadata' "$fixture/stages"
 "$cli" --worktree "$linked" exec --git -- git status --porcelain >"$output" 2>"$fixture/stages"
 grep -q '?? composer.json' "$output"
 set +e

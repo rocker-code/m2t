@@ -20,11 +20,17 @@ Commands:
             config is src/dev/tests/unit/phpunit.xml.dist; --config is relative to
             src/dev/tests/unit. --filter and other PHPUnit options retain their values.
             Empty/skipped-only selections exit 64. No persistent run history is created.
-  exec [--composer-dir <relative-dir>] [--write] [--git] -- <program> [args...]
+  exec [--composer-dir <relative-dir>] [--write] [--git] [--require-coverage-driver] -- <program> [args...]
             Run literal argv in a one-shot PHP container without Magento services.
             Default: isolated source copy, no Git; --write grants project writes;
             --git grants Git metadata (writable only with --write). Vendor is protected.
             Project code is trusted with the access you grant; no host HOME/socket is mounted.
+  hooks install [--composer-dir <relative-dir>] [--write] [--require-coverage-driver] [--shared]
+  hooks uninstall [--shared]
+            Opt into a managed pre-commit GrumPHP gate. Never overwrites another hook or
+            changes core.hooksPath. Linked worktrees share hooks: install requires --shared.
+            Existing custom hooks need manual composition. Uninstall removes only an
+            unchanged managed hook. Coverage preflight needs a capable runner image.
   batches show <batch-id> [--json]
             Verify private batch evidence and observe current completion/liveness.
   graphql [--sandbox-id <token>] [--adapter rancho] [--no-wait] [--config <file>]
@@ -128,6 +134,7 @@ m2t_main() {
     test) m2t_cmd_test "$@" ;;
     unit) m2t_cmd_unit "$@" ;;
     exec) m2t_cmd_exec "$@" ;;
+    hooks) m2t_cmd_hooks "$@" ;;
     graphql) m2t_cmd_graphql "$@" ;;
     down) m2t_cmd_down "$@" ;;
     reset) m2t_cmd_reset "$@" ;;
