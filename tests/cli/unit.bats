@@ -1,0 +1,99 @@
+#!/usr/bin/env bats
+bats_require_minimum_version 1.5.0
+load helpers
+
+setup() {
+  common_setup
+  make_worktree "$BATS_TEST_TMPDIR/wt"
+  cd "$BATS_TEST_TMPDIR/wt"
+}
+
+@test "unit needs a path and rejects conflicting config/report flags before Docker" {
+  run "$M2T_BIN" unit
+  [ "$status" -eq 64 ]
+  run "$M2T_BIN" unit --bootstrap /tmp/bootstrap.php app/code
+  [ "$status" -eq 64 ]
+  run "$M2T_BIN" unit -cother.xml app/code
+  [ "$status" -eq 64 ]
+  run "$M2T_BIN" unit --log-junit /tmp/report.xml app/code
+  [ "$status" -eq 64 ]
+  run "$M2T_BIN" unit --config app/code
+  [ "$status" -eq 64 ]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "unit usage includes the default XML and empty selection semantics" {
+  run "$M2T_BIN" help
+  [ "$status" -eq 0 ]
+  [[ $output == *'unit [--config'* ]]
+  [[ $output == *'src/dev/tests/unit/phpunit.xml.dist'* ]]
+  [[ $output == *'Empty/skipped-only selections exit 64'* ]]
+}
+
+@test "unit value options remain argv and no service stack is invoked" {
+  stub_docker '
+case $1 in
+  compose|version|volume) exit 0 ;;
+  image) [[ $2 == inspect ]] && { [[ ${*: -1} == "{{.Id}}" ]] && echo image-id; exit 0; } ;;
+  run) [[ " $* " == *" -f /v/.m2t-complete "* ]] && exit 0; echo container-id ;;
+  exec) exit 0 ;;
+  rm) exit 0 ;;
+esac
+exit 0'
+  # A cache hit avoids credentials and keeps this test focused on argv/mount wiring.
+  run --separate-stderr "$M2T_BIN" unit --config 'custom xml.dist' \
+    'app/code/Module/Test/Unit Test.php' --filter 'method with spaces'
+  [ "$status" -eq 0 ]
+  [[ $stderr == *'vendor cache hit:'* ]]
+  [[ $stderr == *'unit snapshot: started'* ]]
+  [[ $stderr == *'unit cleanup: done'* ]]
+  grep -F -- '--network none' "$DOCKER_LOG"
+  grep -F -- ':/src:ro' "$DOCKER_LOG"
+  grep -F -- ':/app/src/vendor:ro' "$DOCKER_LOG"
+  grep -F -- 'm2t-unit --config custom xml.dist -- app/code/Module/Test/Unit Test.php --filter method with spaces' "$DOCKER_LOG"
+  ! grep -E 'services|compose .*up|COMPOSER_AUTH' "$DOCKER_LOG"
+}
+
+@test "a failing PHPUnit retains its status while exporting only the requested report" {
+  stub_docker '
+case $1 in
+  compose|version|volume|rm) exit 0 ;;
+  image) [[ ${*: -1} == "{{.Id}}" ]] && echo image-id; exit 0 ;;
+  run) [[ " $* " == *" -f /v/.m2t-complete "* ]] && exit 0; echo container-id ;;
+  exec)
+    [[ " $* " == *" m2t-unit "* ]] && exit 1
+    [[ " $* " == *" cat /app/unit-junit.xml"* ]] && { echo "<testsuite tests=\"1\" />"; exit 0; }
+    exit 0 ;;
+esac
+exit 0'
+  report="$BATS_TEST_TMPDIR/report.xml"
+  run --separate-stderr "$M2T_BIN" unit --junit "$report" app/code/Test.php
+  [ "$status" -eq 1 ]
+  [ "$(cat "$report")" = '<testsuite tests="1" />' ]
+  [[ $stderr == *'unit PHPUnit: failed'* ]]
+  [[ $stderr == *'unit cleanup: done'* ]]
+}
+
+@test "TERM removes only the invocation container and returns interruption status" {
+  stub_docker '
+case $1 in
+  compose|version|volume|rm) exit 0 ;;
+  image) [[ ${*: -1} == "{{.Id}}" ]] && echo image-id; exit 0 ;;
+  run) [[ " $* " == *" -f /v/.m2t-complete "* ]] && exit 0; echo container-id ;;
+  exec) [[ " $* " == *" m2t-unit "* ]] && { echo running >"$BATS_TEST_TMPDIR/running"; sleep 1; }; exit 0 ;;
+esac
+exit 0'
+  "$M2T_BIN" unit app/code/Test.php >"$BATS_TEST_TMPDIR/stdout" 2>"$BATS_TEST_TMPDIR/stderr" &
+  pid=$!
+  for _ in {1..100}; do
+    [[ ! -e $BATS_TEST_TMPDIR/running ]] || break
+    sleep 0.05
+  done
+  [ -e "$BATS_TEST_TMPDIR/running" ]
+  kill -TERM "$pid"
+  result=0
+  wait "$pid" || result=$?
+  [ "$result" -eq 130 ]
+  grep -E '^rm -f -v m2t-unit-' "$DOCKER_LOG"
+  [[ $(grep -c '^rm -f -v m2t-unit-' "$DOCKER_LOG") -eq 1 ]]
+}

@@ -16,6 +16,8 @@ rm -f "${runtime[@]/#//app}"
 skipped=("${runtime[@]}" /.git /src/vendor /src/generated /src/var /src/dev/tests/integration/tmp)
 if [[ ${M2T_SCOPE:-integration} == graphql ]]; then
   phase="GraphQL snapshot"
+elif [[ ${M2T_SCOPE:-integration} == unit ]]; then
+  phase="unit snapshot"
 else
   phase="integration snapshot"
   # Integration keeps its separately deployed Magento test modules intact.
@@ -31,7 +33,7 @@ rsync -a --delete --chown=m2t:m2t "${skipped[@]/#/--exclude=}" /src/ /app/ \
 # API-functional PHPUnit can deploy partial Magento/TestModule* trees and be killed before
 # teardown. The functional sync must delete those leftovers (or restore tracked modules)
 # before Magento DI is inspected; integration retains its existing exclusion above.
-mkdir -p /app/src/app/code/Magento
+mkdir -p /app/src/app/code/Magento /app/src/dev/tests/unit/tmp
 # Volume roots and their parents in the snapshot belong to the runner user.
 chown m2t:m2t /app /app/src/generated /app/src/var /app/src/app/code/Magento \
-  /app/src/dev/tests/integration/tmp
+  /app/src/dev/tests/integration/tmp /app/src/dev/tests/unit/tmp
