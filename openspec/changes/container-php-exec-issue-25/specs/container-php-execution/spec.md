@@ -52,11 +52,15 @@ Default execution SHALL use an isolated writable copy of the selected source wit
 - **THEN** only the latter grants writable Git metadata; the first two do not change the host index or shared Git metadata
 
 ### Requirement: Compatible dependency preparation without Magento services
-`exec` SHALL reuse the selected runner image and an immutable, complete vendor entry compatible with the selected Composer manifest, lock, directory and image when dependencies are needed. It SHALL NOT use an arbitrary host `vendor`, start integration/GraphQL services, or modify the existing commands' cache keys and permissions. Projects without a lock SHALL still be able to run tools not requiring vendor, with the missing dependency diagnosed if required.
+`exec` SHALL reuse the runner image and reuse complete, immutable vendor only when all build inputs are covered by its cache identity or proven unchanged. Otherwise it SHALL build fresh disposable vendor. It SHALL NOT use host `vendor`, start Magento services or change existing commands' cache keys/permissions. Without a lock it SHALL allow tools not requiring vendor; missing dependencies SHALL not be reported as success.
 
-#### Scenario: Compatible cache reused, changed lock invalidates
-- **WHEN** the same locked project runs twice and then changes `composer.lock` or runner image
-- **THEN** the second run reuses the completed compatible entry and the changed input cannot reuse that entry
+#### Scenario: Proven-compatible non-path cache reused, changed lock invalidates
+- **WHEN** a locked project without local `path` repositories, local-input-dependent scripts or plugins runs twice with a complete vendor entry and otherwise unchanged build inputs, then changes `composer.lock` or runner image
+- **THEN** the second run reuses only that proven-compatible entry, while the changed lock/image cannot reuse it
+
+#### Scenario: Local-input-dependent script or plugin without a path repository
+- **WHEN** a locked non-path project has a Composer install script or plugin that reads a mutable local file, changes only that file after a run, and runs again with unchanged manifest and lock
+- **THEN** the second run uses a fresh build (or an entry whose identity demonstrably covers that file) and observes the updated output, not a stale vendor cache hit
 
 #### Scenario: Same-project path package changes without a lock change
 - **WHEN** a locked Composer project declares a local `path` repository, runs a tool, changes that repository's package files without modifying `composer.json` or `composer.lock`, and runs again
