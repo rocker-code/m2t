@@ -20,6 +20,11 @@ Garantias:
 Foi criado para o repositório Magento 2 do Rancho das Figueiras, em que a raiz Magento é `src/`.
 Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 
+> A reorganização da documentação está em preparação: consulte o
+> [candidato ao README curto](docs/README.quickstart.md) e o
+> [inventário das páginas Wiki](docs/documentation-inventory.md). A publicação
+> ainda precisa ser verificada; esta referência completa permanece disponível.
+
 ## Sumário
 
 - [Requisitos](#requisitos)
