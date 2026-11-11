@@ -242,6 +242,46 @@ Quando terminar de trabalhar nessa worktree:
 m2t down
 ```
 
+## Ferramentas PHP genéricas (`m2t exec`)
+
+Sem PHP/Composer no host ou serviços Magento, execute um argv literal no diretório Composer:
+
+```sh
+m2t exec -- php -v
+m2t exec -- composer validate
+m2t --worktree /caminho/projeto exec --composer-dir packages/tool -- php -v
+m2t exec -- vendor/bin/grumphp run
+```
+
+O projeto pode ter `composer.json` na raiz, em `src/` ou num subdiretório escolhido
+com `--composer-dir`. Para projetos sem Git com Composer apenas em um subdiretório,
+informe também `--worktree` apontando à raiz. Opções de `exec` vêm **antes** de `--`;
+o programa e argumentos posteriores são passados literalmente, sem shell implícito
+(`m2t exec -- sh -c '...'` solicita shell explicitamente). `--worktree` é opção global.
+
+Por padrão, o código executa sobre cópia descartável, sem `.git`, vendor do host nem
+arquivos de runtime conhecidos (`auth.json`, `.env`, `app/etc/env.php` relativos ao
+diretório Composer e os dois arquivos da raiz). `--write` monta a raiz real com
+permissão de escrita do UID/GID do usuário; **o comando pode editar arquivos e ler
+segredos presentes no projeto**. `--git` dá acesso de leitura ao gitdir/common-dir,
+inclusive linked worktrees; somente `--write --git` concede escrita no índice/refs.
+Sem `--git`, a entrada `.git` da raiz é mascarada. Evite executar código não confiável
+com acessos concedidos: `exec` não é um sandbox de segurança contra o código do projeto.
+HOME, credenciais do host e socket Docker não são montados. Credenciais Composer
+configuradas (`COMPOSER_AUTH` ou `M2T_COMPOSER_AUTH_FILE`) chegam apenas ao builder,
+nunca ao processo da ferramenta. O comando roda em container sem serviços Magento;
+o vendor compartilhado fica somente-leitura, e um vendor ausente do checkout não
+é instalado no host. Repositórios `path` e scripts/plugins com entradas locais
+mutáveis constroem vendor descartável em **cada** invocação; somente entradas
+locked comprovadamente compatíveis usam cache. Sem lock, não há instalação e o
+vendor do host é mascarado quando presente. Preparação com falha interrompe antes
+da ferramenta. Saída nativa, stdin, código de saída e interrupção são preservados;
+etapas de projeto/imagem/cópia/vendor/acesso/Git/processo/limpeza aparecem ao vivo
+no stderr, inclusive em pipe/CI, sem imprimir argv ou auth. O processo não registra
+histórico `m2t runs` v1. Verifique UID/userns e permissões do volume em Docker rootless.
+`m2t gc` remove também caches genéricos de vendor sem uso, mas preserva uma
+invocação em curso por lock; volumes descartáveis saem ao terminar `exec`.
+
 ## Uso no dia a dia
 
 ### Testes unitários Magento (sem serviços)

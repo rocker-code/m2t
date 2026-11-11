@@ -7,7 +7,7 @@ source /m2t/lib/common.sh
 # every locked package's requirements and the root requirements (`composer check-platform-reqs
 # --lock`), plus the root platform recorded in the lock, which `composer install` also enforces.
 m2t_check_platform() {
-  local output unmet=
+  local output unmet= lock_label=${2:-src/composer.lock}
   if ! output=$(cd "$1" && composer check-platform-reqs --lock --no-interaction 2>&1); then
     unmet=$(grep -Ei 'failed|missing' <<<"$output" || printf '%s\n' "$output")
   fi
@@ -32,7 +32,7 @@ m2t_check_platform() {
   ' "$1")
   [[ -n ${unmet//[[:space:]]/} ]] || return 0
   m2t_error "platform mismatch: this runner (PHP $(php -r 'echo PHP_VERSION;')) does not satisfy" \
-    "src/composer.lock; unmet requirements:"
+    "$lock_label; unmet requirements:"
   grep -v '^[[:space:]]*$' <<<"$unmet" | sed 's/^/  /' >&2
   exit "$M2T_EX_PLATFORM"
 }

@@ -20,6 +20,11 @@ Commands:
             config is src/dev/tests/unit/phpunit.xml.dist; --config is relative to
             src/dev/tests/unit. --filter and other PHPUnit options retain their values.
             Empty/skipped-only selections exit 64. No persistent run history is created.
+  exec [--composer-dir <relative-dir>] [--write] [--git] -- <program> [args...]
+            Run literal argv in a one-shot PHP container without Magento services.
+            Default: isolated source copy, no Git; --write grants project writes;
+            --git grants Git metadata (writable only with --write). Vendor is protected.
+            Project code is trusted with the access you grant; no host HOME/socket is mounted.
   batches show <batch-id> [--json]
             Verify private batch evidence and observe current completion/liveness.
   graphql [--sandbox-id <token>] [--adapter rancho] [--no-wait] [--config <file>]
@@ -62,6 +67,8 @@ Progress: test and graphql print selection, stage start/result and (PHPUnit 10+)
           If per-test tracing is unavailable, one warning is printed; tests still run.
           unit prints image, vendor, snapshot, PHPUnit and cleanup stages in non-TTY logs;
           native PHPUnit output is streamed. Only --junit exports a host report.
+          exec prints project/image/vendor/access/Git/tool/cleanup stages live, including
+          pipes without a TTY; the launched program's native exit code is returned.
 
 Exit codes:
 EOF
@@ -120,6 +127,7 @@ m2t_main() {
     help) m2t_usage ;;
     test) m2t_cmd_test "$@" ;;
     unit) m2t_cmd_unit "$@" ;;
+    exec) m2t_cmd_exec "$@" ;;
     graphql) m2t_cmd_graphql "$@" ;;
     down) m2t_cmd_down "$@" ;;
     reset) m2t_cmd_reset "$@" ;;
@@ -142,6 +150,9 @@ m2t_cli_exit() {
   local cleanup_status=0
   if [[ -n ${M2T_UNIT_CONTAINER:-} ]]; then
     m2t_unit_cleanup || cleanup_status=$?
+  fi
+  if [[ -n ${M2T_EXEC_VOLUMES:-} || -n ${M2T_EXEC_CONTAINER:-} ]]; then
+    m2t_exec_cleanup || cleanup_status=$?
   fi
   if ((status == 0 && cleanup_status != 0)); then status=$cleanup_status; fi
   m2t_run_finalize "$status" || true

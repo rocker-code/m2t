@@ -40,3 +40,27 @@ setup() {
   ! grep -q '^rm ' "$DOCKER_LOG"
   ! grep -q '^volume rm' "$DOCKER_LOG"
 }
+
+@test "gc retains an active exec vendor cache then removes it after the invocation lock releases" {
+  stub_docker '
+    case "$*" in
+      "volume ls -q --filter label=m2t.kind=exec-vendor") echo m2t-exec-vendor-fixture ;;
+      "run --rm --network none -v m2t-exec-vendor-fixture:/v/0:ro alpine:3 du -sb /v")
+        printf "0\t/v\n" ;;
+    esac
+    exit 0'
+  lock="$(m2t_state_dir)/locks/exec-vendor-fixture.lock"
+  bash -c 'exec 9>>"$1"; flock 9; exec sleep 30' _ "$lock" &
+  holder=$!
+  sleep 0.3
+  run --separate-stderr "$M2T_BIN" gc
+  [ "$status" -eq 0 ]
+  [[ $stderr == *'kept exec vendor cache fixture'* ]]
+  ! grep -q '^volume rm m2t-exec-vendor-fixture' "$DOCKER_LOG"
+  kill "$holder"
+  wait "$holder" 2>/dev/null || true
+  run --separate-stderr "$M2T_BIN" gc
+  [ "$status" -eq 0 ]
+  [[ $stderr == *'removed exec vendor cache fixture'* ]]
+  grep -q '^volume rm m2t-exec-vendor-fixture' "$DOCKER_LOG"
+}

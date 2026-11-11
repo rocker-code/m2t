@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Generic, service-free Composer build from the same sanitized source snapshot.
+set -euo pipefail
+# shellcheck source=/dev/null
+source /m2t/bin/m2t-lib.sh
+# shellcheck source=/dev/null
+source /m2t/bin/m2t-snapshot-lib.sh
+
+composer_dir=${M2T_EXEC_COMPOSER_DIR:-}
+out=/m2t/vendor-out
+rm -f "$out/.m2t-complete"
+find "$out" -mindepth 1 -delete
+mapfile -t excluded < <(m2t_snapshot_runtime_paths "/${composer_dir:+$composer_dir/}")
+excluded+=(/.env /auth.json '/.git' '*/.git' '*/vendor' '*/generated' '*/var')
+m2t_snapshot_preflight 'exec vendor build' "$M2T_EX_VENDOR" /project '' "${excluded[@]}"
+rsync -a --no-owner --no-group "${excluded[@]/#/--exclude=}" /project/ /build/
+cd "/build${composer_dir:+/$composer_dir}"
+m2t_check_platform "$PWD" "${composer_dir:+$composer_dir/}composer.lock"
+composer install --no-interaction --no-progress || m2t_die "$M2T_EX_VENDOR" 'exec composer install failed'
+[[ -d vendor ]] || m2t_die "$M2T_EX_VENDOR" 'exec composer install did not produce vendor'
+# Validate all links before dereferencing path repositories into a self-contained vendor.
+while IFS= read -r -d '' link; do
+  target=$(realpath -e -- "$link") || m2t_die "$M2T_EX_VENDOR" 'exec vendor contains a dangling symlink'
+  case $target in /build/*) ;; *) m2t_die "$M2T_EX_VENDOR" 'exec vendor symlink escapes the source snapshot' ;; esac
+done < <(find vendor -type l -print0)
+rsync -aL --no-owner --no-group --omit-dir-times vendor/ "$out/"
+chmod -R a+rX "$out"
+touch "$out/.m2t-complete"
