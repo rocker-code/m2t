@@ -77,11 +77,10 @@ m2t_exec_vendor_class() {
   # install, where Composer itself validates the manifest. No reuse with scripts/plugins/path.
   # Escaped JSON keys/values (including Unicode-escaped "scripts" or "path")
   # cannot safely be classified by a text scan: build fresh instead.
-  if grep -Fq '\' "$M2T_EXEC_PROJECT/$M2T_EXEC_DIR/composer.json" \
-      "$M2T_EXEC_PROJECT/$M2T_EXEC_DIR/composer.lock" \
+  local dir=${1:-$M2T_EXEC_PROJECT}/${M2T_EXEC_DIR:+$M2T_EXEC_DIR/}
+  if grep -Fq "\\" "${dir}composer.json" "${dir}composer.lock" \
       || grep -Eiq '"(repositories|path|scripts|allow-plugins|composer-plugin|autoload|extra|config)"|"type"[[:space:]]*:[[:space:]]*"composer-plugin"' \
-      "$M2T_EXEC_PROJECT/$M2T_EXEC_DIR/composer.json" \
-      "$M2T_EXEC_PROJECT/$M2T_EXEC_DIR/composer.lock"; then
+      "${dir}composer.json" "${dir}composer.lock"; then
     printf fresh
   else
     printf cached
@@ -89,20 +88,43 @@ m2t_exec_vendor_class() {
 }
 
 m2t_exec_cache_key() {
-  local dir="$M2T_EXEC_PROJECT/${M2T_EXEC_DIR:+$M2T_EXEC_DIR/}"
-  printf '%s\0%s\0%s\0%s' "$M2T_RUNNER_IMAGE_ID" "$M2T_EXEC_DIR" \
-    "$(sha256sum <"${dir}composer.json")" "$(sha256sum <"${dir}composer.lock")" \
+  local stamp=${1:-$(m2t_exec_manifest_stamp)}
+  printf '%s\0%s\0%s' "$M2T_RUNNER_IMAGE_ID" "$M2T_EXEC_DIR" "$stamp" \
     | sha256sum | cut -c1-16
 }
 
 m2t_exec_manifest_stamp() {
   local dir="$M2T_EXEC_PROJECT/${M2T_EXEC_DIR:+$M2T_EXEC_DIR/}"
-  sha256sum -- "${dir}composer.json" \
+  sha256sum <"${dir}composer.json" \
     || m2t_die "$M2T_EX_CONFIG" 'exec: cannot read Composer manifest'
   if [[ -f ${dir}composer.lock ]]; then
-    sha256sum -- "${dir}composer.lock" \
+    sha256sum <"${dir}composer.lock" \
       || m2t_die "$M2T_EX_CONFIG" 'exec: cannot read Composer lock'
+  else
+    printf 'no-lock\n'
   fi
+}
+
+m2t_exec_snapshot_stamp() {
+  docker run --rm --network none -v "$1:/project:ro" --entrypoint bash \
+    "$M2T_RUNNER_IMAGE" -c '
+      set -e
+      dir=/project/${1:+$1/}
+      sha256sum <"${dir}composer.json"
+      if [[ -f ${dir}composer.lock ]]; then
+        sha256sum <"${dir}composer.lock"
+      else
+        printf "no-lock\n"
+      fi' _ "$M2T_EXEC_DIR"
+}
+
+m2t_exec_snapshot_class() {
+  # Classify exactly the bytes in the copied volume, not a moving host path.
+  docker run --rm --network none -v "$1:/project:ro" --entrypoint bash \
+    "$M2T_RUNNER_IMAGE" -c "$(declare -f m2t_exec_vendor_class)
+      M2T_EXEC_PROJECT=/project
+      M2T_EXEC_DIR=\$1
+      m2t_exec_vendor_class" _ "$M2T_EXEC_DIR"
 }
 
 m2t_exec_volume() {
@@ -134,7 +156,7 @@ m2t_exec_git_mounts() {
 }
 
 m2t_cmd_exec() {
-  local composer_dir='' arg status=0 uid gid token source_volume vendor_volume='' mode manifest_stamp
+  local composer_dir='' arg status=0 uid gid token source_volume vendor_volume='' mode manifest_stamp snapshot_stamp
   M2T_EXEC_WRITE=0; M2T_EXEC_GIT=0; M2T_EXEC_VOLUMES=; M2T_EXEC_CONTAINER=
   M2T_EXEC_CREATED_VENDOR_DIR=; M2T_EXEC_CACHE_FD=
   while (($#)); do
@@ -192,15 +214,20 @@ m2t_cmd_exec() {
   docker run --rm --network none -u root -v "$source_volume:/project" \
     --entrypoint chmod "$M2T_RUNNER_IMAGE" -R a+rX /project >/dev/null \
     || m2t_die "$M2T_EX_CONFIG" 'exec source copy permission setup failed'
+  snapshot_stamp=$(m2t_exec_snapshot_stamp "$source_volume") \
+    || m2t_die "$M2T_EX_CONFIG" 'exec: cannot inspect copied Composer inputs'
+  [[ $snapshot_stamp == "$manifest_stamp" ]] \
+    || m2t_die "$M2T_EX_CONFIG" 'exec: Composer inputs changed during source copy'
   [[ $(m2t_exec_manifest_stamp) == "$manifest_stamp" ]] \
     || m2t_die "$M2T_EX_CONFIG" 'exec: Composer inputs changed during source copy'
   m2t_stage_end
-  if [[ -f $M2T_EXEC_PROJECT/${M2T_EXEC_DIR:+$M2T_EXEC_DIR/}composer.lock ]]; then
+  if [[ $snapshot_stamp != *$'\n'no-lock ]]; then
     m2t_stage_start 'exec vendor'
-    mode=$(m2t_exec_vendor_class)
+    mode=$(m2t_exec_snapshot_class "$source_volume") \
+      || m2t_die "$M2T_EX_CONFIG" 'exec: cannot classify copied Composer inputs'
     if [[ $mode == cached ]]; then
       local key lockfile build_fd
-      key=$(m2t_exec_cache_key)
+      key=$(m2t_exec_cache_key "$snapshot_stamp")
       vendor_volume=m2t-exec-vendor-$key
       lockfile="$(m2t_state_dir)/locks/exec-vendor-$key.lock"
       exec {build_fd}>>"$lockfile"
@@ -219,6 +246,7 @@ m2t_cmd_exec() {
       fi
       local -a build_env=(-e "M2T_EXEC_COMPOSER_DIR=$M2T_EXEC_DIR" -e HOME=/home/exec
         -e COMPOSER_HOME=/home/exec -e COMPOSER_CACHE_DIR=/home/exec/cache)
+      if [[ $mode == cached ]]; then build_env+=(-e M2T_EXEC_CACHE_BUILD=1); fi
       if [[ -n ${COMPOSER_AUTH:-} ]]; then build_env+=(-e COMPOSER_AUTH)
       elif [[ -n ${M2T_COMPOSER_AUTH_FILE:-} ]]; then
         [[ -r $M2T_COMPOSER_AUTH_FILE ]] || m2t_die "$M2T_EX_VENDOR" 'exec Composer auth file unreadable'
@@ -232,6 +260,11 @@ m2t_cmd_exec() {
         -v "$vendor_volume:/m2t/vendor-out" "$M2T_RUNNER_IMAGE" m2t-exec-build \
         || m2t_die "$M2T_EX_VENDOR" 'exec vendor preparation failed'
       if [[ $mode == cached ]]; then
+        [[ $(m2t_exec_manifest_stamp) == "$snapshot_stamp" ]] \
+          || m2t_die "$M2T_EX_CONFIG" 'exec: Composer inputs changed during vendor preparation'
+        docker run --rm --network none -v "$vendor_volume:/m2t/vendor-out" \
+          --entrypoint touch "$M2T_RUNNER_IMAGE" /m2t/vendor-out/.m2t-complete \
+          || m2t_die "$M2T_EX_VENDOR" 'exec vendor cache publication failed'
         m2t_vendor_complete "$vendor_volume" \
           || m2t_die "$M2T_EX_VENDOR" 'exec vendor cache incomplete'
       fi
@@ -246,6 +279,8 @@ m2t_cmd_exec() {
   else
     m2t_log 'exec vendor: no lock; host vendor will be masked'
   fi
+  [[ $(m2t_exec_manifest_stamp) == "$snapshot_stamp" ]] \
+    || m2t_die "$M2T_EX_CONFIG" 'exec: Composer inputs changed during vendor preparation'
   # For a live bind, reject changes during preparation instead of running with stale vendor.
   if [[ $M2T_EXEC_WRITE == 1 ]]; then
     m2t_stage_start 'exec source recheck'
@@ -279,7 +314,7 @@ m2t_cmd_exec() {
     M2T_EXEC_ENV+=(-e GIT_CONFIG_NOSYSTEM=1 -e GIT_CONFIG_GLOBAL=/dev/null)
   fi
   local vendor_path="$M2T_EXEC_PROJECT/${M2T_EXEC_DIR:+$M2T_EXEC_DIR/}vendor"
-  if [[ -z $vendor_volume && -e $vendor_path ]]; then
+  if [[ -z $vendor_volume ]]; then
     local empty=m2t-exec-empty-$token
     m2t_exec_volume "$empty"
     vendor_volume=$empty

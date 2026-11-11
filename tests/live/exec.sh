@@ -59,6 +59,16 @@ status=$?
 set -e
 test "$status" -eq 21
 test ! -e "$project/vendor"
+unlocked=$fixture/unlocked
+mkdir -p "$unlocked"
+printf '{"name":"fixture/unlocked","require":{},"repositories":[{"packagist.org":false}]}\n' >"$unlocked/composer.json"
+set +e
+"$cli" --worktree "$unlocked" exec --write -- composer install --no-interaction --no-progress \
+  >"$output" 2>"$fixture/stages"
+status=$?
+set -e
+test "$status" -ne 0
+test ! -e "$unlocked/vendor"
 # shellcheck disable=SC2016 # Literal PHP argv and shell metacharacters are the test.
 "$cli" --worktree "$project" exec -- php -r 'echo $argv[1];' 'a;$(echo injected) "two words"' \
   >"$output" 2>"$fixture/stages"
@@ -117,6 +127,39 @@ printf '<?php echo "second\n";' >"$path/packages/local/entry.php"
 "$cli" --worktree "$path" exec -- php vendor/fixture/local/entry.php >"$output" 2>"$fixture/stages"
 grep -qx second "$output"
 grep -q 'exec vendor: fresh build' "$fixture/stages"
+
+# Change the live lock at the controlled boundary just before a cached build.
+# The snapshot's old inputs must never be published under the new key.
+moving=$fixture/moving
+mkdir -p "$moving" "$fixture/docker-wrapper"
+printf '{"name":"fixture/moving","require":{}}\n' >"$moving/composer.json"
+lock "$moving"
+real_docker=$(command -v docker)
+cat >"$fixture/docker-wrapper/docker" <<'SH'
+#!/usr/bin/env bash
+if [[ " $* " == *' m2t-exec-build '* ]]; then
+  printf '\n' >>"$M2T_RACE_LOCK"
+fi
+exec "$M2T_REAL_DOCKER" "$@"
+SH
+chmod +x "$fixture/docker-wrapper/docker"
+set +e
+PATH="$fixture/docker-wrapper:$PATH" M2T_REAL_DOCKER="$real_docker" M2T_RACE_LOCK="$moving/composer.lock" \
+  "$cli" --worktree "$moving" exec -- php -r 'echo "SHOULD-NOT-RUN";' \
+  >"$output" 2>"$fixture/stages"
+status=$?
+set -e
+test "$status" -eq 78
+test ! -s "$output"
+grep -q 'Composer inputs changed during vendor preparation' "$fixture/stages"
+"$cli" --worktree "$moving" exec -- php -r 'echo "updated-lock\n";' \
+  >"$output" 2>"$fixture/stages"
+grep -qx updated-lock "$output"
+grep -q 'exec vendor: fresh build' "$fixture/stages"
+"$cli" --worktree "$moving" exec -- php -r 'echo "cache-hit\n";' \
+  >"$output" 2>"$fixture/stages"
+grep -qx cache-hit "$output"
+grep -q 'proven-compatible cache hit' "$fixture/stages" || { cat "$fixture/stages" >&2; exit 1; }
 
 bad=$fixture/bad
 mkdir -p "$bad"

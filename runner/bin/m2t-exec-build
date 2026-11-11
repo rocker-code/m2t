@@ -25,4 +25,6 @@ while IFS= read -r -d '' link; do
 done < <(find vendor -type l -print0)
 rsync -aL --no-owner --no-group --omit-dir-times vendor/ "$out/"
 chmod -R a+rX "$out"
-touch "$out/.m2t-complete"
+if [[ ${M2T_EXEC_CACHE_BUILD:-0} != 1 ]]; then
+  touch "$out/.m2t-complete"
+fi

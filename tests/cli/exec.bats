@@ -82,12 +82,18 @@ setup() {
 @test "exec passes literal argv and original nonzero tool status without Compose" {
   export M2T_RUNNER_IMAGE=m2t-exec:stub
   export DOCKER_ARGS=$BATS_TEST_TMPDIR/tool-args
+  export DOCKER_HOST_PROJECT=$BATS_TEST_TMPDIR/project
   stub_docker '
 case $1 in
   version|rm) exit 0 ;;
   image) [[ " $* " == *" -f {{.Id}} "* ]] && echo sha256:stub; exit 0 ;;
   volume) [[ $2 == create ]] && printf "%s\n" "${*: -1}"; exit 0 ;;
   run)
+    if [[ " $* " == *" sha256sum <"* ]]; then
+      sha256sum <"$DOCKER_HOST_PROJECT/composer.json"
+      printf "no-lock\n"
+      exit 0
+    fi
     [[ " $* " == *" m2t-exec-copy "* ]] && exit 0
     [[ " $* " == *" m2t-exec-recheck "* ]] && exit 0
     [[ " $* " == *" --entrypoint "* ]] && exit 0
