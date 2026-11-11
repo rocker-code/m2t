@@ -31,7 +31,7 @@ m2t_exec_project() {
   local start=$1 explicit=$2 dir git_root matches
   dir=$(realpath -e -- "$start") || m2t_die "$M2T_EX_USAGE" 'exec project path does not exist'
   [[ -d $dir ]] || dir=$(dirname -- "$dir")
-  git_root=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || git_root=
+  git_root=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || git_root=
   if [[ -n $git_root ]]; then
     M2T_EXEC_PROJECT=$(realpath -e -- "$git_root")
   elif [[ -n $explicit && -n ${M2T_WORKTREE_ARG:-} ]]; then
@@ -135,11 +135,11 @@ m2t_exec_volume() {
 
 m2t_exec_git_mounts() {
   local gitdir common
-  [[ $(git -C "$M2T_EXEC_PROJECT" rev-parse --show-toplevel 2>/dev/null) == "$M2T_EXEC_PROJECT" ]] \
+  [[ $(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$M2T_EXEC_PROJECT" rev-parse --show-toplevel 2>/dev/null) == "$M2T_EXEC_PROJECT" ]] \
     || m2t_die "$M2T_EX_USAGE" '--git requires the selected project to be a Git top-level'
-  gitdir=$(git -C "$M2T_EXEC_PROJECT" rev-parse --absolute-git-dir) \
+  gitdir=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$M2T_EXEC_PROJECT" rev-parse --absolute-git-dir) \
     || m2t_die "$M2T_EX_CONFIG" 'exec: cannot resolve Git directory'
-  common=$(git -C "$M2T_EXEC_PROJECT" rev-parse --path-format=absolute --git-common-dir) \
+  common=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$M2T_EXEC_PROJECT" rev-parse --path-format=absolute --git-common-dir) \
     || m2t_die "$M2T_EX_CONFIG" 'exec: cannot resolve Git common directory'
   gitdir=$(realpath -e -- "$gitdir")
   common=$(realpath -e -- "$common")
@@ -153,11 +153,30 @@ m2t_exec_git_mounts() {
     M2T_EXEC_ENV+=(-e GIT_COMMON_DIR=/m2t/common)
   fi
   M2T_EXEC_ENV+=(-e GIT_DIR=/m2t/gitdir -e GIT_WORK_TREE=/project)
+  if [[ -v GIT_INDEX_FILE ]]; then
+    local index=$GIT_INDEX_FILE parent mapped
+    [[ $index == /* && $index != */ && $index != *'/../'* && $index != *'/./'* ]] \
+      || m2t_die "$M2T_EX_USAGE" 'exec: GIT_INDEX_FILE must be an absolute path inside selected Git metadata'
+    parent=$(realpath -e -- "$(dirname -- "$index")") \
+      || m2t_die "$M2T_EX_USAGE" 'exec: GIT_INDEX_FILE parent does not exist'
+    [[ $parent/$(basename -- "$index") == "$index" && ! -L $index ]] \
+      || m2t_die "$M2T_EX_USAGE" 'exec: GIT_INDEX_FILE symlink or noncanonical path is unsafe'
+    [[ ! -e $index || -f $index ]] \
+      || m2t_die "$M2T_EX_USAGE" 'exec: GIT_INDEX_FILE must be a regular file'
+    if [[ $index == "$gitdir/"* ]]; then
+      mapped=/m2t/gitdir/${index#"$gitdir/"}
+    elif [[ $index == "$common/"* ]]; then
+      mapped=/m2t/common/${index#"$common/"}
+    else
+      m2t_die "$M2T_EX_USAGE" 'exec: GIT_INDEX_FILE outside selected Git metadata'
+    fi
+    M2T_EXEC_ENV+=(-e "GIT_INDEX_FILE=$mapped")
+  fi
 }
 
 m2t_cmd_exec() {
   local composer_dir='' arg status=0 uid gid token source_volume vendor_volume='' mode manifest_stamp snapshot_stamp
-  M2T_EXEC_WRITE=0; M2T_EXEC_GIT=0; M2T_EXEC_VOLUMES=; M2T_EXEC_CONTAINER=
+  M2T_EXEC_WRITE=0; M2T_EXEC_GIT=0; M2T_EXEC_COVERAGE=0; M2T_EXEC_VOLUMES=; M2T_EXEC_CONTAINER=
   M2T_EXEC_CREATED_VENDOR_DIR=; M2T_EXEC_CACHE_FD=
   while (($#)); do
     arg=$1; shift
@@ -170,6 +189,7 @@ m2t_cmd_exec() {
         [[ -n $composer_dir ]] || m2t_die "$M2T_EX_USAGE" '--composer-dir needs a value' ;;
       --write) M2T_EXEC_WRITE=1 ;;
       --git) M2T_EXEC_GIT=1 ;;
+      --require-coverage-driver) M2T_EXEC_COVERAGE=1 ;;
       --) break ;;
       *) m2t_die "$M2T_EX_USAGE" "exec: unknown option (use -- before the program)" ;;
     esac
@@ -195,6 +215,17 @@ m2t_cmd_exec() {
   m2t_ensure_runner_image
   m2t_log "exec image: $M2T_RUNNER_IMAGE_ID"
   m2t_stage_end
+  if [[ $M2T_EXEC_COVERAGE == 1 ]]; then
+    m2t_stage_start 'exec coverage driver'
+    docker run --rm --network none --entrypoint php "$M2T_RUNNER_IMAGE" -r '
+      $xdebug = extension_loaded("xdebug") && function_exists("xdebug_info")
+        && in_array("coverage", xdebug_info("mode"), true);
+      $pcov = extension_loaded("pcov") && (bool) ini_get("pcov.enabled");
+      exit($xdebug || $pcov ? 0 : 1);
+    ' || m2t_die "$M2T_EX_CONFIG" \
+      'exec coverage driver: no enabled Xdebug coverage mode or PCOV; supply M2T_RUNNER_IMAGE with a functional coverage driver (do not disable the consumer gate)'
+    m2t_stage_end
+  fi
   uid=$(id -u); gid=$(id -g)
   token=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
   source_volume=m2t-exec-source-$token
@@ -209,6 +240,13 @@ m2t_cmd_exec() {
     -v "$M2T_EXEC_PROJECT:/source:ro" -v "$source_volume:/project" \
     "$M2T_RUNNER_IMAGE" m2t-exec-copy \
     || m2t_die "$M2T_EX_CONFIG" 'exec source copy failed'
+  # Git-aware tools that inspect .git directly (including GrumPHP) need a
+  # container-valid pointer. Only the disposable snapshot receives this link.
+  if [[ $M2T_EXEC_GIT == 1 && $M2T_EXEC_WRITE == 0 ]]; then
+    docker run --rm --network none -u "$uid:$gid" -v "$source_volume:/project" \
+      --entrypoint ln "$M2T_RUNNER_IMAGE" -s /m2t/gitdir /project/.git \
+      || m2t_die "$M2T_EX_CONFIG" 'exec: cannot expose Git pointer in disposable copy'
+  fi
   # The builder runs as the image's unprivileged m2t user; widen only the
   # disposable sanitized copy, never any file in the caller's checkout.
   docker run --rm --network none -u root -v "$source_volume:/project" \

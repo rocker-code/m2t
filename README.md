@@ -250,7 +250,7 @@ Sem PHP/Composer no host ou serviços Magento, execute um argv literal no diret�
 m2t exec -- php -v
 m2t exec -- composer validate
 m2t --worktree /caminho/projeto exec --composer-dir packages/tool -- php -v
-m2t exec -- vendor/bin/grumphp run
+m2t exec --git -- vendor/bin/grumphp run
 ```
 
 O projeto pode ter `composer.json` na raiz, em `src/` ou num subdiretório escolhido
@@ -281,6 +281,55 @@ no stderr, inclusive em pipe/CI, sem imprimir argv ou auth. O processo não regi
 histórico `m2t runs` v1. Verifique UID/userns e permissões do volume em Docker rootless.
 `m2t gc` remove também caches genéricos de vendor sem uso, mas preserva uma
 invocação em curso por lock; volumes descartáveis saem ao terminar `exec`.
+
+### GrumPHP durante `git commit`
+
+No projeto consumidor com GrumPHP em `vendor/bin` e configuração própria, use
+`m2t exec --git -- vendor/bin/grumphp run` para execução manual (adicione
+`--composer-dir src` quando necessário). `--git` é indispensável para consultar
+os arquivos staged; o índice alternativo fornecido por Git é transportado
+somente se pertencer aos metadados do checkout selecionado. Um índice externo,
+relativo ou symlink falha antes da ferramenta. O estado do índice pode mudar
+durante a preparação; não há promessa de snapshot atômico do commit.
+Na cópia descartável, `.git` é uma referência para os metadados montados; o
+checkout original não é alterado. O GrumPHP escolhe nomes staged, mas cada
+tarefa pode ler o conteúdo do working tree (por exemplo, `jsonlint`); a
+política de staged/unstaged pertence ao consumidor.
+
+Para habilitar o hook **voluntariamente** num checkout comum:
+
+```sh
+m2t hooks install                    # ou: m2t hooks install --composer-dir src
+git commit -m 'minha alteração'      # executa o gate do projeto uma vez
+m2t hooks uninstall                  # somente se o hook gerado não foi editado
+```
+
+Quando há linked worktrees, os hooks padrão são compartilhados **inclusive ao
+instalar a partir do checkout principal**: `m2t hooks install --shared`
+reconhece expressamente o efeito em todos os checkouts irmãos; o
+hook resolve o checkout que invocou o commit, e um checkout sem Composer/config
+adequados falha em vez de executar noutro projeto. `m2t hooks uninstall
+--shared` remove somente a versão gerenciada inalterada. `core.hooksPath`
+configurado (inclusive relativo) e `pre-commit` já existente nunca são
+sobrescritos nem alterados. Nesses casos, componha **manualmente** no hook
+existente, após a lógica que você já usa:
+
+```sh
+m2t --worktree "$(git rev-parse --show-toplevel)" exec --git -- vendor/bin/grumphp run
+```
+
+Se regras do consumidor precisam escrever relatório/corrigir arquivos, escolha
+explicitamente `m2t hooks install --write` (ou `m2t exec --write --git -- ...`):
+o código do projeto ganha acesso de escrita ao checkout e Git sob o UID/GID
+local, mas vendor permanece protegido. O m2t não habilita corretor, não corrige,
+não faz `git add`, chmod/chown ou commit; respeita a política do GrumPHP.
+Quando a regra exige cobertura, opte por `m2t hooks install
+--require-coverage-driver`: a imagem final precisa ter Xdebug com modo coverage
+ativado ou PCOV habilitado. A imagem padrão **não** traz esses drivers. Configure
+`M2T_RUNNER_IMAGE` com uma imagem compatível (PHP, Composer, Git, dependências e
+driver habilitado), sem remover tarefas/limiares de cobertura. O preflight falha
+antes do gate se não houver driver; passar no preflight não prova que todas as
+regras de um projeto específico, inclusive o Rancho, rodarão nesta imagem.
 
 ## Uso no dia a dia
 

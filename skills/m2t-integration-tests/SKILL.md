@@ -38,7 +38,7 @@ The worktree must use the layout where the Magento root is `src/` (it contains
 ### Generic PHP tools (no Magento installation)
 
 `m2t exec -- php -v`, `m2t exec -- composer validate`, and
-`m2t exec -- vendor/bin/grumphp run` run argv literally in the selected
+`m2t exec --git -- vendor/bin/grumphp run` run argv literally in the selected
 Composer directory. Use `m2t --worktree /path/to/project exec --composer-dir
 packages/tool -- php -v` for a custom layout; root and `src/` are inferred.
 No PHP/Composer on the host or Magento services are needed. Use an explicit
@@ -57,6 +57,21 @@ output stream live to stderr/stdout with original tool status; `exec` does not
 create durable test-run evidence. See README, “Ferramentas PHP genéricas”, for
 runtime exclusions, failure behavior and examples. Never give `--write --git`
 to a tool without explicitly accepting project and repository edits.
+
+For an opt-in GrumPHP pre-commit gate, run `m2t hooks install` in the consumer
+Git checkout (`--composer-dir src` if applicable); then use ordinary `git commit`.
+Use `m2t hooks install --shared` when linked worktrees exist, even from the
+primary checkout: their default hook slot is shared. An existing pre-commit or
+configured `core.hooksPath` requires manual composition with
+`m2t --worktree "$(git rev-parse --show-toplevel)" exec --git -- vendor/bin/grumphp run`;
+setup never overwrites/chains it. Remove only
+an unchanged managed hook with `m2t hooks uninstall` (`--shared` for linked
+worktrees, including from the primary checkout). `--write` permits consumer-owned
+Git/project edits, but m2t never
+stages or selects a fixer. For coverage-dependent gates opt into
+`--require-coverage-driver` and supply `M2T_RUNNER_IMAGE` with enabled Xdebug
+coverage mode or PCOV: the stock image lacks both and no task is disabled.
+Tool streams/progress are live in hooks and CI; see README for risks and limits.
 
 ### Magento unit tests
 

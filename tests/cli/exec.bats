@@ -115,6 +115,52 @@ exit 1'
 @test "help declares access, trust and literal command boundary" {
   run "$M2T_BIN" --help
   [ "$status" -eq 0 ]
-  [[ $output == *'exec [--composer-dir <relative-dir>] [--write] [--git] -- <program>'* ]]
+  [[ $output == *'exec [--composer-dir <relative-dir>] [--write] [--git] [--require-coverage-driver] -- <program>'* ]]
   [[ $output == *'Project code is trusted'* ]]
+}
+
+@test "Git alternate index is mapped only from selected metadata, without external mounts" {
+  repo="$BATS_TEST_TMPDIR/project"
+  git -C "$repo" init -q
+  git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.org commit --allow-empty -qm base
+  linked="$BATS_TEST_TMPDIR/linked worktree"
+  git -C "$repo" worktree add -qb linked "$linked" >/dev/null
+  gitdir=$(git -C "$linked" rev-parse --absolute-git-dir)
+  common=$(git -C "$linked" rev-parse --path-format=absolute --git-common-dir)
+  cat >"$BATS_TEST_TMPDIR/check-index" <<'SH'
+#!/usr/bin/env bash
+source "$M2T_SCRIPTS/lib/common.sh"
+source "$M2T_SCRIPTS/lib/cmd_exec.sh"
+M2T_EXEC_PROJECT=$1
+M2T_EXEC_WRITE=$2
+M2T_EXEC_MOUNTS=()
+M2T_EXEC_ENV=()
+m2t_exec_git_mounts
+printf '%s\n' "${M2T_EXEC_MOUNTS[@]}" "${M2T_EXEC_ENV[@]}"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/check-index"
+  export M2T_SCRIPTS
+  export GIT_INDEX_FILE="$gitdir/index.lock"
+  run "$BATS_TEST_TMPDIR/check-index" "$linked" 0
+  [ "$status" -eq 0 ]
+  [[ $output == *"GIT_INDEX_FILE=/m2t/gitdir/index.lock"* && $output == *'readonly'* ]]
+  export GIT_DIR="$repo/.git" GIT_WORK_TREE="$repo"
+  run "$BATS_TEST_TMPDIR/check-index" "$linked" 0
+  [ "$status" -eq 0 ]
+  [[ $output == *"src=$gitdir,dst=/m2t/gitdir"* ]]
+  unset GIT_DIR GIT_WORK_TREE
+  export GIT_INDEX_FILE="$common/alternate-index"
+  run "$BATS_TEST_TMPDIR/check-index" "$linked" 1
+  [ "$status" -eq 0 ]
+  [[ $output == *"GIT_INDEX_FILE=/m2t/common/alternate-index"* ]]
+  export GIT_INDEX_FILE="$BATS_TEST_TMPDIR/outside"
+  run "$BATS_TEST_TMPDIR/check-index" "$linked" 0
+  [ "$status" -eq 64 ]
+  ln -s index "$gitdir/linked-index"
+  export GIT_INDEX_FILE="$gitdir/linked-index"
+  run "$BATS_TEST_TMPDIR/check-index" "$linked" 0
+  [ "$status" -eq 64 ]
+  export GIT_INDEX_FILE="$gitdir/../index"
+  run "$BATS_TEST_TMPDIR/check-index" "$linked" 0
+  [ "$status" -eq 64 ]
 }
