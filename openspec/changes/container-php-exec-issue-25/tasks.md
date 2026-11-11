@@ -7,13 +7,14 @@
 
 ## 2. Source and Git authority
 
-- [ ] 2.1 Create disposable isolated source copy and explicit writable bind, overlay immutable/empty vendor, mask `.git` when Git is not authorized, enforce caller UID/GID and cleanup; verify before/after content/index/modes and failed preparation in Bats plus disposable Docker smoke.
+- [ ] 2.1 Create disposable isolated source copy and explicit writable bind, overlay immutable/empty vendor, mask `.git` when Git is not authorized, enforce caller UID/GID and cleanup; use the same Composer-directory-mapped runtime exclusions as the builder, and verify before/after content/index/modes plus root/src mode-000 secrets and retained templates with Bats and disposable Docker smoke.
 - [ ] 2.2 Resolve verified gitdir/common-dir and configure in-container Git context for `--git`; prove ordinary and linked worktree (including external common-dir and whitespace path), staged/unstaged reads, isolated Git-index write rejection, and explicit `--write --git` write in temporary Git repositories.
 
 ## 3. Dependency and credential boundary
 
-- [ ] 3.1 Reuse image and implement generic locked vendor identity/build and skip-without-lock behavior without changing legacy key/builder semantics; verify compatible reuse, changed lock/image, path repositories and incomplete install with focused `tests/cli/vendor.bats`/runner cases and a public Composer Docker fixture.
-- [ ] 3.2 Keep Composer auth exclusive to preparation and exclude known runtime secrets from snapshot; verify public no-credential build, private synthetic auth isolation, environment inspection, missing Docker/home/socket mounts and preparation failure status with focused Bats and `tests/live/no-credentials.sh`-style Docker evidence.
+- [ ] 3.1 Reuse image and implement generic locked non-path vendor key/build plus skip-without-lock without changing legacy key/builder semantics; for any Composer `path` repository build a fresh disposable, self-contained vendor per invocation (or fail preparation if that cannot be guaranteed), rechecking mutable inputs before `--write` launch; verify same-project path-package edit with unchanged json/lock, two distinct projects with identical json/lock and different path contents, non-path compatible reuse, changed lock/image, incomplete install and vendor symlink safety via focused `tests/cli/vendor.bats`/runner cases and Docker fixtures.
+- [ ] 3.2 Map the existing catalog anchored to project root and selected Composer directory for both vendor-build rsync and unreadable-input preflight, without changing legacy snapshot behavior; verify mode-000 root `auth.json`, `app/etc/env.php`, `/.env` and corresponding `src/` files are never read or copied, while `env.php.template` and other versioned inputs remain present in builder and isolated copy (`tests/runner/snapshot.bats`-style fixture plus real Docker).
+- [ ] 3.3 Keep Composer auth exclusive to preparation; verify public no-credential build, private synthetic auth isolation, environment inspection, missing Docker/home/socket mounts and preparation failure status with focused Bats and `tests/live/no-credentials.sh`-style Docker evidence.
 
 ## 4. Progress and consumer documentation
 

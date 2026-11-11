@@ -7,7 +7,7 @@ PHP/Composer tools currently require consumers to assemble Docker commands and m
 ## What Changes
 
 - Add `m2t [--worktree <path>] exec [--composer-dir <relative-dir>] [--write] [--git] -- <program> [args...]` with literal argv, generic Composer layout detection and an isolated source copy by default. `--write` grants access to the selected project's source; `--git` explicitly grants Git context, with write access to Git metadata only alongside `--write`.
-- Reuse the runner image and compatible, read-only vendor cache in a one-shot container without Magento services. Generalize only the vendor-preparation boundary needed for root/subdirectory Composer projects, preserving the existing integration/GraphQL cache identity and isolation.
+- Reuse the runner image and compatible, read-only vendor cache in a one-shot container without Magento services. Map the existing runtime-file exclusion catalog to the selected Composer directory (including the project root), and rebuild path-repository dependencies in disposable storage for every invocation instead of trusting a manifest/lock-only cache. Preserve the existing integration/GraphQL cache identity and isolation.
 - Stream safe stage diagnostics and the command's native streams by default, preserve interactive input/TTY when available, forward interruptions and return the tool's status without reporting preparation failures as tool results. Do not propagate Composer preparation credentials, host HOME, Docker socket or incidental Git metadata to the tool.
 - Document access, trust, layout, progress and limitations in the CLI help, README and existing agent skill. Prove behavior with targeted CLI/Git and Docker smoke cases.
 

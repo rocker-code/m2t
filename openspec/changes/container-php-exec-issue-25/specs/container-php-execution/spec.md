@@ -58,6 +58,14 @@ Default execution SHALL use an isolated writable copy of the selected source wit
 - **WHEN** the same locked project runs twice and then changes `composer.lock` or runner image
 - **THEN** the second run reuses the completed compatible entry and the changed input cannot reuse that entry
 
+#### Scenario: Same-project path package changes without a lock change
+- **WHEN** a locked Composer project declares a local `path` repository, runs a tool, changes that repository's package files without modifying `composer.json` or `composer.lock`, and runs again
+- **THEN** the second tool observes the updated package; no cached vendor entry from the first invocation is reused
+
+#### Scenario: Distinct projects with matching manifests and path repositories
+- **WHEN** two projects have identical Composer manifests and locks but different bytes in their local `path` repository packages
+- **THEN** each tool observes its own package and cannot use the other project's vendor entry
+
 #### Scenario: No lock and no Magento
 - **WHEN** a standalone Composer project without `composer.lock` runs `php -v` or `composer validate`
 - **THEN** neither command is blocked by vendor preparation nor starts Magento services
@@ -67,7 +75,7 @@ Default execution SHALL use an isolated writable copy of the selected source wit
 - **THEN** the tool never runs, the phase is identified, and the CLI exits with a nonzero preparation status rather than claiming the tool failed
 
 ### Requirement: Credentials and runtime access boundary
-Composer credentials SHALL be available only to dependency preparation when explicitly configured, not inherited by the executed tool. `exec` SHALL NOT mount host HOME, auth files, Docker socket or incidental Git metadata. Host runtime files excluded by the existing Magento snapshot catalog SHALL not be copied by `exec`; the CLI SHALL document that user code and other accessible project files can be read and that `--write` and `--git` widen authority.
+Composer credentials SHALL be available only to dependency preparation when explicitly configured, not inherited by the executed tool. `exec` SHALL NOT separately mount host HOME, credential files, Docker socket or incidental Git metadata. Known host runtime files SHALL not be copied into isolated execution; `--write` intentionally exposes project files, including secrets present in that project, and `--git` widens authority to Git metadata. The CLI SHALL document these limits.
 
 #### Scenario: Private install versus executed environment
 - **WHEN** vendor preparation uses `COMPOSER_AUTH` or `M2T_COMPOSER_AUTH_FILE` and the tool then prints its environment
@@ -76,6 +84,14 @@ Composer credentials SHALL be available only to dependency preparation when expl
 #### Scenario: Known runtime exclusions
 - **WHEN** a project contains protected Magento runtime files matching the existing snapshot exclusion catalog
 - **THEN** isolated copy and dependency preparation do not read or expose those files; an explicitly writable source mount is documented as access to the consumer project, not presented as a secret sandbox
+
+#### Scenario: Root Composer layout with protected runtime files
+- **WHEN** `composer.json` is at the project root and root `auth.json` and `app/etc/env.php` are unreadable, with readable `app/etc/env.php.template` and other versioned templates
+- **THEN** isolated source preparation and vendor preparation do not read or copy either secret, reach the tool successfully, and preserve the templates in the isolated source and dependency-build copy
+
+#### Scenario: src or configured subdirectory layout with protected runtime files
+- **WHEN** Composer is in `src/` or a configured project subdirectory and its `auth.json` and `app/etc/env.php` are unreadable
+- **THEN** those files and the project-root `.env` and `auth.json` are excluded from isolated source and vendor preparation; versioned templates in the selected Composer directory remain available
 
 ### Requirement: Default live observability and documentation
 `exec` SHALL print safe live stderr progress for applicable project, image, vendor, access mode, tool, result, duration and cleanup stages without a verbose flag or TTY. Failure SHALL name its phase and original status; native output SHALL stream. Progress SHALL omit credentials, arbitrary argv and sensitive environment contents. Help, README and the agent skill SHALL describe examples and access limits.
