@@ -1,0 +1,109 @@
+# Spec Delta
+
+## Purpose
+
+Runs consumer-owned PHP and Composer tools in a one-shot container with explicit project and Git access, without requiring PHP on the host or starting Magento test services.
+
+## ADDED Requirements
+
+### Requirement: Project-agnostic command selection
+`m2t exec` SHALL accept `-- <nonempty argv>` and run that argv directly in the selected Composer directory, without implicit shell parsing. It SHALL locate a project from the current directory or global `--worktree`, support Composer at project root or `src/`, and allow `--composer-dir <project-relative-directory>` to disambiguate or select another subdirectory. A missing, escaping, or ambiguous Composer directory SHALL fail before Docker execution.
+
+#### Scenario: Root and src projects
+- **WHEN** `m2t exec -- php -v` runs from a nested directory of a root-Composer project, or `m2t exec -- composer validate` runs from a project whose only Composer file is `src/composer.json`
+- **THEN** each command runs in its own Composer directory, without Magento integration layout or PHP/Composer on the host
+
+#### Scenario: Explicit project and Composer directory
+- **WHEN** an operator specifies `--worktree <path>` and `exec --composer-dir packages/tool -- php -v`
+- **THEN** the selected project is the one containing that path and the process working directory is its `packages/tool` directory
+
+#### Scenario: Ambiguity and invalid options
+- **WHEN** a project offers competing Composer directories without an unambiguous root or `src/` selection, a relative directory escapes the project, or argv is empty
+- **THEN** the CLI exits with a usage/configuration error identifying the input that must be supplied and launches no command
+
+### Requirement: Literal tool process and stream semantics
+The CLI SHALL pass argument boundaries and metacharacters unchanged, preserve native stdout/stderr as they arrive, forward available stdin, allocate a TTY only for an interactive terminal, propagate interruptions to the container process, and return the command's actual exit code when it ran. Shell interpretation SHALL occur only if the user explicitly invokes a shell as argv.
+
+#### Scenario: Literal metacharacters
+- **WHEN** argv contains spaces, quotes, semicolons and `$()` text without an explicit shell
+- **THEN** the tool receives those literal arguments, with no command substitution or second process
+
+#### Scenario: Pipe and interactive input
+- **WHEN** the tool reads from a pipe without TTY or from an interactive terminal
+- **THEN** it receives stdin in both cases, receives a TTY only in the latter, and its output is visible before it exits
+
+#### Scenario: Failure and interruption
+- **WHEN** a tool exits nonzero, receives Ctrl-C, or fails to start
+- **THEN** its status (or conventional interrupt status 130) and native output reach the caller; the CLI never reports success from a failed launch
+
+### Requirement: Explicit source and Git access
+Default execution SHALL use an isolated writable copy of the selected source without access to the original worktree or Git metadata. `--write` SHALL grant write access to original project files under the host UID/GID, with shared vendor read-only. `--git` SHALL grant Git context read-only in isolation or writable only with `--write`, including linked-worktree gitdir and common-dir. No mode SHALL automatically stage, commit, chmod or chown the worktree.
+
+#### Scenario: Default copy versus authorized edit
+- **WHEN** a tool edits a file in default mode and the same tool runs with `--write`
+- **THEN** the default edit stays inside disposable storage, whereas the explicitly writable run updates the selected host file under the caller's UID/GID and does not write shared vendor
+
+#### Scenario: Linked-worktree Git metadata
+- **WHEN** a linked worktree stores `.git` as a file pointing outside its source root and the operator supplies `--git`
+- **THEN** Git commands see that worktree's HEAD, index and common repository correctly; without `--git` the process cannot read that Git context
+
+#### Scenario: Git permissions match access mode
+- **WHEN** a Git-aware command attempts to modify the index in isolated mode or with `--write` alone, versus with both `--write --git`
+- **THEN** only the latter grants writable Git metadata; the first two do not change the host index or shared Git metadata
+
+### Requirement: Compatible dependency preparation without Magento services
+`exec` SHALL reuse the runner image and reuse complete, immutable vendor only when all build inputs are covered by its cache identity or proven unchanged. Otherwise it SHALL build fresh disposable vendor. It SHALL NOT use host `vendor`, start Magento services or change existing commands' cache keys/permissions. Without a lock it SHALL allow tools not requiring vendor; missing dependencies SHALL not be reported as success.
+
+#### Scenario: Proven-compatible non-path cache reused, changed lock invalidates
+- **WHEN** a locked project without local `path` repositories, local-input-dependent scripts or plugins runs twice with a complete vendor entry and otherwise unchanged build inputs, then changes `composer.lock` or runner image
+- **THEN** the second run reuses only that proven-compatible entry, while the changed lock/image cannot reuse it
+
+#### Scenario: Local-input-dependent script or plugin without a path repository
+- **WHEN** a locked non-path project has a Composer install script or plugin that reads a mutable local file, changes only that file after a run, and runs again with unchanged manifest and lock
+- **THEN** the second run uses a fresh build (or an entry whose identity demonstrably covers that file) and observes the updated output, not a stale vendor cache hit
+
+#### Scenario: Same-project path package changes without a lock change
+- **WHEN** a locked Composer project declares a local `path` repository, runs a tool, changes that repository's package files without modifying `composer.json` or `composer.lock`, and runs again
+- **THEN** the second tool observes the updated package; no cached vendor entry from the first invocation is reused
+
+#### Scenario: Distinct projects with matching manifests and path repositories
+- **WHEN** two projects have identical Composer manifests and locks but different bytes in their local `path` repository packages
+- **THEN** each tool observes its own package and cannot use the other project's vendor entry
+
+#### Scenario: No lock and no Magento
+- **WHEN** a standalone Composer project without `composer.lock` runs `php -v` or `composer validate`
+- **THEN** neither command is blocked by vendor preparation nor starts Magento services
+
+#### Scenario: Broken dependency preparation
+- **WHEN** a required locked dependency install fails or leaves an incomplete cache entry
+- **THEN** the tool never runs, the phase is identified, and the CLI exits with a nonzero preparation status rather than claiming the tool failed
+
+### Requirement: Credentials and runtime access boundary
+Composer credentials SHALL be available only to dependency preparation when explicitly configured, not inherited by the executed tool. `exec` SHALL NOT separately mount host HOME, credential files, Docker socket or incidental Git metadata. Known host runtime files SHALL not be copied into isolated execution; `--write` intentionally exposes project files, including secrets present in that project, and `--git` widens authority to Git metadata. The CLI SHALL document these limits.
+
+#### Scenario: Private install versus executed environment
+- **WHEN** vendor preparation uses `COMPOSER_AUTH` or `M2T_COMPOSER_AUTH_FILE` and the tool then prints its environment
+- **THEN** the tool environment contains neither Composer credential value nor credential file path; no host HOME, auth mount or Docker socket is present
+
+#### Scenario: Known runtime exclusions
+- **WHEN** a project contains protected Magento runtime files matching the existing snapshot exclusion catalog
+- **THEN** isolated copy and dependency preparation do not read or expose those files; an explicitly writable source mount is documented as access to the consumer project, not presented as a secret sandbox
+
+#### Scenario: Root Composer layout with protected runtime files
+- **WHEN** `composer.json` is at the project root and root `auth.json` and `app/etc/env.php` are unreadable, with readable `app/etc/env.php.template` and other versioned templates
+- **THEN** isolated source preparation and vendor preparation do not read or copy either secret, reach the tool successfully, and preserve the templates in the isolated source and dependency-build copy
+
+#### Scenario: src or configured subdirectory layout with protected runtime files
+- **WHEN** Composer is in `src/` or a configured project subdirectory and its `auth.json` and `app/etc/env.php` are unreadable
+- **THEN** those files and the project-root `.env` and `auth.json` are excluded from isolated source and vendor preparation; versioned templates in the selected Composer directory remain available
+
+### Requirement: Default live observability and documentation
+`exec` SHALL print safe live stderr progress for applicable project, image, vendor, access mode, tool, result, duration and cleanup stages without a verbose flag or TTY. Failure SHALL name its phase and original status; native output SHALL stream. Progress SHALL omit credentials, arbitrary argv and sensitive environment contents. Help, README and the agent skill SHALL describe examples and access limits.
+
+#### Scenario: Slow non-TTY preparation and failing tool
+- **WHEN** a slow preparation and a tool that emits output then fails run with both streams piped
+- **THEN** relevant stages and tool output appear before completion, the failure/status and cleanup are reported, and no preparation credentials are printed
+
+#### Scenario: Image or cleanup failure
+- **WHEN** image preparation fails or cleanup encounters an error after the tool ran
+- **THEN** the log names the applicable phase; cleanup never converts an earlier nonzero tool result into success or disguises a failed preparation as a tool exit

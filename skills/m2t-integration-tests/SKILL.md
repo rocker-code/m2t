@@ -1,6 +1,6 @@
 ---
 name: m2t-integration-tests
-description: Run Magento 2 integration or unit tests from a git worktree with m2t without writing to the checkout. Integration has isolated PHP/services per worktree; unit uses a disposable service-free PHP container and compatible vendor cache. Use for Magento/Rancho test execution, reruns, isolated worktrees, sandbox/installation failures or instance cleanup. Prefer m2t over a shared stack when agents run tests concurrently.
+description: Run Magento 2 integration or unit tests from a git worktree, or generic PHP tooling via m2t exec. Integration has isolated PHP/services per worktree; unit uses a disposable service-free PHP container. Exec defaults to a disposable copy and requires explicit --write/--git for source/Git access.
 license: MIT
 compatibility: Linux host with Docker Engine and Docker Compose v2; m2t on PATH; repo.magento.com credentials for the first build of each composer.lock.
 metadata:
@@ -34,6 +34,29 @@ The worktree must use the layout where the Magento root is `src/` (it contains
    Never print, echo or write credential values yourself.
 
 ## Running tests
+
+### Generic PHP tools (no Magento installation)
+
+`m2t exec -- php -v`, `m2t exec -- composer validate`, and
+`m2t exec -- vendor/bin/grumphp run` run argv literally in the selected
+Composer directory. Use `m2t --worktree /path/to/project exec --composer-dir
+packages/tool -- php -v` for a custom layout; root and `src/` are inferred.
+No PHP/Composer on the host or Magento services are needed. Use an explicit
+`sh -c` argv only when shell syntax is really intended.
+
+By default, source is copied into a disposable volume with no Git metadata or
+host vendor. `--write` explicitly binds the selected project under your UID/GID;
+project secrets and files are readable/writable by the tool. `--git` explicitly
+grants Git context (including linked gitdir/common-dir), read-only without
+`--write`, writable only with both flags. No host HOME, auth file or Docker socket
+is mounted. Only vendor **preparation** receives configured Composer auth;
+shared vendor stays read-only and mutable path/script dependencies rebuild each
+invocation. With no lock, dependency preparation is skipped. These are access
+limits, **not** a security sandbox for untrusted project tools. Stages and native
+output stream live to stderr/stdout with original tool status; `exec` does not
+create durable test-run evidence. See README, “Ferramentas PHP genéricas”, for
+runtime exclusions, failure behavior and examples. Never give `--write --git`
+to a tool without explicitly accepting project and repository edits.
 
 ### Magento unit tests
 

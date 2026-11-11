@@ -108,6 +108,27 @@ m2t_cmd_gc() {
     exec {fd}>&- {build_fd}>&-
   done < <(docker volume ls -q --filter label=m2t.kind=vendor)
 
+  # Generic exec caches use their own lock and never change the legacy vendor
+  # key/volume lifecycle. Do not touch an active tool or an incomplete build.
+  while read -r volume; do
+    [[ $volume == m2t-exec-vendor-* ]] || continue
+    [[ -z $(docker ps -aq --filter "volume=$volume") ]] || continue
+    key=${volume#m2t-exec-vendor-}
+    exec {fd}>>"$state_dir/locks/exec-vendor-$key.lock"
+    if ! flock -n -x "$fd"; then
+      exec {fd}>&-
+      m2t_log "kept exec vendor cache $key: an invocation is using it"
+      continue
+    fi
+    size=$(m2t_volumes_size "$volume")
+    if docker volume rm "$volume" >/dev/null 2>&1; then
+      freed=$((freed + size))
+      vendors_removed=$((vendors_removed + 1))
+      m2t_log "removed exec vendor cache $key (unused), freed $(m2t_human_bytes "$size")"
+    fi
+    exec {fd}>&-
+  done < <(docker volume ls -q --filter label=m2t.kind=exec-vendor)
+
   m2t_log "gc: removed $instances_removed instance(s) and $vendors_removed vendor cache(s)," \
     "freed $(m2t_human_bytes "$freed")"
 }
