@@ -15,7 +15,12 @@ m2t_runner_source_hash() {
 # Sets M2T_RUNNER_IMAGE (reference) and M2T_RUNNER_IMAGE_ID (content ID used in vendor keys).
 m2t_ensure_runner_image() {
   if [[ -z ${M2T_RUNNER_IMAGE:-} && -z $M2T_SOURCE ]]; then
-    M2T_RUNNER_IMAGE=$M2T_PUBLISHED_IMAGE
+    if [[ -f $M2T_HOME/../../../runner-image ]]; then
+      IFS= read -r M2T_RUNNER_IMAGE < "$M2T_HOME/../../../runner-image" \
+        || m2t_die "$M2T_EX_CONFIG" "cannot read installed runner image"
+    else
+      M2T_RUNNER_IMAGE=$M2T_PUBLISHED_IMAGE
+    fi
   fi
   if [[ -z ${M2T_RUNNER_IMAGE:-} ]]; then
     M2T_RUNNER_IMAGE="m2t-runner:$(m2t_runner_source_hash)"
