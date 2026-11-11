@@ -64,3 +64,24 @@ setup() {
   [ "$status" -eq 0 ]
   [ ! -e "$hook" ]
 }
+
+@test "primary checkout with linked sibling requires shared acknowledgement" {
+  git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.org commit --allow-empty -qm base
+  linked="$BATS_TEST_TMPDIR/linked checkout"
+  git -C "$repo" worktree add -qb linked "$linked" >/dev/null
+  run "$M2T_BIN" --worktree "$repo" hooks install
+  [ "$status" -eq 64 ]
+  [[ $output == *--shared* ]]
+  [ ! -e "$hook" ]
+  run "$M2T_BIN" --worktree "$repo" hooks install --shared
+  [ "$status" -eq 0 ]
+  [ -x "$hook" ]
+  run "$M2T_BIN" --worktree "$repo" hooks install --shared
+  [ "$status" -eq 0 ]
+  run "$M2T_BIN" --worktree "$repo" hooks uninstall
+  [ "$status" -eq 64 ]
+  [ -e "$hook" ]
+  run "$M2T_BIN" --worktree "$repo" hooks uninstall --shared
+  [ "$status" -eq 0 ]
+  [ ! -e "$hook" ]
+}

@@ -304,8 +304,9 @@ git commit -m 'minha alteração'      # executa o gate do projeto uma vez
 m2t hooks uninstall                  # somente se o hook gerado não foi editado
 ```
 
-Em linked worktree, os hooks padrão são compartilhados: `m2t hooks install
---shared` reconhece expressamente o efeito em todos os checkouts irmãos; o
+Quando há linked worktrees, os hooks padrão são compartilhados **inclusive ao
+instalar a partir do checkout principal**: `m2t hooks install --shared`
+reconhece expressamente o efeito em todos os checkouts irmãos; o
 hook resolve o checkout que invocou o commit, e um checkout sem Composer/config
 adequados falha em vez de executar noutro projeto. `m2t hooks uninstall
 --shared` remove somente a versão gerenciada inalterada. `core.hooksPath`

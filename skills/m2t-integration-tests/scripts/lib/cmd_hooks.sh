@@ -2,7 +2,7 @@
 # Conservative, opt-in management of the default Git pre-commit slot.
 
 m2t_hooks_path() {
-  local project=$1 gitdir common hooks
+  local project=$1 gitdir common hooks worktrees
   project=$(realpath -e -- "$project") || m2t_die "$M2T_EX_USAGE" 'hooks: project does not exist'
   [[ $(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$project" rev-parse --show-toplevel 2>/dev/null) == "$project" ]] \
     || m2t_die "$M2T_EX_USAGE" 'hooks: --worktree must select a Git top-level'
@@ -16,8 +16,13 @@ m2t_hooks_path() {
   hooks=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$project" rev-parse --path-format=absolute --git-path hooks)
   [[ $hooks == "$common/hooks" && ! -L $hooks && ! -L $common/hooks/pre-commit ]] \
     || m2t_die "$M2T_EX_USAGE" 'hooks: unsafe or externally owned hook slot; compose manually in the existing pre-commit hook'
-  if [[ $gitdir != "$common" && $M2T_HOOK_SHARED != 1 ]]; then
-    m2t_die "$M2T_EX_USAGE" 'hooks: linked worktrees share this slot; repeat install with --shared to acknowledge siblings'
+  # The primary checkout also shares common/hooks when linked siblings exist.
+  # Consult Git's registered worktrees rather than only the selected gitdir.
+  if ! worktrees=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$project" worktree list --porcelain); then
+    m2t_die "$M2T_EX_CONFIG" 'hooks: cannot determine shared worktree scope'
+  fi
+  if [[ ( $gitdir != "$common" || $worktrees == *$'\nworktree '* ) && $M2T_HOOK_SHARED != 1 ]]; then
+    m2t_die "$M2T_EX_USAGE" 'hooks: worktrees share this slot; repeat with --shared to acknowledge siblings'
   fi
   M2T_HOOK_PATH=$hooks/pre-commit
   M2T_HOOK_PROJECT=$project
