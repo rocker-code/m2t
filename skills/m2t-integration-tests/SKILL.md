@@ -23,7 +23,8 @@ The worktree must use the layout where the Magento root is `src/` (it contains
 1. The CLI ships with this skill as `scripts/m2t` in the skill's own directory. Use `m2t` if
    `command -v m2t` finds it; otherwise run `bash <this skill's directory>/scripts/m2t ...`
    (written as `m2t` below). Check it with `m2t --help`.
-   It uses the published runner image `ghcr.io/rocker-code/m2t-runner:main`, a private
+   Global installations use their recorded immutable GHCR runner digest; legacy skill-only
+   installations fall back to `ghcr.io/rocker-code/m2t-runner:main`. Both use a private
    GitHub package: if the pull fails (exit 78 mentioning `docker login`), ask the user to run
    `docker login ghcr.io` with a token that can read packages. Never handle the token yourself.
 2. Docker must work for the current user: `docker compose version`.

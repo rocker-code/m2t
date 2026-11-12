@@ -32,6 +32,17 @@ jobs:
             skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh \
             "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/live/*.sh
 
+      - name: Distribution shell checks
+        run: |
+          for script in scripts/install.sh scripts/update.sh; do
+            sh -n "$script"
+            dash -n "$script"
+          done
+          docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -s sh scripts/install.sh scripts/update.sh
+
+      - name: Installer tests (isolated HOME, GitHub and Docker stubs)
+        run: python3 -m unittest discover -s tests/installer -p "*_test.py"
+
       - name: Benchmark report tests
         run: python3 -m unittest discover -s tests/benchmark -p "*_test.py"
 
