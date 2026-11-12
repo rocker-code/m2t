@@ -1,0 +1,84 @@
+# m2t — testes Magento 2 por worktree
+
+Execute testes de integração, unitários e GraphQL em Docker, com banco e sandbox
+isolados por worktree. O Magento usa o layout `src/`; PHP e Composer no host são
+dispensáveis. Ferramentas PHP genéricas também funcionam com outros layouts.
+
+## Instalar e atualizar
+
+Linux com `flock`, `readlink`, `realpath`, `sha256sum`, `timeout`, Docker Engine, Compose v2 e permissão de uso do Docker, Bash, Python 3,
+Git, curl e coreutils. Para este repositório privado, autentique o GitHub CLI
+(`gh auth login`, `gh auth setup-git`) com leitura do repositório e do package.
+Prepare o login do runner privado sem imprimir credenciais:
+
+```sh
+gh auth refresh -h github.com -s read:packages
+gh auth token | docker login ghcr.io -u "$(gh api user -q .login)" --password-stdin
+```
+
+Instale a versão da `main`, com CLI global e skill para Codex e OpenCode:
+
+```sh
+curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
+  -H 'Accept: application/vnd.github.raw+json' \
+  'https://api.github.com/repos/rocker-code/m2t/contents/scripts/install.sh?ref=main' | sh
+```
+
+Atualize pelo mesmo canal:
+
+```sh
+curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
+  -H 'Accept: application/vnd.github.raw+json' \
+  'https://api.github.com/repos/rocker-code/m2t/contents/scripts/update.sh?ref=main' | sh
+```
+
+No Bash, use `set -o pipefail` antes do pipeline para detectar também falhas
+de transporte do curl. Inclua `~/.local/bin` no `PATH` se necessário e confira
+`m2t --help`.
+O instalador baixa o runner correspondente à revisão instalada; a atualização
+prepara a nova versão antes de ativá-la. Veja detalhes e recuperação em
+[Instalação](https://github.com/rocker-code/m2t/wiki/Instalacao).
+
+## Primeiro teste
+
+Configure um arquivo de credenciais do `repo.magento.com` quando o cache de
+vendor precisar ser construído; não adicione credenciais ao projeto:
+
+```sh
+export M2T_COMPOSER_AUTH_FILE="$HOME/.composer/auth.json"
+cd /caminho/da/worktree
+m2t test app/code/Vendor/Module/Test/Integration --filter NomeDoTeste
+```
+
+Os caminhos de teste são relativos a `src/`. A primeira execução prepara a
+imagem, vendor e serviços; aguarde a preparação. A limpeza/reinstalação segue a
+configuração da suíte do projeto, preservando o resultado nativo do PHPUnit.
+
+```sh
+m2t unit app/code/Vendor/Module/Test/Unit
+m2t exec -- php -v
+m2t runs --limit 5
+m2t status
+m2t down
+```
+
+Para GraphQL, o adaptador disponível é específico do Rancho; outros projetos
+precisam de um adaptador revisado. Exemplo ilustrativo de seleção:
+
+```sh
+m2t graphql --adapter rancho app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
+m2t down --scope graphql
+```
+
+`down` remove a instância de integração da worktree atual e conserva o cache compartilhado de
+vendor. `exec --write` e `--git` concedem acessos explícitos: leia os limites
+antes de executar ferramentas que alteram arquivos ou Git.
+
+## Documentação
+
+- [Wiki e requisitos](https://github.com/rocker-code/m2t/wiki/Home)
+- [Uso diário e lotes](https://github.com/rocker-code/m2t/wiki/Uso-diario)
+- [Ferramentas PHP e hooks](https://github.com/rocker-code/m2t/wiki/Ferramentas-PHP-e-hooks)
+- [GraphQL e suas limitações](https://github.com/rocker-code/m2t/wiki/GraphQL)
+- [Comandos](https://github.com/rocker-code/m2t/wiki/Comandos), [configuração](https://github.com/rocker-code/m2t/wiki/Configuracao) e [diagnóstico](https://github.com/rocker-code/m2t/wiki/Solucao-de-problemas)
+- [Skill para agentes](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md) · [Desenvolvimento](https://github.com/rocker-code/m2t/wiki/Desenvolvimento)

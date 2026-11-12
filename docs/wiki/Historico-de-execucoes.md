@@ -1,0 +1,62 @@
+> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
+
+## Histórico de execuções
+
+`test` e `graphql` anunciam `m2t: run <id>` no stderr antes da preparação.
+O registro sempre ativo fica em `$XDG_STATE_HOME/m2t/runs/<id>` (padrão:
+`~/.local/state/m2t/runs`), fora dos volumes e da worktree. Inclui saída combinada
+(`output.log`), timings e o JUnit que puder ser atribuído àquela execução, mesmo
+sem `--junit`/`--timings`. Essas opções continuam exportando para seus destinos.
+Diretórios são privados (`0700`), arquivos de evidência `0600`. Falhas de telemetria
+só avisam: não substituem o status original nem tornam evidência ausente um sucesso.
+
+```sh
+m2t test --tag issue=12 --tag workflow_run=wf-example app/code/Vendor/Module/Test/Integration
+m2t runs --json --tag issue=12
+m2t runs show run-20261107T040000Z-1234abcd --json
+m2t runs fingerprint --json
+m2t runs fingerprint --run run-20261107T040000Z-1234abcd
+m2t runs export run-20261107T040000Z-1234abcd /caminho/novo-bundle
+m2t runs verify /caminho/novo-bundle
+m2t gc --runs-older-than 30d
+```
+
+Tags repetíveis aceitam somente `workflow_run`, `issue`, `stage`, sem duplicatas,
+com identificadores de até 256 caracteres seguros; nunca passe segredos nas tags.
+O JSON `m2t.run` versão inteira `1` distingue `preparing`, `running`, `detached`,
+`passed`, `failed`, `interrupted`, `incomplete`. Campos novos podem ser acrescentados;
+consumidores devem ignorá-los. Mudança de estado/tipo/significado exige nova versão.
+A consulta informa origem e horário UTC da verificação. `running`/`detached` indicam
+uma invocação runner verificada, não necessariamente um PHPUnit ainda em execução.
+Lock com PID/start identity confirma o CLI; após sua perda, só uma sessão runner
+com run ID/SID/start ticks correspondentes confirma `detached`. Lock órfão ou Docker
+indisponível deixam `incomplete`, não terminal, com resultado desconhecido e nova
+verificação possível. Só saída observada pelo CLI finaliza: 0 passa, 130 interrompe,
+demais códigos falham. JUnit passando não transforma falha posterior de restore em
+sucesso; quarentena DIRTY e precedência do erro anterior continuam válidas.
+
+A identidade usa Git sem atualizar o index, inclui alterações staged/unstaged,
+remoções, symlinks e untracked não ignorados, e compara antes/depois do snapshot
+e depois da execução. Usa o catálogo runtime de `m2t-snapshot-lib.sh`: não lê os
+arquivos runtime excluídos, mas templates, `.dist`, `config.php` e dump continuam
+inputs. Arquivo ignorado que seria copiado torna a identidade `unavailable`, sem
+registrar seu nome/conteúdo. Mudança concorrente observada torna-a `ambiguous`.
+Não há promessa de detectar alteração A→B→A entre capturas: prova definitiva exige
+checkout estável. Só um destino de relatório novo e exato é excluído das capturas;
+destinos preexistentes continuam inputs. `fingerprint --run` reproduz esse escopo
+e o tipo registrado (integração/GraphQL); sem `--run`, usa o escopo de integração.
+
+Metadados não copiam credenciais Composer, caminhos de auth, valores arbitrários de
+ambiente ou argumentos PHPUnit sensíveis; seletores não seguros são `[redacted]`.
+**Logs e JUnit não são redigidos** e podem conter segredos/dados pessoais. O export
+padrão omite ambos, remove caminhos absolutos locais dos metadados e usa nomes de
+artefatos relativos. `--include-logs` e `--include-reports` são opt-ins com aviso;
+revise todo bundle antes de compartilhar, inclusive metadados. Destino deve ser
+novo/vazio e sem symlinks. `SHA256SUMS` cobre o JSON exportado e cada artefato incluso;
+`verify` retorna 1 para alteração/ausência, e não certifica execução ainda ativa.
+Checksums provam consistência dos bytes, **não autenticidade nem suficiência** de testes.
+
+`down`, `reset` e `gc` normal preservam o histórico. Não há retenção automática.
+`gc --runs-older-than` é a limpeza explícita: só registros terminais antigos e
+desbloqueados, nunca `detached`/`incomplete` ou um CLI ativo; não remove instâncias.
+
