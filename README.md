@@ -51,6 +51,26 @@ Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 
 ## Requisitos
 
+### Diagnóstico sem alterações
+
+`m2t doctor` funciona também fora de um checkout Magento e verifica CLI, Docker,
+Compose, daemon e disponibilidade local da imagem. Dentro de uma worktree Magento,
+ou com `m2t --worktree /caminho/para/worktree doctor`, acrescenta contexto e
+**presença** de credenciais Composer (ambiente antes do arquivo), sem ler seu
+conteúdo ou verificar sua validade. A saída usa `[OK]`, `[WARN]`, `[FAIL]`,
+`[UNKNOWN]`, `[N/A]` e um resumo; 0 significa checks essenciais saudáveis,
+64 argumentos inválidos, 65 seleção explícita inválida e 78 falha ou evidência
+inconclusiva em check essencial. Uma imagem não armazenada localmente é aviso:
+use o caminho normal de configuração, não presuma falha de autenticação.
+
+O comando não cria estado, executa testes, instala dependências, faz pull/build
+ou limpa recursos. Recursos marcados pelo m2t são apenas observações agregadas:
+instâncias ativas/ocupadas, caches reutilizáveis e possíveis sobras de volumes
+descartáveis. Uma ausência de container **não prova** volume órfão; labels/locks
+ambíguos e falhas de consulta pedem verificação manual antes de qualquer ação.
+A recuperação de exec interrompido pertence à issue #36; não use uma observação
+do doctor como autorização para apagar recursos. Não há contrato `--json`.
+
 | Requisito | Como verificar |
 | --- | --- |
 | Linux com Docker Engine | `docker version` (precisa mostrar as seções Client e Server) |
@@ -249,7 +269,21 @@ m2t down
 
 ## Ferramentas PHP genéricas (`m2t exec`)
 
-Sem PHP/Composer no host ou serviços Magento, execute um argv literal no diretório Composer:
+Cada `exec` registra um recibo local no diretório de estado (`XDG_STATE_HOME/m2t`)
+e rótulos Docker para seus volumes **descartáveis**. Em INT/TERM/HUP, tenta
+limpar apenas recursos cuja identidade ainda confere; SIGKILL não executa
+finalizadores. A próxima execução no mesmo diretório de estado e daemon tenta
+recuperar volumes comprovadamente seus, com mais de 30 segundos, sem containers
+associados (inclusive parados) nem lock ativo. A varredura é limitada e falhas
+ou dúvidas são informadas, sem impedir o início de uma nova execução segura.
+Caches compartilhados não participam dessa recuperação. Volumes legados sem
+recibo verificado e recursos com identidade divergente são preservados: para
+diagnosticá-los, confira os rótulos com `docker volume inspect`, as referências
+com `docker ps -a --filter volume=<nome>` e o estado em
+`XDG_STATE_HOME/m2t/exec-receipts/` antes de qualquer decisão manual. Nunca
+execute `docker volume prune` como parte deste procedimento.
+
+Sem PHP/Composer no host ou serviços Magento, execute um argv literal:
 
 ```sh
 m2t exec -- php -v
@@ -257,6 +291,19 @@ m2t exec -- composer validate
 m2t --worktree /caminho/projeto exec --composer-dir packages/tool -- php -v
 m2t exec --git -- vendor/bin/grumphp run
 ```
+
+Somente `m2t exec -- php -v` **sem** `--worktree`, `--composer-dir`,
+`--write`, `--git` ou `--require-coverage-driver` usa o preflight independente
+de projeto (inclusive fora de uma árvore Composer). Ele usa apenas a imagem
+runner, sem cópia de fontes, vendor, mounts de projeto/Git/HOME/socket ou leitura
+de credenciais; ainda verifica Docker, cria recibo/lock de invocação e realiza
+recuperação limitada de órfãos comprovados. Os logs indicam etapas puladas e
+tempo das etapas aplicáveis (imagem, ferramenta e limpeza). Mesmo seletores
+explicitamente vazios não autorizam o preflight: `--composer-dir=` dá erro de
+uso e `--composer-dir ''`/`--worktree=` seguem a validação normal. Com qualquer
+flag acima ou argv diferente (inclusive `php --version`), prevalece o caminho
+completo e seus requisitos de Composer, autorização e cobertura. A imagem ainda
+pode precisar ser construída no primeiro uso; não há promessa de duração fixa.
 
 O projeto pode ter `composer.json` na raiz, em `src/` ou num subdiretório escolhido
 com `--composer-dir`. Para projetos sem Git com Composer apenas em um subdiretório,

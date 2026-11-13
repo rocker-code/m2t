@@ -25,6 +25,9 @@ Commands:
             Default: isolated source copy, no Git; --write grants project writes;
             --git grants Git metadata (writable only with --write). Vendor is protected.
             Project code is trusted with the access you grant; no host HOME/socket is mounted.
+            Catchable interruptions clean verified-owned resources; a later exec attempts
+            bounded recovery of old, unreferenced disposable volumes in the same state dir.
+            Ambiguous/legacy resources and caches are preserved for manual diagnosis.
   hooks install [--composer-dir <relative-dir>] [--write] [--require-coverage-driver] [--shared]
   hooks uninstall [--shared]
             Opt into a managed pre-commit GrumPHP gate. Never overwrites another hook or
@@ -43,6 +46,8 @@ Commands:
             GraphQL: remove only the selected functional instance's mutable resources.
             Both preserve shared vendor caches; --sandbox-id requires --scope graphql.
   status    List every instance: worktree, state, last run, vendor key, orphan marker.
+  doctor    Read-only prerequisites and conservative managed-resource diagnosis.
+            Outside Magento, project checks are not applicable; no setup or cleanup.
   runs [--json] [--limit N] [--tag key=value]
             List durable run history (verified state and time).
   runs show <id> [--json]
@@ -75,6 +80,7 @@ Progress: test and graphql print selection, stage start/result and (PHPUnit 10+)
           native PHPUnit output is streamed. Only --junit exports a host report.
           exec prints project/image/vendor/access/Git/tool/cleanup stages live, including
           pipes without a TTY; the launched program's native exit code is returned.
+          Cleanup failures are reported; a prior nonzero status is never hidden.
 
 Exit codes:
 EOF
@@ -98,9 +104,8 @@ m2t_require_docker() {
 }
 
 m2t_main() {
-  M2T_TMP=$(mktemp -d "${TMPDIR:-/tmp}/m2t.XXXXXX")
-  trap 'm2t_cli_exit "$?"' EXIT
   M2T_WORKTREE_ARG=
+  M2T_WORKTREE_GIVEN=0
   while [[ $# -gt 0 ]]; do
     case $1 in
       -h | --help)
@@ -110,10 +115,12 @@ m2t_main() {
       --worktree)
         [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--worktree needs a path"
         M2T_WORKTREE_ARG=$2
+        M2T_WORKTREE_GIVEN=1
         shift 2
         ;;
       --worktree=*)
         M2T_WORKTREE_ARG=${1#--worktree=}
+        M2T_WORKTREE_GIVEN=1
         shift
         ;;
       -*)
@@ -129,6 +136,12 @@ m2t_main() {
   }
   local command=$1
   shift
+  if [[ $command == doctor ]]; then
+    m2t_cmd_doctor "$@"
+    return
+  fi
+  M2T_TMP=$(mktemp -d "${TMPDIR:-/tmp}/m2t.XXXXXX")
+  trap 'm2t_cli_exit "$?"' EXIT
   case $command in
     help) m2t_usage ;;
     test) m2t_cmd_test "$@" ;;
@@ -152,13 +165,14 @@ m2t_cli_exit() {
   # Once EXIT captured the result, a second signal cannot interrupt publication
   # and turn that recorded status into a different process result. Docker probes
   # have a KILL fallback, so ignored TERM cannot make cleanup unbounded.
-  trap '' INT TERM
+  trap '' INT TERM HUP
   m2t_stage_fail "$status" || true
   local cleanup_status=0
   if [[ -n ${M2T_UNIT_CONTAINER:-} ]]; then
     m2t_unit_cleanup || cleanup_status=$?
   fi
-  if [[ -n ${M2T_EXEC_VOLUMES:-} || -n ${M2T_EXEC_CONTAINER:-} ]]; then
+  if [[ -n ${M2T_EXEC_RECEIPT:-} && -n ${M2T_EXEC_LOCK_FD:-} ]]; then
+    m2t_exec_container_capture || true
     m2t_exec_cleanup || cleanup_status=$?
   fi
   if ((status == 0 && cleanup_status != 0)); then status=$cleanup_status; fi
