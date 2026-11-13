@@ -1,0 +1,27 @@
+# Proposal
+
+## Why
+
+Issue [#35](https://github.com/rocker-code/m2t/issues/35) removes per-invocation Composer credential exports and the temptation to read `auth.json` from a consumer checkout. Today vendor builds use `COMPOSER_AUTH` or `M2T_COMPOSER_AUTH_FILE`; cached runs bypass credential checks, and `exec` uses a separate path.
+
+## What Changes
+
+- Resolve only the executing user's `$HOME/.composer/auth.json`, validate it before vendor-dependent environment preparation even on cache hits, and provide actionable, non-secret errors for missing, unreadable or malformed input.
+- **BREAKING:** Stop using `COMPOSER_AUTH` and `M2T_COMPOSER_AUTH_FILE` as credential-source overrides. Keep the secret confined to ephemeral dependency builders; never pass it to the executed tool or persist it in cache, snapshot, image or run records.
+- Keep vendor-independent commands credential-free. In particular, `m2t exec -- php -v` takes the independent fast path only when #38 delivers it; #35 does not create that fast path or weaken the existing locked-project `exec` behavior.
+- Update the CLI help, agent skill and user documentation for the fixed path, without modifying consumer projects, managing credentials or changing the global installer from #31.
+
+## Capabilities
+
+### New Capabilities
+
+- `composer-vendor-credentials`: Fixed-path credential preflight and confinement for vendor-dependent CLI operations.
+
+### Modified Capabilities
+
+- `container-php-execution`: `exec` vendor preparation and its credential boundary now use the same fixed-path policy while independent execution stays credential-free.
+- `test-run-registry`: Run records continue to omit the fixed credential path and contents, replacing the old override-specific scenario.
+
+## Impact
+
+`skills/m2t-integration-tests/scripts/lib/vendor.sh`, `cmd_exec.sh`, `cmd_test.sh`, `cmd_unit.sh`, `cmd_graphql.sh`, `cmd_batch.sh`, `cli.sh`; Bats and live test fixtures; README, Wiki and skill. No host PHP/Composer, new secret store, worktree secret copy, image change or #31 installer modification. The #31 merged installer is an onboarding coordination point, not a hard dependency for these CLI behaviors.

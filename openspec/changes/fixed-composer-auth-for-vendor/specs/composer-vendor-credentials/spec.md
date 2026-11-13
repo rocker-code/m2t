@@ -1,0 +1,51 @@
+# Spec Delta
+
+## Purpose
+
+Provides a predictable, private credential prerequisite for M2T operations that prepare Composer dependencies, independent of the chosen worktree and cache state.
+
+## ADDED Requirements
+
+### Requirement: Fixed credential source for vendor operations
+Vendor-dependent `test` (including manifest and resume), `unit`, `graphql` and locked-project `exec` SHALL read credentials only from the executor's `$HOME/.composer/auth.json`; neither old override variables nor Composer/XDG/project paths SHALL act as fallback. No host PHP or Composer SHALL be required.
+
+#### Scenario: First build across worktrees
+- **WHEN** two worktrees need dependency builds and the executing user's fixed credential file contains valid JSON
+- **THEN** each build uses that file without a per-command export or a credential copy into either worktree
+
+#### Scenario: Legacy overrides and alternate locations
+- **WHEN** the fixed file is absent but `COMPOSER_AUTH`, `M2T_COMPOSER_AUTH_FILE`, `COMPOSER_HOME`, an XDG path or a project-local `auth.json` supplies credentials
+- **THEN** vendor-dependent commands reject the missing fixed file rather than reading any alternate source
+
+### Requirement: Early prerequisite on both cold and warm paths
+Vendor-dependent operations SHALL validate the existence, readability and JSON format of the fixed file on every invocation, before image, vendor-cache or service preparation, including a complete cache or resumed batch. Failure SHALL exit nonzero with setup guidance, without changing the vendor cache or starting services; it SHALL NOT disclose file contents or credential values.
+
+#### Scenario: Warm cache without file
+- **WHEN** the compatible vendor cache exists but the fixed file is missing
+- **THEN** the operation fails before cache inspection/build or service setup and explains how to configure `$HOME/.composer/auth.json`, preserving the cache
+
+#### Scenario: Malformed or unreadable file
+- **WHEN** the fixed file is malformed JSON or cannot be read by the executing user
+- **THEN** preparation stops with a distinct safe explanation and nonzero status, without displaying its contents or mutating caches
+
+### Requirement: Builder-only secret confinement
+Credentials SHALL be passed only to an ephemeral vendor builder when a build is necessary. A cached invocation SHALL not pass them to containers. Neither execution containers, logs, process arguments, snapshots, installed images nor persistent volumes SHALL contain the credential or copied file.
+
+#### Scenario: Build and execution
+- **WHEN** a valid fixed file is used for a cold vendor build followed by test or `exec` execution
+- **THEN** only the dependency builder receives the credential; the executing tool, cache, snapshot, logs and image expose neither credential values nor file contents
+
+#### Scenario: Warm cache
+- **WHEN** the vendor cache is complete and the fixed file validates
+- **THEN** the cache is reused without creating a credential-bearing builder or exposing the credential to the runner
+
+### Requirement: Independent operations do not require Composer credentials
+Commands that do not need Composer vendor preparation SHALL operate without the credential file. A locked-project `exec` that follows the full dependency path remains vendor-dependent until a separately delivered independent path applies; #35 SHALL NOT classify arbitrary tools as independent.
+
+#### Scenario: CLI help and diagnostics
+- **WHEN** the fixed credential file is absent and the user requests `m2t --help`, `status` or an available `doctor`
+- **THEN** those commands do not require Composer authentication
+
+#### Scenario: Lockless exec and separate fast path
+- **WHEN** a lockless `exec` needs no vendor build, or `exec -- php -v` uses the independent path delivered by #38
+- **THEN** no Composer credential file is required; a locked-project command still on the full vendor path requires the file
