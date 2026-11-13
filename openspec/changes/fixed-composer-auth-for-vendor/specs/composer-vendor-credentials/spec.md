@@ -36,6 +36,17 @@ Vendor-dependent operations SHALL validate the existence, readability and JSON f
 - **WHEN** a vendor-dependent command runs without Python 3 available on its host
 - **THEN** it exits before environment preparation with a clear prerequisite error rather than silently accepting unvalidated credentials; vendor-independent commands remain usable
 
+### Requirement: Credential preflight preserves bounded exec orphan recovery
+Full-path `exec` SHALL retain #36's bounded, identity-checked recovery after Docker availability and before credential validation, even if auth is absent or invalid. Recovery and its minimal invocation receipt/lock are not vendor preparation. An auth failure SHALL NOT create a new disposable volume or prepare image, source, vendor, cache or tool; it SHALL remain nonzero regardless of recovery outcome.
+
+#### Scenario: Proven orphan and missing auth on full-path exec
+- **WHEN** an eligible, verifiably owned disposable volume from an interrupted exec exists and a later locked-project full-path `exec` has no fixed credential file
+- **THEN** bounded recovery removes that orphan under the existing identity, grace, lock and no-container-reference rules before the credential error is returned; no new disposable volume, image, source copy, vendor/cache preparation or tool execution occurs, and the credential error remains nonzero
+
+#### Scenario: Uncertain orphan and missing auth on full-path exec
+- **WHEN** a candidate is active, referenced, ambiguous, beyond the seven-day recovery window or cannot be checked, and the fixed credential file is missing or invalid
+- **THEN** recovery preserves the candidate with a safe diagnostic where relevant, leaves shared vendor caches untouched and reports the credential failure without claiming recovery succeeded
+
 ### Requirement: Builder-only secret confinement
 Credentials SHALL be passed only to an ephemeral vendor builder when a build is necessary. A cached invocation SHALL not pass them to containers. Neither execution containers, logs, process arguments, snapshots, installed images nor persistent volumes SHALL contain the credential or copied file.
 
