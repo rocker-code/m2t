@@ -20,7 +20,7 @@
 ## ADDED Requirements
 
 ### Requirement: Strict runner-only PHP version preflight
-With no explicit `--worktree`, `--composer-dir`, `--write`, `--git` or `--require-coverage-driver`, `m2t exec -- php -v` SHALL run against only the selected runner image without resolving or copying a project, preparing vendor, reading Composer manifests or credentials, or mounting host source, Git metadata, HOME or Docker socket. All other invocations SHALL retain their existing full validation and preparation.
+When no `--worktree`, `--composer-dir`, `--write`, `--git` or `--require-coverage-driver` option was supplied, `m2t exec -- php -v` SHALL run against only the selected runner image without resolving or copying a project, preparing vendor, reading Composer manifests or credentials, or mounting host source, Git metadata, HOME or Docker socket. Supplying a selector with an empty value still disables the fast path. All other invocations SHALL retain their existing full validation and preparation.
 
 #### Scenario: Version inside or outside a Composer project
 - **WHEN** an operator runs exactly `m2t exec -- php -v` inside a worktree or in an existing directory outside any Composer project, without cache or configured Composer credentials
@@ -29,6 +29,10 @@ With no explicit `--worktree`, `--composer-dir`, `--write`, `--git` or `--requir
 #### Scenario: Explicit authority and nonmatching argv remain on full path
 - **WHEN** an operator runs `php -v` with explicit project selection, source/Git access or coverage requirement, or runs `php --version`, `php -v` with extra argv, `composer validate`, GrumPHP or an unknown command
 - **THEN** the invocation follows the existing project resolution, prerequisites and access rules; an invalid project remains an error rather than being bypassed
+
+#### Scenario: Explicit selectors with empty values are not absence
+- **WHEN** an operator supplies `--worktree=` or `exec --composer-dir ''` with `-- php -v`, from either a project or a directory without one
+- **THEN** the runner-only preflight does not run; the existing project-dependent validation/execution path applies or a usage error is returned before launching the tool
 
 #### Scenario: Preflight output, failure and isolation
 - **WHEN** the runner-only command succeeds, fails or is interrupted while another `exec` invocation runs

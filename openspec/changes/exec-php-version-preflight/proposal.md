@@ -6,7 +6,7 @@
 
 ## What Changes
 
-- Recognize only the literal `php -v` argv with no project-dependent flags or explicit project selection as a runner-only preflight; run it without source mounts, snapshot, vendor, Composer manifests or credentials, from inside and outside a project.
+- Recognize only the literal `php -v` argv when no project-dependent flags or project selector **were supplied** as a runner-only preflight; even `--worktree=` or `--composer-dir ''` disables eligibility. Run the eligible command without source mounts, snapshot, vendor, Composer manifests or credentials, from inside and outside a project.
 - Retain the existing full execution and its validation for every other command and for `--worktree`, `--composer-dir`, `--git`, `--write` or `--require-coverage-driver`, even if argv is `php -v`. Unknown commands never get a bypass.
 - Log skipped phases and elapsed applicable stages; preserve native streams, stdin/TTY behavior, actual exit status, interruption and cleanup. Document the narrow eligibility rule and cold/warm phase measurements without promising a fixed duration.
 

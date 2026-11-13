@@ -2,7 +2,7 @@
 
 ## 1. Strict runner-only preflight
 
-- [ ] 1.1 Add an exact `php -v`/no-explicit-project-or-flag dispatch before project resolution in `cmd_exec.sh`, keep other commands on the full path, and verify `tests/cli/exec.bats` rejects every explicit flag, extra argv and unknown-command bypass.
+- [ ] 1.1 Track selector *presence* in global `cli.sh` and exec option parsing separately from selector value; dispatch exact `php -v` only when neither selector nor authority/coverage flag was supplied, before project resolution. Verify `tests/cli/exec.bats` negative cases for `--worktree=`, `--worktree ''`, `--composer-dir=`, `--composer-dir ''`, other flags, extra argv and unknown commands, showing full path or usage error rather than runner-only execution.
 - [ ] 1.2 Run the eligible preflight using the existing runner image checks and isolated Docker tool semantics without source/vendor/Git/auth mounts or volumes; verify Bats stub arguments and real Docker execution from both a Composer project and a directory outside any project, including missing cache/auth.
 - [ ] 1.3 Report omitted phases and applicable timed image/tool/cleanup stages without printing credentials or argv, preserve native stdout/stderr/status and interrupt cleanup, and verify Bats plus the focused real-Docker fixture including concurrent full execution.
 - [ ] 1.4 Update README and `skills/m2t-integration-tests/SKILL.md` with exact eligibility, full-path fallback and access limitations; verify examples match tested CLI behavior.
