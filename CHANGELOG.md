@@ -10,6 +10,7 @@
 ### Alterado
 
 - Operações que usam vendor agora exigem Python 3 no host e um JSON legível em `$HOME/.composer/auth.json`, mesmo com cache pronto; `COMPOSER_AUTH` e `M2T_COMPOSER_AUTH_FILE` não são mais fontes de credenciais. Configure o arquivo fixo antes de atualizar o M2T; comandos independentes de vendor continuam sem esse requisito ([#35](https://github.com/rocker-code/m2t/issues/35)).
+- A skill de testes para agentes passa a orientar o uso do `m2t` global e dos diagnósticos públicos, sem fallback para script da skill nem limpeza manual de recursos Docker; instalação anterior requer atualização explícita para receber as novas instruções ([#39](https://github.com/rocker-code/m2t/issues/39)).
 
 ### Corrigido
 

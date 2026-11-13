@@ -424,13 +424,12 @@ testes não confiáveis. Um checkout estável durante a cópia é necessário pa
 reproduzível. Um teste unitário que requer serviços deve usar o fluxo apropriado.
 
 Na saída normal ou Ctrl-C o container e seu volume anônimo são removidos. Se o
-processo host for morto com SIGKILL, examine **apenas** containers órfãos desta
-invocação antes de remover um pelo nome exato (nunca limpe os ativos em lote):
-
-```sh
-docker ps -a --filter label=m2t.kind=unit --format '{{.Names}} {{.Status}}'
-docker rm -f -v <nome-m2t-unit-orfao-verificado>
-```
+processo host for morto com SIGKILL, use `m2t doctor` somente como diagnóstico:
+uma observação de possível container unit órfão não comprova propriedade nem
+autoriza remoção. Não há comando público de limpeza verificada para órfãos unit.
+Preserve o recurso e escale intervenção excepcional a um operador humano; agentes
+não devem inspecionar internals do Docker ou remover manualmente containers,
+volumes, recursos ativos ou caches compartilhados.
 
 Cache compartilhado de vendor não é removido pela limpeza unitária. Seu build no
 primeiro uso requer as credenciais Composer existentes; falta/falha de build retorna
