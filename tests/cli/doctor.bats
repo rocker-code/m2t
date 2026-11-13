@@ -14,6 +14,7 @@ setup() {
       "ps -a --filter label=m2t.instance "*) printf "m2t-fixture-1\trunning\t%s\n" "$BATS_TEST_TMPDIR/wt" ;;
       "volume ls --filter label=m2t.instance "*) printf "m2t-fixture-1\t%s\n" "$BATS_TEST_TMPDIR/wt" ;;
       "network ls --filter label=m2t.instance "*) exit 0 ;;
+      "ps -a --filter label=m2t.kind=unit "*|"ps -a --filter label=m2t.kind=vendor-build "*) exit 0 ;;
       "volume ls --filter label=m2t.kind=exec "*) printf "m2t-exec-fixture\texec\n" ;;
       "volume ls --filter label=m2t.kind=vendor "*) printf "m2t-vendor-fixture\tvendor\n" ;;
       "volume ls --filter label=m2t.kind=exec-vendor "*) printf "m2t-exec-vendor-fixture\texec-vendor\n" ;;
@@ -21,6 +22,40 @@ setup() {
       "ps -aq --filter volume=m2t-exec-fixture"*) exit 0 ;;
       *) exit 1 ;;
     esac'
+}
+
+@test "running unit and vendor-build jobs appear in conservative inventory without identifiers" {
+  stub_docker '
+    case "$*" in
+      "compose version"|"version --format"*) exit 0 ;;
+      "image inspect "*) exit 1 ;;
+      "image ls -q --filter reference="*) exit 0 ;;
+      "ps -a --filter label=m2t.kind=unit "*) printf "unit\trunning\t%s\n" "$BATS_TEST_TMPDIR/wt" ;;
+      "ps -a --filter label=m2t.kind=vendor-build "*) printf "vendor-build\trunning\n" ;;
+      "ps -a --filter label=m2t.instance "*|"volume ls --filter label="*|"network ls --filter label=m2t.instance "*) exit 0 ;;
+      *) exit 1 ;;
+    esac'
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/wt" doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'active unit/vendor-build jobs: 2'* ]]
+  [[ "$output" == *'active instances/unit jobs in selected worktree: 1'* ]]
+  [[ "$output$stderr" != *"$BATS_TEST_TMPDIR"* && -z "$stderr" ]]
+  [ ! -e "$XDG_STATE_HOME" ]
+}
+
+@test "failed job inventory cannot be reported as empty" {
+  stub_docker '
+    case "$*" in
+      "compose version"|"version --format"*) exit 0 ;;
+      "image inspect "*) exit 1 ;;
+      "image ls -q --filter reference="*) exit 0 ;;
+      "ps -a --filter label=m2t.kind=unit "*) printf "SENTINEL_JOB\n" >&2; exit 1 ;;
+      "ps -a --filter label=m2t.instance "*|"volume ls --filter label="*|"network ls --filter label=m2t.instance "*) exit 0 ;;
+      *) exit 1 ;;
+    esac'
+  run --separate-stderr "$M2T_BIN" doctor
+  [ "$status" -eq 78 ]
+  [[ "$output" == *'[UNKNOWN] resources:'* && "$output$stderr" != *SENTINEL_JOB* ]]
 }
 
 @test "outside Magento succeeds with global observations and no state or scratch" {
@@ -98,6 +133,7 @@ setup() {
       "network ls --filter label=m2t.instance "*) printf "SENTINEL_BAD\tSENTINEL_PATH\n" ;;
       "volume ls --filter label=m2t.kind=exec "*) printf "SENTINEL_VOLUME\texec\n" ;;
       "volume ls --filter label=m2t.kind=vendor "*) exit 1 ;;
+      "ps -a --filter label=m2t.kind="*) exit 0 ;;
       *) printf "SENTINEL_STDOUT\n"; printf "SENTINEL_STDERR\n" >&2; exit 1 ;;
     esac'
   run --separate-stderr "$M2T_BIN" doctor
@@ -112,7 +148,7 @@ setup() {
       "compose version"|"version --format"*) exit 0 ;;
       "image inspect "*) printf "SENTINEL_INSPECT_ERROR\n" >&2; exit 1 ;;
       "image ls -q --filter reference="*) printf "SENTINEL_LIST_ERROR\n" >&2; exit 1 ;;
-      "ps -a --filter label=m2t.instance "*|"volume ls --filter label="*|"network ls --filter label=m2t.instance "*) exit 0 ;;
+      "ps -a --filter label="*|"volume ls --filter label="*|"network ls --filter label=m2t.instance "*) exit 0 ;;
       *) exit 1 ;;
     esac'
   run --separate-stderr "$M2T_BIN" doctor
@@ -127,7 +163,7 @@ setup() {
       "image inspect "*) exit 1 ;;
       "image ls -q --filter reference="*) exit 0 ;;
       "ps -a --filter label=m2t.instance "*) printf "m2t-fixture-1\texited\t%s\n" "$BATS_TEST_TMPDIR/wt" ;;
-      "volume ls --filter label=m2t.instance "*|"network ls --filter label=m2t.instance "*|"volume ls --filter label=m2t.kind="*) exit 0 ;;
+      "volume ls --filter label=m2t.instance "*|"network ls --filter label=m2t.instance "*|"volume ls --filter label=m2t.kind="*|"ps -a --filter label=m2t.kind="*) exit 0 ;;
       *) exit 1 ;;
     esac'
   run --separate-stderr "$M2T_BIN" doctor
@@ -142,7 +178,7 @@ setup() {
       "image inspect "*) exit 1 ;;
       "image ls -q --filter reference="*) exit 0 ;;
       "ps -a --filter label=m2t.instance "*) printf "m2t-fixture-1\texited\t%s\n" "$BATS_TEST_TMPDIR/wt" ;;
-      "volume ls --filter label=m2t.instance "*|"network ls --filter label=m2t.instance "*|"volume ls --filter label=m2t.kind="*) exit 0 ;;
+      "volume ls --filter label=m2t.instance "*|"network ls --filter label=m2t.instance "*|"volume ls --filter label=m2t.kind="*|"ps -a --filter label=m2t.kind="*) exit 0 ;;
       *) exit 1 ;;
     esac'
   mkdir -p "$XDG_STATE_HOME/m2t/locks"
@@ -167,7 +203,7 @@ setup() {
       "image ls -q --filter reference="*) exit 0 ;;
       "ps -a --filter label=m2t.instance "*) printf "m2t-fixture-1\trunning\t%s\n" "$BATS_TEST_TMPDIR/wt" ;;
       "volume ls --filter label=m2t.instance "*) printf "m2t-fixture-1\t/SENTINEL_OTHER\n" ;;
-      "network ls --filter label=m2t.instance "*|"volume ls --filter label=m2t.kind="*) exit 0 ;;
+      "network ls --filter label=m2t.instance "*|"volume ls --filter label=m2t.kind="*|"ps -a --filter label=m2t.kind="*) exit 0 ;;
       *) exit 1 ;;
     esac'
   run --separate-stderr "$M2T_BIN" doctor
@@ -182,7 +218,7 @@ setup() {
       "image inspect "*) printf "SENTINEL_IMAGE_ERROR\n" >&2; exit 1 ;;
       "image ls -q --filter reference="*) exit 0 ;;
       "ps -a --filter label=m2t.instance "*) printf "m2t-spoof-SENTINEL_NAME\trunning\t/SENTINEL_PATH\n" ;;
-      "volume ls --filter label=m2t.instance "*|"network ls --filter label=m2t.instance "*|"volume ls --filter label=m2t.kind="*) exit 0 ;;
+      "volume ls --filter label=m2t.instance "*|"network ls --filter label=m2t.instance "*|"volume ls --filter label=m2t.kind="*|"ps -a --filter label=m2t.kind="*) exit 0 ;;
       *) exit 1 ;;
     esac'
   run --separate-stderr "$M2T_BIN" doctor

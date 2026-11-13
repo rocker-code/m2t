@@ -20,8 +20,8 @@ m2t_doctor_lock() {
 
 # A failed or malformed inventory is unknown, not an empty inventory. Never render its bytes.
 m2t_doctor_resources() {
-  local containers volumes networks exec_volumes cache_volumes row name state kind owner path refs
-  local active=0 uncertain=0 caches=0 leftovers=0 attached=0 selected_active=0 selected_uncertain=0
+  local containers volumes networks exec_volumes cache_volumes unit_jobs vendor_jobs row name state kind owner path refs
+  local active=0 jobs=0 uncertain=0 caches=0 leftovers=0 attached=0 selected_active=0 selected_uncertain=0
   local root=${XDG_STATE_HOME:-$HOME/.local/state}/m2t lock_status
   if ! containers=$(docker ps -a --filter label=m2t.instance \
     --format '{{.Label "m2t.instance"}}{{printf "\t"}}{{.State}}{{printf "\t"}}{{.Label "m2t.worktree"}}' 2>/dev/null) ||
@@ -29,6 +29,10 @@ m2t_doctor_resources() {
     --format '{{.Label "m2t.instance"}}{{printf "\t"}}{{.Label "m2t.worktree"}}' 2>/dev/null) ||
     ! networks=$(docker network ls --filter label=m2t.instance \
     --format '{{.Label "m2t.instance"}}{{printf "\t"}}{{.Label "m2t.worktree"}}' 2>/dev/null) ||
+    ! unit_jobs=$(docker ps -a --filter label=m2t.kind=unit \
+    --format '{{.Label "m2t.kind"}}{{printf "\t"}}{{.State}}{{printf "\t"}}{{.Label "m2t.worktree"}}' 2>/dev/null) ||
+    ! vendor_jobs=$(docker ps -a --filter label=m2t.kind=vendor-build \
+    --format '{{.Label "m2t.kind"}}{{printf "\t"}}{{.State}}' 2>/dev/null) ||
     ! exec_volumes=$(docker volume ls --filter label=m2t.kind=exec \
     --format '{{.Name}}{{printf "\t"}}{{.Label "m2t.kind"}}' 2>/dev/null) ||
     ! cache_volumes=$(docker volume ls --filter label=m2t.kind=vendor \
@@ -83,6 +87,33 @@ m2t_doctor_resources() {
       uncertain=$((uncertain + 1))
     fi
   done
+  # These disposable jobs do not carry an instance label. A vendor build has no
+  # worktree label either, so it can only be counted globally, not attributed.
+  while IFS= read -r row; do
+    [[ -n $row ]] || continue
+    IFS=$'\t' read -r kind state path refs <<<"$row"
+    if [[ -n $refs || $kind != unit || $path != /* || $path == *$'\r'* || ! $state =~ ^(running|exited|created|paused|restarting|dead)$ ]]; then
+      uncertain=$((uncertain + 1)); continue
+    fi
+    if [[ $state == running ]]; then
+      jobs=$((jobs + 1))
+      [[ $path != "${M2T_DOCTOR_WORKTREE:-}" ]] || selected_active=$((selected_active + 1))
+    else
+      uncertain=$((uncertain + 1))
+    fi
+  done <<<"$unit_jobs"
+  while IFS= read -r row; do
+    [[ -n $row ]] || continue
+    IFS=$'\t' read -r kind state refs <<<"$row"
+    if [[ -n $refs || $kind != vendor-build || ! $state =~ ^(running|exited|created|paused|restarting|dead)$ ]]; then
+      uncertain=$((uncertain + 1)); continue
+    fi
+    if [[ $state == running ]]; then
+      jobs=$((jobs + 1))
+    else
+      uncertain=$((uncertain + 1))
+    fi
+  done <<<"$vendor_jobs"
   if [[ -n ${M2T_DOCTOR_WORKTREE:-} ]]; then
     for owner in "${!seen[@]}"; do
       [[ ${origin[$owner]:-} == "$M2T_DOCTOR_WORKTREE" ]] || continue
@@ -123,13 +154,13 @@ m2t_doctor_resources() {
   if ((uncertain)); then
     m2t_doctor_problem UNKNOWN resources 'Evidence incomplete; inspect labels, locks and live jobs manually; do not delete.'
   else
-    m2t_doctor_line OK resources "Observed active/busy instances: $active; reusable caches: $caches; attached exec volumes: $attached; possible leftovers: $leftovers. Inspect possible leftovers manually; no deletion is proven safe."
+    m2t_doctor_line OK resources "Observed active/busy instances: $active; active unit/vendor-build jobs: $jobs; reusable caches: $caches; attached exec volumes: $attached; possible leftovers: $leftovers. Inspect possible leftovers manually; no deletion is proven safe."
   fi
   if [[ -n ${M2T_DOCTOR_WORKTREE:-} ]]; then
     if ((uncertain || selected_uncertain)); then
       m2t_doctor_line UNKNOWN selected-resources 'Project ownership or liveness is incomplete; inspect manually.'
     else
-      m2t_doctor_line OK selected-resources "Observed active instances in selected worktree: $selected_active; absence does not prove cleanup eligibility."
+      m2t_doctor_line OK selected-resources "Observed active instances/unit jobs in selected worktree: $selected_active; vendor builds cannot be attributed; absence does not prove cleanup eligibility."
     fi
   fi
 }
