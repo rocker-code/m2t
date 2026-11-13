@@ -51,6 +51,26 @@ Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 
 ## Requisitos
 
+### Diagnóstico sem alterações
+
+`m2t doctor` funciona também fora de um checkout Magento e verifica CLI, Docker,
+Compose, daemon e disponibilidade local da imagem. Dentro de uma worktree Magento,
+ou com `m2t --worktree /caminho/para/worktree doctor`, acrescenta contexto e
+**presença** de credenciais Composer (ambiente antes do arquivo), sem ler seu
+conteúdo ou verificar sua validade. A saída usa `[OK]`, `[WARN]`, `[FAIL]`,
+`[UNKNOWN]`, `[N/A]` e um resumo; 0 significa checks essenciais saudáveis,
+64 argumentos inválidos, 65 seleção explícita inválida e 78 falha ou evidência
+inconclusiva em check essencial. Uma imagem não armazenada localmente é aviso:
+use o caminho normal de configuração, não presuma falha de autenticação.
+
+O comando não cria estado, executa testes, instala dependências, faz pull/build
+ou limpa recursos. Recursos marcados pelo m2t são apenas observações agregadas:
+instâncias ativas/ocupadas, caches reutilizáveis e possíveis sobras de volumes
+descartáveis. Uma ausência de container **não prova** volume órfão; labels/locks
+ambíguos e falhas de consulta pedem verificação manual antes de qualquer ação.
+A recuperação de exec interrompido pertence à issue #36; não use uma observação
+do doctor como autorização para apagar recursos. Não há contrato `--json`.
+
 | Requisito | Como verificar |
 | --- | --- |
 | Linux com Docker Engine | `docker version` (precisa mostrar as seções Client e Server) |

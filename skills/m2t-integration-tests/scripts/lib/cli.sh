@@ -46,6 +46,8 @@ Commands:
             GraphQL: remove only the selected functional instance's mutable resources.
             Both preserve shared vendor caches; --sandbox-id requires --scope graphql.
   status    List every instance: worktree, state, last run, vendor key, orphan marker.
+  doctor    Read-only prerequisites and conservative managed-resource diagnosis.
+            Outside Magento, project checks are not applicable; no setup or cleanup.
   runs [--json] [--limit N] [--tag key=value]
             List durable run history (verified state and time).
   runs show <id> [--json]
@@ -102,9 +104,8 @@ m2t_require_docker() {
 }
 
 m2t_main() {
-  M2T_TMP=$(mktemp -d "${TMPDIR:-/tmp}/m2t.XXXXXX")
-  trap 'm2t_cli_exit "$?"' EXIT
   M2T_WORKTREE_ARG=
+  M2T_WORKTREE_GIVEN=0
   while [[ $# -gt 0 ]]; do
     case $1 in
       -h | --help)
@@ -114,10 +115,12 @@ m2t_main() {
       --worktree)
         [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--worktree needs a path"
         M2T_WORKTREE_ARG=$2
+        M2T_WORKTREE_GIVEN=1
         shift 2
         ;;
       --worktree=*)
         M2T_WORKTREE_ARG=${1#--worktree=}
+        M2T_WORKTREE_GIVEN=1
         shift
         ;;
       -*)
@@ -133,6 +136,12 @@ m2t_main() {
   }
   local command=$1
   shift
+  if [[ $command == doctor ]]; then
+    m2t_cmd_doctor "$@"
+    return
+  fi
+  M2T_TMP=$(mktemp -d "${TMPDIR:-/tmp}/m2t.XXXXXX")
+  trap 'm2t_cli_exit "$?"' EXIT
   case $command in
     help) m2t_usage ;;
     test) m2t_cmd_test "$@" ;;
