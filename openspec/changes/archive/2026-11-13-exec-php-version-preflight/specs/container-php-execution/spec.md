@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Project-agnostic command selection
-`m2t exec` SHALL accept `-- <nonempty argv>` and run that argv directly, without implicit shell parsing. Except for the strictly eligible runner-only PHP version preflight, it SHALL run in the selected Composer directory, locate a project from the current directory or global `--worktree`, support Composer at project root or `src/`, and allow `--composer-dir <project-relative-directory>` to disambiguate or select another subdirectory. A missing, escaping, or ambiguous Composer directory SHALL fail before Docker execution for project-dependent commands.
+`m2t exec` SHALL run nonempty argv directly without implicit shell parsing. Except for the eligible runner-only PHP version preflight, it SHALL select a Composer directory from the current directory or `--worktree`, supporting root, `src/` and explicit project-relative `--composer-dir`. Missing, escaping or ambiguous Composer directories SHALL fail before Docker execution for project-dependent commands.
 
 #### Scenario: Root and src projects
 - **WHEN** a project-dependent `m2t exec` command runs from a nested directory of a root-Composer project, or `m2t exec -- composer validate` runs from a project whose only Composer file is `src/composer.json`

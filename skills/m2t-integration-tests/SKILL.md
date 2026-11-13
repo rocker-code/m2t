@@ -48,9 +48,15 @@ doctor action; do not delete an unproven leftover.
 
 ### Generic PHP tools (no Magento installation)
 
-`m2t exec -- php -v`, `m2t exec -- composer validate`, and
-`m2t exec --git -- vendor/bin/grumphp run` run argv literally in the selected
-Composer directory. Use `m2t --worktree /path/to/project exec --composer-dir
+Only exact `m2t exec -- php -v` without supplied `--worktree`, `--composer-dir`,
+`--write`, `--git` or `--require-coverage-driver` runs runner-only, including
+outside a Composer project. It skips source/vendor/Git/auth mounts and project
+resolution, but still checks Docker, reconciles proven old orphans and uses an
+invocation receipt/lock, container ID verification and safe cleanup. Empty
+supplied selectors do not qualify. Image startup may still take time; elapsed
+image/tool/cleanup stages and skipped phases are logged without a time guarantee.
+`m2t exec -- composer validate` and `m2t exec --git -- vendor/bin/grumphp run`
+run argv literally in the selected Composer directory. Use `m2t --worktree /path/to/project exec --composer-dir
 packages/tool -- php -v` for a custom layout; root and `src/` are inferred.
 No PHP/Composer on the host or Magento services are needed. Use an explicit
 `sh -c` argv only when shell syntax is really intended.

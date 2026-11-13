@@ -4,6 +4,7 @@
 
 ### Adicionado
 
+- `m2t exec -- php -v` executa diretamente no runner, inclusive fora de projetos Composer, sem copiar código nem preparar vendor; seletores explícitos e flags de acesso mantêm o fluxo completo ([#38](https://github.com/rocker-code/m2t/issues/38)).
 - `m2t doctor` apresenta diagnóstico somente de leitura de Docker, Compose, imagem, disponibilidade de credenciais Composer e recursos gerenciados, sem divulgar identificadores ou segredos e sem autorizar limpeza ([#37](https://github.com/rocker-code/m2t/issues/37)).
 
 ### Corrigido

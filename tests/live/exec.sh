@@ -31,6 +31,60 @@ mkdir -p "$project/app/etc"
 printf '{"name":"fixture/root","description":"%s","require":{}}\n' \
   "${fixture##*/}" >"$project/composer.json"
 lock "$project"
+output=$fixture/output
+outside=$fixture/outside
+mkdir -p "$outside"
+for location in "$project" "$outside"; do
+  ( cd "$location"
+    M2T_COMPOSER_AUTH_FILE="$fixture/absent-auth.json" "$cli" exec -- php -v \
+      >"$output" 2>"$fixture/preflight-stages"
+  )
+  grep -q '^PHP ' "$output"
+  grep -q 'project, source copy, vendor and coverage skipped' "$fixture/preflight-stages"
+  ! grep -q 'exec source copy: started\|exec vendor: fresh build' "$fixture/preflight-stages"
+done
+test ! -e "$outside/vendor"
+test ! -e "$project/vendor"
+mkdir -p "$fixture/preflight-wrapper"
+real_docker=$(command -v docker)
+cat >"$fixture/preflight-wrapper/docker" <<'SH'
+#!/usr/bin/env bash
+if [[ $1 == run && " $* " == *' php -v ' ]]; then
+  set -- "${@:1:$#-2}" php -r 'fwrite(STDOUT,"preflight-before\n"); sleep(12);'
+fi
+exec "$M2T_REAL_DOCKER" "$@"
+SH
+chmod +x "$fixture/preflight-wrapper/docker"
+( cd "$outside"; PATH="$fixture/preflight-wrapper:$PATH" M2T_REAL_DOCKER="$real_docker" \
+    exec \
+    "$cli" exec -- php -v >"$fixture/preflight-output" 2>"$fixture/preflight-stages" ) &
+preflight_pid=$!
+for _ in {1..300}; do
+  grep -q '^preflight-before$' "$fixture/preflight-output" 2>/dev/null && break
+  sleep 0.05
+done
+grep -q '^preflight-before$' "$fixture/preflight-output" || {
+  cat "$fixture/preflight-output" "$fixture/preflight-stages" >&2
+  exit 1
+}
+kill -TERM "$preflight_pid" || {
+  echo 'preflight process exited before signal' >&2
+  cat "$fixture/preflight-stages" >&2
+  exit 1
+}
+set +e
+wait "$preflight_pid"
+status=$?
+set -e
+test "$status" -eq 130 || {
+  echo "preflight interrupt returned $status" >&2
+  cat "$fixture/preflight-stages" >&2
+  exit 1
+}
+grep -q 'exec cleanup: done' "$fixture/preflight-stages" || {
+  cat "$fixture/preflight-stages" >&2
+  exit 1
+}
 printf 'SECRET-NEVER-PRINT\n' >"$project/auth.json"
 printf 'SECRET-NEVER-PRINT\n' >"$project/.env"
 printf 'SECRET-NEVER-PRINT\n' >"$project/app/etc/env.php"
@@ -316,6 +370,10 @@ for _ in {1..300}; do
 done
 grep -q '^before$' "$output"
 grep -q 'exec tool: started' "$fixture/stages"
+( cd "$outside"; "$cli" exec -- php -v >"$fixture/concurrent-output" 2>"$fixture/concurrent-stages" )
+grep -q '^PHP ' "$fixture/concurrent-output"
+grep -q 'exec cleanup: done' "$fixture/concurrent-stages"
+grep -q '^before$' "$output"
 kill -TERM "$pid"
 set +e
 wait "$pid"
@@ -364,7 +422,7 @@ printf '%s\t%s\nsource\t%s\t%s\n' "$token" "$namespace" "$volume" \
 fixture_container=$(docker create --label m2t.fixture=issue36 \
   -v "$volume:/probe:ro" "$image" true)
 [[ $fixture_container =~ ^[a-f0-9]{64}$ ]]
-"$cli" --worktree "$project" exec -- php -v >"$output" 2>"$fixture/stages"
+( cd "$outside"; "$cli" exec -- php -v >"$output" 2>"$fixture/stages" )
 docker volume inspect "$volume" >/dev/null
 grep -q 'container reference' "$fixture/stages"
 [[ $(docker inspect --format '{{index .Config.Labels "m2t.fixture"}}' "$fixture_container") == issue36 ]]
@@ -377,11 +435,11 @@ exec "$M2T_REAL_DOCKER" "$@"
 SH
 chmod +x "$fixture/probe-wrapper/docker"
 PATH="$fixture/probe-wrapper:$PATH" M2T_REAL_DOCKER="$(command -v docker)" \
-  M2T_FIXTURE_VOLUME="$volume" "$cli" --worktree "$project" exec -- php -v \
+  M2T_FIXTURE_VOLUME="$volume" "$cli" exec -- php -v \
   >"$output" 2>"$fixture/stages"
 docker volume inspect "$volume" >/dev/null
 grep -q 'reference query failed' "$fixture/stages"
-"$cli" --worktree "$project" exec -- php -v >"$output" 2>"$fixture/stages"
+( cd "$outside"; "$cli" exec -- php -v >"$output" 2>"$fixture/stages" )
 if docker volume inspect "$volume" >/dev/null 2>&1; then exit 1; fi
 grep -q "exec recovery: removed $volume" "$fixture/stages"
 echo 'exec live Docker fixtures passed'
