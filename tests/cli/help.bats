@@ -13,12 +13,20 @@ setup() {
 @test "--help lists every subcommand and the exit-code table" {
   run "$M2T_BIN" --help
   [ "$status" -eq 0 ]
-  for command in test down reset status gc help; do
+  for command in test down reset status doctor gc help; do
     [[ "$output" == *"  $command"* ]]
   done
   for code in 0 1 2 64 65 69 70 73 76 78; do
     [[ "$output" == *"  $code "* ]]
   done
+}
+
+@test "doctor help describes read-only context and documented exits" {
+  run "$M2T_BIN" --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'doctor    Read-only prerequisites'* ]]
+  [[ "$output" == *'project checks are not applicable'* ]]
+  [[ "$output" == *'doctor essential check failed or inconclusive'* ]]
 }
 
 @test "help needs no docker" {

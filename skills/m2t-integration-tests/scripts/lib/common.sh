@@ -14,16 +14,16 @@ readonly M2T_EX_CONFIG=78      # configuration error
 # Exit-code table printed by `m2t --help`.
 m2t_exit_code_table() {
   cat <<'EOF'
-  0    tests passed (PHPUnit)
+  0    tests passed / doctor essential checks healthy
   1    tests failed (PHPUnit)
   2    PHPUnit error or exception
   64   invalid arguments
-  65   not a Magento worktree
+  65   not a Magento worktree (including explicit doctor selection)
   69   service startup failed
   70   vendor build failed
   73   instance busy (--no-wait)
   76   platform mismatch
-  78   configuration error
+  78   configuration error / doctor essential check failed or inconclusive
   130  interrupted (Ctrl-C)
 EOF
 }
