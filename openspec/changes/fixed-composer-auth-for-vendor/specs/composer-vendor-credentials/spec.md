@@ -52,8 +52,12 @@ Commands that do not need Composer vendor preparation SHALL operate without the 
 
 #### Scenario: CLI help and diagnostics
 - **WHEN** the fixed credential file is absent and the user requests `m2t --help`, `status` or an available `doctor`
-- **THEN** those commands do not require Composer authentication
+- **THEN** those commands do not require Composer authentication; doctor may warn about the missing fixed file but never requires Python 3 or reads its contents
 
 #### Scenario: Lockless exec and separate fast path
-- **WHEN** a lockless `exec` needs no vendor build, or `exec -- php -v` uses the independent path delivered by #38
+- **WHEN** a lockless `exec` needs no vendor build, or strict unselected `exec -- php -v` uses the independent path delivered by #38
 - **THEN** no Composer credential file is required; a locked-project command still on the full vendor path requires the file
+
+#### Scenario: Explicit selector disables PHP-version fast path
+- **WHEN** a locked project runs `exec -- php -v` with `--worktree`, `--composer-dir`, `--write`, `--git` or coverage, including supplied empty selectors
+- **THEN** the strict runner-only fast path is not taken and the existing full-path validation applies; a valid vendor-dependent invocation requires the fixed credential file, while invalid selector values retain their usage errors
