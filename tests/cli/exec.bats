@@ -10,10 +10,103 @@ setup() {
   cd "$BATS_TEST_TMPDIR/project/src/nested"
 }
 
+@test "exact php -v uses only the runner with receipt outside a project" {
+  export M2T_RUNNER_IMAGE=m2t-exec:stub
+  export DOCKER_TOOL_ARGS=$BATS_TEST_TMPDIR/tool-args
+  stub_docker '
+case $1 in
+  version) exit 0 ;;
+  image) echo sha256:stub; exit 0 ;;
+  volume) [[ $2 == ls ]]; exit $? ;;
+  inspect) exit 1 ;;
+  run)
+    printf "<%s>\n" "$@" >"$DOCKER_TOOL_ARGS"
+    for ((i=1;i<=$#;i++)); do
+      if [[ ${!i} == --cidfile ]]; then
+        next=$((i+1))
+        printf "%064d\n" 2 >"${!next}"
+      fi
+    done
+    echo "PHP 8.3.0 (cli)"
+    exit "${TOOL_STATUS:-0}" ;;
+esac
+exit 1'
+  cd "$BATS_TEST_TMPDIR"
+  run --separate-stderr "$M2T_BIN" exec -- php -v
+  [ "$status" -eq 0 ]
+  [ "$output" = 'PHP 8.3.0 (cli)' ]
+  [[ $stderr == *'project, source copy, vendor and coverage skipped'* ]]
+  [[ $stderr == *'exec image: done'* && $stderr == *'exec tool: done'* && $stderr == *'exec cleanup: done'* ]]
+  grep -Fx '<-w>' "$DOCKER_TOOL_ARGS"
+  grep -Fx '</home/exec>' "$DOCKER_TOOL_ARGS"
+  ! grep -E '/project|/source|COMPOSER_AUTH|/m2t/vendor|/var/run/docker.sock' "$DOCKER_TOOL_ARGS"
+  ! grep -q '^volume create ' "$DOCKER_LOG"
+  [ "$(find "$XDG_STATE_HOME/m2t/exec-receipts" -type f | wc -l)" -eq 0 ]
+  export TOOL_STATUS=19
+  run --separate-stderr "$M2T_BIN" exec -- php -v
+  [ "$status" -eq 19 ]
+  [[ $stderr == *'exec tool: failed'* ]]
+  ! grep -q '^rm -f ' "$DOCKER_LOG"
+}
+
+@test "supplied selectors and authority flags never enter php version preflight" {
+  cd "$BATS_TEST_TMPDIR"
+  local -a cases=(
+    '--worktree=' '--worktree' '--composer-dir=' '--composer-dir' '--write' '--git'
+    '--require-coverage-driver' '--extra-arg' '--unknown-command'
+  )
+  local selector
+  for selector in "${cases[@]}"; do
+    case $selector in
+      --worktree=) run "$M2T_BIN" --worktree= exec -- php -v ;;
+      --worktree) run "$M2T_BIN" --worktree '' exec -- php -v ;;
+      --composer-dir=) run "$M2T_BIN" exec --composer-dir= -- php -v ;;
+      --composer-dir) run "$M2T_BIN" exec --composer-dir '' -- php -v ;;
+      --extra-arg) run "$M2T_BIN" exec -- php -v extra ;;
+      --unknown-command) run "$M2T_BIN" exec -- unknown-tool ;;
+      *) run "$M2T_BIN" exec "$selector" -- php -v ;;
+    esac
+    [ "$status" -eq 64 ]
+    [[ $output != *'runner-only'* ]]
+  done
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "runner-only failure preserves status and never removes an unverified container" {
+  export M2T_RUNNER_IMAGE=m2t-exec:stub
+  stub_docker '
+case $1 in
+  version) exit 0 ;;
+  image) echo sha256:stub; exit 0 ;;
+  volume) [[ $2 == ls ]]; exit $? ;;
+  inspect) echo "/foreign|exec-tool|wrong|wrong|$(printf %064d 2)"; exit 0 ;;
+  rm) exit 99 ;;
+  run)
+    [[ ${COLLISION:-0} != 1 ]] || exit 125
+    for ((i=1;i<=$#;i++)); do
+      if [[ ${!i} == --cidfile ]]; then
+        next=$((i+1))
+        printf "%064d\n" 2 >"${!next}"
+      fi
+    done
+    exit 19 ;;
+esac
+exit 1'
+  cd "$BATS_TEST_TMPDIR"
+  run --separate-stderr "$M2T_BIN" exec -- php -v
+  [ "$status" -eq 19 ]
+  [[ $stderr == *'cidfile absent or unverified'* ]]
+  ! grep -q '^rm -f ' "$DOCKER_LOG"
+  export COLLISION=1
+  run --separate-stderr "$M2T_BIN" exec -- php -v
+  [ "$status" -eq 125 ]
+  ! grep -q '^rm -f ' "$DOCKER_LOG"
+}
+
 @test "exec selects the root Composer directory from nested CWD and validates argv before Docker" {
   run --separate-stderr "$M2T_BIN" exec
   [ "$status" -eq 64 ]
-  run --separate-stderr "$M2T_BIN" exec -- php -v
+  run --separate-stderr "$M2T_BIN" exec --composer-dir . -- php -v
   [ "$status" -eq 78 ]
   [[ $stderr == *'(Composer: .)'* ]]
   [ ! -e "$DOCKER_LOG" ]
@@ -22,7 +115,7 @@ setup() {
 @test "exec resolves src and explicit custom Composer directories" {
   rm "$BATS_TEST_TMPDIR/project/composer.json"
   printf '{"name":"fixture/src"}\n' >"$BATS_TEST_TMPDIR/project/src/composer.json"
-  run "$M2T_BIN" exec -- php -v
+  run "$M2T_BIN" exec --composer-dir src -- php -v
   [ "$status" -eq 78 ]
   [[ $output == *'(Composer: src)'* ]]
   run "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --composer-dir packages/tool -- php -v
@@ -32,7 +125,7 @@ setup() {
 
 @test "exec rejects ambiguous, escaping and missing Composer selection without Docker" {
   rm "$BATS_TEST_TMPDIR/project/composer.json"
-  run "$M2T_BIN" exec -- php -v
+  run "$M2T_BIN" exec --composer-dir packages/tool -- php -v
   [ "$status" -eq 64 ]
   [[ $output == *'--composer-dir'* ]]
   run "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --composer-dir ../../.. -- php -v

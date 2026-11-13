@@ -283,7 +283,7 @@ com `docker ps -a --filter volume=<nome>` e o estado em
 `XDG_STATE_HOME/m2t/exec-receipts/` antes de qualquer decisão manual. Nunca
 execute `docker volume prune` como parte deste procedimento.
 
-Sem PHP/Composer no host ou serviços Magento, execute um argv literal no diretório Composer:
+Sem PHP/Composer no host ou serviços Magento, execute um argv literal:
 
 ```sh
 m2t exec -- php -v
@@ -291,6 +291,19 @@ m2t exec -- composer validate
 m2t --worktree /caminho/projeto exec --composer-dir packages/tool -- php -v
 m2t exec --git -- vendor/bin/grumphp run
 ```
+
+Somente `m2t exec -- php -v` **sem** `--worktree`, `--composer-dir`,
+`--write`, `--git` ou `--require-coverage-driver` usa o preflight independente
+de projeto (inclusive fora de uma árvore Composer). Ele usa apenas a imagem
+runner, sem cópia de fontes, vendor, mounts de projeto/Git/HOME/socket ou leitura
+de credenciais; ainda verifica Docker, cria recibo/lock de invocação e realiza
+recuperação limitada de órfãos comprovados. Os logs indicam etapas puladas e
+tempo das etapas aplicáveis (imagem, ferramenta e limpeza). Mesmo seletores
+explicitamente vazios não autorizam o preflight: `--composer-dir=` dá erro de
+uso e `--composer-dir ''`/`--worktree=` seguem a validação normal. Com qualquer
+flag acima ou argv diferente (inclusive `php --version`), prevalece o caminho
+completo e seus requisitos de Composer, autorização e cobertura. A imagem ainda
+pode precisar ser construída no primeiro uso; não há promessa de duração fixa.
 
 O projeto pode ter `composer.json` na raiz, em `src/` ou num subdiretório escolhido
 com `--composer-dir`. Para projetos sem Git com Composer apenas em um subdiretório,

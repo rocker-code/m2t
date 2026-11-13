@@ -387,8 +387,46 @@ m2t_exec_git_mounts() {
   fi
 }
 
+m2t_exec_php_version() {
+  local uid gid status=0 tool_pid
+  docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
+    || m2t_die "$M2T_EX_CONFIG" 'exec: Docker daemon unavailable'
+  m2t_exec_identity_start
+  m2t_log 'exec preflight: runner-only php -v; project, source copy, vendor and coverage skipped'
+  m2t_stage_start 'exec image'
+  m2t_ensure_runner_image
+  m2t_log "exec image: $M2T_RUNNER_IMAGE_ID"
+  m2t_stage_end
+  uid=$(id -u); gid=$(id -g)
+  M2T_EXEC_CONTAINER_NAME=m2t-exec-$M2T_EXEC_TOKEN
+  M2T_EXEC_CIDFILE=$M2T_TMP/exec.cid
+  [[ ! -e $M2T_EXEC_CIDFILE ]] || m2t_die "$M2T_EX_CONFIG" 'exec: cidfile already exists'
+  local -a interactive=(-i)
+  [[ -t 0 && -t 1 ]] && interactive+=(-t)
+  m2t_stage_start 'exec tool'
+  docker run --rm --cidfile "$M2T_EXEC_CIDFILE" --name "$M2T_EXEC_CONTAINER_NAME" \
+    --label m2t.kind=exec-tool --label "m2t.namespace=$M2T_EXEC_NAMESPACE" \
+    --label "m2t.invocation=$M2T_EXEC_TOKEN" --network none \
+    -u "$uid:$gid" "${interactive[@]}" \
+    --tmpfs "/home/exec:rw,uid=$uid,gid=$gid,mode=700" \
+    -e HOME=/home/exec -w /home/exec \
+    "$M2T_RUNNER_IMAGE" php -v <&0 &
+  tool_pid=$!
+  wait "$tool_pid" || status=$?
+  if ((status >= 125 && status <= 127)); then
+    m2t_warn "exec Docker/process start failed or tool returned reserved status $status; inspect Docker's preceding diagnostic"
+  fi
+  m2t_stage_end "$status"
+  if ! m2t_exec_container_capture && ((status != 0)); then
+    m2t_warn 'exec tool: cidfile absent or unverified; no container force removal'
+  fi
+  m2t_exec_cleanup || { ((status != 0)) || status=$M2T_EX_CONFIG; }
+  trap - INT TERM HUP
+  return "$status"
+}
+
 m2t_cmd_exec() {
-  local composer_dir='' arg status=0 uid gid source_volume vendor_volume='' mode manifest_stamp snapshot_stamp
+  local composer_dir='' composer_dir_given=0 arg status=0 uid gid source_volume vendor_volume='' mode manifest_stamp snapshot_stamp
   M2T_EXEC_WRITE=0; M2T_EXEC_GIT=0; M2T_EXEC_COVERAGE=0; M2T_EXEC_ENTRIES=; M2T_EXEC_CONTAINER_ID=
   M2T_EXEC_CREATED_VENDOR_DIR=; M2T_EXEC_CACHE_FD=
   while (($#)); do
@@ -396,8 +434,10 @@ m2t_cmd_exec() {
     case $arg in
       --composer-dir)
         (($#)) || m2t_die "$M2T_EX_USAGE" '--composer-dir needs a value'
+        composer_dir_given=1
         composer_dir=$1; shift ;;
       --composer-dir=*)
+        composer_dir_given=1
         composer_dir=${arg#*=}
         [[ -n $composer_dir ]] || m2t_die "$M2T_EX_USAGE" '--composer-dir needs a value' ;;
       --write) M2T_EXEC_WRITE=1 ;;
@@ -410,6 +450,12 @@ m2t_cmd_exec() {
   (($#)) && [[ -n $1 ]] || m2t_die "$M2T_EX_USAGE" 'exec requires -- <program> [args...]'
   [[ -z $composer_dir || $composer_dir != -* ]] || m2t_die "$M2T_EX_USAGE" '--composer-dir needs a directory'
   local -a command=("$@")
+  if (($# == 2)) && [[ $1 == php && $2 == -v && ${M2T_WORKTREE_GIVEN:-0} == 0 \
+    && $composer_dir_given == 0 && $M2T_EXEC_WRITE == 0 && $M2T_EXEC_GIT == 0 \
+    && $M2T_EXEC_COVERAGE == 0 ]]; then
+    m2t_exec_php_version
+    return $?
+  fi
   m2t_stage_start 'exec project'
   m2t_exec_project "${M2T_WORKTREE_ARG:-$PWD}" "$composer_dir"
   if [[ $M2T_EXEC_WRITE == 1 ]]; then
