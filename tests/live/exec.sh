@@ -41,7 +41,10 @@ for location in "$project" "$outside"; do
   )
   grep -q '^PHP ' "$output"
   grep -q 'project, source copy, vendor and coverage skipped' "$fixture/preflight-stages"
-  ! grep -q 'exec source copy: started\|exec vendor: fresh build' "$fixture/preflight-stages"
+  if grep -q 'exec source copy: started\|exec vendor: fresh build' "$fixture/preflight-stages"; then
+    echo 'preflight unexpectedly prepared source or vendor' >&2
+    exit 1
+  fi
 done
 test ! -e "$outside/vendor"
 test ! -e "$project/vendor"
