@@ -269,6 +269,56 @@ exit 1'
   ! grep -q '^volume rm ' "$DOCKER_LOG"
 }
 
+@test "failed receipt entry write cannot promote a partial row to cleanup or recovery" {
+  export M2T_RUNNER_IMAGE=m2t-exec:stub
+  export volume=$(printf %064d 4)
+  # The header write succeeds; the row write leaves partial bytes and fails.
+  # The implementation must check the write itself, not just the final mv.
+  printf() {
+    if [[ $1 == '%s' && ${2:-} == source$'\t'* ]]; then
+      builtin printf '%s' "${2:0:8}"
+      return 1
+    fi
+    builtin printf "$@"
+  }
+  export -f printf
+  stub_docker '
+case $1 in
+  version) exit 0 ;;
+  image) echo sha256:stub; exit 0 ;;
+  volume)
+    case $2 in
+      ls) [[ -f $BATS_TEST_TMPDIR/created ]] && echo "$volume"; exit 0 ;;
+      create)
+        for arg in "$@"; do
+          case $arg in
+            m2t.namespace=*) echo "${arg#*=}" >"$BATS_TEST_TMPDIR/ns" ;;
+            m2t.invocation=*) echo "${arg#*=}" >"$BATS_TEST_TMPDIR/token" ;;
+          esac
+        done
+        touch "$BATS_TEST_TMPDIR/created"
+        echo "$volume"; exit 0 ;;
+      inspect)
+        if [[ $* == *CreatedAt* ]]; then date -u +%Y-%m-%dT%H:%M:%S.%NZ
+        elif [[ $* == *m2t.kind* ]]; then echo "exec|$(cat "$BATS_TEST_TMPDIR/ns")|$(cat "$BATS_TEST_TMPDIR/token")|source"
+        else cat "$BATS_TEST_TMPDIR/token"; fi
+        exit 0 ;;
+      rm) exit 99 ;;
+    esac ;;
+esac
+exit 1'
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'cannot record verified volume'* ]]
+  receipt="$XDG_STATE_HOME/m2t/exec-receipts/$(cat "$BATS_TEST_TMPDIR/token")"
+  [ ! -e "$receipt" ]
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'no verified receipt'* ]]
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+}
+
 @test "invocations use distinct opaque receipts without project paths or argv" {
   load_libs
   stub_docker '[[ $1 == volume && $2 == ls ]]'

@@ -8,10 +8,12 @@ m2t_exec_docker() { timeout -k 2 8 docker "$@"; }
 m2t_exec_receipt_write() {
   local tmp
   tmp=$(mktemp "$M2T_EXEC_RECEIPT.XXXXXXXX") || return 1
-  chmod 600 "$tmp"
-  printf '%s\t%s\n' "$M2T_EXEC_TOKEN" "$M2T_EXEC_NAMESPACE" >"$tmp"
-  printf '%s' "${1-${M2T_EXEC_ENTRIES:-}}" >>"$tmp"
-  mv -f -- "$tmp" "$M2T_EXEC_RECEIPT"
+  chmod 600 "$tmp" || { rm -f -- "$tmp"; return 1; }
+  printf '%s\t%s\n' "$M2T_EXEC_TOKEN" "$M2T_EXEC_NAMESPACE" >"$tmp" \
+    || { rm -f -- "$tmp"; return 1; }
+  printf '%s' "${1-${M2T_EXEC_ENTRIES:-}}" >>"$tmp" \
+    || { rm -f -- "$tmp"; return 1; }
+  mv -f -- "$tmp" "$M2T_EXEC_RECEIPT" || { rm -f -- "$tmp"; return 1; }
 }
 
 m2t_exec_volume_identity() {
