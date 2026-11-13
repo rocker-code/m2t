@@ -6,9 +6,9 @@
 
 ## What Changes
 
-- Mark new per-invocation disposable exec volumes with a bounded identity and coordinate their lifecycle with a per-invocation lock.
+- Mark new per-invocation disposable exec volumes and the tool container with a bounded identity; track candidates separately from verified-owned resources, and coordinate their lifecycle with a per-invocation lock. Never adopt a resource simply because its name was selected or Docker returned it from a create call.
 - Reconcile only eligible, proven-owned, unused and unlocked disposable resources on a subsequent `exec`; preserve ambiguous, active and legacy volumes with actionable diagnostics.
-- Make signal/normal cleanup best-effort, bounded, and faithful to the original tool or interruption status; report failures accurately.
+- Make signal/normal cleanup best-effort, bounded, identity-verified before **every** removal (including EXIT), and faithful to the original tool or interruption status; report failures accurately.
 - Extend focused CLI/Docker tests and document recovery behavior without exposing credentials or changing vendor-cache retention.
 
 ## Capabilities

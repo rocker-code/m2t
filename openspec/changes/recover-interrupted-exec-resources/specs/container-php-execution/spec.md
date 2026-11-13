@@ -17,6 +17,10 @@
 - **WHEN** a volume has a similar name or an old exec label but lacks trustworthy ownership evidence, or its status cannot be checked
 - **THEN** automatic recovery does not remove it and reports a safe diagnostic when relevant
 
+#### Scenario: Unverified creation or changed identity
+- **WHEN** volume creation returns an existing or mismatched resource, or a created volume cannot be verified and recorded as owned
+- **THEN** neither normal nor interrupted cleanup adopts or removes it; recovery also preserves it without verified ownership evidence
+
 #### Scenario: Cache preservation
 - **WHEN** shared vendor caches and per-invocation temporary volumes coexist
 - **THEN** automatic recovery leaves all shared vendor caches untouched
@@ -27,6 +31,14 @@
 
 ### Requirement: Interruption-safe exec finalization
 `m2t exec` SHALL attempt bounded cleanup of resources belonging to its invocation on normal and catchable termination, including during preparation, while preserving native tool output and the original nonzero failure or conventional interrupt status. An uncatchable termination SHALL be recoverable only under the proven-orphan rules.
+
+#### Scenario: Container name collision or unverified launch
+- **WHEN** a different container already uses the intended tool-container name, or Docker launch fails without verifiable identity of a newly created container
+- **THEN** exec reports its failure and neither normal nor interrupted cleanup force-removes that container by name
+
+#### Scenario: Verified container interruption
+- **WHEN** an interrupted tool has a container whose immutable identity and invocation ownership were verified
+- **THEN** cleanup targets that container by its verified identity and preserves any replacement or unrelated container sharing its former name
 
 #### Scenario: Caught signal during preparation
 - **WHEN** a catchable termination signal interrupts preparation after a disposable volume has been created
@@ -39,3 +51,7 @@
 #### Scenario: Normal failure with cleanup failure
 - **WHEN** the launched tool exits nonzero and subsequent cleanup fails
 - **THEN** both errors are visible and the tool's original nonzero exit status remains authoritative
+
+#### Scenario: Verified resource changed before cleanup
+- **WHEN** a previously verified volume or container no longer matches its ownership identity at cleanup time
+- **THEN** cleanup preserves the current resource and reports the mismatch rather than deleting it, regardless of the original command result
