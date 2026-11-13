@@ -20,6 +20,16 @@ The worktree must use the layout where the Magento root is `src/` (it contains
 
 ## Before the first run
 
+Run `m2t doctor` for read-only prerequisite observations, even outside Magento,
+or `m2t --worktree /path/to/magento-worktree doctor` for project context.
+Exit 0 means essential checks passed; 64 invalid arguments, 65 invalid explicit
+worktree, 78 failed or inconclusive essential checks. Image not cached is only a
+warning, not proof of bad registry credentials. Credential presence is not validity.
+Doctor never builds, pulls, removes, tests or creates state; it does not prove
+that a containerless volume is orphaned. Inspect ownership and active jobs manually
+before any cleanup. Interrupted exec recovery belongs to #36 and is not a
+doctor action; do not delete an unproven leftover.
+
 1. The CLI ships with this skill as `scripts/m2t` in the skill's own directory. Use `m2t` if
    `command -v m2t` finds it; otherwise run `bash <this skill's directory>/scripts/m2t ...`
    (written as `m2t` below). Check it with `m2t --help`.
@@ -44,6 +54,13 @@ Composer directory. Use `m2t --worktree /path/to/project exec --composer-dir
 packages/tool -- php -v` for a custom layout; root and `src/` are inferred.
 No PHP/Composer on the host or Magento services are needed. Use an explicit
 `sh -c` argv only when shell syntax is really intended.
+
+`exec` cleans verified-owned disposable volumes on catchable termination and
+attempts a bounded orphan recovery on the next run against the same Docker
+daemon and XDG state directory. It preserves caches, active/referenced resources
+and legacy or ambiguous volumes. Diagnose preserved resources by inspecting
+Docker labels, stopped/running container references and local exec receipts;
+never use a prefix or `docker volume prune` as proof of ownership.
 
 By default, source is copied into a disposable volume with no Git metadata or
 host vendor. `--write` explicitly binds the selected project under your UID/GID;
