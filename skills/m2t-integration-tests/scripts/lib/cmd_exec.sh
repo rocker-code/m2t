@@ -89,8 +89,8 @@ m2t_exec_receipt_remove_entry() {
     [[ -n $line ]] || continue
     [[ $line == "$role"$'\t'"$volume"$'\t'* ]] || kept+="$line"$'\n'
   done <<<"${M2T_EXEC_ENTRIES:-}"
+  m2t_exec_receipt_write "$kept" || return 1
   M2T_EXEC_ENTRIES=$kept
-  m2t_exec_receipt_write
 }
 
 m2t_exec_cleanup() {
@@ -168,15 +168,33 @@ m2t_exec_reconcile() {
     fi
     if m2t_exec_safe_volume_remove "$volume" "$M2T_EXEC_NAMESPACE" "$token" "$role"; then
       # Rewrite only the exact verified row, retaining other entries on partial sweep.
-      local tmp row
-      tmp=$(mktemp "$file.XXXXXXXX") || { exec {fd}>&-; continue; }
-      chmod 600 "$tmp"
-      while IFS= read -r row; do
-        [[ $row == "$role"$'\t'"$volume"$'\t'"$created" ]] || printf '%s\n' "$row" >>"$tmp"
-      done <"$file"
-      if [[ $(wc -l <"$tmp") -eq 1 ]]; then rm -f -- "$file" "$tmp"
-      else mv -f -- "$tmp" "$file"; fi
-      m2t_log "exec recovery: removed $volume"
+      local tmp row lines rewrite_ok=1
+      tmp=$(mktemp "$file.XXXXXXXX") || rewrite_ok=0
+      if ((rewrite_ok)) && ! chmod 600 "$tmp"; then rewrite_ok=0; fi
+      if ((rewrite_ok)); then
+        while IFS= read -r row || [[ -n $row ]]; do
+          if [[ $row != "$role"$'\t'"$volume"$'\t'"$created" ]]; then
+            printf '%s\n' "$row" >>"$tmp" || { rewrite_ok=0; break; }
+          fi
+        done <"$file" || rewrite_ok=0
+      fi
+      if ((rewrite_ok)); then
+        lines=$(wc -l <"$tmp") || rewrite_ok=0
+      fi
+      if ((rewrite_ok)); then
+        if [[ $lines -eq 1 ]]; then
+          rm -f -- "$tmp" || rewrite_ok=0
+          if ((rewrite_ok)); then rm -f -- "$file" || rewrite_ok=0; fi
+        else
+          mv -f -- "$tmp" "$file" || rewrite_ok=0
+        fi
+      fi
+      if ((rewrite_ok)); then
+        m2t_log "exec recovery: removed $volume"
+      else
+        [[ -z ${tmp:-} ]] || rm -f -- "$tmp"
+        m2t_warn "exec recovery: removed $volume but could not update receipt; remaining entries preserved"
+      fi
     fi
     exec {fd}>&-
   done <<<"$list"

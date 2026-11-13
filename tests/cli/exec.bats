@@ -381,6 +381,68 @@ esac'
   ! grep -q '^volume rm ' "$DOCKER_LOG"
 }
 
+@test "partial recovery receipt rewrite retains the second orphan row and reports failure" {
+  load_libs
+  M2T_EXEC_RECEIPTS=$BATS_TEST_TMPDIR/receipts
+  M2T_EXEC_LOCKS=$BATS_TEST_TMPDIR/locks
+  mkdir -p "$M2T_EXEC_RECEIPTS" "$M2T_EXEC_LOCKS"
+  export M2T_EXEC_NAMESPACE=$(printf %032d 1)
+  export token=$(printf %032d 2)
+  export first=$(printf %064d 3) second=$(printf %064d 4)
+  created=$(($(date +%s)-60))
+  receipt=$M2T_EXEC_RECEIPTS/$token
+  printf '%s\t%s\nsource\t%s\t%s\nvendor\t%s\t%s\n' \
+    "$token" "$M2T_EXEC_NAMESPACE" "$first" "$created" "$second" "$created" >"$receipt"
+  cp "$receipt" "$BATS_TEST_TMPDIR/original"
+  # Simulate a short successful write followed by an I/O error on the retained row.
+  printf() {
+    if [[ $1 == '%s\n' && ${2:-} == vendor$'\t'* ]]; then
+      builtin printf '%s' "${2:0:7}"
+      return 1
+    fi
+    builtin printf "$@"
+  }
+  stub_docker '
+case $1 in
+  volume) case $2 in
+    ls) echo "$first" ;;
+    inspect)
+      if [[ $* == *m2t.invocation* && $* != *m2t.kind* ]]; then echo "$token"
+      else echo "exec|$M2T_EXEC_NAMESPACE|$token|source"; fi ;;
+    rm) exit 0 ;;
+  esac ;;
+  ps) exit 0 ;;
+esac'
+  m2t_exec_reconcile >"$BATS_TEST_TMPDIR/recovery-log" 2>&1
+  cmp "$receipt" "$BATS_TEST_TMPDIR/original"
+  grep -q 'could not update receipt' "$BATS_TEST_TMPDIR/recovery-log"
+  ! grep -q 'exec recovery: removed ' "$BATS_TEST_TMPDIR/recovery-log"
+  [ "$(find "$M2T_EXEC_RECEIPTS" -type f | wc -l)" -eq 1 ]
+}
+
+@test "EXIT receipt write failure keeps remaining ownership in memory and on disk" {
+  load_libs
+  M2T_EXEC_RECEIPT=$BATS_TEST_TMPDIR/receipt
+  M2T_EXEC_NAMESPACE=$(printf %032d 1)
+  M2T_EXEC_TOKEN=$(printf %032d 2)
+  first=$(printf %064d 3)
+  second=$(printf %064d 4)
+  M2T_EXEC_ENTRIES=$(printf 'source\t%s\t1234567890\nvendor\t%s\t1234567890\n' "$first" "$second")
+  M2T_EXEC_ENTRIES+=$'\n'
+  m2t_exec_receipt_write
+  cp "$M2T_EXEC_RECEIPT" "$BATS_TEST_TMPDIR/original"
+  printf() {
+    if [[ $1 == '%s' && ${2:-} == vendor$'\t'* ]]; then
+      builtin printf '%s' "${2:0:7}"
+      return 1
+    fi
+    builtin printf "$@"
+  }
+  ! m2t_exec_receipt_remove_entry source "$first"
+  [[ $M2T_EXEC_ENTRIES == source$'\t'* ]]
+  cmp "$M2T_EXEC_RECEIPT" "$BATS_TEST_TMPDIR/original"
+}
+
 @test "container cleanup never targets reserved name or a replaced identity" {
   load_libs
   M2T_EXEC_CONTAINER_NAME=m2t-exec-mine
