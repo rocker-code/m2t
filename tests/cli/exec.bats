@@ -216,6 +216,59 @@ exit 1'
   ! grep -q '^volume rm ' "$DOCKER_LOG"
 }
 
+@test "failed volume receipt replacement never promotes the created volume to cleanup" {
+  export M2T_RUNNER_IMAGE=m2t-exec:stub
+  export volume=$(printf %064d 4)
+  cat >"$STUB_BIN/mv" <<'SH'
+#!/usr/bin/env bash
+if [[ ${*: -1} == "$XDG_STATE_HOME/m2t/exec-receipts/"* ]]; then
+  count=0
+  [[ ! -f $BATS_TEST_TMPDIR/mv-count ]] || read -r count <"$BATS_TEST_TMPDIR/mv-count"
+  printf '%s\n' "$((count+1))" >"$BATS_TEST_TMPDIR/mv-count"
+  ((count == 0)) || exit 1
+fi
+exec /usr/bin/mv "$@"
+SH
+  chmod +x "$STUB_BIN/mv"
+  stub_docker '
+case $1 in
+  version) exit 0 ;;
+  image) echo sha256:stub; exit 0 ;;
+  volume)
+    case $2 in
+      ls) [[ -f $BATS_TEST_TMPDIR/created ]] && echo "$volume"; exit 0 ;;
+      create)
+        for arg in "$@"; do
+          case $arg in
+            m2t.namespace=*) echo "${arg#*=}" >"$BATS_TEST_TMPDIR/ns" ;;
+            m2t.invocation=*) echo "${arg#*=}" >"$BATS_TEST_TMPDIR/token" ;;
+          esac
+        done
+        touch "$BATS_TEST_TMPDIR/created"
+        echo "$volume"; exit 0 ;;
+      inspect)
+        if [[ $* == *CreatedAt* ]]; then date -u +%Y-%m-%dT%H:%M:%S.%NZ
+        elif [[ $* == *m2t.kind* ]]; then echo "exec|$(cat "$BATS_TEST_TMPDIR/ns")|$(cat "$BATS_TEST_TMPDIR/token")|source"
+        else cat "$BATS_TEST_TMPDIR/token"; fi
+        exit 0 ;;
+      rm) exit 99 ;;
+    esac ;;
+esac
+exit 1'
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'cannot record verified volume'* ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/mv-count")" -eq 2 ]
+  receipt="$XDG_STATE_HOME/m2t/exec-receipts/$(cat "$BATS_TEST_TMPDIR/token")"
+  [ ! -e "$receipt" ]
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+  # Even a later invocation cannot recover a volume with no persisted row.
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'no verified receipt'* ]]
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+}
+
 @test "invocations use distinct opaque receipts without project paths or argv" {
   load_libs
   stub_docker '[[ $1 == volume && $2 == ls ]]'

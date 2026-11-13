@@ -10,7 +10,7 @@ m2t_exec_receipt_write() {
   tmp=$(mktemp "$M2T_EXEC_RECEIPT.XXXXXXXX") || return 1
   chmod 600 "$tmp"
   printf '%s\t%s\n' "$M2T_EXEC_TOKEN" "$M2T_EXEC_NAMESPACE" >"$tmp"
-  printf '%s' "${M2T_EXEC_ENTRIES:-}" >>"$tmp"
+  printf '%s' "${1-${M2T_EXEC_ENTRIES:-}}" >>"$tmp"
   mv -f -- "$tmp" "$M2T_EXEC_RECEIPT"
 }
 
@@ -301,7 +301,7 @@ m2t_exec_snapshot_class() {
 }
 
 m2t_exec_volume() {
-  local role=$1 candidate created started docker_created docker_seconds
+  local role=$1 candidate created started docker_created docker_seconds entry
   started=$(date +%s) || m2t_die "$M2T_EX_CONFIG" 'exec: cannot timestamp volume creation'
   candidate=$(m2t_exec_docker volume create --label m2t.kind=exec \
     --label "m2t.namespace=$M2T_EXEC_NAMESPACE" --label "m2t.invocation=$M2T_EXEC_TOKEN" \
@@ -319,8 +319,10 @@ m2t_exec_volume() {
     m2t_die "$M2T_EX_CONFIG" 'exec: volume predates creation; preserved for diagnosis'
   fi
   created=$(date +%s) || m2t_die "$M2T_EX_CONFIG" 'exec: cannot timestamp volume'
-  M2T_EXEC_ENTRIES+="$role"$'\t'"$candidate"$'\t'"$created"$'\n'
-  m2t_exec_receipt_write || m2t_die "$M2T_EX_CONFIG" 'exec: cannot record verified volume'
+  entry="$role"$'\t'"$candidate"$'\t'"$created"$'\n'
+  # A failed receipt replacement must not make EXIT cleanup adopt this volume.
+  m2t_exec_receipt_write "$M2T_EXEC_ENTRIES$entry" || m2t_die "$M2T_EX_CONFIG" 'exec: cannot record verified volume'
+  M2T_EXEC_ENTRIES+="$entry"
   M2T_EXEC_VOLUME=$candidate
 }
 
