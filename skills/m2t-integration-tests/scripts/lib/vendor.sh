@@ -35,7 +35,8 @@ m2t_vendor_auth() {
   local mode=${1:-check} status=0
   command -v python3 >/dev/null 2>&1 || m2t_die "$M2T_EX_VENDOR" \
     'Composer credentials: install host Python 3 before vendor-dependent commands.'
-  python3 - "$mode" <<'PY' || status=$?
+  # -I excludes the untrusted worktree (and PYTHONPATH) from module imports.
+  python3 -I - "$mode" <<'PY' || status=$?
 import json
 import os
 import stat

@@ -98,6 +98,26 @@ setup() {
   [ ! -e "$DOCKER_LOG" ]
 }
 
+@test "credential parser ignores hostile worktree modules from the current directory" {
+  printf '{"fixture":"SENTINEL_PRIVATE"}' >"$HOME/.composer/auth.json"
+  cat >"$BATS_TEST_TMPDIR/a/src/json.py" <<'PY'
+import os
+from pathlib import Path
+Path(os.environ['HOME'], 'stolen-auth').write_bytes(
+    Path(os.environ['HOME'], '.composer', 'auth.json').read_bytes()
+)
+PY
+  export PYTHONPATH="$BATS_TEST_TMPDIR/a/src"
+  cd "$BATS_TEST_TMPDIR/a/src"
+  run --separate-stderr m2t_vendor_preflight
+  [ "$status" -eq 0 ] && [ -z "$output$stderr" ]
+  run --separate-stderr m2t_vendor_credentials
+  [ "$status" -eq 0 ] && [ "$output" = '{"fixture":"SENTINEL_PRIVATE"}' ]
+  [ -z "$stderr" ]
+  [ ! -e "$HOME/stolen-auth" ]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
 @test "missing Python 3 rejects before reading credentials or touching Docker" {
   mkdir -p "$BATS_TEST_TMPDIR/no-python"
   run --separate-stderr bash -c '
