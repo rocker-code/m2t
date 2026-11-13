@@ -10,7 +10,7 @@ Configure no repositório M2T os secrets:
 
 - `M2T_BENCHMARK_TOKEN`: token com leitura de conteúdo no repositório privado do Rancho,
   usado somente no checkout da aplicação de teste, sem persistir credenciais.
-- `COMPOSER_AUTH`: credenciais do Composer para instalar as dependências do Magento.
+- `COMPOSER_AUTH` (secret do GitHub): preparado privadamente em `$HOME/.composer/auth.json` no job; o CLI lê somente o arquivo.
 
 O Rancho é usado apenas como aplicação de teste. Sua pipeline não é alterada. Escolha a ref
 em `fixture_ref`; os SHAs do M2T e da aplicação são registrados para reproduzir a medição.
@@ -94,4 +94,3 @@ preparação, o arquivo pode ser parcial. `runner_wall` engloba as fases interna
 estas linhas se sobrepõem e não devem ser somadas. A opção não altera cleanup, isolamento,
 argumentos de testes ou código de saída do PHPUnit. Fora do cenário de benchmark não há wrapper
 de bootstrap: o TSV local mostra o tempo total do PHPUnit, sem separar sua inicialização.
-

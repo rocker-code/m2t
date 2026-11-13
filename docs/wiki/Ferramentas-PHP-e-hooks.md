@@ -26,7 +26,7 @@ inclusive linked worktrees; somente `--write --git` concede escrita no índice/r
 Sem `--git`, a entrada `.git` da raiz é mascarada. Evite executar código não confiável
 com acessos concedidos: `exec` não é um sandbox de segurança contra o código do projeto.
 HOME, credenciais do host e socket Docker não são montados. Credenciais Composer
-configuradas (`COMPOSER_AUTH` ou `M2T_COMPOSER_AUTH_FILE`) chegam apenas ao builder,
+do arquivo fixo `$HOME/.composer/auth.json` chegam apenas ao builder,
 nunca ao processo da ferramenta. O comando roda em container sem serviços Magento;
 o vendor compartilhado fica somente-leitura, e um vendor ausente do checkout não
 é instalado no host. Repositórios `path` e scripts/plugins com entradas locais
@@ -88,4 +88,3 @@ ativado ou PCOV habilitado. A imagem padrão **não** traz esses drivers. Config
 driver habilitado), sem remover tarefas/limiares de cobertura. O preflight falha
 antes do gate se não houver driver; passar no preflight não prova que todas as
 regras de um projeto específico, inclusive o Rancho, rodarão nesta imagem.
-

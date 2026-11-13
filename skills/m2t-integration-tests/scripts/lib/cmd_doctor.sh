@@ -246,12 +246,10 @@ m2t_cmd_doctor() {
   fi
   if [[ -z $worktree ]]; then
     m2t_doctor_line N/A composer-auth 'No Magento checkout; credential presence not checked.'
-  elif [[ -n ${COMPOSER_AUTH:-} ]]; then
-    m2t_doctor_line OK composer-auth 'Environment credential present; validity not tested.'
-  elif [[ -n ${M2T_COMPOSER_AUTH_FILE:-} && -f $M2T_COMPOSER_AUTH_FILE && -r $M2T_COMPOSER_AUTH_FILE ]]; then
-    m2t_doctor_line OK composer-auth 'Credential file readable; validity not tested.'
+  elif [[ -n ${HOME:-} && -f $HOME/.composer/auth.json && -r $HOME/.composer/auth.json ]]; then
+    m2t_doctor_line OK composer-auth 'Fixed HOME credential file present and readable; JSON validity and access not tested.'
   else
-    m2t_doctor_line WARN composer-auth 'No readable credential source; supply credentials if a vendor build is needed.'
+    m2t_doctor_line WARN composer-auth 'Configure $HOME/.composer/auth.json for vendor-dependent operations; presence not verified.'
   fi
   if ((M2T_DOCTOR_FAILED)); then
     m2t_doctor_line FAIL summary 'Essential checks failed or are inconclusive; follow the safe actions above.'

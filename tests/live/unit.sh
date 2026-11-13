@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Real, service-free unit proof against an explicitly disposable Magento checkout.
 # Usage: tests/live/unit.sh <pinned-image> <disposable-worktree> <src-relative-test> [filter]
-# Set M2T_COMPOSER_AUTH_FILE only when the compatible vendor cache does not exist.
+# Requires a valid synthetic $HOME/.composer/auth.json even with a compatible cache.
 set -euo pipefail
 [[ $# -ge 3 && $# -le 4 ]] || { echo 'usage: unit.sh <image> <disposable-worktree> <src-relative-test> [filter]' >&2; exit 64; }
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)

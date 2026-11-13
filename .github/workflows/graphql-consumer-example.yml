@@ -53,9 +53,24 @@ jobs:
           }
           printf '%s\n' "$INPUT_IMAGE" > artifacts/runner-image-ref.txt
           echo "M2T_RUNNER_IMAGE=$INPUT_IMAGE" >> "$GITHUB_ENV"
-      - name: Run real GraphQL test
+      - name: Prepare private Composer credentials
+        shell: bash
         env:
           COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+        run: |
+          set -euo pipefail
+          command -v python3 >/dev/null || { echo 'Python 3 is required.' >&2; exit 1; }
+          [[ -n "$COMPOSER_AUTH" ]] || { echo 'Configure COMPOSER_AUTH in this repository.' >&2; exit 1; }
+          umask 077
+          mkdir -p "$HOME/.composer"
+          if [[ -e "$HOME/.composer/auth.json" || -L "$HOME/.composer/auth.json" ]]; then
+            echo 'Existing Composer auth file cannot be overwritten.' >&2
+            exit 1
+          fi
+          : > "$RUNNER_TEMP/m2t-auth-owned"
+          printf '%s' "$COMPOSER_AUTH" > "$HOME/.composer/auth.json"
+      - name: Run real GraphQL test
+        env:
           M2T_SANDBOX_ID: ${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
         shell: bash
         run: |
@@ -74,7 +89,6 @@ jobs:
           grep -Fq 'Test Started (' artifacts/run.log
       - name: Repeat the identical test with validated warm state
         env:
-          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
           M2T_SANDBOX_ID: ${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
         shell: bash
         run: |
@@ -114,6 +128,13 @@ jobs:
         run: |
           if [[ -d rancho && -x m2t/bin/m2t ]]; then
             m2t/bin/m2t --worktree "$PWD/rancho" down --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
+          fi
+      - name: Remove job-owned Composer credentials
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/m2t-auth-owned" ]]; then
+            rm -f -- "$HOME/.composer/auth.json" "$RUNNER_TEMP/m2t-auth-owned"
           fi
 # A forcibly killed runner cannot run finalizers: use `m2t status` and `m2t gc`
 # on a persistent host after confirming no job retains the instance lock.

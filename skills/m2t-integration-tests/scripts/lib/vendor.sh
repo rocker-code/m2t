@@ -28,21 +28,55 @@ m2t_vendor_complete() {
   esac
 }
 
-# Prints the credentials for the build, from COMPOSER_AUTH or M2T_COMPOSER_AUTH_FILE.
-m2t_vendor_credentials() {
-  if [[ -n ${COMPOSER_AUTH:-} ]]; then
-    printf '%s' "$COMPOSER_AUTH"
-  elif [[ -n ${M2T_COMPOSER_AUTH_FILE:-} ]]; then
-    [[ -r $M2T_COMPOSER_AUTH_FILE ]] \
-      || m2t_die "$M2T_EX_VENDOR" "M2T_COMPOSER_AUTH_FILE=$M2T_COMPOSER_AUTH_FILE is not a readable file"
-    cat -- "$M2T_COMPOSER_AUTH_FILE"
-  else
-    m2t_die "$M2T_EX_VENDOR" "building the vendor cache needs Composer repository credentials" \
-      "(repo.magento.com). Export COMPOSER_AUTH with the auth.json contents, or set" \
-      "M2T_COMPOSER_AUTH_FILE to the path of an auth.json, e.g." \
-      "M2T_COMPOSER_AUTH_FILE=~/.composer/auth.json. See README.md, Credentials."
-  fi
+# Validate at each vendor-dependent entry point, including cache hits. Only the
+# ephemeral builder requests the contents. The fixed path is resolved by Python
+# from the executor's HOME; neither path nor contents are passed as arguments.
+m2t_vendor_auth() {
+  local mode=${1:-check} status=0
+  command -v python3 >/dev/null 2>&1 || m2t_die "$M2T_EX_VENDOR" \
+    'Composer credentials: install host Python 3 before vendor-dependent commands.'
+  python3 - "$mode" <<'PY' || status=$?
+import json
+import os
+import stat
+import sys
+
+home = os.environ.get('HOME', '')
+if not home or not os.path.isabs(home):
+    sys.exit(2)
+path = os.path.join(home, '.composer', 'auth.json')
+try:
+    info = os.stat(path)
+except FileNotFoundError:
+    sys.exit(2)
+except OSError:
+    sys.exit(3)
+if not stat.S_ISREG(info.st_mode) or not info.st_mode & 0o444:
+    sys.exit(3)
+try:
+    with open(path, 'r', encoding='utf-8') as auth_file:
+        contents = auth_file.read()
+except (OSError, UnicodeError):
+    sys.exit(3)
+try:
+    document = json.loads(contents)
+except (ValueError, UnicodeError):
+    sys.exit(4)
+if not isinstance(document, dict):
+    sys.exit(4)
+if sys.argv[1] == 'read':
+    sys.stdout.write(contents)
+PY
+  case $status in
+    0) return 0 ;;
+    2) m2t_die "$M2T_EX_VENDOR" 'Composer credentials: configure $HOME/.composer/auth.json (missing or HOME unavailable).' ;;
+    3) m2t_die "$M2T_EX_VENDOR" 'Composer credentials: $HOME/.composer/auth.json must be a readable regular file.' ;;
+    *) m2t_die "$M2T_EX_VENDOR" 'Composer credentials: $HOME/.composer/auth.json must contain a valid JSON object.' ;;
+  esac
 }
+
+m2t_vendor_preflight() { m2t_vendor_auth check; }
+m2t_vendor_credentials() { m2t_vendor_auth read; }
 
 # m2t_vendor_build <worktree> <key> <volume>: caller holds the exclusive vendor lock.
 m2t_vendor_build() {

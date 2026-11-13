@@ -4,6 +4,8 @@ ARG RUNNER_IMAGE=m2t-runner:dev
 FROM bats/bats:1.11.1 AS bats
 FROM ${RUNNER_IMAGE}
 USER root
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=bats /opt/bats /opt/bats
 RUN ln -s /opt/bats/bin/bats /usr/local/bin/bats
 # tests/runner/snapshot.bats runs m2t-vendor-build against a fixture at its fixed /src mount.

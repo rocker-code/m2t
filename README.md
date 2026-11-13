@@ -77,6 +77,7 @@ do doctor como autorização para apagar recursos. Não há contrato `--json`.
 | Docker Compose v2 | `docker compose version` |
 | Seu usuário pode usar o Docker sem `sudo` | `docker ps` funciona sem `sudo` |
 | `bash`, `flock`, `realpath`, `sha256sum`, GNU coreutils | já vêm em qualquer distribuição Linux comum |
+| Python 3 no host para operações com vendor (inclusive uso direto do clone) | `python3 --version`; comandos independentes não precisam dele |
 | Credenciais do `repo.magento.com` | um `auth.json` (veja [Credenciais](#credenciais-do-magento)) |
 | Acesso ao repositório e ao package `rocker-code/m2t` (privados) | `gh repo view rocker-code/m2t` |
 | Memória: cerca de 1,5 GB por instância ociosa, mais o PHP durante a execução | `free -h` |
@@ -170,16 +171,14 @@ quando os fontes do runner mudam. Para usar a imagem publicada mesmo assim, defi
 ### Credenciais do Magento
 
 O `vendor/` é instalado com `composer install` a partir do `repo.magento.com`, que exige
-credenciais. Elas só são usadas quando o cache de vendor daquele `composer.lock` ainda não
-existe. Escolha uma forma:
-
-```sh
-# Caminho de um auth.json (recomendado):
-echo 'export M2T_COMPOSER_AUTH_FILE=~/.composer/auth.json' >> ~/.bashrc
-
-# Ou o conteúdo JSON direto:
-export COMPOSER_AUTH="$(cat ~/.composer/auth.json)"
-```
+credenciais. Configure um arquivo JSON legível exclusivamente em
+`$HOME/.composer/auth.json` do usuário que executa o M2T. O pré-requisito é
+validado também quando o cache de vendor já existe; o conteúdo só chega ao
+builder efêmero quando há build. Não coloque credenciais na worktree nem use
+variáveis de override. Operações dependentes de vendor também precisam de
+Python 3 no host (inclusive no clone de desenvolvimento); PHP/Composer no host
+não são necessários. `--help`, `status`, `doctor`, `exec` sem lock e o `exec -- php -v`
+estritamente sem seletores/autoridades não exigem credencial ou Python 3.
 
 Se você ainda não tem um `auth.json`, ele tem este formato, com as chaves de
 [commercemarketplace.adobe.com](https://commercemarketplace.adobe.com/customer/accessKeys/):
@@ -320,7 +319,7 @@ inclusive linked worktrees; somente `--write --git` concede escrita no índice/r
 Sem `--git`, a entrada `.git` da raiz é mascarada. Evite executar código não confiável
 com acessos concedidos: `exec` não é um sandbox de segurança contra o código do projeto.
 HOME, credenciais do host e socket Docker não são montados. Credenciais Composer
-configuradas (`COMPOSER_AUTH` ou `M2T_COMPOSER_AUTH_FILE`) chegam apenas ao builder,
+do arquivo fixo `$HOME/.composer/auth.json` chegam apenas ao builder,
 nunca ao processo da ferramenta. O comando roda em container sem serviços Magento;
 o vendor compartilhado fica somente-leitura, e um vendor ausente do checkout não
 é instalado no host. Repositórios `path` e scripts/plugins com entradas locais
@@ -646,13 +645,11 @@ A worktree é a pasta ancestral mais próxima que contém `src/composer.json` e
 
 ## Configuração
 
-Tudo é configurado por variáveis de ambiente, todas opcionais. A exceção são as credenciais,
-necessárias quando um build de vendor precisa acontecer.
+As variáveis de ambiente abaixo são opcionais. Credenciais são lidas somente de
+`$HOME/.composer/auth.json` antes de toda operação dependente de vendor, mesmo com cache.
 
 | Variável | Padrão | Para quê |
 | --- | --- | --- |
-| `M2T_COMPOSER_AUTH_FILE` | nenhum | Caminho de um `auth.json`, lido no host. |
-| `COMPOSER_AUTH` | nenhum | Credenciais do Composer em JSON; tem prioridade sobre o arquivo. |
 | `M2T_RUNNER_IMAGE` | skill: `ghcr.io/rocker-code/m2t-runner:main`; clone: build local | Imagem do runner a usar. |
 | `M2T_OPCACHE_CLI` | `1` | OPcache CLI ativo por padrão; `0` desabilita para diagnóstico ou comparação. |
 | `M2T_PHP_MEMORY_LIMIT` | `4G` | `memory_limit` do PHPUnit na execução (`-1` = ilimitado, como no CI). |
@@ -709,7 +706,7 @@ Configure no repositório M2T os secrets:
 
 - `M2T_BENCHMARK_TOKEN`: token com leitura de conteúdo no repositório privado do Rancho,
   usado somente no checkout da aplicação de teste, sem persistir credenciais.
-- `COMPOSER_AUTH`: credenciais do Composer para instalar as dependências do Magento.
+- `COMPOSER_AUTH` (secret do GitHub): o workflow escreve um arquivo privado em `$HOME/.composer/auth.json` antes dos testes e o remove no final; o CLI não lê a variável.
 
 O Rancho é usado apenas como aplicação de teste. Sua pipeline não é alterada. Escolha a ref
 em `fixture_ref`; os SHAs do M2T e da aplicação são registrados para reproduzir a medição.
@@ -819,7 +816,7 @@ suíte por partes.
 | Sintoma | Causa e solução |
 | --- | --- |
 | `not inside a Magento worktree` (65) | Rode dentro da worktree ou use `--worktree`. Ela precisa ter `src/composer.json` e `src/dev/tests/integration`. |
-| `building the vendor cache needs Composer repository credentials` (70) | Defina `M2T_COMPOSER_AUTH_FILE` ou `COMPOSER_AUTH`. |
+| `Composer credentials` (70) | Configure `$HOME/.composer/auth.json` como arquivo JSON legível e instale Python 3 no host. Não há fallback de ambiente/projeto. |
 | `vendor cache build failed` (70) | Consulte a saída acima (preflight ou Composer), corrija a causa e rode de novo. Builds falhos ou interrompidos nunca são usados. |
 | `cannot pull runner image ... docker login ghcr.io` (78) | Faça o login do passo 4 da [opção A](#opção-a-pela-skill-skillssh), ou confira se a tag existe. |
 | `services phase failed` (69) | A saída indica estado/healthcheck, últimos logs (redigidos), causa, recuperação tentada e duração. Se só o AMQP falhar com `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`, o m2t reinicia **somente** o AMQP da instância, uma única vez, e prova readiness novamente. Falha persistente, DB/OpenSearch ou perda do Docker não recebem retry. Consulte `docker compose -p <instância> -f skills/m2t-integration-tests/scripts/compose/instance.yaml logs <serviço>` (para GraphQL, use `graphql.yaml`); verifique memória do host e `M2T_STARTUP_TIMEOUT`. Não repita cegamente. Se a instalação/sandbox estiver inválida depois de corrigir a causa, use `m2t reset` (GraphQL: `m2t reset --scope graphql --sandbox-id <id>`); `m2t down` (GraphQL: `m2t down --scope graphql --sandbox-id <id>`) descarta a instância inteira somente quando necessário. |

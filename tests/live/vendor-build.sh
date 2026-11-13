@@ -5,18 +5,22 @@
 # rebuilds.
 # Usage: tests/live/vendor-build.sh <worktree A> <worktree B>
 #   A and B must have byte-identical src/composer.json and src/composer.lock whose key has no
-#   vendor entry yet. Needs COMPOSER_AUTH or M2T_COMPOSER_AUTH_FILE. Takes two vendor builds.
+#   vendor entry yet. Uses synthetic fixed-HOME auth. Takes two vendor builds.
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 a=$(realpath "$1") b=$(realpath "$2")
 work=$(mktemp -d)
 export XDG_STATE_HOME=$work/state
+export HOME=$work/home
+mkdir -p "$HOME/.composer"
+printf '{"http-basic":{"example.invalid":{"username":"synthetic","password":"SYNTHETIC-ONLY"}}}' \
+  >"$HOME/.composer/auth.json"
 
 ensure() { # ensure <worktree> <log> [seconds to keep using the entry afterwards]
   bash -c '
     M2T_SOURCE=$1 M2T_HOME=$1/skills/m2t-integration-tests/scripts
     source "$M2T_HOME/lib/common.sh"; for l in worktree lock image vendor; do source "$M2T_HOME/lib/$l.sh"; done
-    m2t_ensure_runner_image; m2t_ensure_vendor "$2"; echo "key=$M2T_VENDOR_KEY volume=$M2T_VENDOR_VOLUME"
+    m2t_vendor_preflight; m2t_ensure_runner_image; m2t_ensure_vendor "$2"; echo "key=$M2T_VENDOR_KEY volume=$M2T_VENDOR_VOLUME"
     echo "ready=$(date +%s)"; sleep "${3:-0}"
   ' _ "$root" "$1" "${3:-0}" >"$2" 2>&1
 }

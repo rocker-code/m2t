@@ -6,7 +6,8 @@ m2t_usage() {
 Usage: m2t [--worktree <path>] <command> [options]
 
 Runs Magento 2 integration tests in an isolated Docker instance per git worktree.
-The worktree is never written to. The host needs only Docker and Docker Compose v2.
+The worktree is never written to. Docker and Compose v2 are required; vendor-dependent
+commands also require host Python 3 and $HOME/.composer/auth.json (valid JSON object).
 
 Commands:
   test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] <path>... [phpunit options]
@@ -87,7 +88,11 @@ EOF
   m2t_exit_code_table
   cat <<'EOF'
 
-Environment: see README.md (COMPOSER_AUTH, M2T_COMPOSER_AUTH_FILE, M2T_STARTUP_TIMEOUT,
+Credentials: only $HOME/.composer/auth.json is used, even on vendor cache hits.
+No environment or project-local credential fallback. Exact unselected exec -- php -v,
+help, status, doctor and lockless exec do not require the file; a selected or
+authorized php -v on a locked project still requires it.
+Environment: see README.md (M2T_STARTUP_TIMEOUT,
 M2T_DB_IMAGE, M2T_SEARCH_IMAGE, M2T_AMQP_IMAGE, M2T_DB_TMPFS_SIZE, M2T_SEARCH_HEAP,
 M2T_RUNNER_IMAGE, XDG_STATE_HOME).
 EOF

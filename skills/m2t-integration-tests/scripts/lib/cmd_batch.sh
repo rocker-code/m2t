@@ -451,6 +451,7 @@ m2t_cmd_batch() {
   fi
   [[ ${M2T_OPCACHE_CLI:-1} =~ ^[01]$ ]] || m2t_die "$M2T_EX_CONFIG" 'M2T_OPCACHE_CLI must be 0 or 1'
   m2t_startup_timeout >/dev/null
+  m2t_vendor_preflight
   m2t_require_docker
   m2t_ensure_runner_image
   if [[ -z $resume ]]; then

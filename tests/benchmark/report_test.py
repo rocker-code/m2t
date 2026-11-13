@@ -232,7 +232,8 @@ class ReportsTest(unittest.TestCase):
 
     def test_workflow_always_uploads_and_cleans_without_bypassing_failure(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/benchmark.yml').read_text()
-        self.assertEqual(workflow.count('if: always()'), 2)
+        self.assertEqual(workflow.count('if: always()'), 3)
+        self.assertIn('Remove job-owned Composer credentials', workflow)
         self.assertIn('run: python3 tests/benchmark/run.py benchmark-fixture benchmark-results', workflow)
         self.assertIn('bin/m2t --worktree benchmark-fixture down', workflow)
         self.assertIn('default: ' + POLICY['fixture_sha'], workflow)

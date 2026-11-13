@@ -14,8 +14,6 @@ definida tem prioridade em todos esses modos. A tabela preservada abaixo usa
 
 | Variável | Padrão | Para quê |
 | --- | --- | --- |
-| `M2T_COMPOSER_AUTH_FILE` | nenhum | Caminho de um `auth.json`, lido no host. |
-| `COMPOSER_AUTH` | nenhum | Credenciais do Composer em JSON; tem prioridade sobre o arquivo. |
 | `M2T_RUNNER_IMAGE` | skill: `ghcr.io/rocker-code/m2t-runner:main`; clone: build local | Imagem do runner a usar. |
 | `M2T_OPCACHE_CLI` | `1` | OPcache CLI ativo por padrão; `0` desabilita para diagnóstico ou comparação. |
 | `M2T_PHP_MEMORY_LIMIT` | `4G` | `memory_limit` do PHPUnit na execução (`-1` = ilimitado, como no CI). |
@@ -29,4 +27,3 @@ definida tem prioridade em todos esses modos. A tabela preservada abaixo usa
 
 Mudanças de imagem e de tamanho dos serviços valem quando a instância é recriada (depois de
 `m2t down`).
-
