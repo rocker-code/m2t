@@ -22,7 +22,7 @@ The CLI SHALL provide `m2t doctor` with optional global `--worktree <path>`, per
 - **THEN** the command reports the invalid selection with an actionable correction instead of diagnosing another worktree
 
 ### Requirement: Prerequisite and credential diagnosis
-Doctor SHALL distinguish CLI reachability, Docker executable, Compose v2, daemon reachability, selected runner-image reference/local availability and applicable Composer credential availability; it SHALL never read, print, hash or transmit credential contents. Missing local image alone SHALL NOT trigger a pull/build or imply private-registry authentication failure.
+Doctor SHALL distinguish CLI reachability, Docker executable, Compose v2, daemon reachability, selected runner-image source/local availability and applicable Composer credential availability; it SHALL never read, print, hash or transmit credential contents. Missing local image alone SHALL NOT trigger a pull/build or imply private-registry authentication failure.
 
 #### Scenario: Docker unavailable
 - **WHEN** Docker, Compose v2 or the daemon is unavailable
@@ -30,7 +30,7 @@ Doctor SHALL distinguish CLI reachability, Docker executable, Compose v2, daemon
 
 #### Scenario: Image not cached
 - **WHEN** the configured or locally derived runner-image reference is not present locally
-- **THEN** doctor reports that reference as unavailable locally and advises the normal image setup path without attempting a pull, build or registry authentication
+- **THEN** doctor reports local image unavailability and its source category without printing the reference, and advises the normal image setup path without attempting a pull, build or registry authentication
 
 #### Scenario: Credential availability
 - **WHEN** a project requires a Composer vendor build and `COMPOSER_AUTH` is nonempty, `M2T_COMPOSER_AUTH_FILE` names a readable file, or neither source is available
@@ -53,6 +53,10 @@ Doctor SHALL distinguish M2T-labeled active/busy instances, reusable caches, dis
 
 ### Requirement: Actionable human report and statuses
 Doctor SHALL display a readable per-check status, explanation or safe next action, and summary; return 0 only when applicable essential prerequisites are healthy, and nonzero for essential failure or inconclusive assessment, with documented exit status meanings. It SHALL NOT expose arbitrary Docker inspect output, credential values or private runtime logs.
+
+#### Scenario: Untrusted image and resource identifiers
+- **WHEN** an image reference, Docker label/name, selected path, configured credential path or probe error contains a secret sentinel or control characters
+- **THEN** both output streams contain only fixed status/action text, approved source categories and aggregate counts, never the injected value or raw probe output
 
 #### Scenario: Healthy installation
 - **WHEN** every applicable essential check succeeds and optional resource observations show no blocking problem
