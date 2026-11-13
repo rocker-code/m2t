@@ -7,7 +7,7 @@
 
 ## 2. Failure and test-result guidance
 
-- [ ] 2.1 Replace agent-directed Docker/SIGKILL cleanup and automatic reset guidance with native error classification, read-only doctor/status, bounded **exec-only** CLI recovery, explicit unit SIGKILL operator escalation and scoped public reset only with evidenced need/authorization; verify focused timeout/orphan and active-resource checks reject agent Docker deletion and shared-cache removal.
+- [ ] 2.1 Replace agent-directed Docker/SIGKILL cleanup and automatic reset guidance in the skill **and its linked README unit-SIGKILL paragraph only** with native error classification, read-only doctor/status, bounded **exec-only** CLI recovery, explicit unit SIGKILL human/operator escalation and scoped public reset only with evidenced need/authorization; verify focused checks of both linked surfaces reject agent Docker deletion and shared-cache removal while retaining README unit security information.
 - [ ] 2.2 Retain integration, unit, GraphQL, hooks, run evidence, live logs, JUnit and original exit semantics; verify focused failing-test versus pre-run-failure scenarios and review diff against the original skill for preservation.
 
 ## 3. Package and integration verification

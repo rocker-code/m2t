@@ -40,6 +40,10 @@ The skill SHALL assign credential discovery, Docker lifecycle and bounded recove
 - **WHEN** a unit job was abruptly killed and doctor observes a possible leftover unit container
 - **THEN** the agent reports that the CLI has no verified public unit-orphan cleanup command, preserves the resource and escalates exceptional operator intervention without claiming doctor proves ownership or prescribing Docker deletion as an agent action
 
+#### Scenario: Linked unit documentation
+- **WHEN** the agent follows the skill's README link for unit permissions, credentials or `/src` visibility
+- **THEN** the linked unit-SIGKILL guidance does not direct an agent to inspect Docker internals or manually remove a container or volume, and preserves the exceptional operator-escalation path
+
 #### Scenario: Scoped state reset
 - **WHEN** diagnostics establish a broken instance or sandbox and the user has authorized discarding its state
 - **THEN** the agent may use the documented scoped public reset/down for the selected worktree, without deleting a different worker's instance or shared caches
