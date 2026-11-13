@@ -7,7 +7,7 @@ Provides a predictable, private credential prerequisite for M2T operations that 
 ## ADDED Requirements
 
 ### Requirement: Fixed credential source for vendor operations
-Vendor-dependent `test` (including manifest and resume), `unit`, `graphql` and locked-project `exec` SHALL read credentials only from the executor's `$HOME/.composer/auth.json`; neither old override variables nor Composer/XDG/project paths SHALL act as fallback. No host PHP or Composer SHALL be required.
+Vendor-dependent `test` (including manifest and resume), `unit`, `graphql` and locked-project `exec` SHALL read credentials only from the executor's `$HOME/.composer/auth.json`; neither old override variables nor Composer/XDG/project paths SHALL act as fallback. Python 3 SHALL be an explicit prerequisite for this validation; no host PHP or Composer SHALL be required.
 
 #### Scenario: First build across worktrees
 - **WHEN** two worktrees need dependency builds and the executing user's fixed credential file contains valid JSON
@@ -16,6 +16,10 @@ Vendor-dependent `test` (including manifest and resume), `unit`, `graphql` and l
 #### Scenario: Legacy overrides and alternate locations
 - **WHEN** the fixed file is absent but `COMPOSER_AUTH`, `M2T_COMPOSER_AUTH_FILE`, `COMPOSER_HOME`, an XDG path or a project-local `auth.json` supplies credentials
 - **THEN** vendor-dependent commands reject the missing fixed file rather than reading any alternate source
+
+#### Scenario: Repository-owned CI consumers
+- **WHEN** benchmark or GraphQL-example CI prepares its existing Composer secret in the executing runner's fixed HOME with private permissions
+- **THEN** cold and warm vendor-dependent invocations use only that file, and the credential file is removed after the job even if a test fails
 
 ### Requirement: Early prerequisite on both cold and warm paths
 Vendor-dependent operations SHALL validate the existence, readability and JSON format of the fixed file on every invocation, before image, vendor-cache or service preparation, including a complete cache or resumed batch. Failure SHALL exit nonzero with setup guidance, without changing the vendor cache or starting services; it SHALL NOT disclose file contents or credential values.
@@ -27,6 +31,10 @@ Vendor-dependent operations SHALL validate the existence, readability and JSON f
 #### Scenario: Malformed or unreadable file
 - **WHEN** the fixed file is malformed JSON or cannot be read by the executing user
 - **THEN** preparation stops with a distinct safe explanation and nonzero status, without displaying its contents or mutating caches
+
+#### Scenario: Validator unavailable in source checkout
+- **WHEN** a vendor-dependent command runs without Python 3 available on its host
+- **THEN** it exits before environment preparation with a clear prerequisite error rather than silently accepting unvalidated credentials; vendor-independent commands remain usable
 
 ### Requirement: Builder-only secret confinement
 Credentials SHALL be passed only to an ephemeral vendor builder when a build is necessary. A cached invocation SHALL not pass them to containers. Neither execution containers, logs, process arguments, snapshots, installed images nor persistent volumes SHALL contain the credential or copied file.
