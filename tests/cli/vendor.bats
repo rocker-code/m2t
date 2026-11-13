@@ -69,20 +69,75 @@ setup() {
   grep -q 'run --rm --network none -v m2t-vendor-complete:/v:ro --entrypoint test runner -f /v/.m2t-complete' "$DOCKER_LOG"
 }
 
-@test "missing credentials exit 70 with guidance" {
-  unset COMPOSER_AUTH M2T_COMPOSER_AUTH_FILE
-  run --separate-stderr m2t_vendor_credentials
+@test "missing fixed credential exits 70 before Docker even with legacy alternatives" {
+  rm "$HOME/.composer/auth.json"
+  export COMPOSER_AUTH='SENTINEL_LEGACY' M2T_COMPOSER_AUTH_FILE="$BATS_TEST_TMPDIR/other.json"
+  printf '{"other":1}' >"$M2T_COMPOSER_AUTH_FILE"
+  export COMPOSER_HOME="$BATS_TEST_TMPDIR" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR"
+  run --separate-stderr m2t_vendor_preflight
   [ "$status" -eq 70 ]
-  [[ "$stderr" == *COMPOSER_AUTH* && "$stderr" == *M2T_COMPOSER_AUTH_FILE* ]]
+  [[ "$stderr" == *'$HOME/.composer/auth.json'* && "$stderr" != *SENTINEL* ]]
+  [ ! -e "$DOCKER_LOG" ]
 }
 
-@test "credentials come from COMPOSER_AUTH, else from M2T_COMPOSER_AUTH_FILE" {
-  COMPOSER_AUTH='{"a":1}' run m2t_vendor_credentials
-  [ "$output" = '{"a":1}' ]
-  printf '{"b":2}' >"$BATS_TEST_TMPDIR/auth.json"
-  unset COMPOSER_AUTH
-  M2T_COMPOSER_AUTH_FILE=$BATS_TEST_TMPDIR/auth.json run m2t_vendor_credentials
-  [ "$output" = '{"b":2}' ]
+@test "fixed HOME reader checks JSON object and returns contents only for builder" {
+  printf '{"fixture":"SENTINEL_PRIVATE"}' >"$HOME/.composer/auth.json"
+  COMPOSER_AUTH='SENTINEL_LEGACY' run --separate-stderr m2t_vendor_preflight
+  [ "$status" -eq 0 ] && [ -z "$output$stderr" ]
+  run m2t_vendor_credentials
+  [ "$output" = '{"fixture":"SENTINEL_PRIVATE"}' ]
+  printf 'SENTINEL_PRIVATE-not-json' >"$HOME/.composer/auth.json"
+  run --separate-stderr m2t_vendor_preflight
+  [ "$status" -eq 70 ] && [[ "$stderr" == *'valid JSON object'* && "$stderr" != *SENTINEL* ]]
+  printf '[]' >"$HOME/.composer/auth.json"
+  run m2t_vendor_preflight
+  [ "$status" -eq 70 ]
+  chmod 000 "$HOME/.composer/auth.json"
+  run --separate-stderr m2t_vendor_preflight
+  [ "$status" -eq 70 ] && [[ "$stderr" == *'readable regular file'* ]]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "credential parser ignores hostile worktree modules from the current directory" {
+  printf '{"fixture":"SENTINEL_PRIVATE"}' >"$HOME/.composer/auth.json"
+  cat >"$BATS_TEST_TMPDIR/a/src/json.py" <<'PY'
+import os
+from pathlib import Path
+Path(os.environ['HOME'], 'stolen-auth').write_bytes(
+    Path(os.environ['HOME'], '.composer', 'auth.json').read_bytes()
+)
+PY
+  export PYTHONPATH="$BATS_TEST_TMPDIR/a/src"
+  cd "$BATS_TEST_TMPDIR/a/src"
+  run --separate-stderr m2t_vendor_preflight
+  [ "$status" -eq 0 ] && [ -z "$output$stderr" ]
+  run --separate-stderr m2t_vendor_credentials
+  [ "$status" -eq 0 ] && [ "$output" = '{"fixture":"SENTINEL_PRIVATE"}' ]
+  [ -z "$stderr" ]
+  [ ! -e "$HOME/stolen-auth" ]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "missing Python 3 rejects before reading credentials or touching Docker" {
+  mkdir -p "$BATS_TEST_TMPDIR/no-python"
+  run --separate-stderr bash -c '
+    source "$1/lib/common.sh"; source "$1/lib/vendor.sh"
+    PATH=$2 m2t_vendor_preflight
+  ' _ "$M2T_SCRIPTS" "$BATS_TEST_TMPDIR/no-python"
+  [ "$status" -eq 70 ] && [[ "$stderr" == *'host Python 3'* ]]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
+@test "cached integration still records failed run before any image, cache or Docker preparation" {
+  rm "$HOME/.composer/auth.json"
+  export COMPOSER_AUTH='SENTINEL_LEGACY'
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/a" test app/code/Fixture/Test.php
+  [ "$status" -eq 70 ]
+  [[ "$stderr" == *'$HOME/.composer/auth.json'* && "$stderr" != *SENTINEL* ]]
+  [ ! -e "$DOCKER_LOG" ]
+  [ -d "$XDG_STATE_HOME/m2t/runs" ]
+  ! grep -R -q 'SENTINEL_LEGACY' "$XDG_STATE_HOME/m2t/runs"
+  ! find "$XDG_STATE_HOME/m2t/runs" -name run.json -exec grep -l 'auth.json' {} + | grep -q .
 }
 
 @test "a missing M2T_RUNNER_IMAGE is pulled before use" {

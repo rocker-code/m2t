@@ -5,6 +5,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 image=${M2T_RUNNER_IMAGE:-m2t-runner:dev}
 fixture=$(mktemp -d "${TMPDIR:-/tmp/opencode}/m2t-exec-live.XXXXXXXX")
 export XDG_STATE_HOME=$fixture/state
+export HOME=$fixture/home
+mkdir -p "$HOME/.composer"
 cleanup() {
   if [[ -n ${fixture_container:-} ]] &&
       [[ $(docker inspect --format '{{index .Config.Labels "m2t.fixture"}}' "$fixture_container" 2>/dev/null || true) == issue36 ]]; then
@@ -36,7 +38,7 @@ outside=$fixture/outside
 mkdir -p "$outside"
 for location in "$project" "$outside"; do
   ( cd "$location"
-    M2T_COMPOSER_AUTH_FILE="$fixture/absent-auth.json" "$cli" exec -- php -v \
+    "$cli" exec -- php -v \
       >"$output" 2>"$fixture/preflight-stages"
   )
   grep -q '^PHP ' "$output"
@@ -88,6 +90,7 @@ grep -q 'exec cleanup: done' "$fixture/preflight-stages" || {
   cat "$fixture/preflight-stages" >&2
   exit 1
 }
+printf '{"http-basic":{"example.invalid":{"username":"synthetic","password":"SYNTHETIC-ONLY"}}}' >"$HOME/.composer/auth.json"
 printf 'SECRET-NEVER-PRINT\n' >"$project/auth.json"
 printf 'SECRET-NEVER-PRINT\n' >"$project/.env"
 printf 'SECRET-NEVER-PRINT\n' >"$project/app/etc/env.php"
@@ -296,13 +299,11 @@ printf second >"$script/input.txt"
 "$cli" --worktree "$script" exec -- cat vendor/produced.txt >"$output" 2>"$fixture/stages"
 grep -qx second "$output"
 grep -q 'exec vendor: fresh build' "$fixture/stages"
-printf '{"http-basic":{"example.invalid":{"username":"synthetic","password":"SYNTHETIC-ONLY"}}}' \
-  >"$fixture/synthetic-auth.json"
-M2T_COMPOSER_AUTH_FILE="$fixture/synthetic-auth.json" "$cli" --worktree "$script" exec -- \
+"$cli" --worktree "$script" exec -- \
   php -r 'echo (getenv("COMPOSER_AUTH") === false && getenv("M2T_COMPOSER_AUTH_FILE") === false && !file_exists("/var/run/docker.sock") && getenv("HOME") === "/home/exec") ? "clean\n" : "leak\n";' \
   >"$output" 2>"$fixture/stages"
 grep -qx clean "$output"
-if grep -q 'SYNTHETIC-ONLY\|synthetic-auth.json' "$fixture/stages"; then exit 1; fi
+if grep -q 'SYNTHETIC-ONLY\|auth.json' "$fixture/stages"; then exit 1; fi
 
 repo=$fixture/'linked repo'
 mkdir -p "$repo"

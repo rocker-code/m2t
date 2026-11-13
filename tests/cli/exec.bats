@@ -10,6 +10,61 @@ setup() {
   cd "$BATS_TEST_TMPDIR/project/src/nested"
 }
 
+@test "locked exec rejects absent and invalid fixed auth after recovery but before image or source" {
+  printf '{"packages":[]}' >"$BATS_TEST_TMPDIR/project/composer.lock"
+  export M2T_RUNNER_IMAGE=m2t-exec:stub
+  export COMPOSER_AUTH='SENTINEL_LEGACY' M2T_COMPOSER_AUTH_FILE="$BATS_TEST_TMPDIR/legacy.json"
+  stub_docker '
+    case $1 in
+      version) exit 0 ;;
+      volume) [[ $2 == ls ]] && exit 0 ;;
+      image|run) exit 99 ;;
+    esac
+    exit 1'
+  rm "$HOME/.composer/auth.json"
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 70 ]
+  [[ "$stderr" == *'$HOME/.composer/auth.json'* && "$stderr" != *SENTINEL* ]]
+  ! grep -Eq '^(image|run|volume create)' "$DOCKER_LOG"
+  [ "$(find "$XDG_STATE_HOME/m2t/exec-receipts" -type f | wc -l)" -eq 0 ]
+  printf 'not-json-SENTINEL' >"$HOME/.composer/auth.json"
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 70 ]
+  [[ "$stderr" == *'valid JSON object'* && "$stderr" != *SENTINEL* ]]
+  ! grep -Eq '^(image|run|volume create)' "$DOCKER_LOG"
+}
+
+@test "locked exec recovers a proven old orphan despite absent auth and preserves shared cache" {
+  printf '{"packages":[]}' >"$BATS_TEST_TMPDIR/project/composer.lock"
+  rm "$HOME/.composer/auth.json"
+  export token=$(printf %032d 7) volume=$(printf %064d 9)
+  mkdir -p "$XDG_STATE_HOME/m2t/exec-receipts" "$XDG_STATE_HOME/m2t/locks"
+  namespace=$(realpath -e "$XDG_STATE_HOME/m2t")
+  namespace=$(printf '%s' "$namespace" | sha256sum | cut -c1-32)
+  export namespace
+  printf '%s\t%s\nsource\t%s\t%s\n' "$token" "$namespace" "$volume" "$(($(date +%s)-60))" \
+    >"$XDG_STATE_HOME/m2t/exec-receipts/$token"
+  stub_docker '
+    case $1 in
+      version) exit 0 ;;
+      volume)
+        case $2 in
+          ls) echo "$volume" ;;
+          inspect) if [[ $* == *m2t.kind* ]]; then echo "exec|$namespace|$token|source"; else echo "$token"; fi ;;
+          rm) exit 0 ;;
+        esac; exit 0 ;;
+      ps) exit 0 ;;
+      image|run) exit 99 ;;
+    esac
+    exit 1'
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 70 ]
+  [[ "$stderr" == *'exec recovery: removed'* && "$stderr" == *'$HOME/.composer/auth.json'* ]]
+  grep -q "^volume rm $volume$" "$DOCKER_LOG"
+  ! grep -Eq '^(image|run|volume create)' "$DOCKER_LOG"
+  [ ! -e "$XDG_STATE_HOME/m2t/exec-receipts/$token" ]
+}
+
 @test "exact php -v uses only the runner with receipt outside a project" {
   export M2T_RUNNER_IMAGE=m2t-exec:stub
   export DOCKER_TOOL_ARGS=$BATS_TEST_TMPDIR/tool-args

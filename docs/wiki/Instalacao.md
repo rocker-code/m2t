@@ -135,16 +135,11 @@ quando os fontes do runner mudam. Para usar a imagem publicada mesmo assim, defi
 ### Credenciais do Magento
 
 O `vendor/` é instalado com `composer install` a partir do `repo.magento.com`, que exige
-credenciais. Elas só são usadas quando o cache de vendor daquele `composer.lock` ainda não
-existe. Escolha uma forma:
-
-```sh
-# Caminho de um auth.json (recomendado):
-echo 'export M2T_COMPOSER_AUTH_FILE=~/.composer/auth.json' >> ~/.bashrc
-
-# Ou o conteúdo JSON direto:
-export COMPOSER_AUTH="$(cat ~/.composer/auth.json)"
-```
+credenciais. Configure o arquivo JSON legível em `$HOME/.composer/auth.json`
+do usuário executor; o M2T verifica o arquivo também com cache pronto e só
+entrega seu conteúdo ao builder efêmero quando necessário. Não copie a chave
+para o projeto nem use overrides de ambiente. Operações dependentes de vendor
+exigem Python 3 no host, inclusive em clones de desenvolvimento, mas não PHP/Composer.
 
 Se você ainda não tem um `auth.json`, ele tem este formato, com as chaves de
 [commercemarketplace.adobe.com](https://commercemarketplace.adobe.com/customer/accessKeys/):
@@ -184,4 +179,3 @@ docker volume rm $(docker volume ls -q --filter label=m2t.kind) m2t-composer-cac
 docker image rm $(docker image ls -q --filter label=m2t.kind=runner)
 rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/m2t"                     # locks e horários de execução
 ```
-

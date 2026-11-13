@@ -7,6 +7,9 @@ M2T_BIN=$M2T_REPO/bin/m2t
 
 common_setup() {
   export XDG_STATE_HOME=$BATS_TEST_TMPDIR/state
+  export HOME=$BATS_TEST_TMPDIR/home
+  mkdir -p "$HOME/.composer"
+  printf '{}\n' >"$HOME/.composer/auth.json"
   export STUB_BIN=$BATS_TEST_TMPDIR/bin
   export DOCKER_LOG=$BATS_TEST_TMPDIR/docker.log
   mkdir -p "$STUB_BIN"

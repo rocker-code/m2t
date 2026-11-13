@@ -21,6 +21,21 @@ teardown() {
   if [[ -n ${lost_child:-} && -n ${lost_child_ticks:-} && $(m2t_run_pid_ticks "$lost_child" 2>/dev/null || true) == "$lost_child_ticks" ]]; then kill -KILL "$lost_child" 2>/dev/null || true; fi
 }
 
+@test "manifest and resume reject missing auth before image, batch state or Docker effects" {
+  rm "$HOME/.composer/auth.json"
+  for args in initial resume; do
+    if [[ $args == resume ]]; then
+      run --separate-stderr "$M2T_BIN" --worktree "$M2T_WORKTREE" test --manifest "$manifest" --resume batch-20261113T000000Z-12345678
+    else
+      run --separate-stderr "$M2T_BIN" --worktree "$M2T_WORKTREE" test --manifest "$manifest"
+    fi
+    [ "$status" -eq 70 ]
+    [[ "$stderr" == *'$HOME/.composer/auth.json'* ]]
+    [ ! -e "$DOCKER_LOG" ]
+    [ ! -e "$XDG_STATE_HOME/m2t/batches" ]
+  done
+}
+
 @test "manifest resolves independent sorted selection and ordered partition with literal spaces" {
   m2t_batch_manifest "$manifest"
   [ "${B_SELECTED[0]}" = 'tests/A Test.php' ]

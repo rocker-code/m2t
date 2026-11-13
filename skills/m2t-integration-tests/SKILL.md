@@ -38,11 +38,11 @@ doctor action; do not delete an unproven leftover.
    GitHub package: if the pull fails (exit 78 mentioning `docker login`), ask the user to run
    `docker login ghcr.io` with a token that can read packages. Never handle the token yourself.
 2. Docker must work for the current user: `docker compose version`.
-3. Credentials are needed only when the vendor cache for this `composer.lock` does not exist yet.
-   If the run exits 70 asking for them, ask the user to export one of:
-   - `M2T_COMPOSER_AUTH_FILE=~/.composer/auth.json` (path of an auth.json), or
-   - `COMPOSER_AUTH='<auth.json contents>'`.
-   Never print, echo or write credential values yourself.
+ 3. Vendor-dependent operations require host Python 3 and a readable, valid JSON object
+    at the executor's `$HOME/.composer/auth.json`, even on cache hits. If exit 70
+    reports missing, unreadable or invalid credentials, ask the user to configure
+    that fixed path. Legacy environment overrides and project-local files are ignored.
+    Never inspect, print or copy the credential yourself.
 
 ## Running tests
 

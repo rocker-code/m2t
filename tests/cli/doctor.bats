@@ -94,6 +94,7 @@ setup() {
 }
 
 @test "missing daemon fails without false empty resource inventory and still checks credentials" {
+  rm "$HOME/.composer/auth.json"
   stub_docker 'printf "SENTINEL_PROBE\n"; printf "SENTINEL_ERROR\n" >&2; exit 1'
   export M2T_COMPOSER_AUTH_FILE="$BATS_TEST_TMPDIR/private-SENTINEL_CREDENTIAL_PATH"
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/wt" doctor
@@ -112,14 +113,18 @@ setup() {
   [ ! -e "$XDG_STATE_HOME" ]
 }
 
-@test "readable credential file is presence only and env takes precedence" {
-  printf 'SENTINEL_FILE_SECRET\n' >"$BATS_TEST_TMPDIR/auth.json"
+@test "doctor observes only fixed file presence, ignores overrides and never parses contents" {
+  printf 'SENTINEL_FILE_SECRET-not-json\n' >"$HOME/.composer/auth.json"
   export M2T_COMPOSER_AUTH_FILE="$BATS_TEST_TMPDIR/auth.json"
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/wt" doctor
   [ "$status" -eq 0 ]
-  [[ "$output" == *'Credential file readable'* && "$output$stderr" != *SENTINEL_FILE_SECRET* ]]
+  [[ "$output" == *'Fixed HOME credential file present'* && "$output$stderr" != *SENTINEL_FILE_SECRET* ]]
+  rm "$HOME/.composer/auth.json"
+  printf 'SENTINEL_OTHER' >"$M2T_COMPOSER_AUTH_FILE"
   COMPOSER_AUTH=SENTINEL_ENV_SECRET run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/wt" doctor
-  [[ "$output" == *'Environment credential present'* && "$output$stderr" != *SENTINEL_ENV_SECRET* ]]
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'[WARN] composer-auth:'* && "$output$stderr" != *SENTINEL_ENV_SECRET* ]]
+  [ ! -e "$XDG_STATE_HOME" ]
 }
 
 @test "probe failures and hostile metadata become unknown and never leak either stream" {

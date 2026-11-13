@@ -65,6 +65,7 @@ m2t_cmd_graphql() {
   export M2T_COMPOSE_FILE M2T_SCOPE
   M2T_TIMING_FILE=$timings
   m2t_run_begin graphql "$config" "$adapter" "$junit" "$timings" "${args[@]}"
+  m2t_vendor_preflight
   prerequisites_started=$(m2t_clock_ms) || prerequisites_started=''
   m2t_log "GraphQL tests (adapter $adapter, config ${config:-phpunit-rancho-graphql.xml.dist}) | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker

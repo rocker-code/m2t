@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Live test for tasks.md 5.3: no credential value from the given auth.json appears in m2t's
 # instance containers, images, vendor and Composer cache volumes, or the given log files.
-# Usage: tests/live/no-credentials.sh <auth.json> [log file...]
+# Usage: tests/live/no-credentials.sh <isolated-HOME/.composer/auth.json> [log file...]
 # Secret values are read into memory only and never printed.
 set -euo pipefail
 auth=$1

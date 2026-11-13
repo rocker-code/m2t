@@ -22,7 +22,7 @@ The CLI SHALL provide `m2t doctor` with optional global `--worktree <path>`, per
 - **THEN** the command reports the invalid selection with an actionable correction instead of diagnosing another worktree
 
 ### Requirement: Prerequisite and credential diagnosis
-Doctor SHALL distinguish CLI reachability, Docker executable, Compose v2, daemon reachability, selected runner-image source/local availability and applicable Composer credential availability; it SHALL never read, print, hash or transmit credential contents. Missing local image alone SHALL NOT trigger a pull/build or imply private-registry authentication failure.
+Doctor SHALL distinguish CLI, Docker, Compose v2, daemon, runner-image source/availability and fixed-HOME Composer credential presence. It SHALL never read, print, hash or transmit credentials, or accept `COMPOSER_AUTH`, `M2T_COMPOSER_AUTH_FILE` or alternate Composer/XDG paths. File presence/readability does not prove JSON validity or Composer access. Doctor SHALL not require Python 3 or prepare vendor. A missing image SHALL NOT trigger a pull/build or imply registry authentication failure.
 
 #### Scenario: Docker unavailable
 - **WHEN** Docker, Compose v2 or the daemon is unavailable
@@ -33,8 +33,8 @@ Doctor SHALL distinguish CLI reachability, Docker executable, Compose v2, daemon
 - **THEN** doctor reports local image unavailability and its source category without printing the reference, and advises the normal image setup path without attempting a pull, build or registry authentication
 
 #### Scenario: Credential availability
-- **WHEN** a project requires a Composer vendor build and `COMPOSER_AUTH` is nonempty, `M2T_COMPOSER_AUTH_FILE` names a readable file, or neither source is available
-- **THEN** doctor reports availability according to normal precedence, notes that presence does not prove validity, and discloses no value or secret-file content in either output stream
+- **WHEN** a Magento project is selected and `$HOME/.composer/auth.json` is a regular readable file, absent/unreadable, or only legacy override/alternate paths are supplied
+- **THEN** doctor reports fixed-file presence only for the readable candidate, otherwise a safe warning to configure the fixed HOME file; it never opens/parses the file, claims validity or reports a legacy source as available
 
 ### Requirement: Conservative managed-resource report
 Doctor SHALL distinguish M2T-labeled active/busy instances, reusable caches, disposable exec resources and possible leftovers using existing ownership and liveness evidence. It SHALL report uncertain or incomplete evidence as uncertain, never label a prefix match alone as owned or an unverified resource as safely removable.

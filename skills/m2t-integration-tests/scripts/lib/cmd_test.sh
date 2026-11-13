@@ -74,6 +74,7 @@ m2t_test_single() {
     M2T_TIMING_FILE=$timings
   fi
   m2t_run_begin integration "$config" '' "$junit" "$timings" "${args[@]}"
+  m2t_vendor_preflight
   if [[ -n $control && -n ${M2T_RUN_ID:-} ]]; then
     (umask 077; printf '%s\n' "$M2T_RUN_ID" >"$control.tmp" && mv -- "$control.tmp" "$control")
   fi

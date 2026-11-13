@@ -41,11 +41,11 @@ prepara a nova versão antes de ativá-la. Veja detalhes e recuperação em
 
 ## Primeiro teste
 
-Configure um arquivo de credenciais do `repo.magento.com` quando o cache de
-vendor precisar ser construído; não adicione credenciais ao projeto:
+Configure `$HOME/.composer/auth.json` como JSON legível e Python 3 no host antes
+de operações dependentes de vendor, mesmo com cache pronto. Não adicione
+credenciais ao projeto nem exporte overrides:
 
 ```sh
-export M2T_COMPOSER_AUTH_FILE="$HOME/.composer/auth.json"
 cd /caminho/da/worktree
 m2t test app/code/Vendor/Module/Test/Integration --filter NomeDoTeste
 ```

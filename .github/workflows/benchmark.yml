@@ -35,15 +35,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate benchmark credentials
+      - name: Prepare private Composer credentials
+        shell: bash
         env:
           FIXTURE_TOKEN: ${{ secrets.M2T_BENCHMARK_TOKEN }}
           COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
         run: |
+          set -euo pipefail
+          command -v python3 >/dev/null || { echo 'Python 3 is required.' >&2; exit 1; }
           if [[ -z "$FIXTURE_TOKEN" || -z "$COMPOSER_AUTH" ]]; then
             echo 'Configure M2T_BENCHMARK_TOKEN (read access to the Rancho fixture repository) and COMPOSER_AUTH in this repository.' >&2
             exit 1
           fi
+          umask 077
+          mkdir -p "$HOME/.composer"
+          if [[ -e "$HOME/.composer/auth.json" || -L "$HOME/.composer/auth.json" ]]; then
+            echo 'Existing Composer auth file cannot be overwritten.' >&2
+            exit 1
+          fi
+          : > "$RUNNER_TEMP/m2t-auth-owned"
+          printf '%s' "$COMPOSER_AUTH" > "$HOME/.composer/auth.json"
 
       # A test specimen only: this workflow never changes the Rancho pipeline or repository.
       - uses: actions/checkout@v4
@@ -55,8 +66,6 @@ jobs:
           path: benchmark-fixture
 
       - name: Measure first and repeated execution
-        env:
-          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
         run: python3 tests/benchmark/run.py benchmark-fixture benchmark-results
 
       - name: Upload measurements and logs
@@ -73,4 +82,12 @@ jobs:
         run: |
           if [[ -f benchmark-fixture/src/composer.json ]]; then
             bin/m2t --worktree benchmark-fixture down
+          fi
+
+      - name: Remove job-owned Composer credentials
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/m2t-auth-owned" ]]; then
+            rm -f -- "$HOME/.composer/auth.json" "$RUNNER_TEMP/m2t-auth-owned"
           fi

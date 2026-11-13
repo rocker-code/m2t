@@ -471,6 +471,9 @@ m2t_cmd_exec() {
   docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
     || m2t_die "$M2T_EX_CONFIG" 'exec: Docker daemon unavailable'
   m2t_exec_identity_start
+  # Keep bounded orphan recovery before auth, but never prepare a new image or
+  # disposable source for a locked project whose fixed credential is invalid.
+  if [[ $manifest_stamp != *$'\n'no-lock ]]; then m2t_vendor_preflight; fi
   m2t_stage_start 'exec image'
   m2t_ensure_runner_image
   m2t_log "exec image: $M2T_RUNNER_IMAGE_ID"
@@ -544,14 +547,10 @@ m2t_cmd_exec() {
       local -a build_env=(-e "M2T_EXEC_COMPOSER_DIR=$M2T_EXEC_DIR" -e HOME=/home/exec
         -e COMPOSER_HOME=/home/exec -e COMPOSER_CACHE_DIR=/home/exec/cache)
       if [[ $mode == cached ]]; then build_env+=(-e M2T_EXEC_CACHE_BUILD=1); fi
-      if [[ -n ${COMPOSER_AUTH:-} ]]; then build_env+=(-e COMPOSER_AUTH)
-      elif [[ -n ${M2T_COMPOSER_AUTH_FILE:-} ]]; then
-        [[ -r $M2T_COMPOSER_AUTH_FILE ]] || m2t_die "$M2T_EX_VENDOR" 'exec Composer auth file unreadable'
-        build_env+=(-e COMPOSER_AUTH)
-        export COMPOSER_AUTH
-        COMPOSER_AUTH=$(cat -- "$M2T_COMPOSER_AUTH_FILE")
-      fi
-      docker run --rm -u m2t \
+      local auth
+      auth=$(m2t_vendor_credentials) || exit
+      build_env+=(-e COMPOSER_AUTH)
+      COMPOSER_AUTH=$auth docker run --rm -u m2t \
         --tmpfs /build:rw,uid=10001,gid=10001,mode=700 --tmpfs /home/exec:rw,uid=10001,gid=10001,mode=700 \
         "${build_env[@]}" -v "$source_volume:/project:ro" \
         -v "$vendor_volume:/m2t/vendor-out" "$M2T_RUNNER_IMAGE" m2t-exec-build \

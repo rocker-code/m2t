@@ -104,10 +104,10 @@ Default execution SHALL use an isolated writable copy of the selected source wit
 - **THEN** the tool never runs, the phase is identified, and the CLI exits with a nonzero preparation status rather than claiming the tool failed
 
 ### Requirement: Credentials and runtime access boundary
-Composer credentials SHALL be available only to dependency preparation when explicitly configured, not inherited by the executed tool. `exec` SHALL NOT separately mount host HOME, credential files, Docker socket or incidental Git metadata. Known host runtime files SHALL not be copied into isolated execution; `--write` intentionally exposes project files, including secrets present in that project, and `--git` widens authority to Git metadata. The CLI SHALL document these limits.
+Composer credentials SHALL come only from the executor's validated `$HOME/.composer/auth.json` for vendor preparation, never the executed tool. `exec` SHALL NOT separately mount host HOME, credential files, Docker socket or incidental Git metadata, and SHALL exclude known host runtime files from isolated copies. `--write` intentionally exposes project files, including secrets, and `--git` widens Git access. The CLI SHALL document these limits.
 
 #### Scenario: Private install versus executed environment
-- **WHEN** vendor preparation uses `COMPOSER_AUTH` or `M2T_COMPOSER_AUTH_FILE` and the tool then prints its environment
+- **WHEN** locked-project vendor preparation uses the fixed global credential file and the tool then prints its environment
 - **THEN** the tool environment contains neither Composer credential value nor credential file path; no host HOME, auth mount or Docker socket is present
 
 #### Scenario: Known runtime exclusions
