@@ -25,6 +25,9 @@ Commands:
             Default: isolated source copy, no Git; --write grants project writes;
             --git grants Git metadata (writable only with --write). Vendor is protected.
             Project code is trusted with the access you grant; no host HOME/socket is mounted.
+            Catchable interruptions clean verified-owned resources; a later exec attempts
+            bounded recovery of old, unreferenced disposable volumes in the same state dir.
+            Ambiguous/legacy resources and caches are preserved for manual diagnosis.
   hooks install [--composer-dir <relative-dir>] [--write] [--require-coverage-driver] [--shared]
   hooks uninstall [--shared]
             Opt into a managed pre-commit GrumPHP gate. Never overwrites another hook or
@@ -75,6 +78,7 @@ Progress: test and graphql print selection, stage start/result and (PHPUnit 10+)
           native PHPUnit output is streamed. Only --junit exports a host report.
           exec prints project/image/vendor/access/Git/tool/cleanup stages live, including
           pipes without a TTY; the launched program's native exit code is returned.
+          Cleanup failures are reported; a prior nonzero status is never hidden.
 
 Exit codes:
 EOF
@@ -152,13 +156,14 @@ m2t_cli_exit() {
   # Once EXIT captured the result, a second signal cannot interrupt publication
   # and turn that recorded status into a different process result. Docker probes
   # have a KILL fallback, so ignored TERM cannot make cleanup unbounded.
-  trap '' INT TERM
+  trap '' INT TERM HUP
   m2t_stage_fail "$status" || true
   local cleanup_status=0
   if [[ -n ${M2T_UNIT_CONTAINER:-} ]]; then
     m2t_unit_cleanup || cleanup_status=$?
   fi
-  if [[ -n ${M2T_EXEC_VOLUMES:-} || -n ${M2T_EXEC_CONTAINER:-} ]]; then
+  if [[ -n ${M2T_EXEC_RECEIPT:-} && -n ${M2T_EXEC_LOCK_FD:-} ]]; then
+    m2t_exec_container_capture || true
     m2t_exec_cleanup || cleanup_status=$?
   fi
   if ((status == 0 && cleanup_status != 0)); then status=$cleanup_status; fi

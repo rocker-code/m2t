@@ -249,6 +249,20 @@ m2t down
 
 ## Ferramentas PHP genéricas (`m2t exec`)
 
+Cada `exec` registra um recibo local no diretório de estado (`XDG_STATE_HOME/m2t`)
+e rótulos Docker para seus volumes **descartáveis**. Em INT/TERM/HUP, tenta
+limpar apenas recursos cuja identidade ainda confere; SIGKILL não executa
+finalizadores. A próxima execução no mesmo diretório de estado e daemon tenta
+recuperar volumes comprovadamente seus, com mais de 30 segundos, sem containers
+associados (inclusive parados) nem lock ativo. A varredura é limitada e falhas
+ou dúvidas são informadas, sem impedir o início de uma nova execução segura.
+Caches compartilhados não participam dessa recuperação. Volumes legados sem
+recibo verificado e recursos com identidade divergente são preservados: para
+diagnosticá-los, confira os rótulos com `docker volume inspect`, as referências
+com `docker ps -a --filter volume=<nome>` e o estado em
+`XDG_STATE_HOME/m2t/exec-receipts/` antes de qualquer decisão manual. Nunca
+execute `docker volume prune` como parte deste procedimento.
+
 Sem PHP/Composer no host ou serviços Magento, execute um argv literal no diretório Composer:
 
 ```sh

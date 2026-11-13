@@ -87,7 +87,28 @@ setup() {
 case $1 in
   version|rm) exit 0 ;;
   image) [[ " $* " == *" -f {{.Id}} "* ]] && echo sha256:stub; exit 0 ;;
-  volume) [[ $2 == create ]] && printf "%s\n" "${*: -1}"; exit 0 ;;
+  volume)
+    case $2 in
+      create)
+        n=1
+        for arg in "$@"; do
+          case $arg in m2t.role=*)
+              [[ ${arg#*=} == source ]] || n=2
+              echo "${arg#*=}" >"$BATS_TEST_TMPDIR/role-$n" ;;
+            m2t.namespace=*) echo "${arg#*=}" >"$BATS_TEST_TMPDIR/namespace" ;;
+            m2t.invocation=*) echo "${arg#*=}" >"$BATS_TEST_TMPDIR/token" ;; esac
+        done
+        printf "%064d\n" "$n" ;;
+      inspect)
+        if [[ $* == *CreatedAt* ]]; then date -u +%Y-%m-%dT%H:%M:%S.%NZ; exit 0; fi
+        n=$((10#${*: -1}))
+        echo "exec|$(cat "$BATS_TEST_TMPDIR/namespace")|$(cat "$BATS_TEST_TMPDIR/token")|$(cat "$BATS_TEST_TMPDIR/role-$n")" ;;
+      ls) : ;;
+      rm) [[ ${FAIL_CLEANUP:-0} != 1 ]] || exit 55 ;;
+    esac
+    exit 0 ;;
+  ps) exit 0 ;;
+  inspect) exit 1 ;;
   run)
     if [[ " $* " == *" sha256sum <"* ]]; then
       sha256sum <"$DOCKER_HOST_PROJECT/composer.json"
@@ -97,6 +118,14 @@ case $1 in
     [[ " $* " == *" m2t-exec-copy "* ]] && exit 0
     [[ " $* " == *" m2t-exec-recheck "* ]] && exit 0
     [[ " $* " == *" --entrypoint "* ]] && exit 0
+    [[ " $* " == *" --cidfile "* && ${TOOL_COLLISION:-0} == 1 ]] && exit 125
+    for ((i=1;i<=$#;i++)); do
+      if [[ ${!i} == --cidfile ]]; then
+        next=$((i+1))
+        if [[ ${MALFORMED_CID:-0} == 1 ]]; then printf 'bad\n' >"${!next}"
+        else printf "%064d\n" 2 >"${!next}"; fi
+      fi
+    done
     printf "<%s>\n" "$@" >"$DOCKER_ARGS"
     printf "tool-output\n"
     exit 19 ;;
@@ -110,6 +139,196 @@ exit 1'
   grep -Fx '<a;$(echo injected) "two words">' "$DOCKER_ARGS"
   ! grep -E '^compose ' "$DOCKER_LOG"
   ! grep -q 'injected' "$stderr"
+  export FAIL_CLEANUP=1
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" \
+    exec -- php -r 'exit(19);'
+  [ "$status" -eq 19 ]
+  [[ $stderr == *'exec cleanup: failed'* && $stderr == *'status 19'* ]]
+  unset FAIL_CLEANUP
+  export TOOL_COLLISION=1
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 125 ]
+  [[ $stderr == *'cidfile absent or unverified'* ]]
+  ! grep -q '^rm -f ' "$DOCKER_LOG"
+  unset TOOL_COLLISION
+  export MALFORMED_CID=1
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 19 ]
+  [[ $stderr == *'cidfile absent or unverified'* ]]
+  ! grep -q '^rm -f ' "$DOCKER_LOG"
+}
+
+@test "exec refuses a returned existing volume even if it carries matching labels" {
+  export M2T_RUNNER_IMAGE=m2t-exec:stub
+  stub_docker '
+case $1 in
+  version) exit 0 ;;
+  image) echo sha256:stub; exit 0 ;;
+  volume)
+    case $2 in
+      ls) exit 0 ;;
+      create)
+        for arg in "$@"; do
+          case $arg in
+            m2t.namespace=*) echo "${arg#*=}" >"$BATS_TEST_TMPDIR/ns" ;;
+            m2t.invocation=*) echo "${arg#*=}" >"$BATS_TEST_TMPDIR/token" ;;
+          esac
+        done
+        echo "$(printf %064d 1)"; exit 0 ;;
+      inspect)
+        if [[ ${STUB_MATCH:-0} == 1 ]]; then
+          if [[ $* == *CreatedAt* ]]; then echo 2020-01-01T00:00:00Z
+          else echo "exec|$(cat "$BATS_TEST_TMPDIR/ns")|$(cat "$BATS_TEST_TMPDIR/token")|source"; fi
+        else echo "exec|foreign|foreign|source"; fi
+        exit 0 ;;
+      rm) exit 99 ;;
+    esac ;;
+esac
+exit 1'
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'unverified volume creation'* ]]
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+  export STUB_MATCH=1
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'volume predates creation'* ]]
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+}
+
+@test "exec reconciliation preserves an unreceipted labeled volume" {
+  export M2T_RUNNER_IMAGE=m2t-exec:stub
+  stub_docker '
+case $1 in
+  version) exit 0 ;;
+  volume)
+    case $2 in
+      ls) printf "%064d\n" 1; exit 0 ;;
+      inspect) printf "%032d\n" 2; exit 0 ;;
+      rm) exit 99 ;;
+    esac ;;
+  image) echo sha256:stub; exit 0 ;;
+esac
+exit 1'
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'no verified receipt'* ]]
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+}
+
+@test "invocations use distinct opaque receipts without project paths or argv" {
+  load_libs
+  stub_docker '[[ $1 == volume && $2 == ls ]]'
+  m2t_exec_identity_start
+  first=$M2T_EXEC_TOKEN
+  receipt=$M2T_EXEC_RECEIPT
+  [ "$(wc -l <"$receipt")" -eq 1 ]
+  [ "$(stat -c %a "$receipt")" -eq 600 ]
+  ! grep -q "$BATS_TEST_TMPDIR/project\|php -v" "$receipt"
+  exec {M2T_EXEC_LOCK_FD}>&-
+  M2T_EXEC_LOCK_FD=
+  m2t_exec_identity_start
+  [ "$M2T_EXEC_TOKEN" != "$first" ]
+  [ "$M2T_EXEC_RECEIPT" != "$receipt" ]
+  exec {M2T_EXEC_LOCK_FD}>&-
+  M2T_EXEC_LOCK_FD=
+}
+
+@test "recovery removes only old receipted unused volumes; active, referenced and mismatched ones survive" {
+  load_libs
+  M2T_EXEC_RECEIPTS=$BATS_TEST_TMPDIR/state/m2t/exec-receipts
+  M2T_EXEC_LOCKS=$BATS_TEST_TMPDIR/state/m2t/locks
+  mkdir -p "$M2T_EXEC_RECEIPTS" "$M2T_EXEC_LOCKS"
+  M2T_EXEC_NAMESPACE=$(printf '%s' "$BATS_TEST_TMPDIR/state/m2t" | sha256sum | cut -c1-32)
+  token=$(printf %032d 7)
+  volume=$(printf %064d 9)
+  printf '%s\t%s\nsource\t%s\t%s\n' "$token" "$M2T_EXEC_NAMESPACE" "$volume" "$(($(date +%s)-60))" >"$M2T_EXEC_RECEIPTS/$token"
+  export M2T_EXEC_NAMESPACE token volume
+  stub_docker '
+case $1 in
+  volume)
+    case $2 in
+      ls) echo "$volume" ;;
+      inspect)
+        if [[ $* == *m2t.invocation* && $* != *m2t.kind* ]]; then echo "$token"
+        else echo "exec|$M2T_EXEC_NAMESPACE|$token|source"; fi ;;
+      rm) exit 0 ;;
+    esac ;;
+  ps) [[ ${REFERENCED:-0} == 1 ]] && echo abc; exit 0 ;;
+esac'
+  m2t_exec_reconcile
+  grep -q "^volume rm $volume$" "$DOCKER_LOG"
+  [ ! -e "$M2T_EXEC_RECEIPTS/$token" ]
+  printf '%s\t%s\nsource\t%s\t%s\n' "$token" "$M2T_EXEC_NAMESPACE" "$volume" "$(($(date +%s)-60))" >"$M2T_EXEC_RECEIPTS/$token"
+  : >"$DOCKER_LOG"
+  export REFERENCED=1
+  m2t_exec_reconcile
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+  [ -e "$M2T_EXEC_RECEIPTS/$token" ]
+  export REFERENCED=0
+  exec {lockfd}>>"$M2T_EXEC_LOCKS/$token.lock"
+  flock -x "$lockfd"
+  : >"$DOCKER_LOG"
+  m2t_exec_reconcile
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+  exec {lockfd}>&-
+  printf '%s\t%s\nsource\t%s\t%s\n' "$token" "$M2T_EXEC_NAMESPACE" "$volume" "$(date +%s)" >"$M2T_EXEC_RECEIPTS/$token"
+  : >"$DOCKER_LOG"
+  m2t_exec_reconcile
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+}
+
+@test "container cleanup never targets reserved name or a replaced identity" {
+  load_libs
+  M2T_EXEC_CONTAINER_NAME=m2t-exec-mine
+  M2T_EXEC_NAMESPACE=$(printf %032d 1)
+  M2T_EXEC_TOKEN=$(printf %032d 2)
+  M2T_EXEC_CONTAINER_ID=$(printf %064d 3)
+  stub_docker '
+case $1 in
+  inspect) echo "/m2t-exec-reused|exec-tool|$M2T_EXEC_NAMESPACE|$M2T_EXEC_TOKEN|$M2T_EXEC_CONTAINER_ID" ;;
+  rm) exit 99 ;;
+esac'
+  ! m2t_exec_container_cleanup
+  ! grep -q '^rm ' "$DOCKER_LOG"
+  M2T_EXEC_CONTAINER_ID=
+  m2t_exec_container_cleanup
+  ! grep -q '^rm ' "$DOCKER_LOG"
+}
+
+@test "malformed or missing cidfile cannot authorize container removal" {
+  load_libs
+  M2T_EXEC_CIDFILE=$BATS_TEST_TMPDIR/id
+  M2T_EXEC_CONTAINER_NAME=m2t-exec-mine
+  M2T_EXEC_NAMESPACE=$(printf %032d 1)
+  M2T_EXEC_TOKEN=$(printf %032d 2)
+  stub_docker '[[ $1 != rm ]]'
+  ! m2t_exec_container_capture
+  printf 'short\n' >"$M2T_EXEC_CIDFILE"
+  ! m2t_exec_container_capture
+  m2t_exec_container_cleanup
+  ! grep -q '^rm ' "$DOCKER_LOG"
+}
+
+@test "volume cleanup preserves changed ownership and Docker reference-query errors" {
+  load_libs
+  export M2T_EXEC_NAMESPACE=$(printf %032d 1)
+  export M2T_EXEC_TOKEN=$(printf %032d 2)
+  volume=$(printf %064d 3)
+  stub_docker '
+case $1 in
+  volume) [[ $2 == inspect ]] && echo "exec|$M2T_EXEC_NAMESPACE|$M2T_EXEC_TOKEN|source" ;;
+  ps) exit 57 ;;
+esac'
+  ! m2t_exec_safe_volume_remove "$volume" "$M2T_EXEC_NAMESPACE" "$M2T_EXEC_TOKEN" source
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
+  stub_docker '
+case $1 in
+  volume) [[ $2 == inspect ]] && echo "exec|foreign|$M2T_EXEC_TOKEN|source" ;;
+  ps) exit 0 ;;
+esac'
+  ! m2t_exec_safe_volume_remove "$volume" "$M2T_EXEC_NAMESPACE" "$M2T_EXEC_TOKEN" source
+  ! grep -q '^volume rm ' "$DOCKER_LOG"
 }
 
 @test "help declares access, trust and literal command boundary" {

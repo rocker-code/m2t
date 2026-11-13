@@ -45,6 +45,13 @@ packages/tool -- php -v` for a custom layout; root and `src/` are inferred.
 No PHP/Composer on the host or Magento services are needed. Use an explicit
 `sh -c` argv only when shell syntax is really intended.
 
+`exec` cleans verified-owned disposable volumes on catchable termination and
+attempts a bounded orphan recovery on the next run against the same Docker
+daemon and XDG state directory. It preserves caches, active/referenced resources
+and legacy or ambiguous volumes. Diagnose preserved resources by inspecting
+Docker labels, stopped/running container references and local exec receipts;
+never use a prefix or `docker volume prune` as proof of ownership.
+
 By default, source is copied into a disposable volume with no Git metadata or
 host vendor. `--write` explicitly binds the selected project under your UID/GID;
 project secrets and files are readable/writable by the tool. `--git` explicitly
