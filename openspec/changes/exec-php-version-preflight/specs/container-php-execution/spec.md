@@ -20,11 +20,11 @@
 ## ADDED Requirements
 
 ### Requirement: Strict runner-only PHP version preflight
-When no `--worktree`, `--composer-dir`, `--write`, `--git` or `--require-coverage-driver` option was supplied, `m2t exec -- php -v` SHALL run against only the selected runner image without resolving or copying a project, preparing vendor, reading Composer manifests or credentials, or mounting host source, Git metadata, HOME or Docker socket. Supplying a selector with an empty value still disables the fast path. All other invocations SHALL retain their existing full validation and preparation.
+When no project selector, source/Git authority or coverage option was supplied, `m2t exec -- php -v` SHALL run against only the selected runner image without resolving or copying a project, preparing vendor, reading Composer manifests or credentials, or mounting host source, Git metadata, HOME or Docker socket. Empty supplied selectors disable the fast path. All other invocations SHALL retain existing full validation and preparation.
 
 #### Scenario: Version inside or outside a Composer project
 - **WHEN** an operator runs exactly `m2t exec -- php -v` inside a worktree or in an existing directory outside any Composer project, without cache or configured Composer credentials
-- **THEN** the runner prints its PHP version without source snapshot, vendor preparation, project mounts or Magento services
+- **THEN** the runner prints its PHP version without source snapshot, vendor preparation, project mounts or Magento services; its tool container has the existing invocation identity and no `/project` working-directory dependency
 
 #### Scenario: Explicit authority and nonmatching argv remain on full path
 - **WHEN** an operator runs `php -v` with explicit project selection, source/Git access or coverage requirement, or runs `php --version`, `php -v` with extra argv, `composer validate`, GrumPHP or an unknown command
@@ -36,4 +36,11 @@ When no `--worktree`, `--composer-dir`, `--write`, `--git` or `--require-coverag
 
 #### Scenario: Preflight output, failure and isolation
 - **WHEN** the runner-only command succeeds, fails or is interrupted while another `exec` invocation runs
-- **THEN** native output and the actual status or interrupt status are preserved, applicable stages have elapsed-time diagnostics and omitted stages are identified, cleanup cannot interfere with the other invocation, and credentials and arbitrary argv are absent from progress logs
+- **THEN** native output and the actual status or interrupt status are preserved, applicable stages have elapsed-time diagnostics and omitted stages are identified, cleanup verifies immutable container ID and invocation labels (never force-removes by name) without interfering with the other invocation, and credentials and arbitrary argv are absent from progress logs
+
+### Requirement: Fast path preserves exec resource safety
+The version preflight SHALL retain bounded orphan-volume reconciliation, a per-invocation receipt and lock, and verified container identity and cleanup. It SHALL NOT create its own disposable source/vendor volume or vendor-cache lock.
+
+#### Scenario: Recovery and identity remain active on the fast path
+- **WHEN** a version preflight runs while a previous exec left a proven orphan, an ambiguous or referenced volume exists, or its own Docker launch fails or is interrupted
+- **THEN** bounded recovery applies the existing ownership/grace/reference rules and preserves uncertain or active resources; the fast path leaves no source/vendor volume of its own, and only its own verified container may be cleaned up, with the original nonzero status retained on cleanup failure
