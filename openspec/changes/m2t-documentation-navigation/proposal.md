@@ -8,7 +8,7 @@ Issue #32 asks for a short operational README and complete documentation in the 
 
 - Prepare focused pt-BR Wiki pages, a section migration inventory and a concise README using the curl install/update contract from #31.
 - Preserve executable specs, fixtures and essential offline agent instructions.
-- Publish and verify Wiki pages before removing their source sections. If access is unavailable, keep the existing README and deliver a reviewable candidate and publication procedure without claiming migration succeeded.
+- Reconcile the existing remote Wiki (at `f3a2e27`, currently only a placeholder `Home.md`), publish and verify pages before removing their source sections. Read access is confirmed; write access remains unproved. If publication is unavailable, keep the existing README and the reviewable candidate without claiming migration succeeded.
 - Reconcile skill references only with destinations actually available.
 
 ## Capabilities
@@ -21,4 +21,4 @@ None.
 
 ## Impact
 
-README, docs/wiki publication sources, section mapping and documentation links. No runtime changes. Final onboarding depends on delivered #31; Wiki publication requires authenticated write access that is not currently available in this executor.
+README, docs/wiki publication sources, section mapping and documentation links. No runtime changes. #31's scripts are merged in main and the image publication job passed; final onboarding still requires an authenticated installation/update smoke and live Wiki verification. Wiki publication requires separate authenticated write access, not inferred from a successful read.
