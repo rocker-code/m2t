@@ -51,7 +51,7 @@ m2t_batch_verify() {
     [[ $line =~ ^([a-f0-9]{64})\ \ ([a-zA-Z0-9./-]+)$ ]] || return 1
     hash=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]}
     case $name in batch.json|selection.json|manifest.json|identity.json) ;;
-      *) [[ $name =~ ^attempts/[1-9][0-9]*/(batch.json|aggregate.xml|groups/[a-z][a-z0-9-]{0,63}/(record|run.json|SHA256SUMS|output.log|junit.xml|timings.tsv|selection.json|analysis.json))$ ]] || return 1 ;;
+      *) [[ $name =~ ^attempts/[1-9][0-9]*/(batch.json|aggregate.xml|groups/[a-z][a-z0-9-]{0,63}/(record|run.json|SHA256SUMS|output.log|return.log|junit.xml|timings.tsv|selection.json|analysis.json))$ ]] || return 1 ;;
     esac
     [[ ! -v seen[$name] && -f $dir/$name ]] && m2t_batch_safe_destination "$dir/$name" || return 1
     seen[$name]=1
@@ -217,7 +217,7 @@ m2t_batch_render() {
   printf ',"partial":%s},"missing_reports":' "$partial"; m2t_batch_strings "${missing[@]}"
   printf ',"attempts":['; comma=''
   for ((index=1; index<=B_ORDINAL; index++)); do printf '%s{"ordinal":%s}' "$comma" "$index"; comma=,; done
-  printf '],"sensitive_artifacts":["manifest.json","selection receipts","output.log","junit.xml","aggregate.xml"]}\n'
+  printf '],"sensitive_artifacts":["manifest.json","selection receipts","output.log","return.log","junit.xml","aggregate.xml"]}\n'
 }
 
 m2t_batch_publish() {
@@ -554,11 +554,18 @@ m2t_cmd_batch() {
     # A fresh, empty channel per attempt prevents a previous attempt's ID from
     # being observed before the new child atomically publishes its own ID.
     control=$(mktemp "$M2T_TMP/child-$B_ORDINAL-$id.XXXXXX")
+    # A child can fail before its own run registry starts. Keep even that
+    # operational output off the batch caller's streams. Publish the return
+    # transcript only after the child exits so live writes cannot invalidate
+    # a batch checksum while the child is running.
+    local child_return=$M2T_TMP/child-return-$B_ORDINAL-$id.log
+    (umask 077; : >"$child_return") || { status=69; B_REASON[$id]=capture-unavailable; break; }
     m2t_json_read "$B_DIR/selection.json"
     for ((index=0; index<${#B_IDS[@]}; index++)); do [[ ${B_IDS[index]} != "$id" ]] || break; done
     files=()
     for ((arg=0; arg<${M2T_JSON[/groups/$index/files]}; arg++)); do files+=("${M2T_JSON[/groups/$index/files/$arg]}"); done
     (
+      exec >>"$child_return" 2>&1
       exec {B_LIFE_FD}>&-
       # Deliberately isolate child filesystem cleanup from the parent scratch.
       # shellcheck disable=SC2030
@@ -592,6 +599,10 @@ m2t_cmd_batch() {
     done
     local child_status=0
     wait "$child" || child_status=$?; child=''
+    if ! mv -- "$child_return" "$B_DIR/${B_EVIDENCE[$id]}/return.log"; then
+      ((status != 0)) || status=69
+      B_REASON[$id]=capture-unavailable
+    fi
     [[ ! -s $control || -n ${B_CHILD[$id]:-} ]] || IFS= read -r 'B_CHILD['"$id"']' <"$control"
     B_EXIT[$id]=$child_status
     if [[ -n ${B_CHILD[$id]:-} ]]; then
@@ -615,6 +626,10 @@ m2t_cmd_batch() {
       [[ $counts_valid != true ]] || B_COUNTS[$id]=$(m2t_batch_json_at /counts)
     fi
     if ((child_status != 0)); then B_STATE[$id]=failed B_REASON[$id]=child-failed; fi
+    if [[ ! -f $B_DIR/${B_EVIDENCE[$id]}/return.log ]]; then
+      B_STATE[$id]=incomplete B_REASON[$id]=capture-unavailable
+      ((status != 0)) || status=69
+    fi
     if [[ $B_CANCELLED == true ]]; then [[ $status != 0 && $status != 69 ]] || status=130; B_STATE[$id]=interrupted; fi
     if ! m2t_batch_inputs_equal "$manifest" "$saved_identity" "$saved_selection"; then
       B_STATE[$id]=incomplete B_REASON[$id]=inputs-changed; ((status != 0)) || status=69

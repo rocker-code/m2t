@@ -1,0 +1,13 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+// Counts on the root testsuites element are optional in PHPUnit 10; inspect
+// executable testcases instead of trusting aggregate attributes.
+$file = $argv[1] ?? '';
+$dom = new DOMDocument();
+if ($file === '' || !@$dom->load($file, LIBXML_NONET)) {
+    exit(1);
+}
+$cases = (new DOMXPath($dom))->query('//testcase[not(skipped) and not(incomplete)]');
+exit($cases !== false && $cases->length > 0 ? 0 : 1);

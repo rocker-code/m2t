@@ -39,7 +39,7 @@ load_libs() {
   M2T_HOME=$M2T_SCRIPTS
   M2T_SOURCE=$M2T_REPO
   local lib
-  for lib in common cli worktree lock image vendor instance run_registry cmd_runs cmd_test cmd_exec cmd_graphql cmd_down cmd_reset cmd_status cmd_gc; do
+  for lib in common cli worktree lock image vendor instance run_registry output_capture cmd_runs batch_manifest cmd_batch cmd_test cmd_unit cmd_exec cmd_graphql cmd_down cmd_reset cmd_status cmd_gc; do
     # shellcheck source=/dev/null
     source "$M2T_SCRIPTS/lib/$lib.sh"
   done

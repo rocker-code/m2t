@@ -22,14 +22,18 @@ setup() {
   run --separate-stderr m2t_cmd_test 'app/code/My Test' --filter Example
   [ "$status" -eq 0 ]
   [[ $stderr == m2t:\ run\ run-* ]]
-  [[ $stderr == *$'\nm2t: integration tests | selection:'* ]]
-  [[ $stderr == *'app/code/My\ Test --filter Example'* ]]
-  [[ $stderr == *$'docker checked\nm2t: runner image: started'* ]]
+  [[ $stderr != *'app/code/My\ Test --filter Example'* ]]
+  local log
+  log=$(echo "$XDG_STATE_HOME"/m2t/runs/run-*/output.log)
+  grep -q 'integration tests | selection:' "$log"
+  grep -Fq 'app/code/My\ Test --filter Example' "$log"
+  grep -q 'docker checked' "$log"
   for label in 'runner image' 'vendor cache' 'instance lock' services 'snapshot sync'; do
-    [[ $stderr == *"m2t: $label: started"* ]]
-    [[ $stderr == *"m2t: $label: done in "* ]]
+    [[ $stderr != *"m2t: $label: started"* ]]
+    grep -q "m2t: $label: started" "$log"
+    grep -q "m2t: $label: done in " "$log"
   done
-  [[ $stderr =~ m2t:\ snapshot\ sync:\ done\ in\ [0-9]+\.[0-9]s ]]
+  grep -Eq 'm2t: snapshot sync: done in [0-9]+\.[0-9]s' "$log"
 }
 
 @test "usage failure has no selection or Docker work" {
@@ -40,15 +44,19 @@ setup() {
 }
 
 @test "unavailable clock retains integration command streams status phases and ownership" {
-  date() { case "${*: -1}" in +%s%N|+%Y-%m-%dT%H:%M:%S.%NZ) printf secret-clock-output; return 1 ;; *) command date "$@" ;; esac; }
+  date() { case "${*: -1}" in +%s%N) printf secret-clock-output; return 1 ;; *) command date "$@" ;; esac; }
   for code in 0 2 69 130; do
     m2t_compose() { case "$*" in *m2t-run*) printf 'native stdout\n'; printf 'native stderr\n' >&2; return "$code" ;; esac; }
     run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" Test.php
     [ "$status" = "$code" ]
-    [ "$output" = 'native stdout' ]
-    [[ $stderr == *'native stderr'* && $stderr == *'duration unavailable'* && $stderr != *secret-clock-output* ]]
+    [[ "$output$stderr" != *'native stdout'* && "$output$stderr" != *'native stderr'* && $stderr != *secret-clock-output* ]]
+    local log
+    log=$(find "$XDG_STATE_HOME/m2t/runs" -name output.log -printf '%T@ %p\n' | sort -nr | head -1 | cut -d' ' -f2-)
+    grep -q 'native stdout' "$log"
+    grep -q 'native stderr' "$log"
+    grep -q 'duration unavailable' "$log"
     grep -q $'^runner_wall\tinvalid\t'"$code"'$' "$BATS_TEST_TMPDIR/phases.tsv"
-    [ "$(grep -c 'services: done (duration unavailable)' <<<"$stderr")" = 1 ]
+    [ "$(grep -c 'services: done (duration unavailable)' "$log")" = 1 ]
   done
 }
 
@@ -56,6 +64,18 @@ integration_registry_cli() {
   local result=0
   m2t_main test Test.php || result=$?
   exit "$result"
+}
+
+@test "invalid duration clock does not invent a verified duration or change final run status" {
+  date() { case "${*: -1}" in +%s%N) return 1 ;; *) command date "$@" ;; esac; }
+  run --separate-stderr integration_registry_cli
+  if [[ $status != 0 ]]; then printf 'status=%s stdout=%s stderr=%s\n' "$status" "$output" "$stderr" >&3; fi
+  [ "$status" -eq 0 ]
+  [[ $stderr == *'duration unavailable'* ]]
+  local id
+  id=$(sed -n 's/^m2t: run //p' <<<"$stderr" | head -n1)
+  m2t_run_record_read "$(m2t_run_root)/$id"
+  [[ ${R[state]} == passed && ${R[duration_ms]} == null && ${R[identity]} == unavailable ]]
 }
 
 @test "registry detects a real command snapshot mutation without changing its success status" {
@@ -119,9 +139,11 @@ SH
   m2t_services_ready() { m2t_error 'service readiness failed (failed services: db)'; return 69; }
   run --separate-stderr m2t_cmd_test app/code/Test
   [ "$status" -eq 69 ]
-  [[ $stderr == *'services: failed after '*' (status 69)'* ]]
-  [[ $stderr == *'failed services: db'* ]]
-  [ "$(grep -c 'services: failed after' <<< "$stderr")" -eq 1 ]
+  [[ $stderr != *'services: failed after '*' (status 69)'* ]]
+  local log
+  log=$(echo "$XDG_STATE_HOME"/m2t/runs/run-*/output.log)
+  grep -q 'failed services: db' "$log"
+  [ "$(grep -c 'services: failed after' "$log")" -eq 1 ]
   [[ $stderr != *'snapshot sync: started'* ]]
 }
 
@@ -135,8 +157,9 @@ SH
   run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" \
     --junit "$BATS_TEST_TMPDIR/junit.xml" app/code/Test
   [ "$status" -eq 78 ]
-  [[ $stderr == *'snapshot sync: failed after '*' (status 78)'* ]]
-  [[ $stderr == *'snapshot source unreadable: src/app/code/Example.php'* ]]
+  [[ $stderr != *'snapshot sync: failed after '*' (status 78)'* ]]
+  grep -q 'snapshot sync: failed after' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
+  grep -q 'snapshot source unreadable: src/app/code/Example.php' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
   [ ! -e "$BATS_TEST_TMPDIR/junit.xml" ]
   grep -q $'^snapshot\t[0-9.]*\t78$' "$BATS_TEST_TMPDIR/phases.tsv"

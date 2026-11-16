@@ -31,6 +31,13 @@ fake_adapter() {
   m2t_record_last_run() { :; }
 }
 
+finalized_graphql() {
+  local status=0
+  m2t_cmd_graphql "$@" || status=$?
+  m2t_run_finalize "$status" || return $?
+  return "$status"
+}
+
 @test "GraphQL holds its instance lock before stopping HTTP and synchronizing source" {
   fake_adapter
   m2t_lock_instance() { printf 'lock\n' >>"$BATS_TEST_TMPDIR/events"; }
@@ -105,7 +112,8 @@ fake_adapter() {
   }
   run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$status" -eq 69 ]
-  [[ $stderr == *'cannot stop an interrupted GraphQL preparation/test session'* ]]
+  [[ $stderr != *'cannot stop an interrupted GraphQL preparation/test session'* ]]
+  grep -q 'cannot stop an interrupted GraphQL preparation/test session' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
 }
 
@@ -165,7 +173,8 @@ fake_adapter() {
   run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$status" -eq 69 ]
   [ "$(wc -l <"$BATS_TEST_TMPDIR/up-attempts")" -eq 1 ]
-  [[ $stderr == *'db: state=running health=unhealthy'* ]]
+  [[ $stderr != *'db: state=running health=unhealthy'* ]]
+  grep -q 'db: state=running health=unhealthy' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   [[ $stderr != *'health-secret'* && $stderr != *'log-secret'* ]]
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
 }
@@ -280,7 +289,7 @@ fake_adapter() {
   ! grep -q '^phpunit' "$BATS_TEST_TMPDIR/phases.tsv"
 }
 
-@test "GraphQL selection and ordered stages stream without a TTY" {
+@test "GraphQL selection and ordered stages stay in the private log without a TTY" {
   fake_adapter
   m2t_lock_instance() { :; }
   m2t_instance_up() { :; }
@@ -288,12 +297,15 @@ fake_adapter() {
   run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php --filter MyCase
   [ "$status" -eq 0 ]
   [[ $stderr == m2t:\ run\ run-* ]]
-  [[ $stderr == *$'\nm2t: GraphQL tests'* ]]
-  [[ $stderr == *'adapter rancho, config phpunit-rancho-graphql.xml.dist'* ]]
-  [[ $stderr == *'selection: app/code/Rancho/Test.php --filter MyCase'* ]]
+  [[ $stderr != *'selection: app/code/Rancho/Test.php --filter MyCase'* ]]
+  local log
+  log=$(echo "$XDG_STATE_HOME"/m2t/runs/run-*/output.log)
+  grep -q 'adapter rancho, config phpunit-rancho-graphql.xml.dist' "$log"
+  grep -q 'selection: app/code/Rancho/Test.php --filter MyCase' "$log"
   for label in 'instance lock' 'runner image' 'vendor cache' services 'snapshot sync' preparation 'HTTP readiness'; do
-    [[ $stderr == *"m2t: $label: started"* ]]
-    [[ $stderr == *"m2t: $label: done in "* ]]
+    [[ $stderr != *"m2t: $label: started"* ]]
+    grep -q "m2t: $label: started" "$log"
+    grep -q "m2t: $label: done in " "$log"
   done
 }
 
@@ -314,6 +326,8 @@ graphql_registry_cli() {
       *'rm -f /m2t/out/junit.xml'*) rm -f /m2t/out/junit.xml /m2t/out/graphql-timings.tsv ;;
       *'m2t-graphql prepare') printf 'current-prepare\t0.01\t0\n' >/m2t/out/graphql-timings.tsv ;;
       *'m2t-graphql test '*)
+        printf 'native GraphQL stdout\n'
+        printf 'native GraphQL stderr\n' >&2
         printf '<testsuites><testsuite tests="1" assertions="1" failures="0" errors="0" skipped="0"/></testsuites>\n' >/m2t/out/junit.xml
         printf 'current-test\t0.02\t%s\n' "$mock_status" >>/m2t/out/graphql-timings.tsv
         return "$mock_status" ;;
@@ -331,12 +345,15 @@ graphql_registry_cli() {
     printf old-timings >/m2t/out/graphql-timings.tsv
     run graphql_registry_cli
     [[ $status == "$mock_status" ]]
+    [[ $output != *'native GraphQL stdout'* && $output != *'native GraphQL stderr'* ]]
     id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
     dir=$(m2t_run_root)/$id
     m2t_run_record_read "$dir"
     [[ ${R[state]} == failed && ${R[terminal]} == true && ${R[exit_code]} == "$mock_status" ]]
     [[ ${R[counts]} == '{"tests":1,"assertions":1,"failures":0,"errors":0,"skipped":0}' ]]
     [[ ${R[exports]} == *'"written":true'* ]]
+    grep -Fx 'native GraphQL stdout' "$dir/output.log"
+    grep -Fx 'native GraphQL stderr' "$dir/output.log"
     grep -q '^current-prepare' "$dir/timings.tsv"
     grep -q '^current-test' "$dir/timings.tsv"
     ! grep -q old-timings "$dir/timings.tsv"
@@ -359,18 +376,22 @@ graphql_registry_cli() {
         printf 'v1\t%s\tdata hygiene\t69\n' "$(cat "$BATS_TEST_TMPDIR/token")" ;;
     esac
   }
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr finalized_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
-  [[ $stderr == *'GraphQL data hygiene failed (stage status 69; run status 1)'* ]]
+  [[ $stderr != *'GraphQL data hygiene failed (stage status 69; run status 1)'* ]]
+  [[ $stderr == *'| stage data hygiene (stage exit 69) | exit 1 |'* ]]
+  grep -q 'GraphQL data hygiene failed (stage status 69; run status 1)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   m2t_compose() {
     case "$*" in
       *'m2t-graphql test '*) return 1 ;;
       *'head -c 256 /m2t/out/test-failure-stage') printf 'v1\tstale\tPHPUnit\t1\n' ;;
     esac
   }
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr finalized_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
-  [[ $stderr == *'GraphQL test run failed (status 1)'* ]]
+  [[ $stderr != *'GraphQL test run failed (status 1)'* ]]
+  [[ $stderr == *'| stage test run | exit 1 |'* ]]
+  grep -q 'GraphQL test run failed (status 1)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   m2t_compose() {
     case "$*" in
       *'M2T_PROGRESS_TOKEN='*'m2t-graphql test '*)
@@ -382,7 +403,8 @@ graphql_registry_cli() {
         printf 'v1\t%s\tdata hygiene\t69\t\n' "$(cat "$BATS_TEST_TMPDIR/token")" ;;
     esac
   }
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr finalized_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
-  [[ $stderr == *'GraphQL test run failed (status 1)'* ]]
+  [[ $stderr != *'GraphQL test run failed (status 1)'* ]]
+  grep -q 'GraphQL test run failed (status 1)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
 }

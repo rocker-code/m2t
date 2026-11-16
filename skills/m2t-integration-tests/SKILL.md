@@ -77,8 +77,10 @@ is mounted. Only vendor **preparation** receives configured Composer auth;
 shared vendor stays read-only and mutable path/script dependencies rebuild each
 invocation. With no lock, dependency preparation is skipped. These are access
 limits, **not** a security sandbox for untrusted project tools. Stages and native
-output stream live to stderr/stdout with original tool status; `exec` does not
-create durable test-run evidence. See README, “Ferramentas PHP genéricas”, for
+tool output are retained in a private host log under
+`$XDG_STATE_HOME/m2t/executions/<id>/output.log`; only a bounded result or error
+appears on stderr. `exec` does not create an `m2t runs` test record. See README,
+“Ferramentas PHP genéricas”, for
 runtime exclusions, failure behavior and examples. Never give `--write --git`
 to a tool without explicitly accepting project and repository edits.
 
@@ -95,7 +97,8 @@ Git/project edits, but m2t never
 stages or selects a fixer. For coverage-dependent gates opt into
 `--require-coverage-driver` and supply `M2T_RUNNER_IMAGE` with enabled Xdebug
 coverage mode or PCOV: the stock image lacks both and no task is disabled.
-Tool streams/progress are live in hooks and CI; see README for risks and limits.
+Tool streams/progress are captured, not streamed, in hooks and CI. Inspect the
+private log on failure; do not interpret the bounded result as the tool's output.
 
 ### Magento unit tests
 
@@ -112,7 +115,9 @@ credentials are used only by the isolated vendor builder. Do not run untrusted
 test code with sensitive files accessible in `/src`.
 
 Image, vendor hit/build, snapshot, PHPUnit output, duration/status and cleanup
-are announced live even without TTY. A zero-test/skipped-only selection exits 64,
+are retained in a private host log and receipt under
+`$XDG_STATE_HOME/m2t/executions/<id>/`. The caller sees a bounded result.
+A zero-test/skipped-only selection exits 64,
 not success; actual PHPUnit failure status is preserved. A host JUnit is written
 only with `--junit`, including on failure if PHPUnit produced it. Unit runs are
 not in `m2t runs` v1. Do not use `m2t reset`/`down` for the unit container:
@@ -139,11 +144,11 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
   `--filter X` or `--group slow`.
 - The configuration is `phpunit-rancho.xml.dist` when present, else `phpunit.xml.dist`.
   Override it with `--config <file>` (relative to `src/dev/tests/integration`).
-- By default, stderr names the selection, applicable stage start/result with duration, and
-  for PHPUnit 10+ each test's `Test Started (<id>)` / `Test Passed (<id>)` (or failure
-  outcome) as it occurs, even without a TTY. Native PHPUnit stdout (including failure
-  diffs and totals), `--junit`, `--timings` and exit codes are unchanged. If tracing
-  cannot activate, one `m2t: warning:` line appears and the suite still runs.
+- By default, stderr returns a bounded result or error; selection, stage details,
+  PHPUnit 10+ `Test Started` / outcome events and native PHPUnit diagnostics
+  (including diffs and totals) remain in the private host log, not caller output.
+  `--junit`, `--timings` and exit codes retain their contracts. Tracer warnings
+  also remain in that log; the suite still runs.
 - The exit code is PHPUnit's (0 pass, 1 failures, 2 errors) when PHPUnit ran, or one of
   m2t's own codes below. A new runner image rebuilds vendor and the GraphQL sandbox
   on the first run after an upgrade; subsequent runs reuse them.
@@ -175,8 +180,12 @@ Every validated integration/GraphQL invocation announces `m2t: run <id>` before
 preparation and keeps private host history in `$XDG_STATE_HOME/m2t/runs` (default
 `~/.local/state/m2t/runs`). Output, timings and attributable JUnit are captured
 without report flags; explicit `--junit`/`--timings` keep their existing exports.
-Native live output/status, locking, readiness and GraphQL restoration/quarantine
-remain authoritative. Registry I/O only warns and never overrides the command exit.
+The functional status, locking, readiness and GraphQL restoration/quarantine
+remain authoritative; failed capture cannot be reported as a verified success.
+Do not read complete successful logs routinely. On failure, inspect the relevant
+log section and widen only as necessary. `runs show/verify/export` retain their
+existing v1 schemas and opt-in log export. Data explicitly requested from a
+separate command (such as SQL result rows) is not operational output.
 
 Shell timing uses civil time (not monotonic), full nanoseconds explicitly truncated
 to milliseconds. Backwards TSV intervals stay signed; unreadable clocks produce

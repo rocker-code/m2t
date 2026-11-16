@@ -48,6 +48,7 @@ m2t_cmd_unit() {
     junit=$(realpath -m -- "$junit")
     [[ -d $(dirname -- "$junit") ]] || m2t_die "$M2T_EX_USAGE" '--junit needs an existing host directory'
   }
+  m2t_output_begin unit || m2t_die "$M2T_EX_CONFIG" 'execution log unavailable; command not started'
   m2t_select_worktree
   m2t_vendor_preflight
   m2t_log "unit worktree: $M2T_WORKTREE | selection: $(m2t_selection "${args[@]}")"
