@@ -77,7 +77,7 @@ setup() {
   cmp "$M2T_TIMING_FILE" "$BATS_TEST_TMPDIR/expected"
 }
 
-@test "timed test command preserves a PHPUnit failure and streams runner phases" {
+@test "timed test command preserves a PHPUnit failure and retains runner diagnostics" {
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
   M2T_INSTANCE=m2t-test
@@ -95,11 +95,20 @@ setup() {
       *'cat /m2t/out/timings.tsv') printf 'phpunit\t0.010\t2\n' ;;
     esac
   }
-  run m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Test
+  run finalized_test --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Test
   [ "$status" -eq 2 ]
-  [[ $output == *'phpunit phase failed (status 2)'* ]]
+  [[ $output != *'phpunit phase failed (status 2)'* ]]
+  [[ $output == *'| stage phpunit | exit 2 |'* ]]
+  grep -q 'phpunit phase failed (status 2)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   grep -q $'^runner_wall\t[0-9.]*\t2$' "$BATS_TEST_TMPDIR/phases.tsv"
   grep -q $'^phpunit\t0.010\t2$' "$BATS_TEST_TMPDIR/phases.tsv"
+}
+
+finalized_test() {
+  local status=0
+  m2t_cmd_test "$@" || status=$?
+  m2t_run_finalize "$status" || return $?
+  return "$status"
 }
 
 test_phase_setup() {
@@ -129,13 +138,14 @@ test_phase_setup() {
   }
 }
 
-@test "live stage lines do not change the host TSV phase list" {
+@test "captured stage lines do not change the host TSV phase list" {
   test_phase_setup
   run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Test
   [ "$status" -eq 0 ]
   [ "$(cut -f1 "$BATS_TEST_TMPDIR/phases.tsv" | paste -sd, -)" = \
     'phase,prerequisites,image,vendor,lock_wait,services,snapshot,runner_wall' ]
-  [[ $stderr == *'runner image: started'* ]]
+  [[ $stderr != *'runner image: started'* ]]
+  grep -q 'runner image: started' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
 }
 
 @test "failed snapshot records host timings but does not export stale runner artifacts or record a run" {
@@ -144,7 +154,8 @@ test_phase_setup() {
   run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" \
     --junit "$BATS_TEST_TMPDIR/junit.xml" app/code/Test
   [ "$status" -eq 1 ]
-  [[ $stderr == *'snapshot phase failed (status 1)'* ]]
+  [[ $stderr != *'snapshot phase failed (status 1)'* ]]
+  grep -q 'snapshot phase failed (status 1)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   grep -q $'^services\t[0-9.]*\t0$' "$BATS_TEST_TMPDIR/phases.tsv"
   grep -q $'^snapshot\t[0-9.]*\t1$' "$BATS_TEST_TMPDIR/phases.tsv"
   ! grep -q 'runner_wall\|platform' "$BATS_TEST_TMPDIR/phases.tsv"
@@ -156,9 +167,11 @@ test_phase_setup() {
 @test "preparation failure reads the current marker and retains the runner status" {
   test_phase_setup
   export PHASE=preparation RUN_STATUS=69
-  run --separate-stderr m2t_cmd_test app/code/Test
+  run --separate-stderr finalized_test app/code/Test
   [ "$status" -eq 69 ]
-  [[ $stderr == *'preparation phase failed (status 69)'* ]]
+  [[ $stderr != *'preparation phase failed (status 69)'* ]]
+  [[ $stderr == *'| stage preparation | exit 69 |'* ]]
+  grep -q 'preparation phase failed (status 69)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   grep -q 'rm -f /m2t/out/phase' "$BATS_TEST_TMPDIR/compose-calls"
   [ -e "$BATS_TEST_TMPDIR/recorded" ]
 }
@@ -168,11 +181,11 @@ test_phase_setup() {
   export RUN_STATUS=1
   run --separate-stderr m2t_cmd_test app/code/Test
   [ "$status" -eq 1 ]
-  [[ $stderr == *'runner phase failed (status 1)'* ]]
+  [[ $stderr != *'runner phase failed (status 1)'* ]]
   export PHASE=unexpected
   run --separate-stderr m2t_cmd_test app/code/Test
   [ "$status" -eq 1 ]
-  [[ $stderr == *'runner phase failed (status 1)'* ]]
+  grep -q 'runner phase failed (status 1)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
 }
 
 @test "failed runner exec before marker cannot export stale JUnit or timings" {
@@ -183,7 +196,8 @@ test_phase_setup() {
   run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" \
     --junit "$BATS_TEST_TMPDIR/junit.xml" app/code/Test
   [ "$status" -eq 69 ]
-  [[ $stderr == *'runner phase failed (status 69)'* ]]
+  [[ $stderr != *'runner phase failed (status 69)'* ]]
+  grep -q 'runner phase failed (status 69)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   grep -q 'rm -f /m2t/out/phase /m2t/out/timings.tsv /m2t/out/junit.xml' "$BATS_TEST_TMPDIR/compose-calls"
   [ ! -e "$BATS_TEST_TMPDIR/remote-timings" ]
   [ ! -e "$BATS_TEST_TMPDIR/remote-junit" ]

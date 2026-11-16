@@ -133,9 +133,10 @@ PY
   export COMPOSER_AUTH='SENTINEL_LEGACY'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/a" test app/code/Fixture/Test.php
   [ "$status" -eq 70 ]
-  [[ "$stderr" == *'$HOME/.composer/auth.json'* && "$stderr" != *SENTINEL* ]]
+  [[ "$stderr" != *'$HOME/.composer/auth.json'* && "$stderr" != *SENTINEL* ]]
   [ ! -e "$DOCKER_LOG" ]
   [ -d "$XDG_STATE_HOME/m2t/runs" ]
+  grep -Fq '$HOME/.composer/auth.json' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   ! grep -R -q 'SENTINEL_LEGACY' "$XDG_STATE_HOME/m2t/runs"
   ! find "$XDG_STATE_HOME/m2t/runs" -name run.json -exec grep -l 'auth.json' {} + | grep -q .
 }

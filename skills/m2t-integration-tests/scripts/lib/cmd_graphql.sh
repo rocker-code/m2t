@@ -177,6 +177,10 @@ m2t_cmd_graphql() {
     fi
   fi
   if ((status != 0)); then
+    m2t_run_update phase "$failed_stage"
+    if ((stage_status != 0 && stage_status != status)); then
+      M2T_RUN_FAILURE_STAGE_STATUS=$stage_status
+    fi
     if ((stage_status != 0 && stage_status != status)); then
       m2t_warn "GraphQL $failed_stage failed (stage status $stage_status; run status $status); service diagnostics follow"
     else

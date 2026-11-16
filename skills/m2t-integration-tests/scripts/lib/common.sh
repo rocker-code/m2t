@@ -135,6 +135,7 @@ m2t_stage_end() {
   local status=${1:-0}
   [[ -n ${M2T_STAGE:-} && ${M2T_STAGE_OWNER:-} == "$BASHPID" ]] || return 0
   local label=$M2T_STAGE elapsed
+  if ((status != 0)); then M2T_STAGE_FAILED=$label; fi
   elapsed=$(_m2t_stage_elapsed) || elapsed=''
   if [[ -n ${M2T_STAGE_OUTER:-} ]]; then
     M2T_STAGE=$M2T_STAGE_OUTER

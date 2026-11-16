@@ -47,15 +47,15 @@ The unit command SHALL reuse the existing complete Composer vendor cache only fo
 - **THEN** the command reports the vendor/platform preparation failure with its existing distinct exit status and does not start PHPUnit or claim tests passed
 
 ### Requirement: Observable, trustworthy unit results
-The command SHALL announce the resolved target and applicable image, cache, snapshot, PHPUnit and cleanup stages on stderr before completion, including without a TTY; it SHALL stream native PHPUnit stdout/stderr and retain PHPUnit's failure status. It SHALL report a nonzero status for zero executable tests even when PHPUnit exits zero, and write a host JUnit report only when explicitly requested.
+The command SHALL retain the resolved target and applicable image, cache, snapshot, PHPUnit and cleanup stages in a persistent private host log. It SHALL return only bounded stderr transitions for long stages and a final summary/error with equivalent ID, available duration and log status. Native PHPUnit stdout/stderr SHALL be captured, not streamed. It SHALL retain PHPUnit failure status, fail on zero executable tests even if PHPUnit exits zero, and write a host JUnit report when requested.
 
 #### Scenario: Passing, failing and empty filters
 - **WHEN** PHPUnit passes a nonempty selection, fails an assertion, or returns zero after a filter selects no executable test
-- **THEN** m2t returns success, the PHPUnit failure status, or a nonzero selection status respectively, with distinct diagnostics
+- **THEN** m2t returns success, the PHPUnit failure status, or a nonzero selection status respectively, with distinct bounded diagnostics and an accessible log when capture succeeded
 
 #### Scenario: Native output and delayed non-TTY failure
 - **WHEN** preparation and a test run take time and then fail while stdout and stderr are piped
-- **THEN** stage announcements and PHPUnit output are visible before command completion, the failing stage and duration/status are reported, and secrets are not emitted by m2t diagnostics
+- **THEN** no raw PHPUnit output is emitted by default, the persistent log retains the available stage and native output, the error identifies failing stage, status and log, and M2T diagnostics do not emit secrets
 
 #### Scenario: Optional report and existing commands
 - **WHEN** `--junit <host-path>` is supplied and the unit test fails, or existing `m2t test`/`m2t graphql` commands run

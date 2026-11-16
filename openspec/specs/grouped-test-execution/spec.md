@@ -115,11 +115,15 @@ Manifest and batch handling SHALL reject traversal, symlink escape, duplicate or
 - **THEN** it is rejected or treated solely as validated data, no command is executed from it, no runtime secret is read and no new secret-bearing metadata is published
 
 ### Requirement: Existing behavior remains intact
-Without `--manifest`, integration and GraphQL SHALL keep their live streams, native PHPUnit output, exit precedence, report options, liveness verification, bounded finalization, readiness/snapshot safeguards and cleanup/isolation behavior. Grouping SHALL NOT modify consumer tests, PHPUnit configuration, required full CI discovery or suite obligations.
+Without `--manifest`, both commands SHALL retain bounded summaries, complete private logs with native PHPUnit diagnostics, exit precedence, report options, liveness checks, bounded finalization, readiness/snapshot safeguards, cleanup and isolation. With `--manifest`, batch and child returns SHALL be bounded; child logs and batch evidence SHALL remain complete and private. Grouping SHALL NOT alter consumer tests, PHPUnit config, required full CI discovery or suites.
 
 #### Scenario: Existing command and regression suites
 - **WHEN** the existing CLI and runner suites, including GraphQL hygiene/empty-selection and registry drain tests, execute after adding batches
-- **THEN** their existing behavioral assertions remain valid and no check, fixture isolation or discovery rule is weakened
+- **THEN** their behavioral assertions for preserved selection, exit, evidence, cleanup and discovery remain valid; former live-stream assertions are replaced by bounded-return and log-content checks without weakening other checks
+
+#### Scenario: Multiple child runs emit verbose output
+- **WHEN** a manifest executes several groups whose PHPUnit processes emit verbose output
+- **THEN** the batch return remains bounded per group and at termination, each child's full output remains in its private log and the batch receipt retains child references and verification
 
 ### Requirement: Batch clock failure respects mandatory evidence
 Batch creation, verification rendering and finalization SHALL require successful valid UTC clock reads before assigning or publishing timestamps. A clock failure SHALL follow existing mandatory-evidence failure handling, not run-telemetry fail-open success. It SHALL preserve the first nonzero child status and applicable interruption precedence; absent an earlier failure it SHALL return 69. Existing schemas, states and retained evidence SHALL remain unchanged.

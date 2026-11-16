@@ -10,7 +10,7 @@ out=${M2T_LIVE_EVIDENCE_DIR:-$(mktemp -d /tmp/opencode/m2t-registry.XXXXXX)}
 mkdir -p "$out"; chmod 700 "$out"
 [[ -z $(git --no-optional-locks -C "$source_tree" status --porcelain --untracked-files=all) ]] || { echo 'live source must be clean' >&2; exit 1; }
 export XDG_STATE_HOME=$out/state M2T_RUNNER_IMAGE=$image
-sandbox=issue12-review-20261107
+sandbox=${M2T_LIVE_SANDBOX_ID:-issue12-review-20261107}
 integration=app/code/Rancho/Menu/Test/Integration/AdminMenuTest.php
 graphql=app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
 runner='' cli_pid='' run_id=''
@@ -124,7 +124,10 @@ launch_sleeping() {
     "$cli" --worktree "$source_tree" graphql --adapter rancho --sandbox-id "$sandbox" "$graphql" >"$out/$name.stdout" 2>"$out/$name.stderr" &
   cli_pid=$!
   for ((attempt=0; attempt<900; attempt++)); do
-    if grep -q '^Test Started (' "$out/$name.stderr" 2>/dev/null; then break; fi
+    local active_id active_log
+    active_id=$(sed -n 's/^m2t: run //p' "$out/$name.stderr" | head -n1)
+    active_log=$XDG_STATE_HOME/m2t/runs/$active_id/output.log
+    if [[ -n $active_id ]] && grep -q '^Test Started (' "$active_log" 2>/dev/null; then break; fi
     kill -0 "$cli_pid" 2>/dev/null || { echo "$name ended before PHPUnit" >&2; return 1; }
     sleep 1
   done

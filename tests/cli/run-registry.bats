@@ -136,7 +136,8 @@ registry_invocation() {
 @test "observed exit 0 1 69 and 130 preserve streams status phase and terminal truth" {
   for code in 0 1 69 130; do
     run registry_invocation "$code"
-    [[ $status == "$code" && $output == *'native stdout'* && $output == *'native stderr'* ]]
+    [[ $status == "$code" && $output != *'native stdout'* && $output != *'native stderr'* ]]
+    [[ $output == *'M2T: '* ]]
     id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
     dir=$(m2t_run_root)/$id
     m2t_run_record_read "$dir"
@@ -151,11 +152,11 @@ registry_invocation() {
   done
 }
 
-@test "unavailable registry does not announce ID or mask original output and failure" {
+@test "unavailable registry fails before execution without an unlogged program stream" {
   export XDG_STATE_HOME=$BATS_TEST_TMPDIR/not-a-directory
   printf file >"$XDG_STATE_HOME"
   run registry_invocation 69
-  [[ $status == 69 && $output == *'registry unavailable'* && $output == *'native stdout'* && $output != *'m2t: run run-'* ]]
+  [[ $status == 78 && $output == *'run log unavailable'* && $output != *'native stdout'* && $output != *'m2t: run run-'* ]]
 }
 
 @test "unsafe duplicate and secret-looking tags are rejected before run creation" {
@@ -207,24 +208,24 @@ XML
   rm -f /m2t/out/junit.xml /m2t/out/timings.tsv
 }
 
-@test "log disk-full forwards native streams and retains original failure with partial evidence" {
+@test "log disk-full never forwards native streams and retains original failure with partial evidence" {
   cat >"$STUB_BIN/tee" <<'SH'
 #!/usr/bin/env bash
 exec /usr/bin/tee --output-error=warn /dev/full
 SH
   chmod +x "$STUB_BIN/tee"
   run registry_invocation 1
-  [[ $status == 1 && $output == *'native stdout'* && $output == *'native stderr'* && $output == *'No space left'* ]]
+  [[ $status == 1 && $output != *'native stdout'* && $output != *'native stderr'* && $output == *'run log capture incomplete'* ]]
   id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
   m2t_run_record_read "$(m2t_run_root)/$id"
   [[ ${R[state]} == failed && ${R[exit_code]} == 1 && ${R[artifacts]} == *'"partial":true'* ]]
 }
 
-@test "failed lifetime lock and initial JSON publication skip registration without masking status" {
+@test "failed lifetime lock and initial JSON publication stop before execution" {
   printf '#!/usr/bin/env bash\nexit 1\n' >"$STUB_BIN/flock"
   chmod +x "$STUB_BIN/flock"
   run registry_invocation 69
-  [[ $status == 69 && $output == *'registry unavailable'* && $output != *'m2t: run run-'* && $output == *'native stdout'* ]]
+  [[ $status == 78 && $output == *'run log unavailable'* && $output != *'m2t: run run-'* && $output != *'native stdout'* ]]
   rm "$STUB_BIN/flock"
   cat >"$STUB_BIN/mv" <<'SH'
 #!/usr/bin/env bash
@@ -233,7 +234,7 @@ exec /usr/bin/mv "$@"
 SH
   chmod +x "$STUB_BIN/mv"
   run registry_invocation 1
-  [[ $status == 1 && $output == *'registry unavailable'* && $output != *'m2t: run run-'* && $output == *'native stderr'* ]]
+  [[ $status == 78 && $output == *'run log unavailable'* && $output != *'m2t: run run-'* && $output != *'native stderr'* ]]
 }
 
 @test "rename and preexisting nonignored output remain fingerprinted inputs" {
@@ -350,7 +351,7 @@ killed_forwarder() {
 
 @test "an externally killed forwarding process is diagnosed as partial not an intact log" {
   run killed_forwarder
-  [[ $status == 1 && $output == *'stdout integrity unavailable'* ]]
+  [[ $status == 1 && $output != *'stdout integrity unavailable'* && $output == *'run log capture incomplete'* ]]
   id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
   m2t_run_record_read "$(m2t_run_root)/$id"
   [[ ${R[exit_code]} == 1 && ${R[artifacts]} == *'"partial":true'* ]]
@@ -443,8 +444,8 @@ registry_fixed_interval() {
 @test "malformed registry reads warn without publication or owning the functional status" {
   date() { case "${*: -1}" in +%Y-%m-%dT%H:%M:%S.%NZ) printf secret-clock-output ;; *) command date "$@" ;; esac; }
   run registry_invocation 2
-  [ "$status" = 2 ]
-  [[ $output == *'registry unavailable'* && $output == *'native stdout'* && $output == *'native stderr'* && $output != *secret-clock-output* ]]
+  [ "$status" = 78 ]
+  [[ $output == *'run log unavailable'* && $output != *'native stdout'* && $output != *'native stderr'* && $output != *secret-clock-output* ]]
   [ -z "$(find "$(m2t_run_root)" -name run.json -print)" ]
 }
 
@@ -462,5 +463,7 @@ registry_failed_final_clock() {
 @test "failed update and final clocks retain prior evidence and original failure" {
   run registry_failed_final_clock
   [ "$status" = 2 ]
-  [[ $output == *'run registry update unavailable'* && $output == *'run finalization unavailable'* && $output != *secret-clock-output* ]]
+  [[ $output == *'run finalization unavailable'* && $output != *secret-clock-output* ]]
+  id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
+  grep -F 'run registry update unavailable' "$(m2t_run_root)/$id/output.log"
 }
