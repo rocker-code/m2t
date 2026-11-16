@@ -95,12 +95,20 @@ setup() {
       *'cat /m2t/out/timings.tsv') printf 'phpunit\t0.010\t2\n' ;;
     esac
   }
-  run m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Test
+  run finalized_test --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Test
   [ "$status" -eq 2 ]
   [[ $output != *'phpunit phase failed (status 2)'* ]]
+  [[ $output == *'| stage phpunit | exit 2 |'* ]]
   grep -q 'phpunit phase failed (status 2)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   grep -q $'^runner_wall\t[0-9.]*\t2$' "$BATS_TEST_TMPDIR/phases.tsv"
   grep -q $'^phpunit\t0.010\t2$' "$BATS_TEST_TMPDIR/phases.tsv"
+}
+
+finalized_test() {
+  local status=0
+  m2t_cmd_test "$@" || status=$?
+  m2t_run_finalize "$status" || return $?
+  return "$status"
 }
 
 test_phase_setup() {
@@ -159,9 +167,10 @@ test_phase_setup() {
 @test "preparation failure reads the current marker and retains the runner status" {
   test_phase_setup
   export PHASE=preparation RUN_STATUS=69
-  run --separate-stderr m2t_cmd_test app/code/Test
+  run --separate-stderr finalized_test app/code/Test
   [ "$status" -eq 69 ]
   [[ $stderr != *'preparation phase failed (status 69)'* ]]
+  [[ $stderr == *'| stage preparation | exit 69 |'* ]]
   grep -q 'preparation phase failed (status 69)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   grep -q 'rm -f /m2t/out/phase' "$BATS_TEST_TMPDIR/compose-calls"
   [ -e "$BATS_TEST_TMPDIR/recorded" ]

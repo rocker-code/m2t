@@ -31,6 +31,13 @@ fake_adapter() {
   m2t_record_last_run() { :; }
 }
 
+finalized_graphql() {
+  local status=0
+  m2t_cmd_graphql "$@" || status=$?
+  m2t_run_finalize "$status" || return $?
+  return "$status"
+}
+
 @test "GraphQL holds its instance lock before stopping HTTP and synchronizing source" {
   fake_adapter
   m2t_lock_instance() { printf 'lock\n' >>"$BATS_TEST_TMPDIR/events"; }
@@ -369,9 +376,10 @@ graphql_registry_cli() {
         printf 'v1\t%s\tdata hygiene\t69\n' "$(cat "$BATS_TEST_TMPDIR/token")" ;;
     esac
   }
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr finalized_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
   [[ $stderr != *'GraphQL data hygiene failed (stage status 69; run status 1)'* ]]
+  [[ $stderr == *'| stage data hygiene (stage exit 69) | exit 1 |'* ]]
   grep -q 'GraphQL data hygiene failed (stage status 69; run status 1)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   m2t_compose() {
     case "$*" in
@@ -379,9 +387,10 @@ graphql_registry_cli() {
       *'head -c 256 /m2t/out/test-failure-stage') printf 'v1\tstale\tPHPUnit\t1\n' ;;
     esac
   }
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr finalized_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
   [[ $stderr != *'GraphQL test run failed (status 1)'* ]]
+  [[ $stderr == *'| stage test run | exit 1 |'* ]]
   grep -q 'GraphQL test run failed (status 1)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   m2t_compose() {
     case "$*" in
@@ -394,7 +403,7 @@ graphql_registry_cli() {
         printf 'v1\t%s\tdata hygiene\t69\t\n' "$(cat "$BATS_TEST_TMPDIR/token")" ;;
     esac
   }
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr finalized_graphql --adapter rancho app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
   [[ $stderr != *'GraphQL test run failed (status 1)'* ]]
   grep -q 'GraphQL test run failed (status 1)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log

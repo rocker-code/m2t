@@ -449,6 +449,7 @@ m2t_run_begin_setup() {
 m2t_run_begin() {
   # Do not wrap the test command itself in a conditional or disable errexit
   # globally. Only this telemetry helper runs in a guarded context.
+  unset M2T_RUN_FAILURE_STAGE_STATUS
   if ! m2t_run_begin_setup "$@"; then
     [[ -z ${M2T_RUN_LOCK:-} ]] || { exec {M2T_RUN_LOCK}>&-; }
     unset M2T_RUN_ID M2T_RUN_DIR M2T_RUN_TIMING_FILE M2T_RUN_LOCK
@@ -617,15 +618,20 @@ m2t_run_finalize() {
     if ((status == 0)); then
       printf 'M2T: passed | run %s | duration %s | tests %s\n' "$M2T_RUN_ID" "$duration" "$count" >&2
     else
+      local stage="${R[phase]:-unknown}"
+      if [[ ${M2T_RUN_FAILURE_STAGE_STATUS:-} =~ ^[1-9][0-9]{0,2}$ &&
+            ${M2T_RUN_FAILURE_STAGE_STATUS} != "$status" ]]; then
+        stage+=" (stage exit $M2T_RUN_FAILURE_STAGE_STATUS)"
+      fi
       printf 'M2T: failed | run %s | stage %s | exit %s | duration %s | log %s\n' \
-        "$M2T_RUN_ID" "${R[phase]:-unknown}" "$status" "$duration" "$dir/output.log" >&2
+        "$M2T_RUN_ID" "$stage" "$status" "$duration" "$dir/output.log" >&2
     fi
   else
     m2t_error 'run evidence unavailable; no complete log or verified success can be claimed'
     if ((status == 0)); then status=$M2T_EX_CONFIG; result=$status; fi
   fi
   exec {M2T_RUN_LOCK}>&-
-  unset M2T_RUN_DIR M2T_RUN_TIMING_FILE
+  unset M2T_RUN_DIR M2T_RUN_TIMING_FILE M2T_RUN_FAILURE_STAGE_STATUS
   return "$result"
 }
 

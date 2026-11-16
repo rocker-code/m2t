@@ -147,6 +147,7 @@ m2t_test_single() {
     local phase
     phase=$(m2t_compose exec -T runner cat /m2t/out/phase 2>/dev/null) || phase=
     [[ $phase == preparation || $phase == phpunit ]] || phase=runner
+    m2t_run_update phase "$phase"
     m2t_error "$phase phase failed (status $status)"
   fi
   if [[ -n $timings ]]; then
