@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Existing behavior remains intact
-Without `--manifest`, integration and GraphQL SHALL keep bounded execution summaries, private complete operational logs, native PHPUnit diagnostics in those logs, exit precedence, report options, liveness verification, bounded finalization, readiness/snapshot safeguards and cleanup/isolation behavior. With `--manifest`, batch and child operational returns SHALL remain bounded while child logs and batch evidence remain complete and private. Grouping SHALL NOT modify consumer tests, PHPUnit configuration, required full CI discovery or suite obligations.
+Without `--manifest`, both commands SHALL retain bounded summaries, complete private logs with native PHPUnit diagnostics, exit precedence, report options, liveness checks, bounded finalization, readiness/snapshot safeguards, cleanup and isolation. With `--manifest`, batch and child returns SHALL be bounded; child logs and batch evidence SHALL remain complete and private. Grouping SHALL NOT alter consumer tests, PHPUnit config, required full CI discovery or suites.
 
 #### Scenario: Existing command and regression suites
 - **WHEN** the existing CLI and runner suites, including GraphQL hygiene/empty-selection and registry drain tests, execute after adding batches

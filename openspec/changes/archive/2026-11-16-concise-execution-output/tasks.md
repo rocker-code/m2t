@@ -23,7 +23,7 @@
 
 ## 5. Integrated evidence
 
-- [ ] 5.1 Run focused Bats and representative isolated real-Docker success/failure/cleanup per distinct capture mechanism after checking actual mounted checkout, tools, fixtures and sandbox isolation; verify full log bytes and bounded caller output. Before checking this task and archiving, run the repository-required local suites on the implementation checkout and record their results; targeted proof does not substitute for those suites. The final clean-HEAD local gate and exact-PR-head hosted CI remain mandatory follow-up gates after the archive/implementation commit, not prearchive task prerequisites.
+- [x] 5.1 Run focused Bats and representative isolated real-Docker success/failure/cleanup per distinct capture mechanism after checking actual mounted checkout, tools, fixtures and sandbox isolation; verify full log bytes and bounded caller output. Before checking this task and archiving, run the repository-required local suites on the implementation checkout and record their results; targeted proof does not substitute for those suites. The final clean-HEAD local gate and exact-PR-head hosted CI remain mandatory follow-up gates after the archive/implementation commit, not prearchive task prerequisites.
 - [x] 5.2 Record comparable base/candidate returned bytes and lines plus retained log/integrity proof, explicitly avoiding a fabricated token-savings claim; verify summary and test matrix against issue #46 acceptance T1–T7.
 
 ## Workflow follow-up

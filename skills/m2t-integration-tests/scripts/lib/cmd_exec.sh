@@ -402,7 +402,7 @@ m2t_exec_php_version() {
   M2T_EXEC_CIDFILE=$M2T_TMP/exec.cid
   [[ ! -e $M2T_EXEC_CIDFILE ]] || m2t_die "$M2T_EX_CONFIG" 'exec: cidfile already exists'
   local -a interactive=(-i)
-  [[ -t 0 && -t 1 ]] && interactive+=(-t)
+  [[ ${M2T_OUTPUT_INTERACTIVE:-0} == 1 ]] && interactive+=(-t)
   m2t_stage_start 'exec tool'
   docker run --rm --cidfile "$M2T_EXEC_CIDFILE" --name "$M2T_EXEC_CONTAINER_NAME" \
     --label m2t.kind=exec-tool --label "m2t.namespace=$M2T_EXEC_NAMESPACE" \
@@ -450,6 +450,7 @@ m2t_cmd_exec() {
   (($#)) && [[ -n $1 ]] || m2t_die "$M2T_EX_USAGE" 'exec requires -- <program> [args...]'
   [[ -z $composer_dir || $composer_dir != -* ]] || m2t_die "$M2T_EX_USAGE" '--composer-dir needs a directory'
   local -a command=("$@")
+  m2t_output_begin exec || m2t_die "$M2T_EX_CONFIG" 'execution log unavailable; command not started'
   if (($# == 2)) && [[ $1 == php && $2 == -v && ${M2T_WORKTREE_GIVEN:-0} == 0 \
     && $composer_dir_given == 0 && $M2T_EXEC_WRITE == 0 && $M2T_EXEC_GIT == 0 \
     && $M2T_EXEC_COVERAGE == 0 ]]; then
@@ -625,7 +626,7 @@ m2t_cmd_exec() {
   # Docker itself writes the exclusive cidfile; a stale file is never reused.
   [[ ! -e $M2T_EXEC_CIDFILE ]] || m2t_die "$M2T_EX_CONFIG" 'exec: cidfile already exists'
   local -a interactive=(-i)
-  [[ -t 0 && -t 1 ]] && interactive+=(-t)
+  [[ ${M2T_OUTPUT_INTERACTIVE:-0} == 1 ]] && interactive+=(-t)
   m2t_stage_start 'exec tool'
   docker run --rm --cidfile "$M2T_EXEC_CIDFILE" --name "$M2T_EXEC_CONTAINER_NAME" \
     --label m2t.kind=exec-tool --label "m2t.namespace=$M2T_EXEC_NAMESPACE" \

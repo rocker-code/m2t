@@ -155,11 +155,11 @@ A query SHALL reconcile a run whose original CLI is gone. Only a correctly attri
 - **THEN** the run is not reported as an active runner session
 
 ### Requirement: Truthful terminal result
-On every exit path the CLI SHALL finalize its record with the original exit code and the phase reached, SHALL map exit 0 to `passed`, 130 to `interrupted` and any other code to `failed`, and SHALL record every expected artifact as present (with size and SHA-256) or absent (with reason). Registry failures SHALL only warn and SHALL NOT change the exit code.
+On every exit path the CLI SHALL finalize its record with the original functional exit code and the phase reached, SHALL map exit 0 to `passed`, 130 to `interrupted` and any other functional code to `failed`, and SHALL record every expected artifact as present (with size and SHA-256) or absent (with reason). Registry failures SHALL be reported without inventing a complete available log or valid success evidence, while preserving an earlier functional nonzero code.
 
 #### Scenario: Preparation failure
 - **WHEN** service readiness fails with exit 69
-- **THEN** the record is `failed` with exit code 69, phase `services`, the output log present and JUnit absent with reason `not produced`
+- **THEN** the record is `failed` with exit code 69, phase `services`, the output log present if capture succeeded and JUnit absent with reason `not produced`
 
 #### Scenario: Ctrl-C
 - **WHEN** the operator interrupts a run during preparation or PHPUnit
@@ -171,19 +171,19 @@ On every exit path the CLI SHALL finalize its record with the original exit code
 
 #### Scenario: GraphQL pass followed by failed restoration
 - **WHEN** PHPUnit produced a passing JUnit but GraphQL baseline restore fails with 69
-- **THEN** the record is `failed` with exit code 69, retains passing JUnit counts as test evidence only, preserves data hygiene diagnostics and leaves the sandbox's DIRTY quarantine unchanged
+- **THEN** the record is `failed` with exit code 69, retains passing JUnit counts as test evidence only, preserves data hygiene diagnostics in its log and leaves the sandbox's DIRTY quarantine unchanged
 
 #### Scenario: GraphQL assertion and restoration both fail
 - **WHEN** PHPUnit exits 1 and subsequent GraphQL hygiene fails with 69
-- **THEN** the record remains `failed` with exit code 1, preserves the distinct hygiene failure in diagnostics and never replaces the earlier failure with a reporting or cleanup status
+- **THEN** the record remains `failed` with exit code 1, preserves the distinct hygiene failure in its log and never replaces the earlier failure with a reporting or cleanup status
 
 #### Scenario: Empty or skipped-only GraphQL selection
 - **WHEN** PHPUnit returns zero but the GraphQL discovery guard rejects zero executable tests
 - **THEN** the run is `failed` with exit code 64, never `passed` from the JUnit or per-test events, and hygiene and available report capture retain their existing behavior
 
 #### Scenario: Registry I/O fails
-- **WHEN** registry directory creation, lock acquisition, forwarding tee's log-file write, JSON or checksum write fails while the command runs under `set -euo pipefail`
-- **THEN** registry handling warns, records missing or partial evidence when possible and never masks the original test/GraphQL exit code or live output; an unqueryable run ID is not announced
+- **WHEN** registry directory creation, lock acquisition, log-file write, JSON or checksum write fails while the command runs under `set -euo pipefail`
+- **THEN** the error names evidence availability and never claims an accessible complete log or verified pass; an earlier nonzero functional result remains authoritative, partial evidence is recorded when possible and an unqueryable run ID is not announced
 
 ### Requirement: Run query interface
 `m2t runs` SHALL list runs newest first and `m2t runs show <run-id>` SHALL describe one run, both in human-readable form by default and as `m2t.run` JSON with `--json`. Every answer SHALL include when and how the state was verified. An unknown run ID SHALL exit 64.
@@ -280,15 +280,15 @@ Run records and their artifacts SHALL survive `m2t down`, `m2t reset` (both scop
 - **THEN** only the old terminal run is removed and the count is reported
 
 ### Requirement: Existing CLI contracts preserved
-The registry SHALL NOT change PHPUnit stdout, live streaming of output, exit codes, instance isolation, locking, `m2t status` output or the current `--junit`/`--timings` behavior.
+The registry SHALL preserve functional exit-code precedence, instance isolation, locking, `m2t status` output and current `--junit`/`--timings` behavior. It SHALL capture native PHPUnit output and stage diagnostics in the private host log instead of forwarding them; the human result SHALL follow the bounded execution-output policy. It SHALL NOT silently alter the `m2t.run` v1 schema, `runs` query output or export privacy.
 
 #### Scenario: Live output unchanged
 - **WHEN** a test run prints PHPUnit progress
-- **THEN** it appears on the terminal or CI log while the run executes, in addition to being captured
+- **THEN** it appears in the host log rather than the terminal or CI default return while the bounded summary reflects the verified result
 
 #### Scenario: Stage finalization and progress fail-open
 - **WHEN** a run fails through bare shell exit, is interrupted, or cannot activate the PHPUnit progress payload
-- **THEN** existing owned stage failure lines, original diagnostics and fail-open warning behavior remain intact without duplicate finalization, while registry cleanup preserves the original status
+- **THEN** existing owned stage failure lines, original diagnostics and fail-open warning remain in the host log without duplicate finalization, and registry cleanup preserves the original status
 
 #### Scenario: Readiness or snapshot failure before runner work
 - **WHEN** service readiness fails or snapshot synchronization rejects unreadable input
@@ -300,7 +300,7 @@ The registry SHALL NOT change PHPUnit stdout, live streaming of output, exit cod
 
 #### Scenario: Existing suites
 - **WHEN** the existing CLI, timings, status, lock and GraphQL command suites run
-- **THEN** they pass, with expectations extended only for the documented additions (stderr run line, new help text, runner environment and report flags)
+- **THEN** they pass after output expectations are updated to the bounded contract without weakening report or status assertions
 
 ### Requirement: Correct millisecond registry clock evidence
 Registry UTC timestamps and epoch-derived durations SHALL preserve fractional leading zeros and consistently truncate sub-millisecond digits. Published run and inherited batch timestamps SHALL retain their existing UTC millisecond format. Run and batch v1 fields, states, fingerprint inputs and liveness proofs SHALL remain unchanged; a timestamp or duration SHALL NOT prove activity or success.

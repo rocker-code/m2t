@@ -40,7 +40,7 @@ For every applicable long stage that actually runs, the CLI SHALL retain English
 - **THEN** the log contains the reuse decision, does not claim dump import, upgrade, DI compile or baseline capture ran, and the caller does not receive their detailed progress
 
 ### Requirement: Applicable stages
-Detailed captured stage diagnostics SHALL cover runner image acquisition, vendor cache preparation, instance lock wait, service startup and health, and snapshot synchronization for both commands; platform check, database provisioning, install configuration and PHPUnit for integration; and installation fingerprint, source dump import, configuration import and upgrade, DI compile, cache flush and reindex, baseline capture, baseline restore, HTTP readiness, PHPUnit and post-test data hygiene for GraphQL.
+Captured stage diagnostics SHALL cover runner image acquisition, vendor cache preparation, instance lock wait, service startup and health, and snapshot sync for both commands; platform check, database provisioning, install configuration and PHPUnit for integration; and installation fingerprint, source dump import, configuration import and upgrade, DI compile, cache flush and reindex, baseline capture and restore, HTTP readiness, PHPUnit and post-test data hygiene for GraphQL.
 
 #### Scenario: Cold GraphQL preparation imports the dump
 - **WHEN** a GraphQL run rebuilds the installation

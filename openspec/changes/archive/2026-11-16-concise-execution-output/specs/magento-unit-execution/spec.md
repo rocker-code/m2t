@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Observable, trustworthy unit results
-The command SHALL retain the resolved target and applicable image, cache, snapshot, PHPUnit and cleanup stages in a private persistent host log; it SHALL return only bounded stderr transitions for long stages and a final summary/error with equivalent ID, available duration and log status. Native PHPUnit stdout/stderr SHALL be captured, not streamed. It SHALL retain PHPUnit's failure status, report a nonzero status for zero executable tests even when PHPUnit exits zero, and write a host JUnit report when explicitly requested.
+The command SHALL retain the resolved target and applicable image, cache, snapshot, PHPUnit and cleanup stages in a persistent private host log. It SHALL return only bounded stderr transitions for long stages and a final summary/error with equivalent ID, available duration and log status. Native PHPUnit stdout/stderr SHALL be captured, not streamed. It SHALL retain PHPUnit failure status, fail on zero executable tests even if PHPUnit exits zero, and write a host JUnit report when requested.
 
 #### Scenario: Passing, failing and empty filters
 - **WHEN** PHPUnit passes a nonempty selection, fails an assertion, or returns zero after a filter selects no executable test

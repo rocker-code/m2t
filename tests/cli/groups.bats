@@ -201,7 +201,10 @@ supervisor_setup() {
     printf '%s\n' "$*" >>"$DOCKER_LOG"
     printf 'run-20261107T000000Z-%s\n' "$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')" >"$control"
     printf 'native stdout\n'
-    printf 'live stderr\n' >&2
+    printf 'native stderr\n' >&2
+    if [[ ${FAKE_VERBOSE:-0} == 1 ]]; then
+      for ((line=0; line<200; line++)); do printf 'verbose child line %s\n' "$line"; done
+    fi
     sleep .1
     if [[ -n ${FAKE_FAIL_ON:-} && $(grep -c child- "$DOCKER_LOG") == "$FAKE_FAIL_ON" ]]; then return 76; fi
     return "${FAKE_CHILD_EXIT:-0}"
@@ -382,17 +385,23 @@ supervisor_setup() {
 
 @test "supervisor runs sequential children with isolated scratch and retains a verifiable ledger" {
   supervisor_setup
+  FAKE_VERBOSE=1
   run --separate-stderr m2t_cmd_batch --manifest "$manifest"
   if [[ $status != 0 ]]; then printf 'status=%s\nstdout=%s\nstderr=%s\n' "$status" "$output" "$stderr" >&3; fi
   [ "$status" = 0 ]
-  [ "$output" = $'native stdout\nnative stdout' ]
-  [[ "$stderr" == *'live stderr'* ]]
+  [[ "$output$stderr" != *'native stdout'* && "$output$stderr" != *'native stderr'* ]]
+  [[ "$output$stderr" != *'verbose child line'* ]]
+  [ "${#output}" -lt 1000 ]
   [ "$(grep -c 'child-' "$DOCKER_LOG")" = 2 ]
   dir=$(find "$(m2t_batch_root)" -mindepth 1 -maxdepth 1 -type d)
   m2t_batch_verify "$dir"
   [ "${M2T_JSON[/state]}" = passed ]
   [ "${M2T_JSON[/totals/tests]}" = 2 ]
   [ "${M2T_JSON[/coverage/complete]}" = true ]
+  [ "$(find "$dir/attempts/1/groups" -name return.log | wc -l)" = 2 ]
+  [ "$(grep -lFx 'native stdout' "$dir"/attempts/1/groups/*/return.log | wc -l)" = 2 ]
+  [ "$(grep -lFx 'native stderr' "$dir"/attempts/1/groups/*/return.log | wc -l)" = 2 ]
+  [ "$(grep -l 'verbose child line 199' "$dir"/attempts/1/groups/*/return.log | wc -l)" = 2 ]
   [ -d "$M2T_TMP" ]
   [ "$(stat -c %a "$dir")" = 700 ]
   [ "$(stat -c %a "$dir/batch.json")" = 600 ]
@@ -411,6 +420,9 @@ supervisor_setup() {
   [ "${M2T_JSON[/groups/0/child_exit_code]}" = 76 ]
   [ "${M2T_JSON[/groups/1/state]}" = not_started ]
   [ "${M2T_JSON[/totals/partial]}" = true ]
+  grep -Fx 'native stdout' "$dir/attempts/1/groups/"*/return.log
+  grep -Fx 'native stderr' "$dir/attempts/1/groups/"*/return.log
+  [[ "$output" != *'native stdout'* && "$output" != *'native stderr'* ]]
 }
 
 @test "zero child with unavailable evidence is incomplete not passed" {

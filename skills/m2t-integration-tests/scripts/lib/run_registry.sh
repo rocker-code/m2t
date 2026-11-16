@@ -397,7 +397,9 @@ m2t_run_init_record() {
   R[run_id]=$id R[kind]=$kind R[state]=preparing R[terminal]=false R[phase]=prerequisites
   R[created_at]=$(m2t_run_now) || return 1
   R[verified_at]=$(m2t_run_now) || return 1
-  R[created_ms]=$(m2t_clock_ms) || return 1
+  # Measurement failure is not a functional failure. UTC record timestamps
+  # remain mandatory, but a broken duration clock must not prevent a run.
+  R[created_ms]=$(m2t_clock_ms) || R[created_ms]=
   R[source]=host-process R[pid]=$host_pid R[ticks]=$(m2t_run_pid_ticks "$host_pid")
   R[host]=$(hostname) R[instance]=${M2T_INSTANCE:-} R[sandbox_id]=${M2T_SANDBOX_ID:-}
   R[worktree]=$M2T_WORKTREE R[junit_destination]=$junit R[timings_destination]=$timings
@@ -405,7 +407,12 @@ m2t_run_init_record() {
   R[tags]=$(m2t_run_tags_json) R[environment]=$(m2t_run_environment_json)
   R[counts]=null R[junit_written]=false R[timings_written]=false
   R[exports]=$(m2t_run_exports_json)
-  m2t_run_output_scope "$junit" "$timings" && m2t_run_identity_update before
+  m2t_run_output_scope "$junit" "$timings" || return 1
+  if ! m2t_run_identity_update before; then
+    [[ ${F_CLOCK_FAILED:-false} == true ]] || return 1
+    R[identity]=unavailable R[identity_reason]=clock-unavailable
+    R[code]=$(m2t_run_code_json)
+  fi
 }
 
 m2t_run_exports_json() {
@@ -445,17 +452,16 @@ m2t_run_begin() {
   if ! m2t_run_begin_setup "$@"; then
     [[ -z ${M2T_RUN_LOCK:-} ]] || { exec {M2T_RUN_LOCK}>&-; }
     unset M2T_RUN_ID M2T_RUN_DIR M2T_RUN_TIMING_FILE M2T_RUN_LOCK
-    m2t_warn 'run registry unavailable; command result remains authoritative'
-    return 0
+    m2t_die "$M2T_EX_CONFIG" 'run log unavailable; command not started'
   fi
   m2t_log "run $M2T_RUN_ID"
   trap 'exit 130' INT TERM
   exec {M2T_RUN_STDOUT}>&1 {M2T_RUN_STDERR}>&2
-  # GNU tee continues forwarding after a log-file write failure. Its own
-  # diagnostics bypass the pipe so disk-full cannot recurse or hide stdout.
-  exec > >(exec tee --ignore-interrupts --output-error=warn -a "$M2T_RUN_DIR/output.log" 1>&"$M2T_RUN_STDOUT" 2>&"$M2T_RUN_STDERR")
+  # The writer's exit status is checked after closing both pipe ends. Never
+  # forward operational bytes to the caller, including on a write failure.
+  exec > >(exec tee --ignore-interrupts --output-error=exit -a "$M2T_RUN_DIR/output.log" >/dev/null 2>&"$M2T_RUN_STDERR")
   M2T_RUN_TEE_OUT=$!
-  exec 2> >(exec tee --ignore-interrupts --output-error=warn -a "$M2T_RUN_DIR/output.log" 1>&"$M2T_RUN_STDERR" 2>&"$M2T_RUN_STDERR")
+  exec 2> >(exec tee --ignore-interrupts --output-error=exit -a "$M2T_RUN_DIR/output.log" >/dev/null 2>&"$M2T_RUN_STDERR")
   M2T_RUN_TEE_ERR=$!
   return 0
 }
@@ -557,7 +563,7 @@ m2t_run_restore_traps() {
 }
 
 m2t_run_finalize() {
-  local status=$1 dir=${M2T_RUN_DIR:-} pid i partial=false
+  local status=$1 dir=${M2T_RUN_DIR:-} pid i partial=false capture_failure=false result=0
   [[ -n $dir && ${M2T_RUN_OWNER:-} == "$BASHPID" ]] || return 0
   exec 1>&"$M2T_RUN_STDOUT" 2>&"$M2T_RUN_STDERR"
   exec {M2T_RUN_STDOUT}>&- {M2T_RUN_STDERR}>&-
@@ -566,8 +572,15 @@ m2t_run_finalize() {
     # A forwarder can inherit ignored TERM (including CI signal policy). Once
     # the bounded drain expires, KILL guarantees wait cannot block forever.
     if m2t_run_pid_ticks "$pid" >/dev/null 2>&1; then kill -KILL "$pid" 2>/dev/null || true; partial=true; fi
-    wait "$pid" 2>/dev/null || partial=true
+    if ! wait "$pid" 2>/dev/null; then partial=true; capture_failure=true; fi
   done
+  if [[ $partial == true ]]; then capture_failure=true; fi
+  if [[ ! -f $dir/output.log || -L $dir/output.log || ! -r $dir/output.log ]]; then
+    capture_failure=true; partial=true
+  fi
+  if [[ $capture_failure == true && $status == 0 ]]; then
+    status=$M2T_EX_CONFIG; result=$status
+  fi
   (
     umask 077
     local update_fd
@@ -575,21 +588,45 @@ m2t_run_finalize() {
     exec {update_fd}>"$dir/update.lock" && flock -w 2 "$update_fd" && m2t_run_record_read "$dir" || exit 1
     m2t_run_collect "$dir" || partial=true
     if ! m2t_run_identity_update after; then
-      [[ ${F_CLOCK_FAILED:-false} != true ]] || exit 1
-      R[identity]=unavailable R[identity_reason]=capture-failed; R[code]=$(m2t_run_code_json)
+      [[ ${F_CLOCK_FAILED:-false} == true ]] || exit 1
+      R[identity]=unavailable R[identity_reason]=clock-unavailable; R[code]=$(m2t_run_code_json)
     fi
     case $status in 0) R[state]=passed ;; 130) R[state]=interrupted; partial=true ;; *) R[state]=failed ;; esac
     R[finished_at]=$(m2t_run_now) || exit 1
     R[verified_at]=$(m2t_run_now) || exit 1
     local finished
-    finished=$(m2t_clock_ms) && R[duration_ms]=$(m2t_clock_elapsed "${R[created_ms]}" "$finished") || exit 1
+    R[duration_ms]=null
+    if [[ -n ${R[created_ms]:-} ]]; then
+      finished=$(m2t_clock_ms) && R[duration_ms]=$(m2t_clock_elapsed "${R[created_ms]}" "$finished") || R[duration_ms]=null
+    fi
     R[terminal]=true R[exit_code]=$status R[source]=final-record R[runner]='' R[verification_reason]=''
     R[environment]=$(m2t_run_environment_json) R[artifacts]=$(m2t_run_artifacts "$dir" "$partial")
     m2t_run_publish "$dir"
-  ) 2>/dev/null || m2t_warn 'run finalization unavailable; use command exit status, not missing evidence'
+  ) 2>/dev/null || {
+    m2t_warn 'run finalization unavailable; use command exit status, not missing evidence'
+    if ((status == 0)); then status=$M2T_EX_CONFIG; result=$status; fi
+  }
+  if [[ $capture_failure == true ]]; then
+    m2t_error 'run log capture incomplete or unavailable'
+  fi
+  if [[ -f $dir/run.json && $capture_failure == false ]] && m2t_run_record_read "$dir" &&
+    [[ ${R[terminal]:-} == true && ${R[exit_code]:-} == "$status" ]]; then
+    local duration=unavailable count=unavailable
+    [[ ${R[duration_ms]:-} =~ ^[0-9]+$ ]] && duration="${R[duration_ms]}ms"
+    if [[ ${R[counts]:-} =~ \"tests\":([0-9]+) ]]; then count=${BASH_REMATCH[1]}; fi
+    if ((status == 0)); then
+      printf 'M2T: passed | run %s | duration %s | tests %s\n' "$M2T_RUN_ID" "$duration" "$count" >&2
+    else
+      printf 'M2T: failed | run %s | stage %s | exit %s | duration %s | log %s\n' \
+        "$M2T_RUN_ID" "${R[phase]:-unknown}" "$status" "$duration" "$dir/output.log" >&2
+    fi
+  else
+    m2t_error 'run evidence unavailable; no complete log or verified success can be claimed'
+    if ((status == 0)); then status=$M2T_EX_CONFIG; result=$status; fi
+  fi
   exec {M2T_RUN_LOCK}>&-
   unset M2T_RUN_DIR M2T_RUN_TIMING_FILE
-  return 0
+  return "$result"
 }
 
 m2t_run_reconcile() {
