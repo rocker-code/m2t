@@ -41,6 +41,15 @@ Commands:
   graphql [--sandbox-id <token>] [--adapter rancho] [--no-wait] [--config <file>]
           [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run real HTTP GraphQL tests in a separate functional sandbox.
+  db:sql [--scope integration|graphql] [--sandbox-id <token>] [--no-wait] [--] [<SQL>]
+            Run literal SQL against an existing selected sandbox DB (default: integration).
+            Supply one argument or non-interactive stdin, not both. GraphQL selection
+            requires --scope graphql; no token selects its default functional sandbox.
+            SELECT output is MariaDB XML result sets on stdout; operational status
+            is on stderr. Use stdin for SQL you do not want in shell history.
+            The scoped magento account cannot write other databases. Failed scripts
+            may leave earlier DML/DDL effects; integration reset or normal GraphQL
+            baseline recovery handles disposable sandbox changes, not automatic rollback.
   down [--scope integration|graphql] [--sandbox-id <token>]
             Remove the selected worktree instance, its network and volumes.
   reset [--scope integration|graphql] [--sandbox-id <token>]
@@ -153,6 +162,7 @@ m2t_main() {
     exec) m2t_cmd_exec "$@" ;;
     hooks) m2t_cmd_hooks "$@" ;;
     graphql) m2t_cmd_graphql "$@" ;;
+    db:sql) m2t_cmd_db_sql "$@" ;;
     down) m2t_cmd_down "$@" ;;
     reset) m2t_cmd_reset "$@" ;;
     status) m2t_cmd_status "$@" ;;
