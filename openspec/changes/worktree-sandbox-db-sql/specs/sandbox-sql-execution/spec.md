@@ -33,7 +33,7 @@ The command SHALL accept one SQL argument OR non-interactive standard input cont
 - **THEN** the command returns usage failure before touching the database
 
 ### Requirement: Existing isolated database only
-`db:sql` SHALL use the selected sandbox's existing, reachable database without starting services, provisioning users/databases, installing or upgrading Magento, importing a dump, building a vendor cache, resetting a sandbox or contacting DDEV, production or another worktree's database.
+`db:sql` SHALL connect only with the selected sandbox's existing database-scoped `magento` account, never root or an account with privileges to write another database. It SHALL use the existing named database without starting services, provisioning users/databases, installing or upgrading Magento, importing a dump, building a vendor cache, resetting a sandbox or contacting DDEV, production or another worktree's database.
 
 #### Scenario: Missing or unavailable target
 - **WHEN** the instance does not exist, the selected DB service is stopped/unhealthy, or the named database is absent or unreachable
@@ -43,6 +43,14 @@ The command SHALL accept one SQL argument OR non-interactive standard input cont
 - **WHEN** two worktrees have differing data in their sandbox databases
 - **THEN** SQL directed at either worktree can read or change only its own selected database
 
+#### Scenario: Cross-database statement
+- **WHEN** SQL uses a qualified name or `USE` to select another writable database, including a script that tries to change the other database after switching
+- **THEN** the command cannot change the other database, reports the underlying failure and preserves its contents, even if the selected database was changed earlier in the script
+
+#### Scenario: Unexpected database privileges
+- **WHEN** the selected `magento` account has effective write privileges beyond the intended database, or only an elevated account can connect
+- **THEN** the command refuses to execute SQL rather than falling back to root or trusting the requested database argument as an access boundary
+
 ### Requirement: Shared exclusive instance lock
 SQL execution SHALL hold the selected instance's existing exclusive lock across target verification, SQL execution and state accounting, and SHALL never run concurrently with that instance's tests, preparation, reset, down or cleanup.
 
@@ -51,7 +59,7 @@ SQL execution SHALL hold the selected instance's existing exclusive lock across 
 - **THEN** SQL is not sent and the command returns the existing busy status 73; without `--no-wait` it waits according to the existing lock policy
 
 ### Requirement: Data and operational output separation
-SELECT results SHALL be written to stdout in a documented XML result-set representation that distinguishes NULL from text, escapes special characters and preserves UTF-8 values; multiple result sets SHALL remain in source order. Operational diagnostics and bounded summaries SHALL go only to stderr, without coloring or contaminating result rows.
+SELECT results SHALL be written to stdout in a documented XML result-set representation that distinguishes NULL from text, escapes special characters and preserves UTF-8 values; multiple result sets SHALL remain in source order. Operational diagnostics and bounded summaries SHALL go only to stderr, without coloring, contaminating result rows or reflecting SQL text.
 
 #### Scenario: Rows with special values
 - **WHEN** a query returns NULL, the string `NULL`, quotes, tabs, newlines or UTF-8 values
@@ -62,7 +70,7 @@ SELECT results SHALL be written to stdout in a documented XML result-set represe
 - **THEN** previously emitted result data remains on stdout; stderr reports the failure and does not misrepresent the script as wholly rolled back
 
 ### Requirement: Honest effects and recovery state
-The command SHALL report the SQL client's actual nonzero exit status and useful concise failure context. A SQL attempt capable of mutating a GraphQL database SHALL invalidate its READY promise before execution, even when a later statement fails or the command is interrupted; it SHALL NOT declare the sandbox clean without existing baseline verification or restore. Integration SQL effects SHALL remain subject to the existing reset/test lifecycle.
+A GraphQL SQL attempt SHALL invalidate READY before execution, even when a later statement fails or the command is interrupted; it SHALL NOT declare the sandbox clean without existing baseline verification or restore. Integration SQL effects SHALL remain subject to the existing reset/test lifecycle.
 
 #### Scenario: GraphQL mutation or uncertain script
 - **WHEN** GraphQL SQL is submitted, including DML, DDL or an unclassified or partially failing script
@@ -72,6 +80,13 @@ The command SHALL report the SQL client's actual nonzero exit status and useful 
 - **WHEN** a multi-statement script changes data/schema and later fails
 - **THEN** the command returns failure, warns that earlier effects may persist, and does not promise global rollback or overwrite the baseline
 
+### Requirement: Secret-safe truthful diagnostics
+The command SHALL return the SQL client's actual nonzero exit status with bounded stage/target context, without forwarding raw MariaDB/Docker diagnostics that might echo submitted SQL or credentials to stderr or persistent logs.
+
 #### Scenario: Confidential connection details
 - **WHEN** the command succeeds or fails
 - **THEN** it does not expose credentials, DSNs, auth files or environment dumps in output or diagnostic logs; the documented stdin form avoids placing the SQL text in a shell command argument
+
+#### Scenario: Client error echoes secret SQL
+- **WHEN** malformed SQL contains a sentinel secret and the database client includes the failing statement in its raw error
+- **THEN** stderr and any retained operational evidence show only bounded safe status/stage/target context, not the sentinel, the SQL fragment or connection credentials; stdout still retains any earlier requested result rows
