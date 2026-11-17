@@ -23,10 +23,15 @@ class AgentGuidanceTest(unittest.TestCase):
 
     def test_prerequisites_and_access(self):
         for phrase in ('$HOME/.composer/auth.json', 'even on cache hits',
-                       'Never search other checkouts', 'needs neither Composer authentication',
-                       'Follow announced phases', '`--write`', '`--git`'):
+                        'Never search other checkouts', 'needs neither Composer authentication',
+                        'Silence between bounded stage transitions',
+                        '`--write`', '`--git`'):
             self.assertIn(phrase, self.skill)
         self.assertNotIn('export COMPOSER_AUTH', self.skill)
+        for obsolete in ('Follow announced phases', 'Composer error printed above',
+                         'inspect native output', 'compare native output',
+                         'live progress uses', 'Codes 64–78 mean the tests did not run'):
+            self.assertNotIn(obsolete, self.skill)
 
     def test_no_agent_docker_cleanup_on_linked_surfaces(self):
         for text in (self.skill, self.unit_sigkill):
@@ -38,11 +43,16 @@ class AgentGuidanceTest(unittest.TestCase):
         self.assertIn('`/src`', self.readme)
         self.assertIn('state discard is authorized', self.skill)
 
-    def test_native_results_and_public_diagnosis(self):
+    def test_bounded_results_and_public_diagnosis(self):
         for phrase in ('m2t runs show <id> --json', 'm2t status', 'JUnit',
-                       'original logs and status', 'GraphQL', 'm2t hooks install',
-                       'Codes 64–78 mean the tests did not run'):
+                        'original logs and status', 'GraphQL', 'm2t hooks install',
+                        'partial or unavailable', 'inspect the reported stage',
+                        'not live preparation or test', 'Do not routinely open complete successful logs',
+                        'private execution receipts, not `m2t.run` records',
+                        'm2t runs verify <id>', 'opt-in log export',
+                        'accessible absolute host log path'):
             self.assertIn(phrase, self.skill)
+        self.assertNotIn('request `--verbose`', self.skill)
 
 
 if __name__ == '__main__':

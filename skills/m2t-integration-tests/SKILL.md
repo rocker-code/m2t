@@ -55,8 +55,9 @@ Start with `m2t exec -- php -v` for a runner-only smoke. Only exact
 outside a Composer project. It skips source/vendor/Git/auth mounts and project
 resolution, but still checks Docker, reconciles proven old orphans and uses an
 invocation receipt/lock, container ID verification and safe cleanup. Empty
-supplied selectors do not qualify. Image startup may still take time; elapsed
-image/tool/cleanup stages and skipped phases are logged without a time guarantee.
+supplied selectors do not qualify. Image startup may still take time; stage
+details and skipped phases are logged privately without a time guarantee.
+Silence between bounded stage transitions is not evidence of a hang.
 `m2t exec -- composer validate` and `m2t exec --git -- vendor/bin/grumphp run`
 run argv literally in the selected Composer directory. Use `m2t --worktree /path/to/project exec --composer-dir
 packages/tool -- php -v` for a custom layout; root and `src/` are inferred.
@@ -158,8 +159,12 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
 - Prefer focused runs (a module directory plus `--filter`). Every run reinstalls the sandbox
   (`TESTS_CLEANUP=enabled`), which costs about 1–2 minutes before the first test.
 - The first run may pull/build the image, prepare vendor and boot services.
-  Follow announced phases and progress rather than treating a cold cache as a
-  hang, reinstalling the skill or resetting state merely because setup is slow.
+  The caller may see a bounded stage transition, not live preparation or test
+  progress. Do not treat silence as a hang, reinstall the skill or reset state
+  merely because cold setup is slow. For integration/GraphQL, correlate the
+  announced run ID with `m2t runs show <id> --json` and `m2t runs verify <id>`;
+  inspect the indicated private log only for a failure or a concrete unresolved
+  stall. Unit/exec have private execution receipts, not `m2t.run` records.
 - Edits to the worktree are always picked up: each run tests a fresh snapshot of it.
 - A whole-suite run in one process can need more than the default 4G of PHP memory. If it dies
   with `Allowed memory size ... exhausted`, rerun with `M2T_PHP_MEMORY_LIMIT=6G` (or `-1`), or
@@ -192,8 +197,8 @@ separate command (such as SQL result rows) is not operational output.
 
 Shell timing uses civil time (not monotonic), full nanoseconds explicitly truncated
 to milliseconds. Backwards TSV intervals stay signed; unreadable clocks produce
-`invalid` and a generic warning. Benchmark validation rejects both; live progress
-uses `duration unavailable` without changing the functional status. UTC keeps
+`invalid` and a generic warning. Benchmark validation rejects both; the bounded
+result uses `duration unavailable` without changing the functional status. UTC keeps
 `.mmmZ`. Run telemetry failures never fabricate publication; queries instead fail
 with 1 if their required verification clock is unavailable. Batch evidence is
 mandatory: initial failure launches no child; unavailable final evidence yields
@@ -238,18 +243,22 @@ retained, not newly verified success. No old measurement is automatically certif
 | Code | Meaning | Action |
 | --- | --- | --- |
 | 0 | tests passed | Report success. |
-| 1 | test failures | Real test result: read the PHPUnit failure output and fix code or tests. |
-| 2 | PHPUnit error/exception | Usually a test or bootstrap error; read the output. |
+| 1 | test failures | If PHPUnit ran, inspect the relevant section of the indicated private log and fix code or tests; preserve the original status. |
+| 2 | PHPUnit error/exception | If PHPUnit ran, inspect the relevant section of the indicated private log; distinguish test/bootstrap error from preparation failure. |
 | 64 | invalid arguments | Check paths are relative to `src/` and exist (globs quoted). |
 | 65 | not a Magento worktree | `cd` into the worktree or pass `--worktree <path>`. |
 | 69 | service readiness failed (or Docker was lost during readiness) | m2t already restarts only the current instance's AMQP once for the identified cookie `eacces` failure and proves readiness again. Do not blindly retry. Read the redacted state/healthcheck/log diagnostics, cause and attempted action; correct a persistent service or Docker failure before a new run. |
-| 70 | vendor build failed | Missing credentials (ask the user, see above) or Composer error printed above. |
+| 70 | vendor build failed | Missing credentials (ask the user, see above) or Composer failure: consult the indicated private log on demand, not caller output. |
 | 73 | instance busy (`--no-wait`) | Another run in this worktree is in progress. Wait or retry without `--no-wait`. |
 | 76 | platform mismatch | The lock needs a PHP version or extension the runner lacks. Report it; do not edit the lock to work around it. |
 | 78 | configuration error | Docker or Compose missing, daemon unreachable, or a bad `M2T_*` value. |
-| 130 | interrupted | Preserve output and diagnose state before another run. |
+| 130 | interrupted | Preserve the bounded result and accessible private log (which may be partial or unavailable); diagnose state before another run. |
 
-Codes 64–78 mean the tests did not run: never report them as test failures or as passes.
+Errors before PHPUnit mean no test passed: retain the actual code, stage and
+accessible absolute host log path (or explicit log-unavailable indication), and
+never call a partial log complete. Codes 64–78 are M2T errors, not proof of a
+test failure or pass; inspect the reported stage to determine whether PHPUnit ran.
+Do not routinely open complete successful logs or request verbose/live output.
 
 ## Instance housekeeping
 
@@ -261,7 +270,8 @@ m2t gc              # potentially removes deleted-worktree instances and unused 
 m2t gc --idle 12h   # potentially removes idle instances; operator-approved housekeeping only
 ```
 
-- After timeout/interruption or a possible orphan, inspect native output,
+- After timeout/interruption or a possible orphan, inspect the bounded result
+  and indicated private log on demand,
   read-only `m2t doctor` and `m2t status` for the selected checkout; for
   integration/GraphQL inspect `m2t runs show <id> --json`. Only a subsequent
   exec may reconcile proven exec volumes. Separate pre-run failures from test
@@ -282,7 +292,7 @@ m2t gc --idle 12h   # potentially removes idle instances; operator-approved hous
   ignores those files.
 - Do not run `composer install` in the worktree for m2t's sake; m2t builds and shares vendor.
 - Do not pass absolute paths outside the worktree's `src/` as test paths.
-- If a test passes in CI but fails under m2t, compare native output and
+- If a test passes in CI but fails under m2t, compare the relevant private log and
   diagnostics first. Reset only for a proven broken sandbox with authorized
   state discard; otherwise report the difference without weakening the test.
 # Functional GraphQL tests
