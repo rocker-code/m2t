@@ -108,6 +108,12 @@ else:
             self.assertEqual(sentinel.read_text(), 'untouched')
         self.assertTrue((self.home / '.codex/skills/m2t-integration-tests/SKILL.md').is_file())
         self.assertTrue((self.home / 'config/opencode/skills/m2t-integration-tests/SKILL.md').is_file())
+        expected_skill = (ROOT / 'skills/m2t-integration-tests/SKILL.md').read_bytes()
+        for destination in (self.home / '.codex/skills/m2t-integration-tests/SKILL.md',
+                            self.home / 'config/opencode/skills/m2t-integration-tests/SKILL.md'):
+            self.assertEqual(destination.read_bytes(), expected_skill)
+            self.assertIn(b'm2t exec -- php -v', destination.read_bytes())
+        # Filesystem delivery does not prove that a fresh agent discovers or invokes the skill.
         self.assertEqual(self.log.read_text().count('docker pull '), 4)
         self.assertFalse((self.active / 'runner').exists())
         script = '''M2T_HOME="$1/scripts"; M2T_SOURCE=; source "$M2T_HOME/lib/image.sh";
