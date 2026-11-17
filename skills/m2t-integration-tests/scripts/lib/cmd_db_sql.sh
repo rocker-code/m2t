@@ -140,7 +140,10 @@ m2t_cmd_db_sql() {
     m2t_db_sql_dirty_graphql "$runner"
   fi
   m2t_log "db:sql: $scope database in $M2T_INSTANCE ($M2T_WORKTREE); no SQL log retained"
-  docker exec -i -e MYSQL_PWD=magento "$id" mariadb --skip-ssl -umagento \
+  # Piped SQL must not invoke client-side \! (shell) or \. (source).
+  # MariaDB 11.4 binary mode disables those in non-interactive input while
+  # retaining DELIMITER and \C for scripts that need them.
+  docker exec -i -e MYSQL_PWD=magento "$id" mariadb --skip-ssl --binary-mode -umagento \
     --xml --default-character-set=utf8mb4 "$db" <"$input" 2>/dev/null || status=$?
   if ((status)); then
     m2t_error "db:sql: client failed (status $status) in $M2T_INSTANCE; prior DML/DDL effects may persist; no SQL log retained"

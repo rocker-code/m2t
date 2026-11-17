@@ -97,6 +97,25 @@ done
 id1=$(cat "$tmp/id-1")
 [[ $(docker exec -e MYSQL_PWD=fixture-root "$id1" mariadb -uroot -N -e 'SELECT value FROM forbidden_fixture.probe') == 99 ]]
 [[ $(docker exec -e MYSQL_PWD=fixture-root "$id1" mariadb -uroot -N -e "SHOW TABLES FROM forbidden_fixture LIKE 'exploit'") == '' ]]
+# These commands would run inside this disposable DB container if the SQL client
+# interpreted input as local commands. They must fail without either side effect.
+if "$cli" --worktree "$wt1" db:sql $'\\! touch /tmp/m2t-client-command-sentinel\n' \
+  >"$tmp/out" 2>"$tmp/err"; then exit 1; fi
+if docker exec "$id1" test -e /tmp/m2t-client-command-sentinel; then
+  echo 'client command created sentinel' >&2; exit 1
+fi
+docker exec -i "$id1" sh -c 'cat > /tmp/m2t-client-source.sql' \
+  <<<'CREATE TABLE magento_integration_tests.sourced_by_client (value INT);'
+if printf '\\. /tmp/m2t-client-source.sql\n' | "$cli" --worktree "$wt1" db:sql \
+  >"$tmp/out" 2>"$tmp/err"; then exit 1; fi
+[[ $(docker exec -e MYSQL_PWD=fixture-root "$id1" mariadb -uroot -N -e \
+  "SHOW TABLES FROM magento_integration_tests LIKE 'sourced_by_client'") == '' ]]
+# MariaDB 11.4 retains client delimiter and character-set commands in binary
+# mode. Confirm that both still work in the documented multiline stdin flow.
+printf 'DELIMITER $$\nSELECT "delimited" AS value$$\nDELIMITER ;\n\\C utf8mb4\nSELECT "á" AS value;\n' |
+  "$cli" --worktree "$wt1" db:sql >"$tmp/out" 2>"$tmp/err"
+grep -q '>delimited<' "$tmp/out"
+grep -q '>á<' "$tmp/out"
 docker exec -e MYSQL_PWD=fixture-root "$id1" mariadb -uroot -e \
   "GRANT ALL ON forbidden_fixture.* TO 'magento'@'%'" >/dev/null
 if "$cli" --worktree "$wt1" db:sql 'SELECT 1' >"$tmp/out" 2>"$tmp/err"; then exit 1; fi

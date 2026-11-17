@@ -111,6 +111,7 @@ STUB
   [ "$status" -eq 0 ]
   [ "$output" = $'SELECT 2;\nSELECT 3;' ]
   ! grep -q 'SELECT' "$DOCKER_LOG"
+  grep -q -- 'mariadb --skip-ssl --binary-mode -umagento --xml' "$DOCKER_LOG"
 }
 
 @test "missing, empty, conflicting, invalid sources fail before Docker" {
