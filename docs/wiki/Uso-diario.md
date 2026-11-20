@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Uso no dia a dia
 
 ### Testes unitários Magento (sem serviços)
@@ -19,9 +17,10 @@ substituir a configuração/recibo privado; use `--config` e `--junit` do m2t.
 Configurações/caminhos ausentes ou que escapem de `src/` falham com 64.
 
 O comando resolve a worktree, imagem e cache de vendor existente (chave de
-`composer.json` + `composer.lock` + ID da imagem), e anuncia imagem, preparação/reuso,
-snapshot, PHPUnit, resultado com duração e limpeza **em tempo real no stderr**, mesmo em
-CI/pipes sem TTY. A saída nativa do PHPUnit é transmitida sem buffer do m2t.
+`composer.json` + `composer.lock` + ID da imagem). Imagem, preparação/reuso,
+snapshot, PHPUnit, saída nativa e limpeza ficam no
+`$XDG_STATE_HOME/m2t/executions/<id>/output.log` privado; o stderr recebe apenas
+um resultado limitado com ID e duração ou erro com etapa, código e log disponível.
 Falhas do PHPUnit preservam o status original; filtro vazio, somente skips ou ausência
 de recibo executável não são sucesso (64). `--junit` exporta o relatório do próprio
 run inclusive em falha, se produzido; sem a opção não há escrita de relatório no host.
@@ -42,13 +41,12 @@ testes não confiáveis. Um checkout estável durante a cópia é necessário pa
 reproduzível. Um teste unitário que requer serviços deve usar o fluxo apropriado.
 
 Na saída normal ou Ctrl-C o container e seu volume anônimo são removidos. Se o
-processo host for morto com SIGKILL, examine **apenas** containers órfãos desta
-invocação antes de remover um pelo nome exato (nunca limpe os ativos em lote):
-
-```sh
-docker ps -a --filter label=m2t.kind=unit --format '{{.Names}} {{.Status}}'
-docker rm -f -v <nome-m2t-unit-orfao-verificado>
-```
+processo host for morto com SIGKILL, use `m2t doctor` somente como diagnóstico:
+uma observação de possível container unit órfão não comprova propriedade nem
+autoriza remoção. Não há comando público de limpeza verificada para órfãos unit.
+Preserve o recurso e escale intervenção excepcional a um operador humano; agentes
+não devem inspecionar internals do Docker ou remover manualmente containers,
+volumes, recursos ativos ou caches compartilhados.
 
 Cache compartilhado de vendor não é removido pela limpeza unitária. Seu build no
 primeiro uso requer as credenciais Composer existentes; falta/falha de build retorna
@@ -101,6 +99,9 @@ Dicas:
 - **O código de saída** é o do PHPUnit (0, 1 ou 2), ou um dos códigos próprios do m2t (64 a 78)
   quando os testes nem chegaram a rodar.
 
+Consulte o estágio e o log antes de concluir se o PHPUnit chegou a executar; um
+erro de preparação não prova sucesso nem falha dos testes.
+
 ### Lotes de integração / integration batches
 
 `m2t test --manifest <json> [--resume <batch-id>]` executa uma seleção explícita
@@ -109,4 +110,3 @@ Consulte [manifesto, resultados, retomada e retenção](https://github.com/rocke
 Um subconjunto verde não comprova a suíte completa. / Runs a project-owned explicit
 selection in ordered groups with an exact partition and durable private evidence;
 see the bilingual contract above. A green subset does not prove the full suite.
-

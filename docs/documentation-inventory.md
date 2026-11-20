@@ -4,7 +4,9 @@ Base inspecionada: `41f4fee` (README original, snapshot preservado no commit
 local de planejamento `d24a666`). Preparação: issue #32,
 OpenSpec `m2t-documentation-navigation`, proposta aprovada `d24a666`.
 
-Nenhuma seção foi removida do README. As páginas contêm integralmente os blocos
+O README completo permaneceu até o readback da Wiki e o smoke de instalação;
+na branch da #32 foi substituído pelo candidato curto. As páginas publicadas
+cobrem os blocos
 originais abaixo; os destinos Markdown foram adaptados para a Wiki e o
 repositório, com orientação adicional sobre o novo caminho global em Home e
 Instalacao, além do esclarecimento do runner global em Configuracao. O cabeçalho de preparação e a navegação adicional não pertencem à base.
@@ -36,14 +38,20 @@ resultados e tabelas permanecem dentro do bloco correspondente.
 | Estado do projeto | 848–857 | [Estado-do-projeto](wiki/Estado-do-projeto.md) | `cf8a39a06b5b7dd9d94c93c7a230520a50f93f4eb25569d7b65c1dc3ba2aa179` |
 | GraphQL functional sandbox (experimental, issue #9) | 858–975 | [GraphQL](wiki/GraphQL.md) | `ba2a3e773070d8181a1074c9b16d59624373f82c57c4839ec2b7a6ce398d059c` |
 
+Desde essa base, a `main` ganhou a seção [SQL no sandbox existente](wiki/SQL-no-sandbox.md)
+(#47) e alterou a saída operacional (#46) e as instruções para agentes (#39).
+Essas adições foram publicadas em `f0bc9c4` na 21ª página e nas páginas
+afetadas; os hashes acima documentam apenas a base
+histórica, não afirmam equivalência com a `main` atual.
+
 ## Conteúdo preservado e pendências
 
 - `Home`: descrição, garantias, layout suportado e Sumário original; navegação
   adicional cobre ferramentas PHP, benchmark e GraphQL, ausentes no sumário antigo.
-- `Instalacao`: acrescenta curl como caminho principal condicionado à entrega
-  de #31; mantém instalação por skill, clone, credenciais, login GHCR,
-  verificação, atualização e desinstalação existentes. Antes de publicar, conferir
-  o contrato efetivo de [installation-global.md](installation-global.md), conservar
+- `Instalacao`: acrescenta curl como caminho principal, entregue em #31;
+  mantém instalação por skill, clone, credenciais, login GHCR,
+  verificação, atualização e desinstalação existentes. O contrato efetivo foi
+  conferido em [installation-global.md](installation-global.md), conservando
   as alternativas compatíveis e revisar a limpeza destrutiva antes de executá-la.
 - `Ferramentas-PHP-e-hooks`, `Uso-diario`, `Historico-de-execucoes` e `GraphQL`:
   preservam todos os limites de acesso, credenciais, isolamento, cobertura,
@@ -62,10 +70,14 @@ resultados e tabelas permanecem dentro do bloco correspondente.
 - Documentação em `docs/benchmark/` permanece no repositório; nenhuma fonte foi
   removida nem teve referência trocada por destino não publicado.
 
-A Wiki existente ainda precisa ser lida e reconciliada com estas fontes. O
+A Wiki inicial continha apenas o placeholder de Home. Foi reconciliada e
+publicada em `adc4eab04b5ba000de38e87cf9f1b6cd4da750c6`: o clone remoto
+autenticado confirmou 20 páginas. Em 20/11/2026, o navegador autenticado
+renderizou as 20 páginas e verificou os 30 links internos e âncoras sem falhas.
+As atualizações de #39, #46 e #47 foram publicadas em `f0bc9c4` e a
+renderização autenticada confirmou 21/21 páginas e 32 links internos. O
 [candidato ao README](README.quickstart.md) e o
-[procedimento de publicação](wiki-publication.md) dependem da entrega de #31 e
-da verificação autenticada das páginas; a issue #32 segue incompleta.
+  [procedimento de publicação](wiki-publication.md) continuam disponíveis.
 
 ## Verificação local da preparação
 
@@ -82,5 +94,8 @@ da verificação autenticada das páginas; a issue #32 segue incompleta.
   inalterado e script empacotado presentes. `git diff --check` passou.
 - Validação oficial `openspec validate m2t-documentation-navigation --strict
   --json`: passou com `skip_specs: true` (nenhuma mudança de comportamento).
-- Não executados: publicação Wiki, instalação autenticada, descoberta real dos
-  agentes ou testes Magento; dependem de acesso/ambiente e da entrega de #31.
+- O inventário acima é da preparação original; publicação, smoke de
+  instalação/atualização e descoberta da skill instalada em sessão nova
+  do OpenCode foram verificados depois, conforme o
+  [procedimento](wiki-publication.md). Codex não é gate desta issue por
+  [decisão](https://github.com/rocker-code/m2t/issues/32#issuecomment-7031619959).

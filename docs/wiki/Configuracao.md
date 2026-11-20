@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Configuração
 
 Tudo é configurado por variáveis de ambiente, todas opcionais. A exceção são as credenciais,

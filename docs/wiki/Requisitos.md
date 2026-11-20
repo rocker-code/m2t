@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Requisitos
 
 | Requisito | Como verificar |
@@ -22,4 +20,3 @@ copiados; a configuração dos testes é gerada no sandbox isolado.
 
 O projeto testado precisa ter o layout com `src/composer.json`, `src/composer.lock` e
 `src/dev/tests/integration`.
-

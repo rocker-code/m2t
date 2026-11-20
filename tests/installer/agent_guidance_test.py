@@ -10,7 +10,8 @@ class AgentGuidanceTest(unittest.TestCase):
     def setUpClass(cls):
         cls.skill = (ROOT / 'skills/m2t-integration-tests/SKILL.md').read_text()
         cls.readme = (ROOT / 'README.md').read_text()
-        cls.unit_sigkill = cls.readme.split('Na saída normal ou Ctrl-C', 1)[1].split(
+        cls.daily_use = (ROOT / 'docs/wiki/Uso-diario.md').read_text()
+        cls.unit_sigkill = cls.daily_use.split('Na saída normal ou Ctrl-C', 1)[1].split(
             'Cache compartilhado de vendor', 1)[0]
 
     def test_public_entry_and_selectors(self):
@@ -40,7 +41,8 @@ class AgentGuidanceTest(unittest.TestCase):
                 self.assertNotIn(forbidden, text)
             self.assertIn('m2t doctor', text)
             self.assertIn('human/operator' if text == self.skill else 'operador humano', text)
-        self.assertIn('`/src`', self.readme)
+        self.assertIn('`/src`', self.daily_use)
+        self.assertIn('https://github.com/rocker-code/m2t/wiki/Uso-diario', self.readme)
         self.assertIn('state discard is authorized', self.skill)
 
     def test_bounded_results_and_public_diagnosis(self):

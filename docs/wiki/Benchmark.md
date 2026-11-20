@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Benchmark na pipeline
 
 O workflow **M2T benchmark** (`.github/workflows/benchmark.yml`) roda manualmente em

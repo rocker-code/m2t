@@ -1,10 +1,7 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 # m2t: testes de integração Magento 2 isolados por worktree
 
 Para novos usuários, o caminho principal é a
-[instalação global via curl](https://github.com/rocker-code/m2t/wiki/Instalacao#caminho-padrão-instalação-global-via-curl),
-condicionada à entrega de #31 e à publicação verificada destas páginas.
+[instalação global via curl](https://github.com/rocker-code/m2t/wiki/Instalacao#caminho-padrão-instalação-global-via-curl).
 Skill e clone permanecem alternativas documentadas. O bootstrap usa também
 Git, curl, GitHub CLI autenticado e Python 3; a garantia abaixo sobre Docker se
 refere à execução do PHP/Composer e dos serviços Magento em containers.
@@ -20,7 +17,9 @@ Garantias:
 - **A worktree nunca é alterada.** O m2t não cria `vendor/`, `generated/` nem
   `install-config-mysql.php`, e não muda dono nem permissões de arquivos. A worktree é montada
   como somente leitura, e cada execução testa uma cópia atualizada dela.
-- **No host só é preciso Docker.** PHP, Composer e ferramentas Magento são dispensáveis.
+- **PHP, Composer e ferramentas Magento são dispensáveis no host.** O bootstrap
+  requer GitHub CLI autenticado, Git, curl, Python 3 e utilitários Linux; operações
+  com vendor exigem também `$HOME/.composer/auth.json` legível.
 - **Nenhuma porta é publicada no host.** As instâncias não colidem entre si nem com a stack de
   desenvolvimento do projeto.
 - **O `vendor/` é construído uma vez por `composer.lock`** e compartilhado, somente leitura,
@@ -57,5 +56,6 @@ Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 ## Páginas adicionais
 
 - [Ferramentas PHP e hooks](https://github.com/rocker-code/m2t/wiki/Ferramentas-PHP-e-hooks)
+- [SQL no sandbox existente](https://github.com/rocker-code/m2t/wiki/SQL-no-sandbox)
 - [Benchmark](https://github.com/rocker-code/m2t/wiki/Benchmark)
 - [GraphQL](https://github.com/rocker-code/m2t/wiki/GraphQL)
