@@ -4,12 +4,15 @@
 
 ### Adicionado
 
+- `m2t db:sql` executa SQL literal ou via stdin no banco existente do sandbox selecionado pelo worktree, com resultados XML em stdout, lock compartilhado, conta restrita e recuperação conservadora do estado GraphQL ([#47](https://github.com/rocker-code/m2t/issues/47)).
 - `m2t exec -- php -v` executa diretamente no runner, inclusive fora de projetos Composer, sem copiar código nem preparar vendor; seletores explícitos e flags de acesso mantêm o fluxo completo ([#38](https://github.com/rocker-code/m2t/issues/38)).
 - `m2t doctor` apresenta diagnóstico somente de leitura de Docker, Compose, imagem, disponibilidade de credenciais Composer e recursos gerenciados, sem divulgar identificadores ou segredos e sem autorizar limpeza ([#37](https://github.com/rocker-code/m2t/issues/37)).
 
 ### Alterado
 
+- `m2t test`, `graphql`, `unit`, `exec` e execuções por manifesto retornam resumos ou erros limitados, sem transmitir saída operacional; diagnósticos completos ficam em logs privados persistentes. Falhas indicam etapa, código e disponibilidade do log, preservando os relatórios e os códigos funcionais ([#46](https://github.com/rocker-code/m2t/issues/46)).
 - Operações que usam vendor agora exigem Python 3 no host e um JSON legível em `$HOME/.composer/auth.json`, mesmo com cache pronto; `COMPOSER_AUTH` e `M2T_COMPOSER_AUTH_FILE` não são mais fontes de credenciais. Configure o arquivo fixo antes de atualizar o M2T; comandos independentes de vendor continuam sem esse requisito ([#35](https://github.com/rocker-code/m2t/issues/35)).
+- A skill de testes para agentes passa a orientar o uso do `m2t` global e dos diagnósticos públicos, sem fallback para script da skill nem limpeza manual de recursos Docker; instalação anterior requer atualização explícita para receber as novas instruções ([#39](https://github.com/rocker-code/m2t/issues/39)).
 
 ### Corrigido
 

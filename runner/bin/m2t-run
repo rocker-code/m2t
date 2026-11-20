@@ -80,6 +80,10 @@ status=0
 m2t_timing_start
 printf 'phpunit\n' >/m2t/out/phase
 php "${php_args[@]}" "$SRC/vendor/bin/phpunit" -c "$config" "${M2T_PHPUNIT_ARGS[@]}" || status=$?
+if ((status == 0 && junit == 1)) && ! /m2t/bin/m2t-junit-executable /m2t/out/junit.xml; then
+  m2t_error 'PHPUnit discovered zero executable tests; not a successful integration validation'
+  status=$M2T_EX_USAGE
+fi
 m2t_stage_end "$status"
 m2t_timing_record phpunit "$status"
 rm -f "$SID_FILE"

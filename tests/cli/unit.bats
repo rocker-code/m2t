@@ -36,7 +36,7 @@ case $1 in
   compose|version|volume) exit 0 ;;
   image) [[ $2 == inspect ]] && { [[ ${*: -1} == "{{.Id}}" ]] && echo image-id; exit 0; } ;;
   run) [[ " $* " == *" -f /v/.m2t-complete "* ]] && exit 0; echo container-id ;;
-  exec) exit 0 ;;
+  exec) [[ " $* " != *" m2t-unit "* ]] || { echo "native unit stdout"; echo "native unit stderr" >&2; }; exit 0 ;;
   rm) exit 0 ;;
 esac
 exit 0'
@@ -44,9 +44,17 @@ exit 0'
   run --separate-stderr "$M2T_BIN" unit --config 'custom xml.dist' \
     'app/code/Module/Test/Unit Test.php' --filter 'method with spaces'
   [ "$status" -eq 0 ]
-  [[ $stderr == *'vendor cache hit:'* ]]
-  [[ $stderr == *'unit snapshot: started'* ]]
-  [[ $stderr == *'unit cleanup: done'* ]]
+  [[ $stderr == *'M2T: passed | execution unit-'* ]]
+  [[ $output != *'vendor cache hit:'* ]]
+  log=$(find "$XDG_STATE_HOME/m2t/executions" -name output.log -print -quit)
+  [ -r "$log" ]
+  grep -F 'vendor cache hit:' "$log"
+  grep -F 'unit snapshot: started' "$log"
+  grep -F 'unit cleanup: done' "$log"
+  grep -Fx 'native unit stdout' "$log"
+  grep -Fx 'native unit stderr' "$log"
+  [[ $stderr != *'native unit'* && $output != *'native unit'* ]]
+  grep -Fx 'status=0' "${log%/*}/result"
   grep -F -- '--network none' "$DOCKER_LOG"
   grep -F -- ':/src:ro' "$DOCKER_LOG"
   grep -F -- ':/app/src/vendor:ro' "$DOCKER_LOG"
@@ -70,8 +78,32 @@ exit 0'
   run --separate-stderr "$M2T_BIN" unit --junit "$report" app/code/Test.php
   [ "$status" -eq 1 ]
   [ "$(cat "$report")" = '<testsuite tests="1" />' ]
-  [[ $stderr == *'unit PHPUnit: failed'* ]]
-  [[ $stderr == *'unit cleanup: done'* ]]
+  [[ $stderr == *'M2T: failed | execution unit-'*'exit 1'*'log '* ]]
+  log=${stderr##*'log '}
+  [ -r "$log" ]
+  grep -F 'unit PHPUnit: failed' "$log"
+  grep -F 'unit cleanup: done' "$log"
+  grep -Fx 'status=1' "${log%/*}/result"
+}
+
+@test "unit log write failure cannot publish a complete successful receipt" {
+  stub_docker '
+case $1 in
+  compose|version|volume|rm) exit 0 ;;
+  image) [[ ${*: -1} == "{{.Id}}" ]] && echo image-id; exit 0 ;;
+  run) [[ " $* " == *" -f /v/.m2t-complete "* ]] && exit 0; echo container-id ;;
+  exec) [[ " $* " != *" m2t-unit "* ]] || echo "native PHPUnit output"; exit 0 ;;
+esac
+exit 0'
+  cat >"$STUB_BIN/tee" <<'SH'
+#!/usr/bin/env bash
+exec /usr/bin/tee --output-error=warn /dev/full
+SH
+  chmod +x "$STUB_BIN/tee"
+  run --separate-stderr "$M2T_BIN" unit app/code/Test.php
+  [ "$status" -eq 78 ]
+  [[ $stderr == *'partial log '* && $output != *'native PHPUnit output'* ]]
+  ! find "$XDG_STATE_HOME/m2t/executions" -name result | grep -q .
 }
 
 @test "TERM removes only the invocation container and returns interruption status" {

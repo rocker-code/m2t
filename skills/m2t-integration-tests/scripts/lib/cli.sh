@@ -20,7 +20,8 @@ Commands:
             Run Magento unit tests in a disposable service-free container. The default
             config is src/dev/tests/unit/phpunit.xml.dist; --config is relative to
             src/dev/tests/unit. --filter and other PHPUnit options retain their values.
-            Empty/skipped-only selections exit 64. No persistent run history is created.
+            Empty/skipped-only selections exit 64. Private execution logs and receipts
+            live under $XDG_STATE_HOME/m2t/executions (not in m2t runs history).
   exec [--composer-dir <relative-dir>] [--write] [--git] [--require-coverage-driver] -- <program> [args...]
             Run literal argv in a one-shot PHP container without Magento services.
             Default: isolated source copy, no Git; --write grants project writes;
@@ -40,6 +41,15 @@ Commands:
   graphql [--sandbox-id <token>] [--adapter rancho] [--no-wait] [--config <file>]
           [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run real HTTP GraphQL tests in a separate functional sandbox.
+  db:sql [--scope integration|graphql] [--sandbox-id <token>] [--no-wait] [--] [<SQL>]
+            Run literal SQL against an existing selected sandbox DB (default: integration).
+            Supply one argument or non-interactive stdin, not both. GraphQL selection
+            requires --scope graphql; no token selects its default functional sandbox.
+            SELECT output is MariaDB XML result sets on stdout; operational status
+            is on stderr. Use stdin for SQL you do not want in shell history.
+            The scoped magento account cannot write other databases. Failed scripts
+            may leave earlier DML/DDL effects; integration reset or normal GraphQL
+            baseline recovery handles disposable sandbox changes, not automatic rollback.
   down [--scope integration|graphql] [--sandbox-id <token>]
             Remove the selected worktree instance, its network and volumes.
   reset [--scope integration|graphql] [--sandbox-id <token>]
@@ -73,15 +83,13 @@ Test options:
   --timings <path>    Write phase timings (TSV) to <path> on the host.
   --tag key=value    Correlate runs: workflow_run, issue, stage (repeatable).
 
-Progress: test and graphql print selection, stage start/result and (PHPUnit 10+)
-          per-test start/outcome lines to stderr by default, also without a TTY.
-          PHPUnit stdout, --junit, --timings and exit codes are unchanged.
-          If per-test tracing is unavailable, one warning is printed; tests still run.
-          unit prints image, vendor, snapshot, PHPUnit and cleanup stages in non-TTY logs;
-          native PHPUnit output is streamed. Only --junit exports a host report.
-          exec prints project/image/vendor/access/Git/tool/cleanup stages live, including
-          pipes without a TTY; the launched program's native exit code is returned.
-          Cleanup failures are reported; a prior nonzero status is never hidden.
+Output:  test and graphql retain stages, PHPUnit output and per-test diagnostics
+         in private m2t runs output.log. unit and exec retain preparation and
+         program output in private $XDG_STATE_HOME/m2t/executions/<id>/output.log.
+         The caller receives a bounded result on stderr; errors include stage,
+         exit code and an accessible host log path when capture succeeded.
+         No verbose or operational-streaming mode is offered. --junit,
+         --timings, literal exec argv and program exit codes remain unchanged.
 
 Exit codes:
 EOF
@@ -154,6 +162,7 @@ m2t_main() {
     exec) m2t_cmd_exec "$@" ;;
     hooks) m2t_cmd_hooks "$@" ;;
     graphql) m2t_cmd_graphql "$@" ;;
+    db:sql) m2t_cmd_db_sql "$@" ;;
     down) m2t_cmd_down "$@" ;;
     reset) m2t_cmd_reset "$@" ;;
     status) m2t_cmd_status "$@" ;;
@@ -166,12 +175,14 @@ m2t_main() {
 
 m2t_cli_exit() {
   local status=$1
+  local phase=${M2T_STAGE:-unknown}
   trap - EXIT
   # Once EXIT captured the result, a second signal cannot interrupt publication
   # and turn that recorded status into a different process result. Docker probes
   # have a KILL fallback, so ignored TERM cannot make cleanup unbounded.
   trap '' INT TERM HUP
   m2t_stage_fail "$status" || true
+  phase=${M2T_STAGE_FAILED:-$phase}
   local cleanup_status=0
   if [[ -n ${M2T_UNIT_CONTAINER:-} ]]; then
     m2t_unit_cleanup || cleanup_status=$?
@@ -181,7 +192,11 @@ m2t_cli_exit() {
     m2t_exec_cleanup || cleanup_status=$?
   fi
   if ((status == 0 && cleanup_status != 0)); then status=$cleanup_status; fi
-  m2t_run_finalize "$status" || true
+  local final_status=0
+  m2t_run_finalize "$status" || final_status=$?
+  if ((status == 0 && final_status != 0)); then status=$final_status; fi
+  m2t_output_finish "$status" "$phase" || final_status=$?
+  if ((status == 0 && final_status != 0)); then status=$final_status; fi
   rm -rf -- "$M2T_TMP" || true
   exit "$status"
 }

@@ -229,22 +229,18 @@ cd ~/worktrees/minha-feature/src/app/code/Rancho/Club
 m2t test app/code/Rancho/MenuSampleData/Test/Integration
 ```
 
-Na primeira vez você verá algo assim (saída real, encurtada):
+Na primeira execução, o terminal retorna somente o resultado resumido (exemplo ilustrativo):
 
 ```text
-m2t: pulling runner image ghcr.io/rocker-code/m2t-runner:main         # ou "building", na opção B
-m2t: building vendor cache 53a705eec7f887e6 (composer install; this takes a few minutes)
-  ... saída do Composer ...
-m2t: vendor cache 53a705eec7f887e6 is ready
-m2t: instance m2t-minha-feature-1a2b3c4d for /home/voce/worktrees/minha-feature
-m2t: sandbox: none in this instance; PHPUnit performs a fresh sandbox installation
-m2t: running PHPUnit with phpunit-rancho.xml.dist
-PHPUnit 10.5.63 by Sebastian Bergmann and contributors.
-
-..                                                                  2 / 2 (100%)
-
-OK (2 tests, 6 assertions)
+m2t: run run-20261116T120000Z-1234abcd
+M2T: passed | run run-20261116T120000Z-1234abcd | duration 120000ms | tests 2
 ```
+
+O Composer, os estágios, o progresso por teste e o resumo nativo do PHPUnit ficam no
+`output.log` privado da execução, não no retorno. Em falha, o resumo informa etapa,
+código de saída e caminho absoluto do log para investigação sob demanda. Consulte
+`m2t runs show <id>` e `m2t runs verify <id>` antes de exportar evidências; a exportação
+de logs continua opt-in (`m2t runs export <id> <destino> --include-logs`).
 
 O que aconteceu, e quanto custa:
 
@@ -326,9 +322,10 @@ o vendor compartilhado fica somente-leitura, e um vendor ausente do checkout nã
 mutáveis constroem vendor descartável em **cada** invocação; somente entradas
 locked comprovadamente compatíveis usam cache. Sem lock, não há instalação e o
 vendor do host é mascarado quando presente. Preparação com falha interrompe antes
-da ferramenta. Saída nativa, stdin, código de saída e interrupção são preservados;
-etapas de projeto/imagem/cópia/vendor/acesso/Git/processo/limpeza aparecem ao vivo
-no stderr, inclusive em pipe/CI, sem imprimir argv ou auth. O processo não registra
+da ferramenta. Argumentos literais, stdin, código de saída e interrupção são preservados;
+saída nativa e etapas de projeto/imagem/cópia/vendor/acesso/Git/processo/limpeza ficam
+no log privado persistente; o retorno em pipe/CI é limitado ao resultado, sem imprimir
+argv ou auth. O processo não registra
 histórico `m2t runs` v1. Verifique UID/userns e permissões do volume em Docker rootless.
 `m2t gc` remove também caches genéricos de vendor sem uso, mas preserva uma
 invocação em curso por lock; volumes descartáveis saem ao terminar `exec`.
@@ -401,9 +398,10 @@ substituir a configuração/recibo privado; use `--config` e `--junit` do m2t.
 Configurações/caminhos ausentes ou que escapem de `src/` falham com 64.
 
 O comando resolve a worktree, imagem e cache de vendor existente (chave de
-`composer.json` + `composer.lock` + ID da imagem), e anuncia imagem, preparação/reuso,
-snapshot, PHPUnit, resultado com duração e limpeza **em tempo real no stderr**, mesmo em
-CI/pipes sem TTY. A saída nativa do PHPUnit é transmitida sem buffer do m2t.
+`composer.json` + `composer.lock` + ID da imagem). Imagem, preparação/reuso,
+snapshot, PHPUnit, saída nativa e limpeza ficam no
+`$XDG_STATE_HOME/m2t/executions/<id>/output.log` privado; o stderr recebe apenas
+um resultado limitado com ID e duração ou erro com etapa, código e log disponível.
 Falhas do PHPUnit preservam o status original; filtro vazio, somente skips ou ausência
 de recibo executável não são sucesso (64). `--junit` exporta o relatório do próprio
 run inclusive em falha, se produzido; sem a opção não há escrita de relatório no host.
@@ -424,13 +422,12 @@ testes não confiáveis. Um checkout estável durante a cópia é necessário pa
 reproduzível. Um teste unitário que requer serviços deve usar o fluxo apropriado.
 
 Na saída normal ou Ctrl-C o container e seu volume anônimo são removidos. Se o
-processo host for morto com SIGKILL, examine **apenas** containers órfãos desta
-invocação antes de remover um pelo nome exato (nunca limpe os ativos em lote):
-
-```sh
-docker ps -a --filter label=m2t.kind=unit --format '{{.Names}} {{.Status}}'
-docker rm -f -v <nome-m2t-unit-orfao-verificado>
-```
+processo host for morto com SIGKILL, use `m2t doctor` somente como diagnóstico:
+uma observação de possível container unit órfão não comprova propriedade nem
+autoriza remoção. Não há comando público de limpeza verificada para órfãos unit.
+Preserve o recurso e escale intervenção excepcional a um operador humano; agentes
+não devem inspecionar internals do Docker ou remover manualmente containers,
+volumes, recursos ativos ou caches compartilhados.
 
 Cache compartilhado de vendor não é removido pela limpeza unitária. Seu build no
 primeiro uso requer as credenciais Composer existentes; falta/falha de build retorna
@@ -492,15 +489,65 @@ Um subconjunto verde não comprova a suíte completa. / Runs a project-owned exp
 selection in ordered groups with an exact partition and durable private evidence;
 see the bilingual contract above. A green subset does not prove the full suite.
 
+## SQL no sandbox existente
+
+```sh
+m2t db:sql 'SELECT COUNT(*) FROM catalog_product_entity'
+m2t --worktree /caminho/do/worktree db:sql -- 'SELECT 1'
+m2t db:sql < consulta.sql
+m2t --worktree /caminho/do/worktree db:sql --scope graphql --sandbox-id job-1 'SELECT 1'
+```
+
+`db:sql` seleciona a instância de **integração** do worktree por padrão
+(`magento_integration_tests`); `--scope graphql` seleciona a instância funcional
+separada (`magento_functional_tests`), com `--sandbox-id` opcional (ausente =
+instância funcional padrão). Não escolhe a última instância usada. Exige banco
+já existente e saudável, conta `magento` restrita ao banco escolhido e, no
+caso funcional, instalação READY com baseline válido. Não inicia serviços,
+prepara vendor, restaura nem cria banco. Obtém o lock exclusivo usual;
+`--no-wait` retorna 73 quando ocupado. Um argumento SQL literal ou stdin
+não interativo, nunca ambos; use stdin para evitar SQL sensível no histórico
+do shell ou nos argumentos do processo.
+O XML do cliente inclui o SQL na propriedade `statement` do result set:
+stdin evita histórico/argv, **não** impede que um SELECT sensível apareça
+no stdout solicitado. Proteja/redirecione também a saída nesses casos.
+
+Os result sets são emitidos em **stdout** como XML do cliente MariaDB (`<resultset>`,
+`<row>`, `<field name="...">`), em ordem: `xsi:nil="true"` distingue SQL NULL
+do texto `NULL`; XML escapa caracteres especiais e preserva UTF-8. Stderr
+contém somente resumo operacional gerado pelo M2T, sem SQL/credenciais nem
+log de SQL persistente. Erro no cliente devolve seu status real, mas suprime
+o diagnóstico bruto porque ele pode ecoar o SQL. Um script com DML/DDL que
+falha depois de alterar dados **pode deixar efeitos parciais**; não há rollback
+global. Integração segue o ciclo normal de testes/reset (que pode descartar
+alterações manuais); no funcional, qualquer tentativa marca DIRTY antes do
+envio, inclusive SELECT, e o próximo fluxo `m2t graphql` verifica/recupera
+o baseline instalado. Não execute consultas em sandboxes valiosos como
+alternativa a uma fixture descartável.
+
 ## Histórico de execuções
 
 `test` e `graphql` anunciam `m2t: run <id>` no stderr antes da preparação.
+O retorno operacional é limitado: detalhes de preparação, PHPUnit e progresso
+por teste ficam somente no log privado. Em falha, o resumo informa fase,
+código e caminho absoluto do log quando disponível. Não existe modo verboso.
+`unit` e `exec` mantêm logs e recibos privados separados em
+`$XDG_STATE_HOME/m2t/executions/<id>/`, fora de `m2t runs`; não são registros
+`m2t.run` e não aparecem em `runs show`/`runs export`. Consulte esses logs
+sob demanda em caso de erro, não automaticamente após cada sucesso.
+**Contrato para consumidores (#39 e repositórios dependentes):** não analise
+stdout/stderr operacional como progresso ou resultado de testes. Use o resumo
+`M2T:`, `m2t runs show <id> --json` para dados estruturados, `runs verify` para
+integridade e exporte logs somente com `--include-logs` quando necessário.
+Resultados explicitamente solicitados como dados (`db:sql`) não são logs
+operacionais e mantêm seu contrato próprio.
 O registro sempre ativo fica em `$XDG_STATE_HOME/m2t/runs/<id>` (padrão:
 `~/.local/state/m2t/runs`), fora dos volumes e da worktree. Inclui saída combinada
 (`output.log`), timings e o JUnit que puder ser atribuído àquela execução, mesmo
 sem `--junit`/`--timings`. Essas opções continuam exportando para seus destinos.
-Diretórios são privados (`0700`), arquivos de evidência `0600`. Falhas de telemetria
-só avisam: não substituem o status original nem tornam evidência ausente um sucesso.
+Diretórios são privados (`0700`), arquivos de evidência `0600`. Falhas de gravação
+ou finalização não transformam um comando com falha em sucesso nem permitem
+declarar uma execução sem log completo como validada.
 
 ```sh
 m2t test --tag issue=12 --tag workflow_run=wf-example app/code/Vendor/Module/Test/Integration
@@ -610,7 +657,7 @@ m2t [--worktree <caminho>] <comando> [opções]
 
 | Comando | O que faz |
 | --- | --- |
-| `test [--no-wait] [--config <arquivo>] [--junit <caminho>] [--timings <caminho>] <caminho>... [opções do phpunit]` | Roda o PHPUnit em `src/dev/tests/integration`. Os caminhos são relativos a `src/` e aceitam glob. Argumentos que começam com `-` (e os valores de opções como `--filter`) vão para o PHPUnit sem mudança. Usa `--config`; senão `phpunit-rancho.xml.dist`; senão `phpunit.xml.dist`. A saída é exibida em tempo real. |
+| `test [--no-wait] [--config <arquivo>] [--junit <caminho>] [--timings <caminho>] <caminho>... [opções do phpunit]` | Roda o PHPUnit em `src/dev/tests/integration`. Os caminhos são relativos a `src/` e aceitam glob. Argumentos que começam com `-` (e os valores de opções como `--filter`) vão para o PHPUnit sem mudança. Usa `--config`; senão `phpunit-rancho.xml.dist`; senão `phpunit.xml.dist`. Retorna resumo limitado; detalhes ficam no log privado. |
 | `down [--no-wait]` | Remove a instância desta worktree: containers, rede e volumes. O cache de vendor compartilhado fica. |
 | `reset [--no-wait]` | Descarta o banco de integração, o sandbox, o código gerado e os módulos de teste. A próxima execução instala do zero. |
 | `status` | Lista todas as instâncias: estado (`running`, `stopped`, `busy`), última execução, chave do vendor, worktree e `orphaned` quando a worktree sumiu. |
@@ -637,7 +684,7 @@ A worktree é a pasta ancestral mais próxima que contém `src/composer.json` e
 | 64 | argumentos inválidos (inclusive caminho que não existe) | conferir se os caminhos são relativos a `src/` |
 | 65 | não é uma worktree Magento | entrar na worktree ou usar `--worktree` |
 | 69 | serviço não ficou saudável (ou Docker caiu durante readiness) | ler estado, healthcheck, logs redigidos, causa e ações tentadas; a recuperação conhecida do cookie AMQP já foi tentada uma vez |
-| 70 | falha no build do vendor (inclusive falta de credenciais) | configurar credenciais ou ler a saída do Composer |
+| 70 | falha no build do vendor (inclusive falta de credenciais) | configurar credenciais ou inspecionar o log privado indicado, se disponível |
 | 73 | instância ocupada (`--no-wait`) | esperar ou rodar sem `--no-wait` |
 | 76 | o lock exige PHP ou extensão que o runner não tem | atualizar `runner/Dockerfile` |
 | 78 | erro de configuração: Docker ou Compose ausente, daemon inacessível, imagem não baixa, variável inválida | ver a mensagem |
@@ -817,7 +864,7 @@ suíte por partes.
 | --- | --- |
 | `not inside a Magento worktree` (65) | Rode dentro da worktree ou use `--worktree`. Ela precisa ter `src/composer.json` e `src/dev/tests/integration`. |
 | `Composer credentials` (70) | Configure `$HOME/.composer/auth.json` como arquivo JSON legível e instale Python 3 no host. Não há fallback de ambiente/projeto. |
-| `vendor cache build failed` (70) | Consulte a saída acima (preflight ou Composer), corrija a causa e rode de novo. Builds falhos ou interrompidos nunca são usados. |
+| `vendor cache build failed` (70) | Consulte o log privado indicado (preflight ou Composer), corrija a causa e rode de novo. Builds falhos ou interrompidos nunca são usados. |
 | `cannot pull runner image ... docker login ghcr.io` (78) | Faça o login do passo 4 da [opção A](#opção-a-pela-skill-skillssh), ou confira se a tag existe. |
 | `services phase failed` (69) | A saída indica estado/healthcheck, últimos logs (redigidos), causa, recuperação tentada e duração. Se só o AMQP falhar com `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`, o m2t reinicia **somente** o AMQP da instância, uma única vez, e prova readiness novamente. Falha persistente, DB/OpenSearch ou perda do Docker não recebem retry. Consulte `docker compose -p <instância> -f skills/m2t-integration-tests/scripts/compose/instance.yaml logs <serviço>` (para GraphQL, use `graphql.yaml`); verifique memória do host e `M2T_STARTUP_TIMEOUT`. Não repita cegamente. Se a instalação/sandbox estiver inválida depois de corrigir a causa, use `m2t reset` (GraphQL: `m2t reset --scope graphql --sandbox-id <id>`); `m2t down` (GraphQL: `m2t down --scope graphql --sandbox-id <id>`) descarta a instância inteira somente quando necessário. |
 | `snapshot/preparation/phpunit/runner phase failed (status N)` | O teste conserva o código N original: snapshot não exporta relatórios antigos; preparation precede o PHPUnit; runner significa que a imagem não forneceu marcador da fase. |
@@ -954,10 +1001,10 @@ Start with a focused test, then broaden. Separate vendor/service, snapshot,
 Magento preparation, readiness and PHPUnit failures; a failing test preserves
 PHPUnit's status, while zero tests fail explicitly. `--junit` and `--timings`
 export reports to existing host directories even on failure where produced.
-Both commands now print selection and stage start/result lines with elapsed seconds
-to **stderr by default**, even when piped into a non-TTY CI log. For PHPUnit 10+
-they also print live per-test start/outcome lines (without assertion values).
-For example, these lines were captured from a cold, non-TTY Rancho GraphQL run
+Both commands retain selection and stage start/result lines with elapsed seconds
+in the private host log, including in non-TTY CI runs. For PHPUnit 10+, available
+per-test start/outcome lines (without assertion values) also remain in that log.
+For example, these log lines were captured from a cold, non-TTY Rancho GraphQL run
 (elapsed times vary by machine):
 
 ```text
@@ -976,11 +1023,12 @@ m2t: data hygiene: started
 m2t: data hygiene: done in 23.9s
 ```
 
-PHPUnit's native **stdout** retains progress, totals, duration, failure messages,
-diffs and locations; `--junit`, `--timings` and exit codes remain unchanged. If
-the per-test tracer cannot activate (including PHPUnit older than 10), one
-`m2t: warning: per-test progress disabled (...)` line appears and tests still run
-normally with stage progress. Upgrading the runner image changes its ID, so the
+These sample lines are retained in the private host `output.log`, not streamed
+to the caller. Native PHPUnit output in that log includes totals, failure
+messages, diffs and locations; `--junit`, `--timings` and exit codes remain
+unchanged. If the per-test tracer cannot activate (including PHPUnit older
+than 10), its warning remains in the log and tests still run. Upgrading the
+runner image changes its ID, so the
 first run rebuilds the vendor cache and GraphQL installation once.
 Inspect `m2t status`, `docker compose -p <instance> -f
 skills/m2t-integration-tests/scripts/compose/graphql.yaml logs http db search`

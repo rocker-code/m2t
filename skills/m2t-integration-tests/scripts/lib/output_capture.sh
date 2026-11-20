@@ -1,0 +1,76 @@
+# shellcheck shell=bash
+# Independent private receipts for unit and exec. These are not m2t.run records.
+m2t_output_begin() {
+  local kind=$1 root id attempt
+  M2T_OUTPUT_INTERACTIVE=0
+  [[ -t 0 && -t 1 ]] && M2T_OUTPUT_INTERACTIVE=1
+  root=${XDG_STATE_HOME:-$HOME/.local/state}/m2t/executions
+  [[ $root == /* && ! -L $root && ! -L ${root%/*} ]] || return 1
+  (umask 077; mkdir -p -- "$root") || return 1
+  for ((attempt=0; attempt<5; attempt++)); do
+    id=$kind-$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n') || return 1
+    if (umask 077; mkdir -- "$root/$id") 2>/dev/null; then break; fi
+  done
+  ((attempt < 5)) || return 1
+  M2T_OUTPUT_DIR=$root/$id
+  M2T_OUTPUT_ID=$id
+  M2T_OUTPUT_STARTED=$(m2t_clock_ms) || M2T_OUTPUT_STARTED=
+  (umask 077; : >"$M2T_OUTPUT_DIR/output.log") || return 1
+  exec {M2T_OUTPUT_STDOUT}>&1 {M2T_OUTPUT_STDERR}>&2
+  exec > >(exec tee --ignore-interrupts --output-error=exit -a "$M2T_OUTPUT_DIR/output.log" >/dev/null 2>&"$M2T_OUTPUT_STDERR")
+  M2T_OUTPUT_WRITER_OUT=$!
+  exec 2> >(exec tee --ignore-interrupts --output-error=exit -a "$M2T_OUTPUT_DIR/output.log" >/dev/null 2>&"$M2T_OUTPUT_STDERR")
+  M2T_OUTPUT_WRITER_ERR=$!
+}
+
+m2t_output_finish() {
+  local status=$1 phase=$2 writer i incomplete=false duration=unavailable
+  [[ -n ${M2T_OUTPUT_WRITER_ERR:-} ]] || return "$status"
+  exec 1>&"$M2T_OUTPUT_STDOUT" 2>&"$M2T_OUTPUT_STDERR"
+  exec {M2T_OUTPUT_STDOUT}>&- {M2T_OUTPUT_STDERR}>&-
+  for writer in "$M2T_OUTPUT_WRITER_OUT" "$M2T_OUTPUT_WRITER_ERR"; do
+    for ((i=0; i<40; i++)); do
+      m2t_run_pid_ticks "$writer" >/dev/null 2>&1 || break
+      sleep .05
+    done
+    if m2t_run_pid_ticks "$writer" >/dev/null 2>&1; then
+      kill -KILL "$writer" 2>/dev/null || true
+      incomplete=true
+    fi
+    wait "$writer" 2>/dev/null || incomplete=true
+  done
+  [[ -f $M2T_OUTPUT_DIR/output.log && ! -L $M2T_OUTPUT_DIR/output.log && -r $M2T_OUTPUT_DIR/output.log ]] || incomplete=true
+  if [[ -n ${M2T_OUTPUT_STARTED:-} ]]; then
+    local now elapsed
+    now=$(m2t_clock_ms) && elapsed=$(m2t_clock_elapsed "$M2T_OUTPUT_STARTED" "$now") || elapsed=
+    [[ $elapsed =~ ^[0-9]+$ ]] && duration=${elapsed}ms
+  fi
+  # Only publish a complete receipt once both writers have drained. A
+  # partial capture remains inspectable but is never advertised as complete.
+  if [[ $incomplete == false ]]; then
+    if ! (umask 077
+      printf 'execution=%s\nstatus=%s\nphase=%s\nduration=%s\nlog=%s\n' \
+        "$M2T_OUTPUT_ID" "$status" "$phase" "$duration" "$M2T_OUTPUT_DIR/output.log" \
+        >"$M2T_OUTPUT_DIR/result.tmp" &&
+        mv -- "$M2T_OUTPUT_DIR/result.tmp" "$M2T_OUTPUT_DIR/result"); then
+      incomplete=true
+    fi
+  fi
+  if [[ $incomplete == true ]]; then
+    ((status != 0)) || status=$M2T_EX_CONFIG
+    if [[ -f $M2T_OUTPUT_DIR/output.log && ! -L $M2T_OUTPUT_DIR/output.log && -r $M2T_OUTPUT_DIR/output.log ]]; then
+      printf 'M2T: failed | execution %s | stage %s | exit %s | partial log %s\n' \
+        "$M2T_OUTPUT_ID" "$phase" "$status" "$M2T_OUTPUT_DIR/output.log" >&2
+    else
+      printf 'M2T: failed | execution %s | stage %s | exit %s | log unavailable\n' \
+        "$M2T_OUTPUT_ID" "$phase" "$status" >&2
+    fi
+  elif ((status == 0)); then
+    printf 'M2T: passed | execution %s | duration %s | log %s\n' \
+      "$M2T_OUTPUT_ID" "$duration" "$M2T_OUTPUT_DIR/output.log" >&2
+  else
+    printf 'M2T: failed | execution %s | stage %s | exit %s | duration %s | log %s\n' \
+      "$M2T_OUTPUT_ID" "$phase" "$status" "$duration" "$M2T_OUTPUT_DIR/output.log" >&2
+  fi
+  return "$status"
+}

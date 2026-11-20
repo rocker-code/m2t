@@ -26,35 +26,38 @@ Exit 0 means essential checks passed; 64 invalid arguments, 65 invalid explicit
 worktree, 78 failed or inconclusive essential checks. Image not cached is only a
 warning, not proof of bad registry credentials. Credential presence is not validity.
 Doctor never builds, pulls, removes, tests or creates state; it does not prove
-that a containerless volume is orphaned. Inspect ownership and active jobs manually
-before any cleanup. Interrupted exec recovery belongs to #36 and is not a
-doctor action; do not delete an unproven leftover.
+that a containerless volume is orphaned. Preserve ambiguous or active resources;
+only the CLI reconciles proven exec-volume orphans on a later exec.
 
-1. The CLI ships with this skill as `scripts/m2t` in the skill's own directory. Use `m2t` if
-   `command -v m2t` finds it; otherwise run `bash <this skill's directory>/scripts/m2t ...`
-   (written as `m2t` below). Check it with `m2t --help`.
-   Global installations use their recorded immutable GHCR runner digest; legacy skill-only
-   installations fall back to `ghcr.io/rocker-code/m2t-runner:main`. Both use a private
-   GitHub package: if the pull fails (exit 78 mentioning `docker login`), ask the user to run
-   `docker login ghcr.io` with a token that can read packages. Never handle the token yourself.
+1. Use the globally installed `m2t` on PATH (`m2t --help`), never a
+   skill-relative launcher fallback. If unavailable, diagnose PATH and ask the
+   operator to use the documented global install/update process, not modify a
+   consumer checkout. A pre-existing shell may need its PATH refreshed. In an
+   m2t source checkout use the documented CLI development/build flow rather
+   than the bundled skill script. The global package pins a GHCR runner digest;
+   on private image pull failure request operator registry access without
+   handling tokens yourself.
 2. Docker must work for the current user: `docker compose version`.
- 3. Vendor-dependent operations require host Python 3 and a readable, valid JSON object
-    at the executor's `$HOME/.composer/auth.json`, even on cache hits. If exit 70
-    reports missing, unreadable or invalid credentials, ask the user to configure
-    that fixed path. Legacy environment overrides and project-local files are ignored.
-    Never inspect, print or copy the credential yourself.
+3. Vendor-dependent operations require host Python 3 and a readable, valid JSON object
+   at the executor's `$HOME/.composer/auth.json`, even on cache hits. If exit 70
+   reports missing, unreadable or invalid credentials, ask the operator to configure
+   that fixed path. Never search other checkouts, inspect, print, copy or export
+   credentials per invocation. Doctor presence is not validity. Exact unselected
+   `m2t exec -- php -v` needs neither Composer authentication nor a project.
 
 ## Running tests
 
 ### Generic PHP tools (no Magento installation)
 
-Only exact `m2t exec -- php -v` without supplied `--worktree`, `--composer-dir`,
+Start with `m2t exec -- php -v` for a runner-only smoke. Only exact
+`m2t exec -- php -v` without supplied `--worktree`, `--composer-dir`,
 `--write`, `--git` or `--require-coverage-driver` runs runner-only, including
 outside a Composer project. It skips source/vendor/Git/auth mounts and project
 resolution, but still checks Docker, reconciles proven old orphans and uses an
 invocation receipt/lock, container ID verification and safe cleanup. Empty
-supplied selectors do not qualify. Image startup may still take time; elapsed
-image/tool/cleanup stages and skipped phases are logged without a time guarantee.
+supplied selectors do not qualify. Image startup may still take time; stage
+details and skipped phases are logged privately without a time guarantee.
+Silence between bounded stage transitions is not evidence of a hang.
 `m2t exec -- composer validate` and `m2t exec --git -- vendor/bin/grumphp run`
 run argv literally in the selected Composer directory. Use `m2t --worktree /path/to/project exec --composer-dir
 packages/tool -- php -v` for a custom layout; root and `src/` are inferred.
@@ -64,9 +67,9 @@ No PHP/Composer on the host or Magento services are needed. Use an explicit
 `exec` cleans verified-owned disposable volumes on catchable termination and
 attempts a bounded orphan recovery on the next run against the same Docker
 daemon and XDG state directory. It preserves caches, active/referenced resources
-and legacy or ambiguous volumes. Diagnose preserved resources by inspecting
-Docker labels, stopped/running container references and local exec receipts;
-never use a prefix or `docker volume prune` as proof of ownership.
+and legacy or ambiguous volumes. Report preserved ambiguous resources to a
+human/operator; agents must not inspect Docker internals or manually remove
+containers, volumes or shared caches.
 
 By default, source is copied into a disposable volume with no Git metadata or
 host vendor. `--write` explicitly binds the selected project under your UID/GID;
@@ -77,8 +80,10 @@ is mounted. Only vendor **preparation** receives configured Composer auth;
 shared vendor stays read-only and mutable path/script dependencies rebuild each
 invocation. With no lock, dependency preparation is skipped. These are access
 limits, **not** a security sandbox for untrusted project tools. Stages and native
-output stream live to stderr/stdout with original tool status; `exec` does not
-create durable test-run evidence. See README, “Ferramentas PHP genéricas”, for
+tool output are retained in a private host log under
+`$XDG_STATE_HOME/m2t/executions/<id>/output.log`; only a bounded result or error
+appears on stderr. `exec` does not create an `m2t runs` test record. See README,
+“Ferramentas PHP genéricas”, for
 runtime exclusions, failure behavior and examples. Never give `--write --git`
 to a tool without explicitly accepting project and repository edits.
 
@@ -95,7 +100,8 @@ Git/project edits, but m2t never
 stages or selects a fixer. For coverage-dependent gates opt into
 `--require-coverage-driver` and supply `M2T_RUNNER_IMAGE` with enabled Xdebug
 coverage mode or PCOV: the stock image lacks both and no task is disabled.
-Tool streams/progress are live in hooks and CI; see README for risks and limits.
+Tool streams/progress are captured, not streamed, in hooks and CI. Inspect the
+private log on failure; do not interpret the bounded result as the tool's output.
 
 ### Magento unit tests
 
@@ -112,13 +118,16 @@ credentials are used only by the isolated vendor builder. Do not run untrusted
 test code with sensitive files accessible in `/src`.
 
 Image, vendor hit/build, snapshot, PHPUnit output, duration/status and cleanup
-are announced live even without TTY. A zero-test/skipped-only selection exits 64,
+are retained in a private host log and receipt under
+`$XDG_STATE_HOME/m2t/executions/<id>/`. The caller sees a bounded result.
+A zero-test/skipped-only selection exits 64,
 not success; actual PHPUnit failure status is preserved. A host JUnit is written
 only with `--junit`, including on failure if PHPUnit produced it. Unit runs are
 not in `m2t runs` v1. Do not use `m2t reset`/`down` for the unit container:
-normal exit/Ctrl-C removes its anonymous volume. After SIGKILL inspect
-`docker ps -a --filter label=m2t.kind=unit` and remove only the verified orphan
-with `docker rm -f -v <exact-container-name>`. Never bulk-remove active tests.
+normal exit/Ctrl-C removes its anonymous volume. After SIGKILL use read-only
+`m2t doctor` to report a possible leftover, then preserve it and escalate to
+a human/operator: no verified public unit-orphan cleanup command exists, and
+doctor does not prove ownership or authorize deletion.
 
 The worktree and Git index are never written; however, keep the checkout stable
 during the snapshot for reproducible evidence. See README for the permission,
@@ -139,19 +148,23 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
   `--filter X` or `--group slow`.
 - The configuration is `phpunit-rancho.xml.dist` when present, else `phpunit.xml.dist`.
   Override it with `--config <file>` (relative to `src/dev/tests/integration`).
-- By default, stderr names the selection, applicable stage start/result with duration, and
-  for PHPUnit 10+ each test's `Test Started (<id>)` / `Test Passed (<id>)` (or failure
-  outcome) as it occurs, even without a TTY. Native PHPUnit stdout (including failure
-  diffs and totals), `--junit`, `--timings` and exit codes are unchanged. If tracing
-  cannot activate, one `m2t: warning:` line appears and the suite still runs.
+- By default, stderr returns a bounded result or error; selection, stage details,
+  PHPUnit 10+ `Test Started` / outcome events and native PHPUnit diagnostics
+  (including diffs and totals) remain in the private host log, not caller output.
+  `--junit`, `--timings` and exit codes retain their contracts. Tracer warnings
+  also remain in that log; the suite still runs.
 - The exit code is PHPUnit's (0 pass, 1 failures, 2 errors) when PHPUnit ran, or one of
   m2t's own codes below. A new runner image rebuilds vendor and the GraphQL sandbox
   on the first run after an upgrade; subsequent runs reuse them.
 - Prefer focused runs (a module directory plus `--filter`). Every run reinstalls the sandbox
   (`TESTS_CLEANUP=enabled`), which costs about 1–2 minutes before the first test.
-- The first run in a worktree is slower: it may build the runner image and the vendor cache
-  (a few minutes, shared with every worktree that has the same `composer.lock`) and boot the
-  services (under a minute). Do not abort it because it is quiet during `composer install`.
+- The first run may pull/build the image, prepare vendor and boot services.
+  The caller may see a bounded stage transition, not live preparation or test
+  progress. Do not treat silence as a hang, reinstall the skill or reset state
+  merely because cold setup is slow. For integration/GraphQL, correlate the
+  announced run ID with `m2t runs show <id> --json` and `m2t runs verify <id>`;
+  inspect the indicated private log only for a failure or a concrete unresolved
+  stall. Unit/exec have private execution receipts, not `m2t.run` records.
 - Edits to the worktree are always picked up: each run tests a fresh snapshot of it.
 - A whole-suite run in one process can need more than the default 4G of PHP memory. If it dies
   with `Allowed memory size ... exhausted`, rerun with `M2T_PHP_MEMORY_LIMIT=6G` (or `-1`), or
@@ -175,13 +188,17 @@ Every validated integration/GraphQL invocation announces `m2t: run <id>` before
 preparation and keeps private host history in `$XDG_STATE_HOME/m2t/runs` (default
 `~/.local/state/m2t/runs`). Output, timings and attributable JUnit are captured
 without report flags; explicit `--junit`/`--timings` keep their existing exports.
-Native live output/status, locking, readiness and GraphQL restoration/quarantine
-remain authoritative. Registry I/O only warns and never overrides the command exit.
+The functional status, locking, readiness and GraphQL restoration/quarantine
+remain authoritative; failed capture cannot be reported as a verified success.
+Do not read complete successful logs routinely. On failure, inspect the relevant
+log section and widen only as necessary. `runs show/verify/export` retain their
+existing v1 schemas and opt-in log export. Data explicitly requested from a
+separate command (such as SQL result rows) is not operational output.
 
 Shell timing uses civil time (not monotonic), full nanoseconds explicitly truncated
 to milliseconds. Backwards TSV intervals stay signed; unreadable clocks produce
-`invalid` and a generic warning. Benchmark validation rejects both; live progress
-uses `duration unavailable` without changing the functional status. UTC keeps
+`invalid` and a generic warning. Benchmark validation rejects both; the bounded
+result uses `duration unavailable` without changing the functional status. UTC keeps
 `.mmmZ`. Run telemetry failures never fabricate publication; queries instead fail
 with 1 if their required verification clock is unavailable. Batch evidence is
 mandatory: initial failure launches no child; unavailable final evidence yields
@@ -226,35 +243,64 @@ retained, not newly verified success. No old measurement is automatically certif
 | Code | Meaning | Action |
 | --- | --- | --- |
 | 0 | tests passed | Report success. |
-| 1 | test failures | Real test result: read the PHPUnit failure output and fix code or tests. |
-| 2 | PHPUnit error/exception | Usually a test or bootstrap error; read the output. |
+| 1 | test failures | If PHPUnit ran, inspect the relevant section of the indicated private log and fix code or tests; preserve the original status. |
+| 2 | PHPUnit error/exception | If PHPUnit ran, inspect the relevant section of the indicated private log; distinguish test/bootstrap error from preparation failure. |
 | 64 | invalid arguments | Check paths are relative to `src/` and exist (globs quoted). |
 | 65 | not a Magento worktree | `cd` into the worktree or pass `--worktree <path>`. |
 | 69 | service readiness failed (or Docker was lost during readiness) | m2t already restarts only the current instance's AMQP once for the identified cookie `eacces` failure and proves readiness again. Do not blindly retry. Read the redacted state/healthcheck/log diagnostics, cause and attempted action; correct a persistent service or Docker failure before a new run. |
-| 70 | vendor build failed | Missing credentials (ask the user, see above) or Composer error printed above. |
+| 70 | vendor build failed | Missing credentials (ask the user, see above) or Composer failure: consult the indicated private log on demand, not caller output. |
 | 73 | instance busy (`--no-wait`) | Another run in this worktree is in progress. Wait or retry without `--no-wait`. |
 | 76 | platform mismatch | The lock needs a PHP version or extension the runner lacks. Report it; do not edit the lock to work around it. |
 | 78 | configuration error | Docker or Compose missing, daemon unreachable, or a bad `M2T_*` value. |
-| 130 | interrupted | The run was stopped; the next run starts cleanly. |
+| 130 | interrupted | Preserve the bounded result and accessible private log (which may be partial or unavailable); diagnose state before another run. |
 
-Codes 64–78 mean the tests did not run: never report them as test failures or as passes.
+Errors before PHPUnit mean no test passed: retain the actual code, stage and
+accessible absolute host log path (or explicit log-unavailable indication), and
+never call a partial log complete. Codes 64–78 are M2T errors, not proof of a
+test failure or pass; inspect the reported stage to determine whether PHPUnit ran.
+Do not routinely open complete successful logs or request verbose/live output.
 
 ## Instance housekeeping
+
+### Direct sandbox SQL
+
+`m2t db:sql 'SELECT COUNT(*) FROM catalog_product_entity'` reads the existing
+worktree integration database; `m2t --worktree /path/to/worktree db:sql --scope
+graphql --sandbox-id job-1 'SELECT 1'` selects an existing functional token.
+Without the token, GraphQL uses its default functional instance. Use
+`m2t db:sql < query.sql` for sensitive SQL (argv may enter shell history).
+MariaDB XML includes the query in the `statement` attribute of stdout; stdin
+does not hide that requested output. Protect or redirect stdout accordingly.
+One literal argument or non-interactive stdin is required, never both.
+Results are MariaDB XML result sets on stdout (SQL NULL has `xsi:nil="true"`,
+distinct from text `NULL`); bounded operational status alone is on stderr.
+The CLI uses only the sandbox's database-scoped `magento` account, never root;
+it does not start or reset services. `--no-wait` returns busy status 73.
+Failed SQL returns the client's status without echoing raw diagnostics or
+retaining a SQL log; earlier DML/DDL may persist. Integration reset may discard
+manual changes. GraphQL SQL marks READY state DIRTY *before* sending even
+SELECT, so normal `m2t graphql` verification/recovery is required afterwards.
 
 ```sh
 m2t status          # every instance: running/stopped/busy, last run, vendor key, orphaned
 m2t reset           # discard this worktree's database, sandbox, generated code, test modules
 m2t down            # remove this worktree's instance entirely (keeps the shared vendor cache)
-m2t gc              # remove instances whose worktree was deleted, and unused vendor caches
-m2t gc --idle 12h   # also remove instances with no run in 12 hours
+m2t gc              # potentially removes deleted-worktree instances and unused vendor caches
+m2t gc --idle 12h   # potentially removes idle instances; operator-approved housekeeping only
 ```
 
-- Run `m2t reset` after an interrupted run, or when failures mention a broken or half-installed
-  sandbox, before concluding the code is wrong. Then rerun.
-- When you finish with a worktree you are about to delete, run `m2t down` first (or rely on
-  `m2t gc` later).
-- Each live instance holds about 1.5 GB of RAM. Do not leave many idle; `m2t gc --idle` reclaims
-  them. Never remove instances that `m2t status` shows as `busy`: they belong to another run.
+- After timeout/interruption or a possible orphan, inspect the bounded result
+  and indicated private log on demand,
+  read-only `m2t doctor` and `m2t status` for the selected checkout; for
+  integration/GraphQL inspect `m2t runs show <id> --json`. Only a subsequent
+  exec may reconcile proven exec volumes. Separate pre-run failures from test
+  failures; preserve original logs and status, never claim tests ran on error.
+- Use scoped `m2t reset`/`m2t down` only when a broken selected instance is
+  evidenced and state discard is authorized. Coordinate teardown with the
+  worktree owner; never remove another worker's instance or shared cache.
+- Each live instance holds about 1.5 GB of RAM. Coordinate optional `m2t gc`
+  with owners; never use it as a timeout/orphan recovery action or discard busy
+  instances belonging to another run.
 
 ## Rules
 
@@ -265,8 +311,9 @@ m2t gc --idle 12h   # also remove instances with no run in 12 hours
   ignores those files.
 - Do not run `composer install` in the worktree for m2t's sake; m2t builds and shares vendor.
 - Do not pass absolute paths outside the worktree's `src/` as test paths.
-- If the same test passes in CI but fails only under m2t, rerun once after `m2t reset`; if it
-  still fails, report it with the output instead of changing the test to suit the environment.
+- If a test passes in CI but fails under m2t, compare the relevant private log and
+  diagnostics first. Reset only for a proven broken sandbox with authorized
+  state discard; otherwise report the difference without weakening the test.
 # Functional GraphQL tests
 
 When a Rancho API-functional GraphQL test is relevant, use `m2t graphql

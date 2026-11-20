@@ -36,3 +36,21 @@ setup() {
   run /m2t/bin/m2t-run --invalid
   [[ $status == 64 && ! -e /m2t/out/run.tuple ]]
 }
+
+@test "integration JUnit requires an executable testcase, not a root count or skipped-only selection" {
+  local report="$BATS_TEST_TMPDIR/junit.xml"
+  printf '%s\n' '<?xml version="1.0"?><testsuites/>' >"$report"
+  run /m2t/bin/m2t-junit-executable "$report"
+  [[ $status == 1 ]]
+  printf '%s\n' '<testsuites tests="1"><testsuite><testcase name="skip"><skipped/></testcase></testsuite></testsuites>' >"$report"
+  run /m2t/bin/m2t-junit-executable "$report"
+  [[ $status == 1 ]]
+  printf '%s\n' '<testsuites><testsuite tests="1"><testcase name="pass"/></testsuite></testsuites>' >"$report"
+  run /m2t/bin/m2t-junit-executable "$report"
+  [[ $status == 0 ]]
+  printf '%s\n' 'broken XML' >"$report"
+  run /m2t/bin/m2t-junit-executable "$report"
+  [[ $status == 1 ]]
+  run /m2t/bin/m2t-junit-executable "$BATS_TEST_TMPDIR/missing.xml"
+  [[ $status == 1 ]]
+}

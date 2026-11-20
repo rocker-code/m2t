@@ -10,6 +10,13 @@ setup() {
   cd "$BATS_TEST_TMPDIR/project/src/nested"
 }
 
+exec_log() {
+  local result=${stderr:-$output} path
+  path=${result##*'log '}
+  [[ $path == /* && -f $path ]] || return 1
+  printf '%s' "$path"
+}
+
 @test "locked exec rejects absent and invalid fixed auth after recovery but before image or source" {
   printf '{"packages":[]}' >"$BATS_TEST_TMPDIR/project/composer.lock"
   export M2T_RUNNER_IMAGE=m2t-exec:stub
@@ -24,13 +31,15 @@ setup() {
   rm "$HOME/.composer/auth.json"
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 70 ]
-  [[ "$stderr" == *'$HOME/.composer/auth.json'* && "$stderr" != *SENTINEL* ]]
+  [[ "$stderr" == *'exit 70'* && "$stderr" != *SENTINEL* ]]
+  grep -F '$HOME/.composer/auth.json' "$(exec_log)"
   ! grep -Eq '^(image|run|volume create)' "$DOCKER_LOG"
   [ "$(find "$XDG_STATE_HOME/m2t/exec-receipts" -type f | wc -l)" -eq 0 ]
   printf 'not-json-SENTINEL' >"$HOME/.composer/auth.json"
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 70 ]
-  [[ "$stderr" == *'valid JSON object'* && "$stderr" != *SENTINEL* ]]
+  [[ "$stderr" == *'exit 70'* && "$stderr" != *SENTINEL* ]]
+  grep -F 'valid JSON object' "$(exec_log)"
   ! grep -Eq '^(image|run|volume create)' "$DOCKER_LOG"
 }
 
@@ -59,7 +68,9 @@ setup() {
     exit 1'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 70 ]
-  [[ "$stderr" == *'exec recovery: removed'* && "$stderr" == *'$HOME/.composer/auth.json'* ]]
+  [[ "$stderr" == *'exit 70'* ]]
+  grep -F 'exec recovery: removed' "$(exec_log)"
+  grep -F '$HOME/.composer/auth.json' "$(exec_log)"
   grep -q "^volume rm $volume$" "$DOCKER_LOG"
   ! grep -Eq '^(image|run|volume create)' "$DOCKER_LOG"
   [ ! -e "$XDG_STATE_HOME/m2t/exec-receipts/$token" ]
@@ -89,9 +100,14 @@ exit 1'
   cd "$BATS_TEST_TMPDIR"
   run --separate-stderr "$M2T_BIN" exec -- php -v
   [ "$status" -eq 0 ]
-  [ "$output" = 'PHP 8.3.0 (cli)' ]
-  [[ $stderr == *'project, source copy, vendor and coverage skipped'* ]]
-  [[ $stderr == *'exec image: done'* && $stderr == *'exec tool: done'* && $stderr == *'exec cleanup: done'* ]]
+  [[ $output != *'PHP 8.3.0'* && $stderr == *'M2T: passed'* ]]
+  log=$(exec_log)
+  grep -Fx 'PHP 8.3.0 (cli)' "$log"
+  grep -F 'project, source copy, vendor and coverage skipped' "$log"
+  grep -F 'exec image: done' "$log"
+  grep -F 'exec tool: done' "$log"
+  grep -F 'exec cleanup: done' "$log"
+  grep -Fx 'status=0' "${log%/*}/result"
   grep -Fx '<-w>' "$DOCKER_TOOL_ARGS"
   grep -Fx '</home/exec>' "$DOCKER_TOOL_ARGS"
   ! grep -E '/project|/source|COMPOSER_AUTH|/m2t/vendor|/var/run/docker.sock' "$DOCKER_TOOL_ARGS"
@@ -100,7 +116,8 @@ exit 1'
   export TOOL_STATUS=19
   run --separate-stderr "$M2T_BIN" exec -- php -v
   [ "$status" -eq 19 ]
-  [[ $stderr == *'exec tool: failed'* ]]
+  [[ $stderr == *'stage exec tool | exit 19'* ]]
+  grep -F 'exec tool: failed' "$(exec_log)"
   ! grep -q '^rm -f ' "$DOCKER_LOG"
 }
 
@@ -150,7 +167,8 @@ exit 1'
   cd "$BATS_TEST_TMPDIR"
   run --separate-stderr "$M2T_BIN" exec -- php -v
   [ "$status" -eq 19 ]
-  [[ $stderr == *'cidfile absent or unverified'* ]]
+  [[ $stderr == *'exit 19'* ]]
+  grep -F 'cidfile absent or unverified' "$(exec_log)"
   ! grep -q '^rm -f ' "$DOCKER_LOG"
   export COLLISION=1
   run --separate-stderr "$M2T_BIN" exec -- php -v
@@ -163,7 +181,8 @@ exit 1'
   [ "$status" -eq 64 ]
   run --separate-stderr "$M2T_BIN" exec --composer-dir . -- php -v
   [ "$status" -eq 78 ]
-  [[ $stderr == *'(Composer: .)'* ]]
+  [[ $stderr == *'exit 78'* ]]
+  grep -F '(Composer: .)' "$(exec_log)"
   [ ! -e "$DOCKER_LOG" ]
 }
 
@@ -172,20 +191,20 @@ exit 1'
   printf '{"name":"fixture/src"}\n' >"$BATS_TEST_TMPDIR/project/src/composer.json"
   run "$M2T_BIN" exec --composer-dir src -- php -v
   [ "$status" -eq 78 ]
-  [[ $output == *'(Composer: src)'* ]]
+  grep -F '(Composer: src)' "$(exec_log)"
   run "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --composer-dir packages/tool -- php -v
   [ "$status" -eq 78 ]
-  [[ $output == *'(Composer: packages/tool)'* ]]
+  grep -F '(Composer: packages/tool)' "$(exec_log)"
 }
 
 @test "exec rejects ambiguous, escaping and missing Composer selection without Docker" {
   rm "$BATS_TEST_TMPDIR/project/composer.json"
   run "$M2T_BIN" exec --composer-dir packages/tool -- php -v
   [ "$status" -eq 64 ]
-  [[ $output == *'--composer-dir'* ]]
+  grep -F -- '--composer-dir' "$(exec_log)"
   run "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --composer-dir ../../.. -- php -v
   [ "$status" -eq 64 ]
-  [[ $output == *'escapes the project'* ]]
+  grep -F 'escapes the project' "$(exec_log)"
   run "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --composer-dir absent -- php -v
   [ "$status" -eq 64 ]
   [ ! -e "$DOCKER_LOG" ]
@@ -282,8 +301,10 @@ exit 1'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" \
     exec -- php -r 'echo $argv[1];' 'a;$(echo injected) "two words"'
   [ "$status" -eq 19 ]
-  [ "$output" = tool-output ]
-  [[ $stderr == *'exec tool: failed'* && $stderr == *'exec cleanup: done'* ]]
+  [[ $output != *tool-output* && $stderr == *'stage exec tool | exit 19'* ]]
+  grep -Fx tool-output "$(exec_log)"
+  grep -F 'exec tool: failed' "$(exec_log)"
+  grep -F 'exec cleanup: done' "$(exec_log)"
   grep -Fx '<a;$(echo injected) "two words">' "$DOCKER_ARGS"
   ! grep -E '^compose ' "$DOCKER_LOG"
   ! grep -q 'injected' "$stderr"
@@ -291,18 +312,19 @@ exit 1'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" \
     exec -- php -r 'exit(19);'
   [ "$status" -eq 19 ]
-  [[ $stderr == *'exec cleanup: failed'* && $stderr == *'status 19'* ]]
+  [[ $stderr == *'exit 19'* ]]
+  grep -F 'exec cleanup: failed' "$(exec_log)"
   unset FAIL_CLEANUP
   export TOOL_COLLISION=1
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 125 ]
-  [[ $stderr == *'cidfile absent or unverified'* ]]
+  grep -F 'cidfile absent or unverified' "$(exec_log)"
   ! grep -q '^rm -f ' "$DOCKER_LOG"
   unset TOOL_COLLISION
   export MALFORMED_CID=1
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 19 ]
-  [[ $stderr == *'cidfile absent or unverified'* ]]
+  grep -F 'cidfile absent or unverified' "$(exec_log)"
   ! grep -q '^rm -f ' "$DOCKER_LOG"
 }
 
@@ -335,12 +357,12 @@ esac
 exit 1'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 78 ]
-  [[ $stderr == *'unverified volume creation'* ]]
+  grep -F 'unverified volume creation' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
   export STUB_MATCH=1
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 78 ]
-  [[ $stderr == *'volume predates creation'* ]]
+  grep -F 'volume predates creation' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
 }
 
@@ -360,7 +382,7 @@ esac
 exit 1'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 78 ]
-  [[ $stderr == *'no verified receipt'* ]]
+  grep -F 'no verified receipt' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
 }
 
@@ -405,7 +427,7 @@ esac
 exit 1'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 78 ]
-  [[ $stderr == *'cannot record verified volume'* ]]
+  grep -F 'cannot record verified volume' "$(exec_log)"
   [ "$(cat "$BATS_TEST_TMPDIR/mv-count")" -eq 2 ]
   receipt="$XDG_STATE_HOME/m2t/exec-receipts/$(cat "$BATS_TEST_TMPDIR/token")"
   [ ! -e "$receipt" ]
@@ -413,7 +435,7 @@ exit 1'
   # Even a later invocation cannot recover a volume with no persisted row.
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 78 ]
-  [[ $stderr == *'no verified receipt'* ]]
+  grep -F 'no verified receipt' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
 }
 
@@ -457,13 +479,13 @@ esac
 exit 1'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 78 ]
-  [[ $stderr == *'cannot record verified volume'* ]]
+  grep -F 'cannot record verified volume' "$(exec_log)"
   receipt="$XDG_STATE_HOME/m2t/exec-receipts/$(cat "$BATS_TEST_TMPDIR/token")"
   [ ! -e "$receipt" ]
   ! grep -q '^volume rm ' "$DOCKER_LOG"
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
   [ "$status" -eq 78 ]
-  [[ $stderr == *'no verified receipt'* ]]
+  grep -F 'no verified receipt' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
 }
 

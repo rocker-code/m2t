@@ -59,7 +59,8 @@ stub_readiness() {
   [ "$status" -eq 0 ]
   [ "$(wc -l <"$BATS_TEST_TMPDIR/attempts")" -eq 2 ]
   [ "$(cat "$BATS_TEST_TMPDIR/restarts")" = restart ]
-  [[ $stderr == *'services ready after recovery'* ]]
+  [[ $stderr != *'services ready after recovery'* ]]
+  grep -q 'services ready after recovery' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   [[ $stderr != *'error:'* ]]
   grep -q -- 'compose -p m2t-readiness-smoke -f /code/skills/m2t-integration-tests/scripts/compose/instance.yaml restart amqp' "$DOCKER_LOG"
   [ -e "$BATS_TEST_TMPDIR/recorded" ]
@@ -72,10 +73,11 @@ stub_readiness() {
   [ "$status" -eq 69 ]
   [ "$(wc -l <"$BATS_TEST_TMPDIR/attempts")" -eq 2 ]
   [ "$(wc -l <"$BATS_TEST_TMPDIR/restarts")" -eq 1 ]
-  [[ $stderr == *'AMQP Erlang cookie unreadable (eacces)'* ]]
-  [[ $stderr == *'recovery attempted: amqp restart x1'* ]]
-  [[ $stderr == *'services phase failed after '*'s;'* ]]
-  [[ $stderr == *'services phase failed (status 69)'* ]]
+  [[ $stderr != *'AMQP Erlang cookie unreadable (eacces)'* ]]
+  grep -q 'AMQP Erlang cookie unreadable (eacces)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
+  grep -q 'recovery attempted: amqp restart x1' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
+  grep -Eq 'services phase failed after [0-9.]+s;' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
+  grep -q 'services phase failed (status 69)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   grep -q $'^services\t[0-9.]*\t69$' "$BATS_TEST_TMPDIR/phases.tsv"
   ! grep -q '^snapshot\|^runner_wall' "$BATS_TEST_TMPDIR/phases.tsv"
   ! grep -q '/m2t/out/\|m2t-sync\|m2t-run' "$DOCKER_LOG"
@@ -87,12 +89,13 @@ stub_readiness() {
   export SCENARIO=db
   run --separate-stderr m2t_cmd_test app/code/Test
   [ "$status" -eq 69 ]
-  [[ $stderr == *'db: state=running health=unhealthy'* ]]
-  [[ $stderr == *'last healthcheck output:'* ]]
-  [[ $stderr == *'recovery attempted: none'* ]]
+  [[ $stderr != *'db: state=running health=unhealthy'* ]]
+  grep -q 'db: state=running health=unhealthy' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
+  grep -q 'last healthcheck output:' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
+  grep -q 'recovery attempted: none' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   [[ $stderr != *'hidden-secret'* && $stderr != *'very-secret'* && $stderr != *'log-token'* ]]
-  [[ $stderr == *'MARIADB_ROOT_PASSWORD=[REDACTED]'* ]]
-  [[ $stderr == *'M2T_DB_PASSWORD=[REDACTED]'* ]]
+  grep -Fq 'MARIADB_ROOT_PASSWORD=[REDACTED]' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
+  grep -Fq 'M2T_DB_PASSWORD=[REDACTED]' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   [ ! -e "$BATS_TEST_TMPDIR/restarts" ]
 }
 
@@ -142,7 +145,8 @@ stub_readiness() {
   source "$M2T_SCRIPTS/lib/cli.sh"
   run --separate-stderr m2t_cmd_test app/code/Test
   [ "$status" -eq 78 ]
-  [[ $stderr == *'cannot reach the Docker daemon'* ]]
+  [[ $stderr != *'cannot reach the Docker daemon'* ]]
+  grep -q 'cannot reach the Docker daemon' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   ! grep -q ' up -d ' "$DOCKER_LOG"
 }
 
