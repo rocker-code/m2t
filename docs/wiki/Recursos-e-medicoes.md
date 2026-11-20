@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Recursos e medições
 
 Valores observados no repositório do Rancho (Magento 2.4.8-p4), numa máquina Linux com 4 núcleos
@@ -19,4 +17,3 @@ e 16 GB:
 Duas suítes inteiras **simultâneas** numa máquina de 16 GB chegam perto do limite de memória.
 Para economizar: `M2T_SEARCH_HEAP=384m`, menos instâncias ociosas (`m2t gc --idle`), ou rodar a
 suíte por partes.
-

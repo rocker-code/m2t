@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Imagem do runner e pipeline
 
 O workflow `runner-image` do GitHub Actions roda em todo push e pull request:
@@ -31,4 +29,3 @@ build de vendor** (uma vez por lock). Tags móveis como `:main` não são atuali
 rode `docker pull` quando quiser a versão nova.
 
 Para publicar uma versão: `git tag v1.0.0 && git push origin v1.0.0`.
-

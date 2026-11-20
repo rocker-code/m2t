@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Como funciona
 
 ```text
@@ -34,4 +32,3 @@
 
 As decisões de projeto e os experimentos que as embasaram estão em
 `openspec/changes/integration-test-runner-per-worktree/design.md`.
-

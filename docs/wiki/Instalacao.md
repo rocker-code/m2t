@@ -1,12 +1,10 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Instalação
 
 ### Caminho padrão: instalação global via curl
 
-O contrato abaixo depende da entrega de #31 na `main`; não pressupõe que os
-scripts já estejam publicados. Depois de verificada a entrega, este é o caminho
-principal para novos usuários. A skill continua sendo `m2t-integration-tests`.
+Os scripts de instalação e atualização global estão disponíveis na `main`.
+Este é o caminho principal para novos usuários. A skill continua sendo
+`m2t-integration-tests`.
 
 Linux com Docker Engine, Compose v2 e permissão de uso do Docker, Bash, Python 3,
 Git, curl e coreutils. Para este repositório privado, autentique o GitHub CLI
@@ -160,7 +158,7 @@ imagem, cache, instância ou log, e as execuções de teste nunca as veem.
 
 ```sh
 m2t --help        # lista comandos e códigos de saída
-m2t status        # "m2t: no instances" numa máquina nova
+m2t status        # mostra as instâncias acessíveis pelo Docker
 ```
 
 ### Atualizar e desinstalar

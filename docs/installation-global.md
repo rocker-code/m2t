@@ -2,9 +2,8 @@
 
 A distribuição é por usuário Linux. Instala CLI, scripts, Compose e a skill própria
 uma vez para todos os projetos; cada worktree mantém o isolamento já existente.
-Os comandos abaixo estarão disponíveis depois que a implementação for incorporada
-em `main` e a imagem da mesma revisão for publicada. Uma imagem ainda não publicada
-faz a instalação falhar sem trocar a versão ativa.
+Os comandos estão disponíveis na `main`. O instalador exige uma imagem publicada
+para a mesma revisão; se ela faltar, falha sem trocar a versão ativa.
 
 ## Pré-requisitos e acesso privado
 

@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Ferramentas PHP genéricas (`m2t exec`)
 
 Sem PHP/Composer no host ou serviços Magento, execute um argv literal no diretório Composer:
@@ -33,9 +31,10 @@ o vendor compartilhado fica somente-leitura, e um vendor ausente do checkout nã
 mutáveis constroem vendor descartável em **cada** invocação; somente entradas
 locked comprovadamente compatíveis usam cache. Sem lock, não há instalação e o
 vendor do host é mascarado quando presente. Preparação com falha interrompe antes
-da ferramenta. Saída nativa, stdin, código de saída e interrupção são preservados;
-etapas de projeto/imagem/cópia/vendor/acesso/Git/processo/limpeza aparecem ao vivo
-no stderr, inclusive em pipe/CI, sem imprimir argv ou auth. O processo não registra
+da ferramenta. Argumentos literais, stdin, código de saída e interrupção são preservados;
+saída nativa e etapas de projeto/imagem/cópia/vendor/acesso/Git/processo/limpeza ficam
+no log privado persistente; o retorno em pipe/CI é limitado ao resultado, sem imprimir
+argv ou auth. O processo não registra
 histórico `m2t runs` v1. Verifique UID/userns e permissões do volume em Docker rootless.
 `m2t gc` remove também caches genéricos de vendor sem uso, mas preserva uma
 invocação em curso por lock; volumes descartáveis saem ao terminar `exec`.

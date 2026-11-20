@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Fluxos comuns
 
 **Várias worktrees em paralelo.** Cada worktree tem sua instância, então basta rodar. Duas
@@ -34,4 +32,3 @@ docker compose -p <instância> ps
 docker compose -p <instância> logs db                      # ou search, amqp, runner
 docker exec -it <instância>-runner-1 bash                  # cópia da worktree em /app
 ```
-

@@ -16,7 +16,7 @@ gh auth refresh -h github.com -s read:packages
 gh auth token | docker login ghcr.io -u "$(gh api user -q .login)" --password-stdin
 ```
 
-Instale a versão da `main`, com CLI global e skill para Codex e OpenCode:
+Instale a versão da `main`, com CLI global e skill para OpenCode:
 
 ```sh
 curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
@@ -53,6 +53,8 @@ m2t test app/code/Vendor/Module/Test/Integration --filter NomeDoTeste
 Os caminhos de teste são relativos a `src/`. A primeira execução prepara a
 imagem, vendor e serviços; aguarde a preparação. A limpeza/reinstalação segue a
 configuração da suíte do projeto, preservando o resultado nativo do PHPUnit.
+O terminal retorna um resumo; estágios, progresso e diagnósticos ficam no log
+privado da execução. Consulte o ID com `m2t runs show <id> --json`.
 
 ```sh
 m2t unit app/code/Vendor/Module/Test/Unit
@@ -79,6 +81,7 @@ antes de executar ferramentas que alteram arquivos ou Git.
 - [Wiki e requisitos](https://github.com/rocker-code/m2t/wiki/Home)
 - [Uso diário e lotes](https://github.com/rocker-code/m2t/wiki/Uso-diario)
 - [Ferramentas PHP e hooks](https://github.com/rocker-code/m2t/wiki/Ferramentas-PHP-e-hooks)
+- [SQL no sandbox existente](https://github.com/rocker-code/m2t/wiki/SQL-no-sandbox)
 - [GraphQL e suas limitações](https://github.com/rocker-code/m2t/wiki/GraphQL)
 - [Comandos](https://github.com/rocker-code/m2t/wiki/Comandos), [configuração](https://github.com/rocker-code/m2t/wiki/Configuracao) e [diagnóstico](https://github.com/rocker-code/m2t/wiki/Solucao-de-problemas)
 - [Skill para agentes](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md) · [Desenvolvimento](https://github.com/rocker-code/m2t/wiki/Desenvolvimento)

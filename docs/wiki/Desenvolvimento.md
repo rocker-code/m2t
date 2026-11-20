@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Desenvolvimento
 
 ```text
@@ -29,4 +27,3 @@ tests/live/no-credentials.sh ~/.composer/auth.json [log...]   # nenhuma credenci
 
 Mudou algo em `runner/`? No modo clone, a próxima execução constrói a imagem nova sozinha. Para
 publicar, faça merge na `main` ou crie uma tag `v*`.
-

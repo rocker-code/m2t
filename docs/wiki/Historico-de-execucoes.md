@@ -1,14 +1,26 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Histórico de execuções
 
 `test` e `graphql` anunciam `m2t: run <id>` no stderr antes da preparação.
+O retorno operacional é limitado: detalhes de preparação, PHPUnit e progresso
+por teste ficam somente no log privado. Em falha, o resumo informa fase,
+código e caminho absoluto do log quando disponível. Não existe modo verboso.
+`unit` e `exec` mantêm logs e recibos privados separados em
+`$XDG_STATE_HOME/m2t/executions/<id>/`, fora de `m2t runs`; não são registros
+`m2t.run` e não aparecem em `runs show`/`runs export`. Consulte esses logs
+sob demanda em caso de erro, não automaticamente após cada sucesso.
+**Contrato para consumidores (#39 e repositórios dependentes):** não analise
+stdout/stderr operacional como progresso ou resultado de testes. Use o resumo
+`M2T:`, `m2t runs show <id> --json` para dados estruturados, `runs verify` para
+integridade e exporte logs somente com `--include-logs` quando necessário.
+Resultados explicitamente solicitados como dados (`db:sql`) não são logs
+operacionais e mantêm seu contrato próprio.
 O registro sempre ativo fica em `$XDG_STATE_HOME/m2t/runs/<id>` (padrão:
 `~/.local/state/m2t/runs`), fora dos volumes e da worktree. Inclui saída combinada
 (`output.log`), timings e o JUnit que puder ser atribuído àquela execução, mesmo
 sem `--junit`/`--timings`. Essas opções continuam exportando para seus destinos.
-Diretórios são privados (`0700`), arquivos de evidência `0600`. Falhas de telemetria
-só avisam: não substituem o status original nem tornam evidência ausente um sucesso.
+Diretórios são privados (`0700`), arquivos de evidência `0600`. Falhas de gravação
+ou finalização não transformam um comando com falha em sucesso nem permitem
+declarar uma execução sem log completo como validada.
 
 ```sh
 m2t test --tag issue=12 --tag workflow_run=wf-example app/code/Vendor/Module/Test/Integration
@@ -59,4 +71,3 @@ Checksums provam consistência dos bytes, **não autenticidade nem suficiência*
 `down`, `reset` e `gc` normal preservam o histórico. Não há retenção automática.
 `gc --runs-older-than` é a limpeza explícita: só registros terminais antigos e
 desbloqueados, nunca `detached`/`incomplete` ou um CLI ativo; não remove instâncias.
-

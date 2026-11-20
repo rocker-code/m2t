@@ -1,5 +1,3 @@
-> Fontes preparadas para a Wiki; publicação e links remotos ainda não verificados.
-
 ## Uso com agentes
 
 Com a skill instalada (opção A), o agente sabe:
@@ -14,4 +12,3 @@ Com a skill instalada (opção A), o agente sabe:
 Basta pedir naturalmente, por exemplo: *"rode os testes de integração do módulo Club"* ou
 *"rode o FavoriteFlowTest"*. Vários agentes, cada um na sua worktree, podem fazer isso ao mesmo
 tempo.
-

@@ -82,9 +82,10 @@ invocation. With no lock, dependency preparation is skipped. These are access
 limits, **not** a security sandbox for untrusted project tools. Stages and native
 tool output are retained in a private host log under
 `$XDG_STATE_HOME/m2t/executions/<id>/output.log`; only a bounded result or error
-appears on stderr. `exec` does not create an `m2t runs` test record. See README,
-“Ferramentas PHP genéricas”, for
-runtime exclusions, failure behavior and examples. Never give `--write --git`
+appears on stderr. `exec` does not create an `m2t runs` test record. The
+[PHP tools reference](https://github.com/rocker-code/m2t/wiki/Ferramentas-PHP-e-hooks)
+has more examples; the access and isolation rules needed to operate offline
+are in this skill. Never give `--write --git`
 to a tool without explicitly accepting project and repository edits.
 
 For an opt-in GrumPHP pre-commit gate, run `m2t hooks install` in the consumer
@@ -130,8 +131,9 @@ a human/operator: no verified public unit-orphan cleanup command exists, and
 doctor does not prove ownership or authorize deletion.
 
 The worktree and Git index are never written; however, keep the checkout stable
-during the snapshot for reproducible evidence. See README for the permission,
-credential and `/src` visibility limits.
+during the snapshot for reproducible evidence. Keep the permission, credential
+and `/src` visibility limits described above; see
+[daily use](https://github.com/rocker-code/m2t/wiki/Uso-diario) for further details.
 
 Run from anywhere inside the worktree. Test paths are relative to the worktree's `src/`, not to
 the current directory.
@@ -320,6 +322,8 @@ When a Rancho API-functional GraphQL test is relevant, use `m2t graphql
 --adapter rancho <path-relative-to-src>` with optional `--filter`, `--junit`,
 `--timings` and a unique CI `--sandbox-id`. Start with the narrowest test;
 do not treat service startup or zero discovered tests as a passing test.
-Read the repository README GraphQL section for sandbox preparation, safe
-cleanup, diagnostics and the pending published-image delivery gate. `m2t test`
+See the [GraphQL reference](https://github.com/rocker-code/m2t/wiki/GraphQL)
+for sandbox preparation, safe cleanup, diagnostics and the published-image
+delivery gate; keep the essential selection and cleanup limits in this skill.
+`m2t test`
 remains the integration command; its reset default has not changed.
