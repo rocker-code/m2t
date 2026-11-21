@@ -2,13 +2,13 @@
 
 ## 1. Diagnose resources without granting cleanup authority
 
-- [ ] 1.1 Separate observed categories from probe/metadata/liveness uncertainty in `cmd_doctor.sh`. Preserve read-only lock probing, distinguish free/held/unavailable/error, and add category-specific explanations and redacted references. Extend `tests/cli/doctor.bats` for T1–T3 and T5 below.
-- [ ] 1.2 Aggregate `resources` separately from `selected-resources`. Validate ownership before selecting, keep unattributable uncertainty fail-closed, and preserve the overall summary and exit policy. Extend `tests/cli/doctor.bats` for T3, T4 and T6, including failed inventory in a selected checkout.
-- [ ] 1.3 Update the doctor subsection of `skills/m2t-integration-tests/SKILL.md` with the separate results and documented correlation (source/filter, full private identity, C ordering, representative row and retry if changed). Confirm the documented exit behavior and local-only lookup against T4–T6.
+- [x] 1.1 Separate observed categories from probe/metadata/liveness uncertainty in `cmd_doctor.sh`. Preserve read-only lock probing, distinguish free/held/unavailable/error, and add category-specific explanations and redacted references. Extend `tests/cli/doctor.bats` for T1–T3 and T5 below.
+- [x] 1.2 Aggregate `resources` separately from `selected-resources`. Validate ownership before selecting, keep unattributable uncertainty fail-closed, and preserve the overall summary and exit policy. Extend `tests/cli/doctor.bats` for T3, T4 and T6, including failed inventory in a selected checkout.
+- [x] 1.3 Update the doctor subsection of `skills/m2t-integration-tests/SKILL.md` with the separate results and documented correlation (source/filter, full private identity, C ordering, representative row and retry if changed). Confirm the documented exit behavior and local-only lookup against T4–T6.
 
 ## 2. Verify the integrated CLI behavior
 
-- [ ] 2.1 Run the focused doctor and adjacent cleanup regression tests, then the repository-required Bash lint and CLI/runner suite as described below. Record exact candidate commands/results and requirement-to-code-to-test evidence; do not substitute the baseline for passing candidate tests. Run strict OpenSpec validation on the active change.
+- [x] 2.1 Run the focused doctor and adjacent cleanup regression tests, then the repository-required Bash lint and CLI/runner suite as described below. Record exact candidate commands/results and requirement-to-code-to-test evidence; do not substitute the baseline for passing candidate tests. Run strict OpenSpec validation on the active change.
 
 ## Baseline and planning handoff
 
@@ -34,7 +34,7 @@
 
 ## Acceptance evidence matrix
 
-All candidate results below are pending implementation.
+See the implementation verification below for candidate results.
 
 | Issue | Requirement and risk | Plan / proving test |
 | --- | --- | --- |
@@ -56,3 +56,16 @@ All candidate results below are pending implementation.
 
 - The coordinator arranges independent plan review at the exact committed proposal revision before handing off the writer reservation to fresh Apply. Preserve the reservation until that explicit handoff.
 - After candidate verification, sync and archive only this validated delta through the established OpenSpec workflow.
+
+## Implementation verification
+
+OpenSpec 2.1.1 does not provide an automated implementation verifier. Behavioral verification used the real `bin/m2t doctor` CLI and the following mapping, with unchanged neighboring cleanup commands:
+
+| Scenarios | Implementation | Proof in `tests/cli/doctor.bats` |
+| --- | --- | --- |
+| T1–T2 | Instance observations and `m2t_doctor_lock` distinguish free, held and running | Free-lock, held-lock, and running/stopped jobs cases; lock contents and metadata unchanged |
+| T3–T4 | Instance/ownership grouping across sources, canonical-worktree validation and separate outcomes | Unsafe/missing/error locks, failed worktree probes, foreign/A/B selection, conflicting and unresolved origins |
+| T5 | Independent cache, vendor-build and exec-reference probes; C-sorted private inventory identities | Dual-labeled volume, broad-list failure and ambiguous IDs, stopped and transitional jobs, failed/malformed exec references, redaction and stable ordinals |
+| T6 | Global essential failure still returns 78, no selected conclusion outside Magento, read-only probe allowlist | Explicit/implicit/outside selections, invalid usage and worktree, missing daemon, and fixture/lock checks |
+
+Pre-archive checks in the reserved checkout: `tests/run.sh tests/cli/doctor.bats tests/cli/help.bats tests/cli/status.bats tests/cli/gc.bats tests/cli/exec.bats` passed 63/63; `tests/run.sh` passed 307/307; CI's Bash ShellCheck selection and options passed with ShellCheck 0.11.0; `bash tests/live/doctor.sh` confirmed the isolated live fixtures were unchanged and identifiers were not disclosed. Strict validation: `openspec validate fix-doctor-resource-diagnostics --strict`. Final clean-commit evidence is tracked outside the commit.

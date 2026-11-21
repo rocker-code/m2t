@@ -29,6 +29,41 @@ Doctor never builds, pulls, removes, tests or creates state; it does not prove
 that a containerless volume is orphaned. Preserve ambiguous or active resources;
 only the CLI reconciles proven exec-volume orphans on a later exec.
 
+`resources` is global; `selected-resources` applies only when a Magento worktree
+is selected. If an uncertainty can be ruled out for that worktree,
+`selected-resources` can be `OK` while global `resources` is `UNKNOWN`. The
+summary is still `FAIL` and the command exits 78. Stopped containers, free locks
+and possible leftovers are observations, not proof of idleness or permission to
+clean up. Investigate `UNKNOWN` with the read-only action shown in the report.
+
+To correlate a resource reference such as `instance-volume #2`, run the matching
+listing locally on the **same Docker context**, with Bash `pipefail`. Check the
+listing succeeds before using an ordinal:
+
+```bash
+set -o pipefail
+# instance-container
+docker ps -a --no-trunc --filter label=m2t.instance --format '{{.ID}}' | LC_ALL=C sort | nl -ba
+# instance-volume (do not exclude volumes with an additional cache label)
+docker volume ls --filter label=m2t.instance --format '{{.Name}}' | LC_ALL=C sort | nl -ba
+# instance-network
+docker network ls --no-trunc --filter label=m2t.instance --format '{{.ID}}' | LC_ALL=C sort | nl -ba
+# unit or vendor-build (set kind to the source shown)
+kind=unit
+docker ps -a --no-trunc --filter "label=m2t.kind=$kind" --format '{{.ID}}' | LC_ALL=C sort | nl -ba
+# exec, vendor, exec-vendor or composer-cache (set kind to the source shown)
+kind=exec
+docker volume ls --filter "label=m2t.kind=$kind" --format '{{.Name}}' | LC_ALL=C sort | nl -ba
+```
+
+All rows count toward the ordinal, not just findings. An instance-wide finding
+uses the first trustworthy row from `instance-container`, then `instance-volume`,
+then `instance-network`, choosing the lowest ordinal in the first available
+source. If the inventory changed or correlation is doubtful, rerun doctor and
+the listing rather than guessing. A finding without an ordinal names a probe
+whose rows could not be trusted. Keep the lookup output private. Ordinals are
+neither Docker selectors nor authorization to delete anything.
+
 1. Use the globally installed `m2t` on PATH (`m2t --help`), never a
    skill-relative launcher fallback. If unavailable, diagnose PATH and ask the
    operator to use the documented global install/update process, not modify a
