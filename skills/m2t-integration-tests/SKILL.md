@@ -29,6 +29,24 @@ Doctor never builds, pulls, removes, tests or creates state; it does not prove
 that a containerless volume is orphaned. Preserve ambiguous or active resources;
 only the CLI reconciles proven exec-volume orphans on a later exec.
 
+`resources` is global; `selected-resources` applies only when a Magento worktree
+is selected. If an uncertainty can be ruled out for that worktree,
+`selected-resources` can be `OK` while global `resources` is `UNKNOWN`. The
+summary is still `FAIL` and the command exits 78. Stopped containers, free locks
+and possible leftovers are observations, not proof of idleness or permission to
+clean up.
+
+A resource reference such as `instance-volume #2` is a report-local ordinal
+within that inventory source, counting all rows in C-locale identity order,
+not just findings. An instance-wide finding uses the lowest trustworthy
+ordinal in the first available source: container, volume, then network.
+A finding without an ordinal identifies a probe whose rows could not be trusted. Relay
+the redacted reference, reason, and scope to a human/operator if manual diagnosis
+is needed. Share the [human-operator-only lookup guide](https://github.com/rocker-code/m2t/blob/main/docs/wiki/Doctor-recursos.md)
+with the operator; agents must not run its commands, inspect Docker internals,
+or manually remove resources. An ordinal is not a Docker selector or cleanup
+authorization.
+
 1. Use the globally installed `m2t` on PATH (`m2t --help`), never a
    skill-relative launcher fallback. If unavailable, diagnose PATH and ask the
    operator to use the documented global install/update process, not modify a

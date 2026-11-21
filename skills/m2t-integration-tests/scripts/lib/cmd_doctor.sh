@@ -5,162 +5,301 @@ m2t_doctor_line() { printf '[%s] %s: %s\n' "$1" "$2" "$3"; }
 
 m2t_doctor_problem() { M2T_DOCTOR_FAILED=1; m2t_doctor_line "$1" "$2" "$3"; }
 
-# No stat/lock creation and no path in the report. Missing lock is not evidence of idleness.
+# Missing, unsafe or inaccessible lock files are not evidence of idleness.
 m2t_doctor_lock() {
-  local file=$1 fd
-  [[ -f $file && ! -L $file ]] || return 2
-  exec {fd}<"$file" 2>/dev/null || return 2
-  if flock -n -x "$fd" 2>/dev/null; then
-    exec {fd}<&-
-    return 1
-  fi
+  local root=$1 owner=$2 file fd rc=0
+  file=$root/locks/$owner.lock
+  [[ ! -L $root && ! -L $root/locks && ! -L $file ]] || return 3
+  [[ -e $file ]] || return 2
+  [[ -f $file ]] || return 3
+  { exec {fd}<"$file"; } 2>/dev/null || return 4
+  flock -n -x -E 99 "$fd" 2>/dev/null || rc=$?
   exec {fd}<&-
-  return 0
+  case $rc in
+    0) return 1 ;;  # free
+    99) return 0 ;; # confirmed contention, distinct from an unexpected flock error
+    *) return 5 ;;
+  esac
 }
 
-# A failed or malformed inventory is unknown, not an empty inventory. Never render its bytes.
+# Use hex in the Docker template, before Bash sees the data: a label can contain
+# newlines, delimiters or controls. Hex ordering matches byte ordering; decoded
+# values are validated privately and never used in report text.
+m2t_doctor_decode() {
+  local hex=$1 i byte decoded=''
+  for ((i=0; i<${#hex}; i+=2)); do
+    byte=${hex:i:2}
+    [[ $byte != 0[0-9a-f] && $byte != 1[0-9a-f] && $byte != 7f ]] || return 1
+    printf -v byte '%b' "\\x$byte"
+    decoded+=$byte
+  done
+  printf -v "$2" '%s' "$decoded"
+}
+
+# Return sorted framed rows, or reject the entire source if record boundaries or
+# identities cannot be trusted. Appending a marker preserves trailing newlines.
+m2t_doctor_inventory() {
+  local type=$1 label=$2 state=$3 path=$4 id='.ID' data row previous='' native hex_id
+  local ignored hex_label hex_state hex_path
+  local LC_ALL=C
+  shift 4
+  [[ $type != volume ]] || id='.Name'
+  data=$(set -o pipefail
+    docker "$@" --format "|{{printf \"%x\" $id}}|$label|$state|$path|" 2>/dev/null |
+      tr '\000' '!' 2>/dev/null && printf '.') || return 1
+  [[ $data != '.' ]] || return 0
+  [[ $data == *$'\n.' ]] || return 2
+  data=${data%$'\n.'}
+  local frame='^\|([0-9a-f]{2})+\|([0-9a-f]{2})*\|([0-9a-f]{2})*\|([0-9a-f]{2})*\|$'
+  while IFS= read -r row; do
+    [[ $row =~ $frame ]] || return 2
+    IFS='|' read -r ignored hex_id hex_label hex_state hex_path ignored <<<"$row"
+    [[ ( -n $label || -z $hex_label ) && ( -n $state || -z $hex_state ) && ( -n $path || -z $hex_path ) ]] || return 2
+    m2t_doctor_decode "$hex_id" native || return 2
+    if [[ $type == volume ]]; then
+      [[ $native =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || return 2
+    else
+      [[ $native =~ ^[0-9a-f]{64}$ ]] || return 2
+    fi
+  done <<<"$data"
+  # Sort only the identity: the frame delimiter would put a prefix after a
+  # longer identity when sorting the whole row (e.g. alpha after alpha-beta).
+  data=$(LC_ALL=C sort -s -t '|' -k2,2 <<<"$data" 2>/dev/null) || return 2
+  while IFS='|' read -r ignored hex_id ignored; do
+    [[ $hex_id != "$previous" ]] || return 2
+    previous=$hex_id
+  done <<<"$data"
+  printf '%s\n' "$data"
+}
+
+# Scope is evaluated only when the caller can trust the relevant inventories.
+m2t_doctor_scope() {
+  local path=$1 canonical
+  REPLY=unproved
+  if [[ $path == "${M2T_DOCTOR_WORKTREE:-}" ]]; then
+    REPLY=selected
+  elif IFS= read -r -d '' canonical < <(realpath -ez -- "$path" 2>/dev/null) &&
+    [[ $path == "$canonical" && -f $path/src/composer.json && -d $path/src/dev/tests/integration ]]; then
+    REPLY=foreign
+  fi
+}
+
+# Update the resource report's accumulators. Only fixed text and safe references
+# reach this boundary; a report reference is never a Docker selector.
+m2t_doctor_resource_unknown() {
+  local ref=$1 reason=$2 scope=$3 action=$4 note=''
+  uncertain=1
+  if [[ -n ${M2T_DOCTOR_WORKTREE:-} ]]; then
+    case $scope in
+      foreign|shared) ;;
+      selected) selected_uncertain=1; note=' Selected worktree is affected.' ;;
+      *) selected_uncertain=1; note=' Selected worktree cannot be excluded with the available evidence.' ;;
+    esac
+  fi
+  m2t_doctor_line UNKNOWN "$ref" "$reason$note $action"
+}
+
 m2t_doctor_resources() {
-  local containers volumes networks exec_volumes cache_volumes unit_jobs vendor_jobs row name state kind owner path refs
-  local active=0 jobs=0 uncertain=0 caches=0 leftovers=0 attached=0 selected_active=0 selected_uncertain=0
-  local root=${XDG_STATE_HOME:-$HOME/.local/state}/m2t lock_status
-  if ! containers=$(docker ps -a --filter label=m2t.instance \
-    --format '{{.Label "m2t.instance"}}{{printf "\t"}}{{.State}}{{printf "\t"}}{{.Label "m2t.worktree"}}' 2>/dev/null) ||
-    ! volumes=$(docker volume ls --filter label=m2t.instance \
-    --format '{{.Label "m2t.instance"}}{{printf "\t"}}{{.Label "m2t.worktree"}}' 2>/dev/null) ||
-    ! networks=$(docker network ls --filter label=m2t.instance \
-    --format '{{.Label "m2t.instance"}}{{printf "\t"}}{{.Label "m2t.worktree"}}' 2>/dev/null) ||
-    ! unit_jobs=$(docker ps -a --filter label=m2t.kind=unit \
-    --format '{{.Label "m2t.kind"}}{{printf "\t"}}{{.State}}{{printf "\t"}}{{.Label "m2t.worktree"}}' 2>/dev/null) ||
-    ! vendor_jobs=$(docker ps -a --filter label=m2t.kind=vendor-build \
-    --format '{{.Label "m2t.kind"}}{{printf "\t"}}{{.State}}' 2>/dev/null) ||
-    ! exec_volumes=$(docker volume ls --filter label=m2t.kind=exec \
-    --format '{{.Name}}{{printf "\t"}}{{.Label "m2t.kind"}}' 2>/dev/null) ||
-    ! cache_volumes=$(docker volume ls --filter label=m2t.kind=vendor \
-    --format '{{.Name}}{{printf "\t"}}{{.Label "m2t.kind"}}' 2>/dev/null); then
-    m2t_doctor_problem UNKNOWN resources 'Docker inventory unavailable; inspect manually before cleanup.'
-    return
-  fi
-  local exec_caches composer_caches
-  if ! exec_caches=$(docker volume ls --filter label=m2t.kind=exec-vendor \
-    --format '{{.Name}}{{printf "\t"}}{{.Label "m2t.kind"}}' 2>/dev/null) ||
-    ! composer_caches=$(docker volume ls --filter label=m2t.kind=composer-cache \
-    --format '{{.Name}}{{printf "\t"}}{{.Label "m2t.kind"}}' 2>/dev/null); then
-    m2t_doctor_problem UNKNOWN resources 'Docker inventory unavailable; inspect manually before cleanup.'
-    return
-  fi
-  local -A seen=() running=() busy=() origin=()
-  while IFS= read -r row; do
-    [[ -n $row ]] || continue
-    IFS=$'\t' read -r owner state path refs <<<"$row"
-    if [[ -n $refs || ! $owner =~ ^m2t-[a-z0-9-]+$ || ! $state =~ ^(running|exited|created|paused|restarting|dead)$ || $path != /* || $path == *$'\r'* || ( -n ${origin[$owner]:-} && ${origin[$owner]} != "$path" ) ]]; then
-      uncertain=$((uncertain + 1)); continue
-    fi
-    seen["$owner"]=1
-    origin["$owner"]=$path
-    [[ $state != running ]] || running["$owner"]=1
-  done <<<"$containers"
-  for row in "$volumes" "$networks"; do
-    local entry
-    while IFS= read -r entry; do
-      [[ -n $entry ]] || continue
-      IFS=$'\t' read -r owner path refs <<<"$entry"
-      if [[ -n $refs || ! $owner =~ ^m2t-[a-z0-9-]+$ || $path != /* || $path == *$'\r'* || ( -n ${origin[$owner]:-} && ${origin[$owner]} != "$path" ) ]]; then
-        uncertain=$((uncertain + 1)); continue
-      fi
-      seen["$owner"]=1
-      origin["$owner"]=$path
-    done <<<"$row"
-  done
-  for owner in "${!seen[@]}"; do
-    if [[ -n ${running[$owner]:-} ]]; then
-      active=$((active + 1)); continue
-    fi
-    if [[ -L $root || -L $root/locks ]]; then
-      uncertain=$((uncertain + 1)); continue
-    fi
-    lock_status=0
-    m2t_doctor_lock "$root/locks/$owner.lock" || lock_status=$?
-    if ((lock_status == 0)); then
-      active=$((active + 1))
-      busy["$owner"]=1
-    else
-      uncertain=$((uncertain + 1))
-    fi
-  done
-  # These disposable jobs do not carry an instance label. A vendor build has no
-  # worktree label either, so it can only be counted globally, not attributed.
-  while IFS= read -r row; do
-    [[ -n $row ]] || continue
-    IFS=$'\t' read -r kind state path refs <<<"$row"
-    if [[ -n $refs || $kind != unit || $path != /* || $path == *$'\r'* || ! $state =~ ^(running|exited|created|paused|restarting|dead)$ ]]; then
-      uncertain=$((uncertain + 1)); continue
-    fi
-    if [[ $state == running ]]; then
-      jobs=$((jobs + 1))
-      [[ $path != "${M2T_DOCTOR_WORKTREE:-}" ]] || selected_active=$((selected_active + 1))
-    else
-      uncertain=$((uncertain + 1))
-    fi
-  done <<<"$unit_jobs"
-  while IFS= read -r row; do
-    [[ -n $row ]] || continue
-    IFS=$'\t' read -r kind state refs <<<"$row"
-    if [[ -n $refs || $kind != vendor-build || ! $state =~ ^(running|exited|created|paused|restarting|dead)$ ]]; then
-      uncertain=$((uncertain + 1)); continue
-    fi
-    if [[ $state == running ]]; then
-      jobs=$((jobs + 1))
-    else
-      uncertain=$((uncertain + 1))
-    fi
-  done <<<"$vendor_jobs"
-  if [[ -n ${M2T_DOCTOR_WORKTREE:-} ]]; then
-    for owner in "${!seen[@]}"; do
-      [[ ${origin[$owner]:-} == "$M2T_DOCTOR_WORKTREE" ]] || continue
-      if [[ -n ${running[$owner]:-} || -n ${busy[$owner]:-} ]]; then
-        selected_active=$((selected_active + 1))
+  local LC_ALL=C
+  local source kind type filter label state_format path_format
+  local root=${XDG_STATE_HOME:-$HOME/.local/state}/m2t
+  local check_labels='Rerun the read-only listing and inspect labels locally.'
+  local check_state='Inspect container state and labels locally.'
+  local check_lock='Check the existing lock and container states locally; do not delete.'
+  local state_pattern='^(running|exited|created|paused|restarting|removing|dead)$'
+  local -a command=() owners=() cache_listing_failures=() observations=()
+  local -A anchor=() origin=() conflict=() running=() exited=() transitional=() has_container=()
+  local inventory_ok=1 containers_ok=1 uncertain=0 selected_uncertain=0 selected_active=0 selected_stopped=0 selected_leftovers=0
+  local active=0 stopped=0 residual=0 jobs=0 stopped_jobs=0 caches=0 leftovers=0 attached=0
+  local data status ordinal row ignored hex_id hex_label hex_state hex_path identity value state path owner ref scope REPLY reason refs
+  for source in instance-container instance-volume instance-network unit vendor-build exec vendor exec-vendor composer-cache; do
+    label='{{printf "%x" (.Label "m2t.kind")}}'
+    path_format=''
+    state_format=''
+    case $source in
+      instance-*)
+        kind=instance
+        type=${source#instance-}
+        filter=m2t.instance
+        label='{{printf "%x" (.Label "m2t.instance")}}'
+        path_format='{{printf "%x" (.Label "m2t.worktree")}}'
+        ;;
+      *)
+        kind=$source
+        filter=m2t.kind=$kind
+        type=volume
+        case $kind in
+          unit) type=container; path_format='{{printf "%x" (.Label "m2t.worktree")}}' ;;
+          vendor-build) type=container ;;
+        esac
+        ;;
+    esac
+    case $type in
+      container) command=(ps -a --no-trunc); state_format='{{printf "%x" .State}}' ;;
+      volume) command=(volume ls) ;;
+      network) command=(network ls --no-trunc) ;;
+    esac
+    status=0
+    data=$(m2t_doctor_inventory "$type" "$label" "$state_format" "$path_format" \
+      "${command[@]}" --filter "label=$filter") || status=$?
+    if ((status)); then
+      [[ $kind != instance ]] || inventory_ok=0
+      [[ $source != instance-container ]] || containers_ok=0
+      if ((status == 1)); then
+        case $kind in
+          vendor|exec-vendor|composer-cache) cache_listing_failures+=("$source"); continue ;;
+        esac
+        reason='Docker inventory probe failed.'
       else
-        # A stopped instance, even with an unlocked lock, is not proven idle.
-        selected_uncertain=$((selected_uncertain + 1))
+        reason='Docker inventory has invalid framing or ambiguous identities.'
       fi
-    done
-  fi
-  for row in "$cache_volumes" "$exec_caches" "$composer_caches"; do
-    while IFS= read -r name; do
-      [[ -n $name ]] || continue
-      IFS=$'\t' read -r owner kind refs <<<"$name"
-      if [[ -n $refs || ! $owner =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ || ( $kind != vendor && $kind != exec-vendor && $kind != composer-cache ) ]]; then
-        uncertain=$((uncertain + 1)); continue
+      m2t_doctor_resource_unknown "$source inventory" "$reason" unproved "$check_labels"
+      continue
+    fi
+    [[ -n $data ]] || continue
+    ordinal=0
+    while IFS= read -r row; do
+      ordinal=$((ordinal + 1))
+      ref="$source #$ordinal"
+      IFS='|' read -r ignored hex_id hex_label hex_state hex_path ignored <<<"$row"
+      if ! m2t_doctor_decode "$hex_label" value || ! m2t_doctor_decode "$hex_state" state ||
+        ! m2t_doctor_decode "$hex_path" path ||
+        { [[ $type == container ]] && [[ ! $state =~ $state_pattern ]]; } ||
+        { [[ -n $path_format ]] && [[ $path != /* ]]; } ||
+        { [[ $kind == instance ]] && [[ ! $value =~ ^m2t-[a-z0-9-]+$ ]]; } ||
+        { [[ $kind != instance ]] && [[ $value != "$kind" ]]; }; then
+        [[ $kind != instance ]] || inventory_ok=0
+        [[ $source != instance-container ]] || containers_ok=0
+        m2t_doctor_resource_unknown "$ref" 'Invalid ownership, kind or state metadata.' unproved "$check_labels"
+        continue
       fi
-      caches=$((caches + 1))
-    done <<<"$row"
+      case $kind in
+        instance)
+          owner=$value
+          if [[ -z ${anchor[$owner]:-} ]]; then
+            owners+=("$owner")
+            anchor["$owner"]=$ref
+            origin["$owner"]=$path
+          elif [[ ${origin[$owner]} != "$path" ]]; then
+            conflict["$owner"]=1
+            m2t_doctor_resource_unknown "$ref" "Ownership conflicts with ${anchor[$owner]}." unproved "$check_labels"
+          fi
+          case $state in
+            running) has_container["$owner"]=1; running["$owner"]=1 ;;
+            exited) has_container["$owner"]=1; exited["$owner"]=1 ;;
+            ?*) has_container["$owner"]=1; transitional["$owner"]=1 ;;
+          esac
+          ;;
+        unit|vendor-build)
+          scope=unproved
+          if [[ $kind == unit && -n ${M2T_DOCTOR_WORKTREE:-} ]]; then
+            m2t_doctor_scope "$path"
+            scope=$REPLY
+          fi
+          case $state in
+            running)
+              jobs=$((jobs + 1))
+              [[ $scope != selected ]] || selected_active=$((selected_active + 1))
+              ;;
+            exited)
+              stopped_jobs=$((stopped_jobs + 1))
+              [[ $scope != selected ]] || selected_stopped=$((selected_stopped + 1))
+              ;;
+            *) m2t_doctor_resource_unknown "$ref" 'Potentially active job; liveness unverified.' "$scope" "$check_state" ;;
+          esac
+          ;;
+        exec)
+          m2t_doctor_decode "$hex_id" identity
+          status=0
+          # Use the same full-ID framing to distinguish no references from a
+          # failed listing or a malformed response.
+          refs=$(m2t_doctor_inventory container '' '' '' ps -a --no-trunc --filter "volume=$identity") || status=$?
+          case $status in
+            1) m2t_doctor_resource_unknown "$ref" 'Container-reference probe failed.' unproved 'Rerun the read-only volume/container listings.' ;;
+            2) m2t_doctor_resource_unknown "$ref" 'Container-reference probe returned malformed data.' unproved 'Rerun the read-only volume/container listings.' ;;
+            *)
+              if [[ -n $refs ]]; then
+                attached=$((attached + 1))
+              else
+                leftovers=$((leftovers + 1))
+                m2t_doctor_line WARN "$ref" 'Possible leftover; no container references observed. Inspect locally; do not delete based on this report.'
+              fi
+              ;;
+          esac
+          ;;
+        *) caches=$((caches + 1)) ;;
+      esac
+    done <<<"$data"
   done
-  while IFS= read -r row; do
-    [[ -n $row ]] || continue
-    IFS=$'\t' read -r name kind refs <<<"$row"
-    if [[ -n $refs || $kind != exec || ! $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
-      uncertain=$((uncertain + 1)); continue
+  for source in "${cache_listing_failures[@]}"; do
+    # The independent, unfiltered-by-kind instance-volume probe covers
+    # dual-labeled volumes. Any other selected ambiguity remains blocking.
+    m2t_doctor_resource_unknown "$source inventory" 'Shared-cache listing failed.' shared "$check_labels"
+  done
+  for owner in "${owners[@]}"; do
+    ref=${anchor[$owner]}
+    scope=unproved
+    if ((inventory_ok)) && [[ -z ${conflict[$owner]:-} && -n ${M2T_DOCTOR_WORKTREE:-} ]]; then
+      m2t_doctor_scope "${origin[$owner]}"
+      scope=$REPLY
     fi
-    if ! refs=$(docker ps -aq --filter "volume=$name" 2>/dev/null); then
-      uncertain=$((uncertain + 1))
-    elif [[ -n $refs && ! $refs =~ ^[a-f0-9]+($'\n'[a-f0-9]+)*$ ]]; then
-      uncertain=$((uncertain + 1))
-    elif [[ -n $refs ]]; then
-      attached=$((attached + 1))
-    else
-      leftovers=$((leftovers + 1))
+    if [[ -n ${exited[$owner]:-} ]]; then
+      stopped=$((stopped + 1))
+      [[ $scope != selected ]] || selected_stopped=$((selected_stopped + 1))
+      m2t_doctor_line OK "$ref" 'Stopped container observed; not evidence of idleness.'
     fi
-  done <<<"$exec_volumes"
+    if ((containers_ok)) && [[ -z ${has_container[$owner]:-} ]]; then
+      residual=$((residual + 1))
+      [[ $scope != selected ]] || selected_leftovers=$((selected_leftovers + 1))
+      m2t_doctor_line WARN "$ref" 'Possible leftover instance volume/network; no container observed. Inspect locally; do not delete based on this report.'
+    fi
+    if [[ -n ${running[$owner]:-} ]]; then
+      active=$((active + 1))
+      [[ $scope != selected ]] || selected_active=$((selected_active + 1))
+      continue
+    fi
+    status=0
+    m2t_doctor_lock "$root" "$owner" || status=$?
+    case $status in
+      0)
+        active=$((active + 1))
+        [[ $scope != selected ]] || selected_active=$((selected_active + 1))
+        m2t_doctor_line OK "$ref" 'Instance busy; existing lock is held.'
+        continue
+        ;;
+      1) reason='Lock free; instance liveness unverified.' ;;
+      2) reason='Lock missing or unavailable; instance liveness unverified.' ;;
+      3) reason='Unsafe lock path; instance liveness unverified.' ;;
+      4) reason='Lock inaccessible; instance liveness unverified.' ;;
+      *) reason='Lock probe failed; instance liveness unverified.' ;;
+    esac
+    [[ -z ${transitional[$owner]:-} ]] || reason="Potentially active container state. $reason"
+    m2t_doctor_resource_unknown "$ref" "$reason" "$scope" "$check_lock"
+  done
+
+  # An incomplete inventory can still provide positive observations. Do not
+  # present missing rows as zero, or partial counts as totals.
+  local i
+  local -a names=('active/busy instances' 'instances with stopped containers' 'possible leftover instance groups'
+    'active unit/vendor-build jobs' 'stopped unit/vendor-build jobs' 'reusable caches' 'attached exec volumes' 'possible leftovers')
+  local -a counts=("$active" "$stopped" "$residual" "$jobs" "$stopped_jobs" "$caches" "$attached" "$leftovers")
+  for i in "${!names[@]}"; do
+    if ((uncertain == 0 || counts[i] > 0)); then
+      observations+=("${names[i]}: ${counts[i]};")
+    fi
+  done
   if ((uncertain)); then
-    m2t_doctor_problem UNKNOWN resources 'Evidence incomplete; inspect labels, locks and live jobs manually; do not delete.'
+    local partial=''
+    ((${#observations[@]} == 0)) || partial=" Observed so far: ${observations[*]}"
+    m2t_doctor_problem UNKNOWN resources "Evidence incomplete; follow the read-only checks above.$partial"
   else
-    m2t_doctor_line OK resources "Observed active/busy instances: $active; active unit/vendor-build jobs: $jobs; reusable caches: $caches; attached exec volumes: $attached; possible leftovers: $leftovers. Inspect possible leftovers manually; no deletion is proven safe."
+    m2t_doctor_line OK resources "Observed ${observations[*]} no deletion is proven safe."
   fi
   if [[ -n ${M2T_DOCTOR_WORKTREE:-} ]]; then
-    if ((uncertain || selected_uncertain)); then
-      m2t_doctor_line UNKNOWN selected-resources 'Project ownership or liveness is incomplete; inspect manually.'
+    if ((selected_uncertain)); then
+      m2t_doctor_line UNKNOWN selected-resources 'Selected ownership, inventory or liveness is incomplete; follow the checks above that affect or cannot exclude this worktree.'
     else
-      m2t_doctor_line OK selected-resources "Observed active instances/unit jobs in selected worktree: $selected_active; vendor builds cannot be attributed; absence does not prove cleanup eligibility."
+      m2t_doctor_line OK selected-resources "Observed active instances/unit jobs in selected worktree: $selected_active; stopped instances/unit jobs: $selected_stopped; possible leftover instance groups: $selected_leftovers. Absence does not prove cleanup eligibility."
     fi
   fi
 }
