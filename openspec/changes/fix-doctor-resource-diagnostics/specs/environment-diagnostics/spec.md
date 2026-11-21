@@ -34,9 +34,18 @@ Doctor SHALL distinguish active or busy M2T resources, observed stopped resource
 - **AND** each blocking category identifies its affected resource or failed probe with a safe reference and read-only action; a lock probe error is not reported as contention
 
 #### Scenario: Global and selected findings have different scopes
-- **WHEN** a Magento worktree is selected and a globally uncertain finding is reliably attributed only to another worktree
+- **WHEN** a Magento worktree is selected and an uncertain instance or unit finding, including a volume-only instance, is reliably attributed only to a different existing canonical worktree
 - **THEN** global `resources` remains `UNKNOWN` and `selected-resources` does not inherit or attribute that finding to the selection
-- **AND** when incomplete inventory, missing ownership or conflicting evidence prevents ruling out an impact on the selected worktree, `selected-resources` is `UNKNOWN` and explains the attribution limitation
+- **AND** when the foreign origin cannot be established from consistent worktree metadata and complete relevant inventory, `selected-resources` is `UNKNOWN` and explains the attribution limitation
+
+#### Scenario: Dedicated shared-cache listing fails
+- **WHEN** a dedicated vendor, exec-vendor or Composer shared-cache volume listing fails and all other evidence for the selected worktree is conclusive
+- **THEN** global `resources` is `UNKNOWN` and identifies the failed shared-cache probe, while `selected-resources` remains `OK` because that probe does not enumerate worktree-owned resources
+
+#### Scenario: Resource uncertainty cannot be isolated
+- **WHEN** a worktree-bearing instance or unit listing fails, a vendor-build result is inconclusive, or an exec volume's container association is failed or malformed
+- **THEN** both global `resources` and, if a worktree was selected, `selected-resources` are `UNKNOWN`
+- **AND** doctor identifies the failed or inconclusive check and explains why the selected worktree cannot be excluded
 
 ### Requirement: Actionable human report and statuses
 Doctor SHALL display readable per-check statuses, explanations or safe next actions, and a summary. It SHALL return 0 only when applicable essential checks are healthy, and nonzero for essential failure or inconclusive assessment, with documented exit status meanings. It SHALL NOT expose arbitrary Docker output, raw resource identifiers, credentials or private logs on either stream.
@@ -45,6 +54,12 @@ Doctor SHALL display readable per-check statuses, explanations or safe next acti
 - **WHEN** an image reference, Docker label/name, selected path, configured credential path or probe error contains a secret sentinel or control characters
 - **THEN** both output streams contain only fixed status/action text, approved source categories, aggregate counts and report-local references generated independently of raw identifier contents
 - **AND** they do not expose the injected value, a reversible representation of it or raw probe output
+
+#### Scenario: Correlate several redacted findings
+- **WHEN** multiple resources produce findings in a complete inventory with valid, distinct row identities
+- **THEN** doctor uses a fixed source category and distinct ordinal per row, stable for the same inventory regardless of returned row order; group findings use a documented representative row
+- **AND** the operator can correlate the reference with the same read-only inventory locally without doctor printing identifiers
+- **AND** a failed or untrustworthy identity listing is identified by probe instead of guessing a resource ordinal
 
 #### Scenario: Healthy installation
 - **WHEN** every applicable essential check succeeds and optional resource observations show no blocking problem
