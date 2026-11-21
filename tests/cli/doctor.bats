@@ -297,6 +297,27 @@ assert_unknown() {
   [[ $output != *'Stopped container observed'* ]]
 }
 
+@test "removing containers retain worktree attribution but an unrecognized state fails closed" {
+  empty_inventory
+  doctor_row container 11 m2t-fixture-1 removing "$other"
+  doctor_row unit 21 unit removing "$other"
+  run --separate-stderr "$M2T_BIN" --worktree "$wt" doctor
+  assert_unknown
+  [[ $output == *'[UNKNOWN] instance-container #1: Potentially active container state.'* ]]
+  [[ $output == *'[UNKNOWN] unit #1: Potentially active job'* && $output == *'[OK] selected-resources:'* ]]
+  [[ $output != *'Stopped container observed'* && $output != *'stopped unit/vendor-build jobs: 1'* ]]
+
+  run --separate-stderr "$M2T_BIN" --worktree "$other" doctor
+  assert_unknown
+  [[ $output == *'[UNKNOWN] selected-resources:'* && $output == *'Selected worktree is affected.'* ]]
+
+  doctor_row container 12 m2t-fixture-2 SENTINEL_UNKNOWN_STATE "$other"
+  run --separate-stderr "$M2T_BIN" --worktree "$wt" doctor
+  assert_unknown
+  [[ $output == *'[UNKNOWN] instance-container #2: Invalid ownership, kind or state metadata.'* ]]
+  [[ $output == *'[UNKNOWN] selected-resources:'* && $output == *'Selected worktree cannot be excluded'* ]]
+}
+
 @test "shared-cache probe failure is isolated only with trustworthy independent broad volume evidence" {
   local probe
   for probe in vendor exec-vendor composer-cache; do
@@ -374,7 +395,7 @@ assert_unknown() {
   empty_inventory
   doctor_row volume SENTINEL_Z m2t-last '' "$other"
   doctor_row volume SENTINEL_A m2t-healthy '' "$wt"
-  doctor_row volume SENTINEL_B m2t-first '' "$other"
+  doctor_row volume SENTINEL_A-extra m2t-first '' "$other"
   doctor_row container 12 m2t-healthy running "$wt"
   doctor_row container 11 m2t-last exited "$other"
   doctor_row volume SENTINEL_C m2t-middle '' "$other"
@@ -382,7 +403,7 @@ assert_unknown() {
   ln -s "$lock" "$XDG_STATE_HOME/m2t/locks/m2t-middle.lock"
   run --separate-stderr "$M2T_BIN" --worktree "$wt" doctor
   assert_unknown
-  # C-sorted native volume names: A (healthy), B (free), C (unsafe), Z
+  # C-sorted native volume names: A (healthy), A-extra (free), C (unsafe), Z
   # (reported by its container, which sorts before the healthy container).
   [[ $output == *'[UNKNOWN] instance-volume #2: Lock free'* && $output == *'[UNKNOWN] instance-volume #3: Unsafe lock path'* ]]
   [[ $output == *'[UNKNOWN] instance-container #1: Lock missing or unavailable'* && $output != *'instance-volume #4'* ]]
@@ -395,4 +416,10 @@ assert_unknown() {
   assert_unknown
   [ "$output" = "$first" ]
   [[ $output$stderr != *m2t-last* && $output$stderr != *"$(printf '%064d' 11)"* ]]
+  [[ $output$stderr != *"$(hex SENTINEL_A)"* && $output$stderr != *"$(hex SENTINEL_A-extra)"* ]]
+
+  printf 'SENTINEL_BAD_FRAMING\n' >>"$DOCTOR_FIXTURES/volume"
+  run --separate-stderr "$M2T_BIN" --worktree "$wt" doctor
+  assert_unknown
+  [[ $output == *'[UNKNOWN] instance-volume inventory: Docker inventory has invalid framing'* && $output != *'instance-volume #'* ]]
 }

@@ -62,7 +62,9 @@ m2t_doctor_inventory() {
       [[ $native =~ ^[0-9a-f]{64}$ ]] || return 2
     fi
   done <<<"$data"
-  data=$(sort <<<"$data" 2>/dev/null) || return 2
+  # Sort only the identity: the frame delimiter would put a prefix after a
+  # longer identity when sorting the whole row (e.g. alpha after alpha-beta).
+  data=$(LC_ALL=C sort -s -t '|' -k2,2 <<<"$data" 2>/dev/null) || return 2
   while IFS='|' read -r ignored hex_id ignored; do
     [[ $hex_id != "$previous" ]] || return 2
     previous=$hex_id
@@ -104,7 +106,7 @@ m2t_doctor_resources() {
   local check_labels='Rerun the read-only listing and inspect labels locally.'
   local check_state='Inspect container state and labels locally.'
   local check_lock='Check the existing lock and container states locally; do not delete.'
-  local state_pattern='^(running|exited|created|paused|restarting|dead)$'
+  local state_pattern='^(running|exited|created|paused|restarting|removing|dead)$'
   local -a command=() owners=() cache_listing_failures=() observations=()
   local -A anchor=() origin=() conflict=() running=() exited=() transitional=() has_container=()
   local inventory_ok=1 containers_ok=1 uncertain=0 selected_uncertain=0 selected_active=0 selected_stopped=0 selected_leftovers=0
