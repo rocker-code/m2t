@@ -11,6 +11,7 @@
 
 ### Alterado
 
+- A imagem do runner é publicada somente em pushes de tags `v*`, após os testes; cada publicação atualiza também `latest`, inclusive para pré-releases. Pushes na `main` e execuções manuais deixam de publicar imagens. O instalador global continua exigindo uma imagem do mesmo commit da `main`, que deve estar tagueado e publicado para permitir a atualização.
 - `exec`, `unit`, integração e GraphQL reutilizam preparação válida sem reinstalar dependências a cada comando; SQL verifica propriedade e privilégios sem reparar o ambiente. `down` exige confirmação ou `--yes`, oferece `--dry-run` e preserva dados compartilhados; `reset --scope vendor` força atualização explícita de dependências. Caches legados não são adotados silenciosamente no novo formato ([#45](https://github.com/rocker-code/m2t/issues/45)).
 - O README passa a focar instalação, atualização e primeiro uso; a referência completa, inclusive SQL no sandbox e limitações operacionais, está na Wiki privada verificada ([#32](https://github.com/rocker-code/m2t/issues/32)).
 - `m2t test`, `graphql`, `unit`, `exec` e execuções por manifesto retornam resumos ou erros limitados, sem transmitir saída operacional; diagnósticos completos ficam em logs privados persistentes. Falhas indicam etapa, código e disponibilidade do log, preservando os relatórios e os códigos funcionais ([#46](https://github.com/rocker-code/m2t/issues/46)).

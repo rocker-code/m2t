@@ -5,6 +5,12 @@ uma vez para todos os projetos; cada worktree mantém o isolamento já existente
 Os comandos estão disponíveis na `main`. O instalador exige uma imagem publicada
 para a mesma revisão; se ela faltar, falha sem trocar a versão ativa.
 
+A publicação de imagens ocorre somente em pushes de tags `v*`. O instalador
+continua resolvendo o commit atual da `main`: se esse commit ainda não tiver
+uma tag publicada com sucesso, a instalação/atualização não terá a imagem
+`sha-<7 caracteres>` correspondente e falhará preservando a versão ativa.
+O alias `latest` não substitui a verificação de revisão e digest do instalador.
+
 ## Pré-requisitos e acesso privado
 
 Tenha Python 3, GitHub CLI (`gh`), curl, Bash, utilitários Linux/coreutils
