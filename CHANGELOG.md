@@ -2,6 +2,10 @@
 
 ## Não lançado
 
+## 0.1.0 — 2026-11-26
+
+Primeiro release versionado do M2T.
+
 ### Adicionado
 
 - Ambientes persistentes por worktree e job, com vendor preparado reutilizável, MariaDB compartilhado durável e bancos/contas isolados; fases de instalação, upgrade, DI e indexação são verificadas separadamente ([#45](https://github.com/rocker-code/m2t/issues/45)).
