@@ -4,6 +4,8 @@
 set -euo pipefail
 # shellcheck source=m2t-lib.sh
 source /m2t/bin/m2t-lib.sh
+source /m2t/bin/m2t-phase-lib.sh
+source /m2t/bin/m2t-integration-phases.sh
 printf 'preparation\n' >/m2t/out/phase
 
 readonly SRC=/app/src
@@ -20,7 +22,24 @@ if [[ ${M2T_IN_SESSION:-} != 1 ]]; then
   M2T_IN_SESSION=1 exec setsid --wait "$0" "$@"
 fi
 echo $$ >"$SID_FILE"
-trap 'm2t_stage_fail "$?"; rm -f "$SID_FILE"' EXIT
+# Invoked indirectly by the EXIT trap below.
+# shellcheck disable=SC2329
+m2t_integration_result() {
+  local result=$1
+  m2t_stage_fail "$result"
+  rm -f "$SID_FILE"
+  if [[ ${M2T_DB_OPERATION:-} =~ ^[a-f0-9]{64}$ && ${M2T_DB_OPERATION_COMPLETABLE:-1} == 1 ]]; then
+    if ! php /m2t/bin/m2t-operation-receipt.php write "$result"; then
+      # Never erase a PHPUnit/interrupt failure; successful tests without a
+      # durable terminal receipt are an incomplete operation, not success.
+      ((result != 0)) || result=$M2T_EX_CONFIG
+    fi
+  fi
+  return "$result"
+}
+trap 'm2t_integration_result "$?"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # Reset before argument/config/preparation failures, then atomically attribute
 # this session. The completed tuple remains for report ownership, not liveness.
 rm -f /m2t/out/junit.xml /m2t/out/timings.tsv /m2t/out/run.tuple /m2t/out/selection.json
@@ -57,6 +76,21 @@ m2t_check_platform "$SRC"
 m2t_stage_end
 m2t_timing_record platform
 m2t_stage_start 'database provisioning'
+[[ ${M2T_DB_OPERATION:-} =~ ^[a-f0-9]{64}$ && ${M2T_RUN_ID:-} =~ ^run-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$ ]] \
+  || m2t_die "$M2T_EX_CONFIG" 'integration requires an attributed host database operation'
+(umask 077; mkdir -p /m2t/state/phases-v2)
+php -r '
+  $path="/m2t/state/phases-v2/operation-started.json";
+  if(is_file($path)) {
+    $v=json_decode(file_get_contents($path),true);
+    if(($v["nonce"]??null)===$argv[1]) exit(78);
+  }
+  file_put_contents($path.".tmp",json_encode(["nonce"=>$argv[1],"invocation"=>$argv[2]]));
+  chmod($path.".tmp",0600); rename($path.".tmp",$path);
+' "$M2T_DB_OPERATION" "$M2T_RUN_ID" || {
+  M2T_DB_OPERATION_COMPLETABLE=0
+  m2t_die "$M2T_EX_CONFIG" 'integration authorization already consumed; reconcile without replay'
+}
 m2t-provision-db
 m2t_stage_end
 m2t_timing_record database
@@ -68,6 +102,12 @@ m2t_timing_record install_config
 if [[ $selection_receipt == 1 ]]; then
   php /m2t/bin/m2t-batch-report.php receipt "$config" "${M2T_PHPUNIT_ARGS[@]}"
 fi
+php /m2t/bin/m2t-effective-phpunit.php "$ITEST/$config" /m2t/etc/phpunit-integration.xml integration \
+  || m2t_die "$M2T_EX_CONFIG" 'integration effective PHPUnit configuration failed'
+m2t_stage_start 'application phase checks'
+m2t_integration_phase_prepare
+m2t_stage_end
+m2t_timing_record application_phases
 rm -f /m2t/out/junit.xml
 [[ $junit == 0 ]] || M2T_PHPUNIT_ARGS=(--log-junit /m2t/out/junit.xml "${M2T_PHPUNIT_ARGS[@]}")
 
@@ -79,11 +119,12 @@ php_args=(-d auto_prepend_file=/m2t/etc/prepend.php)
 status=0
 m2t_timing_start
 printf 'phpunit\n' >/m2t/out/phase
-php "${php_args[@]}" "$SRC/vendor/bin/phpunit" -c "$config" "${M2T_PHPUNIT_ARGS[@]}" || status=$?
+php "${php_args[@]}" "$SRC/vendor/bin/phpunit" -c /m2t/etc/phpunit-integration.xml "${M2T_PHPUNIT_ARGS[@]}" || status=$?
 if ((status == 0 && junit == 1)) && ! /m2t/bin/m2t-junit-executable /m2t/out/junit.xml; then
   m2t_error 'PHPUnit discovered zero executable tests; not a successful integration validation'
   status=$M2T_EX_USAGE
 fi
+if ((status == 0)); then m2t_integration_phase_stage; fi
 m2t_stage_end "$status"
 m2t_timing_record phpunit "$status"
 rm -f "$SID_FILE"

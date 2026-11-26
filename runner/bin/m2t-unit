@@ -52,10 +52,12 @@ m2t_check_platform "$src"
 m2t_stage_end
 cd "$unit"
 rm -f /app/unit-junit.xml
+php /m2t/bin/m2t-effective-phpunit.php "$config_file" /m2t/etc/phpunit-unit.xml unit \
+  || m2t_die "$M2T_EX_CONFIG" 'unit effective PHPUnit configuration failed'
 m2t_log "running Magento unit PHPUnit with $config"
 m2t_stage_start PHPUnit
 status=0
-"$src/vendor/bin/phpunit" -c "$config_file" --log-junit /app/unit-junit.xml "${args[@]}" || status=$?
+"$src/vendor/bin/phpunit" -c /m2t/etc/phpunit-unit.xml --log-junit /app/unit-junit.xml "${args[@]}" || status=$?
 m2t_stage_end "$status"
 if ((status != 0)); then exit "$status"; fi
 [[ -s /app/unit-junit.xml ]] || m2t_die "$M2T_EX_USAGE" 'PHPUnit returned success without a JUnit receipt; no executable tests proven'

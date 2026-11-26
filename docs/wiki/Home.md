@@ -59,3 +59,4 @@ Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 - [SQL no sandbox existente](https://github.com/rocker-code/m2t/wiki/SQL-no-sandbox)
 - [Benchmark](https://github.com/rocker-code/m2t/wiki/Benchmark)
 - [GraphQL](https://github.com/rocker-code/m2t/wiki/GraphQL)
+- [Ambientes persistentes: contrato v2 em desenvolvimento](https://github.com/rocker-code/m2t/wiki/Ambientes-persistentes)

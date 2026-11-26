@@ -4,6 +4,7 @@ load helpers
 
 setup() {
   common_setup
+  stub_installed_dependency
   make_worktree "$BATS_TEST_TMPDIR/wt"
   cd "$BATS_TEST_TMPDIR/wt"
 }
@@ -40,7 +41,7 @@ case $1 in
   rm) exit 0 ;;
 esac
 exit 0'
-  # A cache hit avoids credentials and keeps this test focused on argv/mount wiring.
+  # The installed-revision API reports a hit; keep this test on argv/mount wiring.
   run --separate-stderr "$M2T_BIN" unit --config 'custom xml.dist' \
     'app/code/Module/Test/Unit Test.php' --filter 'method with spaces'
   [ "$status" -eq 0 ]
@@ -57,7 +58,8 @@ exit 0'
   grep -Fx 'status=0' "${log%/*}/result"
   grep -F -- '--network none' "$DOCKER_LOG"
   grep -F -- ':/src:ro' "$DOCKER_LOG"
-  grep -F -- ':/app/src/vendor:ro' "$DOCKER_LOG"
+  grep -Fx '<m2t-vendor-v2-fixture>' "$BATS_TEST_TMPDIR/php-runtime-args"
+  grep -F 'PHP environment reused/prepared:' "$log"
   grep -F -- 'm2t-unit --config custom xml.dist -- app/code/Module/Test/Unit Test.php --filter method with spaces' "$DOCKER_LOG"
   ! grep -E 'services|compose .*up|COMPOSER_AUTH' "$DOCKER_LOG"
 }
@@ -106,7 +108,7 @@ SH
   ! find "$XDG_STATE_HOME/m2t/executions" -name result | grep -q .
 }
 
-@test "TERM removes only the invocation container and returns interruption status" {
+@test "TERM reconciles only invocation processes and preserves persistent runtime" {
   stub_docker '
 case $1 in
   compose|version|volume|rm) exit 0 ;;
@@ -126,6 +128,6 @@ exit 0'
   result=0
   wait "$pid" || result=$?
   [ "$result" -eq 130 ]
-  grep -E '^rm -f -v m2t-unit-' "$DOCKER_LOG"
-  [[ $(grep -c '^rm -f -v m2t-unit-' "$DOCKER_LOG") -eq 1 ]]
+  grep -E ' m2t-php-process stop [a-f0-9]{32}$' "$DOCKER_LOG"
+  ! grep -E '^rm ' "$DOCKER_LOG"
 }

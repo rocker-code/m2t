@@ -2,6 +2,7 @@
 bats_require_minimum_version 1.5.0
 
 setup() {
+  chmod 700 /m2t/etc
   mkdir -p /app/src/dev/tests/unit /app/src/vendor/bin
   cat >/app/src/dev/tests/unit/phpunit.xml.dist <<'XML'
 <?xml version="1.0"?><phpunit bootstrap="bootstrap.php" />
@@ -52,6 +53,7 @@ SH
 }
 
 teardown() {
+  rm -f /m2t/etc/phpunit-unit.xml
   rm -f /app/unit-junit.xml
   rm -rf /app/src/dev/tests/unit /app/src/vendor/bin
   rm -f /app/src/composer.json /app/src/composer.lock

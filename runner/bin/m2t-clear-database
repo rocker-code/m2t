@@ -1,0 +1,40 @@
+#!/usr/bin/env php
+<?php
+// Scope-local data reset. Preserve the database's atomic ownership comment.
+// Administrative/catalog operations are deliberately unavailable here.
+declare(strict_types=1);
+try {
+    $database = (string) getenv('M2T_DB_NAME');
+    if (!preg_match('/^[a-z0-9_]{1,64}$/D', $database)) {
+        throw new RuntimeException('invalid database');
+    }
+    $pdo = new PDO(
+        'mysql:host=' . getenv('M2T_DB_HOST') . ';dbname=' . $database,
+        (string) getenv('M2T_DB_USER'),
+        (string) getenv('M2T_DB_PASSWORD'),
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+    );
+    $quote = static fn (string $name): string => '`' . str_replace('`', '``', $name) . '`';
+    $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
+    $tables = $pdo->query('SHOW FULL TABLES')->fetchAll(PDO::FETCH_NUM);
+    foreach ($tables as [$name, $type]) {
+        $pdo->exec('DROP ' . ($type === 'VIEW' ? 'VIEW ' : 'TABLE ') . $quote($name));
+    }
+    foreach (['PROCEDURE', 'FUNCTION'] as $type) {
+        $query = $pdo->prepare('SELECT ROUTINE_NAME FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=? AND ROUTINE_TYPE=?');
+        $query->execute([$database, $type]);
+        foreach ($query->fetchAll(PDO::FETCH_COLUMN) as $name) {
+            $pdo->exec('DROP ' . $type . ' ' . $quote($name));
+        }
+    }
+    $query = $pdo->prepare('SELECT EVENT_NAME FROM information_schema.EVENTS WHERE EVENT_SCHEMA=?');
+    $query->execute([$database]);
+    foreach ($query->fetchAll(PDO::FETCH_COLUMN) as $name) {
+        $pdo->exec('DROP EVENT ' . $quote($name));
+    }
+    $pdo->exec('SET FOREIGN_KEY_CHECKS=1');
+} catch (Throwable $error) {
+    // Driver errors may contain credential-bearing SQL. Never echo them.
+    fwrite(STDERR, "m2t: error: owned database content reset failed; scope remains unready\n");
+    exit(69);
+}

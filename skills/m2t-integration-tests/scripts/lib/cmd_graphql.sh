@@ -95,6 +95,8 @@ m2t_cmd_graphql() {
   m2t_ensure_runner_image
   m2t_stage_end
   m2t_timing_record image
+  m2t_select_persistent_environment graphql "$sandbox_id" "$no_wait" || return "$?"
+  m2t_graphql_idle || return "$?"
   m2t_stage_start 'vendor cache'
   m2t_ensure_vendor "$M2T_WORKTREE"
   m2t_stage_end
@@ -105,7 +107,8 @@ m2t_cmd_graphql() {
   m2t_compose stop http >/dev/null 2>&1 || true
   [[ -z $(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
     --filter label=com.docker.compose.service=http) ]] \
-    || m2t_die "$M2T_EX_SERVICE" 'HTTP process remained running; refusing to synchronize live Magento snapshot'
+     || m2t_die "$M2T_EX_SERVICE" 'HTTP process remained running; refusing to synchronize live Magento snapshot'
+  m2t_prepare_persistent_database graphql "$sandbox_id" || return "$?"
   m2t_stage_start services
   m2t_services_ready || status=$?
   m2t_stage_end "$status"
@@ -117,10 +120,8 @@ m2t_cmd_graphql() {
       --filter label=com.docker.compose.service=http) ]] \
       || m2t_die "$M2T_EX_SERVICE" 'HTTP restarted during service readiness; refusing to synchronize live snapshot'
     m2t_stage_start 'snapshot sync'
-    if ! m2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1; then
-      m2t_error 'cannot stop an interrupted GraphQL preparation/test session; refusing to synchronize live snapshot'
-      status=$M2T_EX_SERVICE
-    else
+    m2t_graphql_idle || status=$?
+    if ((status == 0)); then
       m2t_compose exec -T -u root runner m2t-sync || status=$?
       m2t_timing_record snapshot "$status"
     fi
@@ -160,7 +161,25 @@ m2t_cmd_graphql() {
       token="$(date +%s%N)-$BASHPID-$RANDOM"
       trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
       m2t_run_update running
-      m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_PROGRESS_TOKEN=$token" runner "${run[@]}" || status=$?
+       m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_PROGRESS_TOKEN=$token" \
+         -e M2T_DEFER_HYGIENE=1 runner "${run[@]}" || status=$?
+       # Keep the scope lock and interruption trap across HTTP quiescence and
+       # baseline recovery. Never restore underneath a live request process.
+       local hygiene_status=0
+       if ! m2t_compose stop http; then
+         hygiene_status=$M2T_EX_SERVICE
+       elif [[ -n $(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
+         --filter label=com.docker.compose.service=http) ]]; then
+         hygiene_status=$M2T_EX_SERVICE
+       else
+         m2t_compose exec -T -e M2T_HTTP_QUIESCED=1 -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_PROGRESS_TOKEN=$token" \
+           runner m2t-graphql hygiene "$status" || hygiene_status=$?
+       fi
+       if ((hygiene_status != 0)); then
+         failed_stage='data hygiene'
+         stage_status=$hygiene_status
+         ((status != 0)) || status=$hygiene_status
+       fi
       m2t_run_restore_traps
       m2t_timing_record phpunit "$status"
       if ((status != 0)); then
@@ -187,7 +206,7 @@ m2t_cmd_graphql() {
       m2t_warn "GraphQL $failed_stage failed (status $status); service diagnostics follow"
     fi
     if ((failed_services == 0)); then
-      m2t_compose logs --tail 80 http db search valkey amqp 2>&1 | m2t_redact >&2 || true
+      m2t_compose logs --tail 80 http search valkey amqp 2>&1 | m2t_redact >&2 || true
     fi
     m2t_compose exec -T runner sh -c 'tail -n 50 /app/src/var/log/*.log 2>/dev/null' 2>&1 | m2t_redact >&2 || true
   fi

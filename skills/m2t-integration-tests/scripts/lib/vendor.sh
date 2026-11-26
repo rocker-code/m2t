@@ -4,6 +4,23 @@
 readonly M2T_VENDOR_MARKER=.m2t-complete
 readonly M2T_COMPOSER_CACHE_VOLUME=m2t-composer-cache
 
+# V2 identity is separate from the legacy key/marker/volume namespace. Command
+# adoption follows once publication and local-package materialization are ready.
+# m2t_dependency_revision <project root> <Composer directory> <refresh generation>
+m2t_dependency_revision() {
+  local root=$1 directory=$2 generation=${3:-0} identity worktree_id
+  identity=$(m2t_environment identity tool "$root" '' "$directory") || return "$?"
+  worktree_id=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["worktree_id"])' <<<"$identity")
+  python3 "$M2T_HOME/lib/dependency_revision.py" --root "$root" \
+    --directory "$directory" --image "$M2T_RUNNER_IMAGE_ID" \
+    --worktree-id "$worktree_id" --generation "$generation"
+}
+
+m2t_dependency_volume() {
+  [[ $1 =~ ^[a-f0-9]{64}$ ]] || return "$M2T_EX_CONFIG"
+  printf 'm2t-vendor-v2-%s\n' "$1"
+}
+
 # m2t_vendor_key <worktree> <runner image id>
 m2t_vendor_key() {
   local worktree=$1 image_id=$2 json lock
@@ -36,38 +53,7 @@ m2t_vendor_auth() {
   command -v python3 >/dev/null 2>&1 || m2t_die "$M2T_EX_VENDOR" \
     'Composer credentials: install host Python 3 before vendor-dependent commands.'
   # -I excludes the untrusted worktree (and PYTHONPATH) from module imports.
-  python3 -I - "$mode" <<'PY' || status=$?
-import json
-import os
-import stat
-import sys
-
-home = os.environ.get('HOME', '')
-if not home or not os.path.isabs(home):
-    sys.exit(2)
-path = os.path.join(home, '.composer', 'auth.json')
-try:
-    info = os.stat(path)
-except FileNotFoundError:
-    sys.exit(2)
-except OSError:
-    sys.exit(3)
-if not stat.S_ISREG(info.st_mode) or not info.st_mode & 0o444:
-    sys.exit(3)
-try:
-    with open(path, 'r', encoding='utf-8') as auth_file:
-        contents = auth_file.read()
-except (OSError, UnicodeError):
-    sys.exit(3)
-try:
-    document = json.loads(contents)
-except (ValueError, UnicodeError):
-    sys.exit(4)
-if not isinstance(document, dict):
-    sys.exit(4)
-if sys.argv[1] == 'read':
-    sys.stdout.write(contents)
-PY
+  python3 -I "$M2T_HOME/lib/composer_credentials.py" "$mode" || status=$?
   case $status in
     0) return 0 ;;
     2) m2t_die "$M2T_EX_VENDOR" 'Composer credentials: configure $HOME/.composer/auth.json (missing or HOME unavailable).' ;;
@@ -108,7 +94,7 @@ m2t_vendor_build() {
 # - locks/vendor-<key>.build.lock: exclusive, held only while building;
 # - locks/vendor-<key>.lock: shared for as long as this process uses the entry
 #   (M2T_VENDOR_LOCK_FD), so that gc, which needs it exclusively, cannot prune it mid-run.
-m2t_ensure_vendor() {
+m2t_ensure_legacy_vendor() {
   local worktree=$1 locks build_fd
   M2T_VENDOR_CACHE_HIT=1
   [[ -f $worktree/src/composer.lock ]] \
@@ -138,4 +124,46 @@ m2t_ensure_vendor() {
     fi
     exec {build_fd}>&-
   done
+}
+
+# All command types use the same installed-state API. Scope admission is already
+# held by the caller; this shared use descriptor remains open through execution.
+m2t_ensure_dependencies() {
+  local root=$1 directory=$2 scope=$3 job=${4:-} description result key use_lock
+  m2t_vendor_preflight
+  [[ -f $root/$directory/composer.lock ]] \
+    || m2t_die "$M2T_EX_VENDOR" 'selected Composer lock is missing; installed dependencies cannot be prepared'
+  description="$M2T_TMP/dependency-identity.json"
+  result="$M2T_TMP/dependency-ready.json"
+  local arguments=(--state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t"
+    --root "$root" --directory "$directory" --image "$M2T_RUNNER_IMAGE_ID" --scope "$scope" --job "$job")
+  (umask 077; python3 -I "$M2T_HOME/lib/dependency_store.py" identity "${arguments[@]}" >"$description") || return "$?"
+  IFS=$'\t' read -r key use_lock < <(
+    python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["digest"]+"\t"+d["use_lock"])' <"$description"
+  )
+  [[ $key =~ ^[a-f0-9]{64}$ && -f $use_lock && ! -L $use_lock ]] || return "$M2T_EX_CONFIG"
+  exec {M2T_VENDOR_LOCK_FD}>>"$use_lock"
+  flock -s "$M2T_VENDOR_LOCK_FD"
+  (umask 077; python3 -I "$M2T_HOME/lib/dependency_store.py" prepare "${arguments[@]}" \
+    --expected-key "$key" >"$result") || return "$?"
+  IFS=$'\t' read -r M2T_VENDOR_KEY M2T_VENDOR_VOLUME M2T_VENDOR_CACHE_HIT < <(
+    python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["digest"]+"\t"+d["volume"]+"\t"+("1" if d["cache_hit"] else "0"))' <"$result"
+  )
+  export M2T_VENDOR_KEY M2T_VENDOR_VOLUME
+  m2t_log "dependencies: $([[ $M2T_VENDOR_CACHE_HIT == 1 ]] && printf reused || printf prepared) installed revision $M2T_VENDOR_KEY"
+}
+
+m2t_ensure_vendor() {
+  local scope=${M2T_SCOPE:-integration} job=''
+  [[ $scope != graphql ]] || job=${M2T_SANDBOX_ID:-}
+  m2t_ensure_dependencies "$1" src "$scope" "$job"
+}
+
+m2t_dependency_observed_identity() {
+  local value
+  value=$(python3 -I "$M2T_HOME/lib/dependency_store.py" verify \
+    --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
+    --root "$M2T_WORKTREE" --directory src --image "$M2T_RUNNER_IMAGE_ID" \
+    --scope integration --expected-key "$M2T_VENDOR_KEY") || return "$?"
+  printf '%s' "$value" | sha256sum | cut -d' ' -f1
 }

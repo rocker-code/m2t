@@ -4,12 +4,14 @@
 
 ### Adicionado
 
+- Ambientes persistentes por worktree e job, com vendor preparado reutilizável, MariaDB compartilhado durável e bancos/contas isolados; fases de instalação, upgrade, DI e indexação são verificadas separadamente ([#45](https://github.com/rocker-code/m2t/issues/45)).
 - `m2t db:sql` executa SQL literal ou via stdin no banco existente do sandbox selecionado pelo worktree, com resultados XML em stdout, lock compartilhado, conta restrita e recuperação conservadora do estado GraphQL ([#47](https://github.com/rocker-code/m2t/issues/47)).
 - `m2t exec -- php -v` executa diretamente no runner, inclusive fora de projetos Composer, sem copiar código nem preparar vendor; seletores explícitos e flags de acesso mantêm o fluxo completo ([#38](https://github.com/rocker-code/m2t/issues/38)).
 - `m2t doctor` apresenta diagnóstico somente de leitura de Docker, Compose, imagem, disponibilidade de credenciais Composer e recursos gerenciados, sem divulgar identificadores ou segredos e sem autorizar limpeza ([#37](https://github.com/rocker-code/m2t/issues/37)).
 
 ### Alterado
 
+- `exec`, `unit`, integração e GraphQL reutilizam preparação válida sem reinstalar dependências a cada comando; SQL verifica propriedade e privilégios sem reparar o ambiente. `down` exige confirmação ou `--yes`, oferece `--dry-run` e preserva dados compartilhados; `reset --scope vendor` força atualização explícita de dependências. Caches legados não são adotados silenciosamente no novo formato ([#45](https://github.com/rocker-code/m2t/issues/45)).
 - O README passa a focar instalação, atualização e primeiro uso; a referência completa, inclusive SQL no sandbox e limitações operacionais, está na Wiki privada verificada ([#32](https://github.com/rocker-code/m2t/issues/32)).
 - `m2t test`, `graphql`, `unit`, `exec` e execuções por manifesto retornam resumos ou erros limitados, sem transmitir saída operacional; diagnósticos completos ficam em logs privados persistentes. Falhas indicam etapa, código e disponibilidade do log, preservando os relatórios e os códigos funcionais ([#46](https://github.com/rocker-code/m2t/issues/46)).
 - Operações que usam vendor agora exigem Python 3 no host e um JSON legível em `$HOME/.composer/auth.json`, mesmo com cache pronto; `COMPOSER_AUTH` e `M2T_COMPOSER_AUTH_FILE` não são mais fontes de credenciais. Configure o arquivo fixo antes de atualizar o M2T; comandos independentes de vendor continuam sem esse requisito ([#35](https://github.com/rocker-code/m2t/issues/35)).

@@ -47,6 +47,8 @@ m2t_test_single() {
   done
 
   m2t_select_worktree
+  M2T_SCOPE=integration
+  export M2T_SCOPE
   # Absolute host paths inside the worktree's src/ become relative to src/.
   local i prefix="$M2T_WORKTREE/src/"
   for i in "${!args[@]}"; do
@@ -73,7 +75,20 @@ m2t_test_single() {
       || m2t_die "$M2T_EX_USAGE" "--timings needs an existing directory and a path different from --junit"
     M2T_TIMING_FILE=$timings
   fi
+  local legacy_selection=$M2T_INSTANCE
+  if [[ -n $held_lock && -n ${M2T_ENVIRONMENT:-} ]]; then
+    # The internal batch supervisor already pinned this v2 environment. Record
+    # that target even if credentials fail before the child's runtime selection;
+    # restore the legacy selector for its separate migration/held-FD checks.
+    M2T_INSTANCE=$(python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert d["identity"]["worktree"]==sys.argv[1] and d["identity"]["scope"]=="integration"
+print(d["name"])
+' "$M2T_WORKTREE" <<<"$M2T_ENVIRONMENT") || return "$M2T_EX_CONFIG"
+  fi
   m2t_run_begin integration "$config" '' "$junit" "$timings" "${args[@]}"
+  M2T_INSTANCE=$legacy_selection
   m2t_vendor_preflight
   if [[ -n $control && -n ${M2T_RUN_ID:-} ]]; then
     (umask 077; printf '%s\n' "$M2T_RUN_ID" >"$control.tmp" && mv -- "$control.tmp" "$control")
@@ -90,20 +105,20 @@ m2t_test_single() {
   m2t_ensure_runner_image
   m2t_stage_end
   m2t_timing_record image
+  if [[ -n $held_lock ]]; then
+    if [[ ! $held_lock =~ ^[0-9]+$ || ! /proc/self/fd/$held_lock -ef $(m2t_state_dir)/locks/$M2T_INSTANCE.lock ]] ||
+      ! flock -n "$held_lock"; then m2t_die "$M2T_EX_BUSY" 'invalid internal batch lock'; fi
+  fi
+  m2t_stage_start 'environment lock'
+  m2t_select_persistent_environment integration '' "$no_wait" || return "$?"
+  m2t_stage_end
+  m2t_timing_record lock_wait
   m2t_stage_start 'vendor cache'
   m2t_ensure_vendor "$M2T_WORKTREE"
   m2t_stage_end
   m2t_timing_record vendor
-  m2t_stage_start 'instance lock'
-  if [[ -n $held_lock ]]; then
-    if [[ ! $held_lock =~ ^[0-9]+$ || ! /proc/self/fd/$held_lock -ef $(m2t_state_dir)/locks/$M2T_INSTANCE.lock ]] ||
-      ! flock -n "$held_lock"; then m2t_die "$M2T_EX_BUSY" 'invalid internal batch lock'; fi
-  else
-    m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
-  fi
-  m2t_stage_end
-  m2t_timing_record lock_wait
   m2t_log "instance $M2T_INSTANCE for $M2T_WORKTREE"
+  m2t_prepare_persistent_database integration '' || return "$?"
   m2t_stage_start services
   m2t_services_ready || status=$?
   m2t_stage_end "$status"
@@ -112,6 +127,7 @@ m2t_test_single() {
     m2t_error "services phase failed (status $status)"
     return "$status"
   fi
+  m2t_integration_operation idle || return "$?"
 
   m2t_stage_start 'snapshot sync'
   m2t_compose exec -T -u root runner m2t-sync || status=$?
@@ -140,7 +156,21 @@ m2t_test_single() {
   trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
   m2t_run_reports_eligible
   m2t_run_update running
-  m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" runner "${run[@]}" || status=$?
+  local operation_nonce operation_runtime operation_status=0
+  operation_nonce=$(m2t_integration_operation begin) || return "$?"
+  [[ $operation_nonce =~ ^[a-f0-9]{64}$ ]] || return "$M2T_EX_CONFIG"
+  # Read the already authorized immutable producer, never authorize twice.
+  operation_runtime=$(m2t_compose ps -q runner) || return "$M2T_EX_CONFIG"
+  m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_DB_OPERATION=$operation_nonce" \
+    -e "M2T_OPERATION_RUNTIME=$operation_runtime" \
+    -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" runner "${run[@]}" || status=$?
+  m2t_stage_start 'ownership attestation'
+  m2t_integration_operation finish --status "$status" || operation_status=$?
+  m2t_stage_end "$operation_status"
+  if ((operation_status != 0)); then
+    m2t_warn 'integration ownership/phase finalization incomplete; original PHPUnit failure remains authoritative'
+    ((status != 0)) || status=$operation_status
+  fi
   m2t_run_restore_traps
   m2t_timing_record runner_wall "$status"
   if ((status != 0)); then

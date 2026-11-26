@@ -60,9 +60,15 @@ m2t_cmd_gc() {
   local now instance worktree key reason fd build_fd size freed=0 instances_removed=0 vendors_removed=0
   local state_dir
   state_dir=$(m2t_state_dir)
+  local v2_args=()
+  [[ -z $idle ]] || v2_args+=(--idle "$idle")
+  python3 -I "$M2T_HOME/lib/lifecycle_gc.py" --state "$state_dir" "${v2_args[@]}" || return "$?"
   now=$(date +%s)
   while IFS=$'\t' read -r instance worktree key; do
     [[ -n $instance ]] || continue
+    # v2 was handled from its private registry, including databases with no
+    # surviving application containers. Never label-sweep it as legacy.
+    [[ $instance != m2t-v2-* ]] || continue
     reason=
     if [[ -z $worktree || ! -d $worktree ]]; then
       reason="worktree ${worktree:-?} no longer exists"
@@ -70,16 +76,19 @@ m2t_cmd_gc() {
       reason="no run in the last ${idle}s"
     fi
     [[ -n $reason ]] || continue
-    # Hold the instance lock while removing, so that no run can start meanwhile.
-    exec {fd}>>"$state_dir/locks/$instance.lock"
-    if ! flock -n -x "$fd"; then
-      exec {fd}>&-
-      m2t_log "kept $instance: a run is in progress"
+    # Exact coordinator takes admission before the legacy execution lock.
+    size=$(m2t_instance_size "$instance")
+    local cleanup_status=0
+    python3 -I "$M2T_HOME/lib/lifecycle_gc.py" --state "$state_dir" \
+      --legacy-instance "$instance" --worktree "$worktree" || cleanup_status=$?
+    if ((cleanup_status)); then
+      if ((cleanup_status == M2T_EX_BUSY)); then
+        m2t_log "kept $instance: a run is in progress or liveness is ambiguous"
+      else
+        m2t_log "kept $instance: exact lifecycle ownership/activity check failed"
+      fi
       continue
     fi
-    size=$(m2t_instance_size "$instance")
-    m2t_instance_remove "$instance"
-    exec {fd}>&-
     freed=$((freed + size))
     instances_removed=$((instances_removed + 1))
     m2t_log "removed $instance ($reason), freed $(m2t_human_bytes "$size")"

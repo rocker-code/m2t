@@ -90,9 +90,13 @@ m2t_batch_identity() {
   R=([kind]=integration [worktree]=$M2T_WORKTREE)
   m2t_run_identity_update before || return 1
   [[ ${R[identity]} == clean || ${R[identity]} == dirty ]] || { available=false; reason=${R[identity_reason]}; }
-  cli=$(cd "$M2T_HOME" && { printf 'm2t\0'; find lib -maxdepth 1 -type f -name '*.sh' -print0; } | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum) || return 1
-  policy=$(sha256sum <"$M2T_HOME/compose/instance.yaml") || return 1
-  vendor=$(m2t_vendor_key "$M2T_WORKTREE" "$M2T_RUNNER_IMAGE_ID") || return 1
+  cli=$(cd "$M2T_HOME" && { printf 'm2t\0'; find lib -maxdepth 1 \( -type f -o -type l \) \
+    \( -name '*.sh' -o -name '*.py' -o -name '*.php' \) -print0; } \
+    | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum) || return 1
+  policy=$(cd "$M2T_HOME" && sha256sum compose/instance.yaml compose/shared-database.yaml | sha256sum) || return 1
+  vendor=$(m2t_dependency_observed_identity 2>/dev/null) || {
+    vendor=unavailable; available=false; reason=dependency-identity-unavailable;
+  }
   toolchain=$(timeout --kill-after=1 15 docker run --rm --network none \
     -e "M2T_OPCACHE_CLI=${M2T_OPCACHE_CLI:-1}" "$M2T_RUNNER_IMAGE_ID" php -r '
       echo json_encode(["php"=>PHP_VERSION,"memory_limit"=>ini_get("memory_limit"),
@@ -136,6 +140,21 @@ m2t_batch_identity() {
   B_IDENTITY=$(printf '{"available":%s,"reason":' "$available"; m2t_run_nullable "$reason"
     printf ',"digest":"%s","code":%s,"configuration":"%s","environment":%s}' "$B_IDENTITY_DIGEST" "${R[code]}" "$B_CONFIG_DIGEST" "$environment")
   B_IDENTITY_AVAILABLE=$available
+}
+
+# Pin the actual installed generation before batch equivalence is recorded.
+# Preparation gets its own existing-format private execution receipt; no Composer
+# stream escapes to the caller and it is never reported as a test result.
+m2t_batch_prepare_vendor() {
+  local status=0 finished=0
+  m2t_output_begin dependency-preparation || return "$M2T_EX_CONFIG"
+  m2t_stage_start 'batch dependencies'
+  m2t_ensure_vendor "$M2T_WORKTREE" || status=$?
+  m2t_stage_end "$status"
+  m2t_output_finish "$status" dependencies || finished=$?
+  M2T_OUTPUT_WRITER_OUT='' M2T_OUTPUT_WRITER_ERR=''
+  ((status != 0)) || status=$finished
+  return "$status"
 }
 
 m2t_batch_inputs_equal() (
@@ -454,6 +473,11 @@ m2t_cmd_batch() {
   m2t_vendor_preflight
   m2t_require_docker
   m2t_ensure_runner_image
+  M2T_SCOPE=integration
+  export M2T_SCOPE
+  local legacy_lock_instance=$M2T_INSTANCE
+  m2t_select_persistent_environment integration '' "$no_wait" || return "$?"
+  m2t_batch_prepare_vendor || return "$?"
   if [[ -z $resume ]]; then
     local image
     for image in "${M2T_DB_IMAGE:-mariadb:11.4}" "${M2T_SEARCH_IMAGE:-opensearchproject/opensearch:3}" "${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}"; do
@@ -476,7 +500,7 @@ m2t_cmd_batch() {
     B_ID=$resume B_DIR=$root/$resume
     m2t_batch_safe_destination "$B_DIR" && [[ -d $B_DIR && ! -L $B_DIR/lock ]] || m2t_die 78 'unsafe or unavailable batch'
     exec {B_LIFE_FD}>"$B_DIR/lock"; flock -n "$B_LIFE_FD" || m2t_die 73 'batch busy'
-    m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
+    m2t_lock_instance "$legacy_lock_instance" "$no_wait"
     m2t_batch_verify "$B_DIR" || m2t_die 78 'batch integrity unavailable; start a new non-resume batch'
     local current_available=$B_IDENTITY_AVAILABLE current_config=$B_CONFIG current_config_digest=$B_CONFIG_DIGEST current_filter_digest=$B_FILTER_DIGEST
     local current_fingerprint=${R[fingerprint]:-} current_head=${R[head]:-} current_worktree=$M2T_WORKTREE
@@ -536,7 +560,7 @@ m2t_cmd_batch() {
   done
   m2t_batch_publish || m2t_die 69 'batch publication unavailable'
   m2t_log "batch $B_ID | private evidence: $B_DIR"
-  [[ -n $resume ]] || m2t_lock_instance "$M2T_INSTANCE" "$no_wait"
+  [[ -n $resume ]] || m2t_lock_instance "$legacy_lock_instance" "$no_wait"
   B_CANCELLED=false
   trap 'B_CANCELLED=true; [[ -z ${child:-} ]] || kill -TERM "$child" 2>/dev/null || true' INT TERM
   saved_identity=$B_IDENTITY_DIGEST saved_selection=$B_SELECTION_DIGEST

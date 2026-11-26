@@ -28,7 +28,37 @@ fake_adapter() {
   m2t_require_docker() { :; }
   m2t_ensure_runner_image() { :; }
   m2t_ensure_vendor() { :; }
+  # Application-stage fixtures substitute infrastructure explicitly. Separate
+  # routing and live fixtures exercise real admission, catalog and credentials.
+  m2t_select_persistent_environment() { :; }
+  m2t_prepare_persistent_database() { :; }
+  m2t_graphql_idle() { :; }
+  m2t_sql_activity() { :; }
   m2t_record_last_run() { :; }
+}
+
+@test "unknown GraphQL runner activity refuses before vendor-dependent Compose replacement" {
+  fake_adapter
+  m2t_graphql_idle() { return 73; }
+  m2t_ensure_vendor() { touch "$BATS_TEST_TMPDIR/vendor-or-replacement"; }
+  m2t_compose() { touch "$BATS_TEST_TMPDIR/compose-mutation"; }
+  run m2t_cmd_graphql --adapter rancho Test.php
+  [ "$status" = 73 ]
+  [ ! -e "$BATS_TEST_TMPDIR/vendor-or-replacement" ]
+  [ ! -e "$BATS_TEST_TMPDIR/compose-mutation" ]
+}
+
+@test "GraphQL runner becoming nonquiet during service readiness refuses snapshot mutation" {
+  fake_adapter
+  m2t_graphql_idle() { [[ ! -e "$BATS_TEST_TMPDIR/detached" ]] || return 73; }
+  m2t_services_ready() { touch "$BATS_TEST_TMPDIR/detached"; }
+  m2t_compose() {
+    [[ $* != *m2t-sync* ]] || touch "$BATS_TEST_TMPDIR/unsafe-sync"
+    return 0
+  }
+  run m2t_cmd_graphql --adapter rancho Test.php
+  [ "$status" = 73 ]
+  [ ! -e "$BATS_TEST_TMPDIR/unsafe-sync" ]
 }
 
 finalized_graphql() {
@@ -41,6 +71,7 @@ finalized_graphql() {
 @test "GraphQL holds its instance lock before stopping HTTP and synchronizing source" {
   fake_adapter
   m2t_lock_instance() { printf 'lock\n' >>"$BATS_TEST_TMPDIR/events"; }
+  m2t_graphql_idle() { printf 'quiet\n' >>"$BATS_TEST_TMPDIR/events"; }
   m2t_instance_up() { printf 'services\n' >>"$BATS_TEST_TMPDIR/events"; }
   m2t_compose() {
     case "$*" in
@@ -50,10 +81,39 @@ finalized_graphql() {
       *'m2t-graphql prepare') printf 'prepare\n' >>"$BATS_TEST_TMPDIR/events" ;;
       *'m2t-graphql-probe') printf 'probe\n' >>"$BATS_TEST_TMPDIR/events" ;;
       *'m2t-graphql test '*) printf 'test\n' >>"$BATS_TEST_TMPDIR/events" ;;
+      *'m2t-graphql hygiene '*) printf 'hygiene\n' >>"$BATS_TEST_TMPDIR/events" ;;
     esac
   }
   m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
-  [ "$(cat "$BATS_TEST_TMPDIR/events")" = $'lock\nstop\nservices\nstop-session\nsync\nprepare\nprobe\ntest' ]
+  [ "$(cat "$BATS_TEST_TMPDIR/events")" = $'lock\nquiet\nstop\nservices\nquiet\nsync\nprepare\nprobe\ntest\nstop\nhygiene' ]
+}
+
+@test "GraphQL refuses baseline recovery if HTTP remains live and retains PHPUnit failure" {
+  fake_adapter
+  m2t_lock_instance() { :; }
+  m2t_instance_up() { :; }
+  m2t_compose() {
+    case "$*" in
+      *'m2t-graphql test '*)
+        touch "$BATS_TEST_TMPDIR/after-test"
+        return "${test_status:-0}" ;;
+      *'m2t-graphql hygiene '*)
+        touch "$BATS_TEST_TMPDIR/unsafe-recovery" ;;
+    esac
+  }
+  docker() {
+    if [[ $* == 'ps -q '* && -e $BATS_TEST_TMPDIR/after-test ]]; then
+      printf 'still-live-http\n'
+    fi
+  }
+  run m2t_cmd_graphql --adapter rancho Test.php
+  [ "$status" = 69 ]
+  [ ! -e "$BATS_TEST_TMPDIR/unsafe-recovery" ]
+  rm "$BATS_TEST_TMPDIR/after-test"
+  test_status=1
+  run m2t_cmd_graphql --adapter rancho Test.php
+  [ "$status" = 1 ]
+  [ ! -e "$BATS_TEST_TMPDIR/unsafe-recovery" ]
 }
 
 @test "GraphQL inline clocks preserve leading zeros phase order and matching mirrors" {
@@ -99,8 +159,9 @@ finalized_graphql() {
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
 }
 
-@test "GraphQL refuses snapshot sync when the previous preparation session cannot be stopped" {
+@test "GraphQL refuses snapshot sync when previous runner liveness cannot be verified" {
   fake_adapter
+  m2t_graphql_idle() { m2t_error 'runner liveness unverifiable'; return 73; }
   m2t_lock_instance() { :; }
   m2t_instance_up() { :; }
   m2t_compose() {
@@ -111,9 +172,9 @@ finalized_graphql() {
     esac
   }
   run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
-  [ "$status" -eq 69 ]
-  [[ $stderr != *'cannot stop an interrupted GraphQL preparation/test session'* ]]
-  grep -q 'cannot stop an interrupted GraphQL preparation/test session' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
+  [ "$status" -eq 73 ]
+  [[ $stderr != *'runner liveness unverifiable'* ]]
+  grep -q 'runner liveness unverifiable' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
 }
 
@@ -228,6 +289,9 @@ finalized_graphql() {
 }
 
 @test "a failing functional PHPUnit preserves status and exports reports before cleanup" {
+  m2t_graphql_idle() { :; }
+  m2t_select_persistent_environment() { :; }
+  m2t_prepare_persistent_database() { :; }
   mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
     "$M2T_WORKTREE_ARG/src/dev/tests/api-functional"
   echo x >"$M2T_WORKTREE_ARG/docker/db/dump.sql"
@@ -259,6 +323,9 @@ finalized_graphql() {
 }
 
 @test "a preparation failure remains distinct from PHPUnit with partial timings" {
+  m2t_graphql_idle() { :; }
+  m2t_select_persistent_environment() { :; }
+  m2t_prepare_persistent_database() { :; }
   mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
     "$M2T_WORKTREE_ARG/src/dev/tests/api-functional"
   echo x >"$M2T_WORKTREE_ARG/docker/db/dump.sql"

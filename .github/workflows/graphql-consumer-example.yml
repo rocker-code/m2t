@@ -127,7 +127,7 @@ jobs:
         shell: bash
         run: |
           if [[ -d rancho && -x m2t/bin/m2t ]]; then
-            m2t/bin/m2t --worktree "$PWD/rancho" down --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
+            m2t/bin/m2t --worktree "$PWD/rancho" down --scope graphql --sandbox-id "$M2T_SANDBOX_ID" --yes
           fi
       - name: Remove job-owned Composer credentials
         if: always()

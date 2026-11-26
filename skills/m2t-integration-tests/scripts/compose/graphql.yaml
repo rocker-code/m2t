@@ -1,9 +1,10 @@
-# Dedicated functional project. Never attach these mutable volumes or tmpfs DB to integration.
+# Dedicated functional project. Only the owned database network is shared.
 x-labels: &labels
   m2t.instance: ${M2T_INSTANCE:?}
   m2t.worktree: ${M2T_WORKTREE:?}
   m2t.scope: graphql
   m2t.sandbox-id: ${M2T_SANDBOX_ID:-local}
+  m2t.environment: ${M2T_ENVIRONMENT_DIGEST:?}
 
 x-runner-labels: &runner-labels
   <<: *labels
@@ -25,11 +26,7 @@ x-mounts: &mounts
 
 x-runtime-env: &runtime-env
   M2T_INSTANCE: ${M2T_INSTANCE}
-  M2T_DB_HOST: db
-  M2T_DB_ROOT_PASSWORD: m2t-root
-  M2T_DB_NAME: magento_functional_tests
-  M2T_DB_USER: magento
-  M2T_DB_PASSWORD: magento
+  M2T_ENVIRONMENT_DIGEST: ${M2T_ENVIRONMENT_DIGEST:?}
   M2T_SEARCH_HOST: search
   M2T_AMQP_HOST: amqp
   M2T_VALKEY_HOST: valkey
@@ -42,32 +39,34 @@ services:
   runner:
     image: ${M2T_RUNNER_IMAGE:?}
     labels: *runner-labels
+    env_file: ${M2T_DB_ENV_FILE:?}
     environment:
       <<: *runtime-env
       M2T_OPCACHE_CLI: ${M2T_OPCACHE_CLI:-1}
     volumes: *mounts
     networks:
+      database: {}
       default:
         aliases: [runner]
     tmpfs:
       - /m2t/etc:uid=10001,gid=10001,mode=0700
       - /m2t/out:uid=10001,gid=10001,mode=0700
+    # Explicit bounded PHP/helper readiness precedes all-process quiescence.
     healthcheck:
-      test: [CMD, php, -r, 'exit(0);']
-      interval: 10s
-      timeout: 5s
-      retries: 3
+      disable: true
 
   http:
     # Started only after the functional snapshot and installation are ready.
     profiles: [http]
     image: ${M2T_RUNNER_IMAGE:?}
     labels: *labels
+    env_file: ${M2T_DB_ENV_FILE:?}
     environment: *runtime-env
     volumes: *mounts
     working_dir: /app/src
     command: [php, -d, opcache.enable_cli=0, -S, '0.0.0.0:8080', -t, pub, pub/index.php]
     networks:
+      database: {}
       default:
         aliases: [magento.test, http]
     healthcheck:
@@ -75,24 +74,6 @@ services:
       interval: 3s
       timeout: 5s
       retries: 40
-
-  db:
-    image: ${M2T_DB_IMAGE:-mariadb:11.4}
-    labels: *labels
-    environment:
-      MARIADB_ROOT_PASSWORD: m2t-root
-    command: [--max_allowed_packet=64M, --optimizer_use_condition_selectivity=1, --optimizer_switch=rowid_filter=off, --log_bin_trust_function_creators=1, --skip-log-bin]
-    tmpfs:
-      - /var/lib/mysql:size=${M2T_DB_TMPFS_SIZE:-2g}
-    networks:
-      default:
-        aliases: [db]
-    healthcheck:
-      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
-      interval: 2s
-      timeout: 5s
-      retries: 60
-      start_period: 5s
 
   search:
     image: ${M2T_SEARCH_IMAGE:-opensearchproject/opensearch:3}
@@ -154,6 +135,9 @@ services:
       retries: 60
 
 networks:
+  database:
+    external: true
+    name: ${M2T_SHARED_DB_NETWORK:?}
   default:
     internal: true
     labels: *labels

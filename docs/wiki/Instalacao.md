@@ -154,6 +154,12 @@ O m2t entrega as credenciais **somente** ao container temporário que faz o buil
 variável de ambiente passada pelo nome (nunca na linha de comando). Elas não ficam em nenhuma
 imagem, cache, instância ou log, e as execuções de teste nunca as veem.
 
+O preflight também vale no reuso instalado v2. Um hit não executa Composer nem
+repete auditorias remotas de plugins. Mudanças de inputs locais reconhecidos
+selecionam outra revisão; para inputs customizados opacos, use
+`m2t --worktree <projeto> reset --scope vendor`. Isso não troca a fonte de
+credenciais nem concede autenticação ao processo final da ferramenta.
+
 ### Verificar a instalação
 
 ```sh

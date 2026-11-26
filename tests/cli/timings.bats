@@ -5,6 +5,10 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_integration_ownership
+  # Isolate timing/report behavior; persistent-routing/live cover real provisioning.
+  m2t_select_persistent_environment() { :; }
+  m2t_prepare_persistent_database() { :; }
 }
 
 @test "timing report records elapsed seconds and original failure status" {
@@ -143,7 +147,7 @@ test_phase_setup() {
   run --separate-stderr m2t_cmd_test --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Test
   [ "$status" -eq 0 ]
   [ "$(cut -f1 "$BATS_TEST_TMPDIR/phases.tsv" | paste -sd, -)" = \
-    'phase,prerequisites,image,vendor,lock_wait,services,snapshot,runner_wall' ]
+    'phase,prerequisites,image,lock_wait,vendor,services,snapshot,runner_wall' ]
   [[ $stderr != *'runner image: started'* ]]
   grep -q 'runner image: started' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
 }

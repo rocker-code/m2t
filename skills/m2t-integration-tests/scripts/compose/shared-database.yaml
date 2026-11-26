@@ -1,0 +1,49 @@
+# Executor-owned infrastructure. Never label these resources m2t.instance:
+# ordinary instance teardown and GC must not select them.
+x-labels: &labels
+  m2t.kind: shared-database
+  m2t.infrastructure: ${M2T_SHARED_DB_ID:?}
+  m2t.infrastructure-config: ${M2T_SHARED_DB_CONFIG:?}
+
+services:
+  db:
+    image: ${M2T_SHARED_DB_IMAGE:?}
+    labels: *labels
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/database-root
+    secrets:
+      - database-root
+    command:
+      - --max_allowed_packet=64M
+      - --optimizer_use_condition_selectivity=1
+      - --optimizer_switch=rowid_filter=off
+      - --log_bin_trust_function_creators=1
+      - --skip-log-bin
+      - --innodb_flush_log_at_trx_commit=1
+    volumes:
+      - data:/var/lib/mysql
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+    networks:
+      default:
+        aliases: [m2t-database]
+
+secrets:
+  database-root:
+    file: ${M2T_SHARED_DB_PASSWORD_FILE:?}
+
+volumes:
+  data:
+    name: ${M2T_SHARED_DB_PROJECT:?}-data
+    labels: *labels
+
+networks:
+  default:
+    name: ${M2T_SHARED_DB_PROJECT:?}-network
+    internal: true
+    labels: *labels

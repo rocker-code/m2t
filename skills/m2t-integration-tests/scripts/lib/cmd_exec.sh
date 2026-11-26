@@ -425,6 +425,58 @@ m2t_exec_php_version() {
   return "$status"
 }
 
+# Default noninteractive tools run in the persistent, authority-free workspace.
+# Explicit authority/TTY keeps the invocation-scoped helper below.
+m2t_exec_persistent() {
+  local stamp=$1 status=0 source_volume uid gid
+  shift
+  uid=$(id -u); gid=$(id -g)
+  M2T_VENDOR_VOLUME=''
+  if [[ $stamp != *$'\n'no-lock ]]; then
+    m2t_stage_start 'exec vendor'
+    m2t_ensure_dependencies "$M2T_EXEC_PROJECT" "${M2T_EXEC_DIR:-.}" tool '' || return "$?"
+    m2t_stage_end
+  fi
+  m2t_stage_start 'exec PHP environment'
+  m2t_php_prepare "$M2T_EXEC_PROJECT" tool "${M2T_EXEC_DIR:-.}" "$uid" "$gid" || return "$?"
+  m2t_php_clear || return "$?"
+  source_volume=$M2T_PHP_VOLUME
+  m2t_stage_end
+  m2t_stage_start 'exec source copy'
+  docker run --rm --network none -u "$uid:$gid" \
+    -e "M2T_EXEC_COMPOSER_DIR=$M2T_EXEC_DIR" \
+    -v "$M2T_EXEC_PROJECT:/source:ro" -v "$source_volume:/project" \
+    "$M2T_RUNNER_IMAGE_ID" m2t-exec-copy || return "$M2T_EX_CONFIG"
+  [[ $(m2t_exec_snapshot_stamp "$source_volume") == "$stamp" ]] || return "$M2T_EX_CONFIG"
+  docker run --rm --network none -u "$uid:$gid" \
+    -e "M2T_EXEC_COMPOSER_DIR=$M2T_EXEC_DIR" \
+    -v "$M2T_EXEC_PROJECT:/source:ro" -v "$source_volume:/project:ro" \
+    "$M2T_RUNNER_IMAGE_ID" m2t-exec-recheck || return "$M2T_EX_CONFIG"
+  if [[ -n $M2T_VENDOR_VOLUME ]]; then
+    # The persistent runtime mounts vendor at its natural Composer location;
+    # a symlink to /m2t/vendor breaks project-relative Composer autoload paths.
+    python3 -I "$M2T_HOME/lib/dependency_store.py" verify \
+      --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
+      --root "$M2T_EXEC_PROJECT" --directory "${M2T_EXEC_DIR:-.}" \
+      --image "$M2T_RUNNER_IMAGE_ID" --scope tool --expected-key "$M2T_VENDOR_KEY" >/dev/null || return "$?"
+  else
+    # No host vendor was copied; keep the familiar empty path for lockless tools.
+    docker exec -u "$uid:$gid" "$M2T_PHP_CONTAINER" mkdir -p \
+      "/project/${M2T_EXEC_DIR:+$M2T_EXEC_DIR/}vendor" || return "$M2T_EX_CONFIG"
+  fi
+  m2t_stage_end
+  m2t_stage_start 'exec tool'
+  m2t_php_command "/project${M2T_EXEC_DIR:+/$M2T_EXEC_DIR}" "$@" || status=$?
+  m2t_stage_end "$status"
+  m2t_stage_start 'exec cleanup'
+  local cleanup_status=0
+  m2t_php_finish || cleanup_status=$?
+  m2t_stage_end "$cleanup_status"
+  ((status != 0 || cleanup_status == 0)) || status=$cleanup_status
+  m2t_exec_cleanup || { ((status != 0)) || status=$M2T_EX_CONFIG; }
+  return "$status"
+}
+
 m2t_cmd_exec() {
   local composer_dir='' composer_dir_given=0 arg status=0 uid gid source_volume vendor_volume='' mode manifest_stamp snapshot_stamp
   M2T_EXEC_WRITE=0; M2T_EXEC_GIT=0; M2T_EXEC_COVERAGE=0; M2T_EXEC_ENTRIES=; M2T_EXEC_CONTAINER_ID=
@@ -490,6 +542,11 @@ m2t_cmd_exec() {
       'exec coverage driver: no enabled Xdebug coverage mode or PCOV; supply M2T_RUNNER_IMAGE with a functional coverage driver (do not disable the consumer gate)'
     m2t_stage_end
   fi
+  m2t_lock_environment tool "$M2T_EXEC_PROJECT" '' 0 "${M2T_EXEC_DIR:-.}" || return "$?"
+  if [[ $M2T_EXEC_WRITE == 0 && $M2T_EXEC_GIT == 0 && ${M2T_OUTPUT_INTERACTIVE:-0} == 0 ]]; then
+    m2t_exec_persistent "$manifest_stamp" "${command[@]}"
+    return "$?"
+  fi
   uid=$(id -u); gid=$(id -g)
   m2t_stage_start 'exec source copy'
   m2t_exec_volume source
@@ -524,60 +581,18 @@ m2t_cmd_exec() {
   m2t_stage_end
   if [[ $snapshot_stamp != *$'\n'no-lock ]]; then
     m2t_stage_start 'exec vendor'
-    mode=$(m2t_exec_snapshot_class "$source_volume") \
-      || m2t_die "$M2T_EX_CONFIG" 'exec: cannot classify copied Composer inputs'
-    if [[ $mode == cached ]]; then
-      local key lockfile build_fd
-      key=$(m2t_exec_cache_key "$snapshot_stamp")
-      vendor_volume=m2t-exec-vendor-$key
-      lockfile="$(m2t_state_dir)/locks/exec-vendor-$key.lock"
-      exec {build_fd}>>"$lockfile"
-      flock -x "$build_fd"
-    else
-      m2t_exec_volume vendor
-      vendor_volume=$M2T_EXEC_VOLUME
-    fi
-    if [[ $mode == cached ]] && m2t_vendor_complete "$vendor_volume"; then
-      m2t_log 'exec vendor: proven-compatible cache hit'
-    else
-      m2t_log 'exec vendor: fresh build'
-      if [[ $mode == cached ]]; then
-        docker volume create --label m2t.kind=exec-vendor "$vendor_volume" >/dev/null \
-          || m2t_die "$M2T_EX_VENDOR" 'exec vendor volume creation failed'
-      fi
-      local -a build_env=(-e "M2T_EXEC_COMPOSER_DIR=$M2T_EXEC_DIR" -e HOME=/home/exec
-        -e COMPOSER_HOME=/home/exec -e COMPOSER_CACHE_DIR=/home/exec/cache)
-      if [[ $mode == cached ]]; then build_env+=(-e M2T_EXEC_CACHE_BUILD=1); fi
-      local auth
-      auth=$(m2t_vendor_credentials) || exit
-      build_env+=(-e COMPOSER_AUTH)
-      COMPOSER_AUTH=$auth docker run --rm -u m2t \
-        --tmpfs /build:rw,uid=10001,gid=10001,mode=700 --tmpfs /home/exec:rw,uid=10001,gid=10001,mode=700 \
-        "${build_env[@]}" -v "$source_volume:/project:ro" \
-        -v "$vendor_volume:/m2t/vendor-out" "$M2T_RUNNER_IMAGE" m2t-exec-build \
-        || m2t_die "$M2T_EX_VENDOR" 'exec vendor preparation failed'
-      if [[ $mode == cached ]]; then
-        [[ $(m2t_exec_manifest_stamp) == "$snapshot_stamp" ]] \
-          || m2t_die "$M2T_EX_CONFIG" 'exec: Composer inputs changed during vendor preparation'
-        docker run --rm --network none -v "$vendor_volume:/m2t/vendor-out" \
-          --entrypoint touch "$M2T_RUNNER_IMAGE" /m2t/vendor-out/.m2t-complete \
-          || m2t_die "$M2T_EX_VENDOR" 'exec vendor cache publication failed'
-        m2t_vendor_complete "$vendor_volume" \
-          || m2t_die "$M2T_EX_VENDOR" 'exec vendor cache incomplete'
-      fi
-    fi
-    if [[ $mode == cached ]]; then
-      # Downgrade the build lock; gc needs it exclusively while removing a
-      # cache. Keep this shared lock through the tool and cleanup.
-      flock -s "$build_fd"
-      M2T_EXEC_CACHE_FD=$build_fd
-    fi
+    m2t_ensure_dependencies "$M2T_EXEC_PROJECT" "${M2T_EXEC_DIR:-.}" tool '' || return "$?"
+    vendor_volume=$M2T_VENDOR_VOLUME
     m2t_stage_end
   else
     m2t_log 'exec vendor: no lock; host vendor will be masked'
   fi
   [[ $(m2t_exec_manifest_stamp) == "$snapshot_stamp" ]] \
     || m2t_die "$M2T_EX_CONFIG" 'exec: Composer inputs changed during vendor preparation'
+  # Authority-specific mounts belong only to the disposable helper. Retain a
+  # separate authority-free PHP generation for later default tool invocations.
+  M2T_VENDOR_VOLUME=$vendor_volume
+  m2t_php_prepare "$M2T_EXEC_PROJECT" tool "${M2T_EXEC_DIR:-.}" "$uid" "$gid" || return "$?"
   # For a live bind, reject changes during preparation instead of running with stale vendor.
   if [[ $M2T_EXEC_WRITE == 1 ]]; then
     m2t_stage_start 'exec source recheck'

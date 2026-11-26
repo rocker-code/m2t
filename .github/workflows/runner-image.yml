@@ -30,7 +30,7 @@ jobs:
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x -s bash \
             -e SC2034,SC1091,SC2016 \
             skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh \
-            "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/live/*.sh
+            "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/compose-config.sh tests/live/*.sh
 
       - name: Distribution shell checks
         run: |
@@ -56,10 +56,7 @@ jobs:
         run: docker run --rm -v "$PWD/tests/benchmark:/benchmark:ro" m2t-runner:dev php -l /benchmark/EnvironmentTest.php
 
       - name: Compose template renders without host ports
-        run: |
-          out=$(M2T_INSTANCE=m2t-ci M2T_WORKTREE=$PWD M2T_VENDOR_KEY=ci M2T_VENDOR_VOLUME=m2t-vendor-ci \
-            M2T_RUNNER_IMAGE=m2t-runner:dev docker compose -p m2t-ci -f skills/m2t-integration-tests/scripts/compose/instance.yaml config)
-          if grep -q 'ports:' <<<"$out"; then echo "an instance service publishes a port" >&2; exit 1; fi
+        run: bash tests/compose-config.sh m2t-runner:dev
 
   publish:
     needs: test

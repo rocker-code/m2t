@@ -25,18 +25,20 @@ setup() {
 }
 
 @test "a busy instance is kept even when its worktree is gone" {
+  export GC_FIXTURE_NAME
+  GC_FIXTURE_NAME=$(m2t_instance_name /nonexistent/wt)
   stub_docker '
     case "$*" in
-      "ps -a --filter label=m2t.instance --format"*) printf "m2t-gone-1\t/nonexistent/wt\tk\n" ;;
+      "ps -a --filter label=m2t.instance --format"*) printf "%s\t/nonexistent/wt\tk\n" "$GC_FIXTURE_NAME" ;;
     esac
     exit 0'
-  bash -c 'exec 9>>"$1"; flock 9; exec sleep 30' _ "$(m2t_state_dir)/locks/m2t-gone-1.lock" &
+  bash -c 'exec 9>>"$1"; flock 9; exec sleep 30' _ "$(m2t_state_dir)/locks/$GC_FIXTURE_NAME.lock" &
   holder=$!
   sleep 0.5
   run --separate-stderr "$M2T_BIN" gc
   kill "$holder"
   [ "$status" -eq 0 ]
-  [[ "$stderr" == *"kept m2t-gone-1: a run is in progress"* ]]
+  [[ "$stderr" == *"kept $GC_FIXTURE_NAME: a run is in progress"* ]]
   ! grep -q '^rm ' "$DOCKER_LOG"
   ! grep -q '^volume rm' "$DOCKER_LOG"
 }

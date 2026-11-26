@@ -3,6 +3,91 @@
 
 readonly M2T_INSTANCE_VOLUMES=(app generated testmodules sandbox var)
 
+# Explicit v2 infrastructure preparation; command routing migrates separately.
+# Never source emitted JSON as shell code. Root credentials stay in private
+# infrastructure state and are mounted only into the database service.
+m2t_shared_database_prepare() {
+  python3 "$M2T_HOME/lib/shared_database.py" \
+    --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
+    --compose "$M2T_HOME/compose/shared-database.yaml" \
+    --image "${M2T_DB_IMAGE:-mariadb:11.4}" \
+    --timeout "$(m2t_startup_timeout)"
+}
+
+# Called under scope admission, before dependencies/infrastructure locks. Never
+# reinterpret a legacy tmpfs environment as durable v2 application state.
+m2t_select_persistent_environment() {
+  local scope=$1 job=$2 no_wait=$3 legacy=$M2T_INSTANCE
+  if m2t_instance_exists "$legacy"; then
+    m2t_die "$M2T_EX_CONFIG" \
+      "legacy environment $legacy remains; preserve diagnostics, preview its resources and explicitly clean that scope before v2 migration"
+  fi
+  if ((${#M2T_ENVIRONMENT_LOCK_FDS[@]})); then
+    # A grouped supervisor retains admission/scope descriptors across children.
+    # Reuse only the exact inherited open files, never an ambient bypass flag.
+    local expected worktree_id name admission=${M2T_ENVIRONMENT_LOCK_FDS[0]} execution=${M2T_ENVIRONMENT_LOCK_FDS[1]:-}
+    expected=$(m2t_environment verify "$scope" "$M2T_WORKTREE" "$job") || return "$?"
+    IFS=$'\t' read -r worktree_id name < <(
+      python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["worktree_id"]+"\t"+d["name"])' <<<"$expected"
+    )
+    [[ ${#M2T_ENVIRONMENT_LOCK_FDS[@]} == 2 &&
+       /proc/self/fd/$admission -ef $(m2t_state_dir)/locks/v2-admission-$worktree_id.lock &&
+       /proc/self/fd/$execution -ef $(m2t_state_dir)/locks/$name.lock ]] \
+      || return "$M2T_EX_BUSY"
+    flock -n -s "$admission" && flock -n -x "$execution" || return "$M2T_EX_BUSY"
+    M2T_ENVIRONMENT=$expected
+  else
+    m2t_lock_environment "$scope" "$M2T_WORKTREE" "$job" "$no_wait" || return "$?"
+  fi
+  M2T_INSTANCE=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["name"])' <<<"$M2T_ENVIRONMENT")
+  M2T_ENVIRONMENT_DIGEST=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["digest"])' <<<"$M2T_ENVIRONMENT")
+  export M2T_INSTANCE M2T_ENVIRONMENT_DIGEST
+  m2t_run_update runtime_selection
+  m2t_sql_activity "$scope" "$job" || return "$?"
+}
+
+m2t_prepare_persistent_database() {
+  local scope=$1 job=$2 infrastructure="$M2T_TMP/shared-infrastructure.json" database="$M2T_TMP/database.json"
+  # Orphan Docker SQL clients can outlive a killed host and its locks. Refuse
+  # before service preparation or integration-journal reconciliation.
+  m2t_sql_activity "$scope" "$job" || return "$?"
+  (umask 077; m2t_shared_database_prepare >"$infrastructure") || return "$?"
+  if [[ $scope == integration ]]; then
+    m2t_integration_operation recover || return "$?"
+  fi
+  (umask 077; python3 "$M2T_HOME/lib/database_provision.py" \
+    --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
+    --worktree "$M2T_WORKTREE" --scope "$scope" --job "$job" \
+    --infrastructure "$infrastructure" >"$database") || return "$?"
+  M2T_DB_ENV_FILE=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["runtime_env_path"])' <"$database")
+  M2T_SHARED_DB_NETWORK=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["name"]+"-network")' <"$infrastructure")
+  export M2T_DB_ENV_FILE M2T_SHARED_DB_NETWORK
+  python3 "$M2T_HOME/lib/runtime_environment.py" --worktree "$M2T_WORKTREE" --scope "$scope" --job "$job"
+}
+
+m2t_sql_activity() {
+  python3 -I "$M2T_HOME/lib/database_sql.py" --check-idle \
+    --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
+    --worktree "$M2T_WORKTREE" --scope "$1" --job "$2" \
+    --environment "$M2T_ENVIRONMENT_DIGEST"
+}
+
+m2t_integration_operation() {
+  local action=$1
+  shift
+  python3 -I "$M2T_HOME/lib/integration_operation.py" "$action" \
+    --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
+    --worktree "$M2T_WORKTREE" --infrastructure "$M2T_TMP/shared-infrastructure.json" \
+    --invocation "${M2T_RUN_ID:-}" --image "$M2T_RUNNER_IMAGE_ID" "$@"
+}
+
+# Caller holds admission/scope locks. Never stop an unknown process or allow
+# Compose to replace an old runner before its all-process liveness is checked.
+m2t_graphql_idle() {
+  python3 "$M2T_HOME/lib/runtime_environment.py" --idle \
+    --worktree "$M2T_WORKTREE" --scope graphql --job "${M2T_SANDBOX_ID:-}"
+}
+
 # Runs docker compose for the current instance. Stdin is closed so that no Compose prompt can
 # ever block a run. Needs M2T_INSTANCE, M2T_WORKTREE,
 # M2T_VENDOR_KEY, M2T_VENDOR_VOLUME and M2T_RUNNER_IMAGE.

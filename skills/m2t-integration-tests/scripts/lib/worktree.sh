@@ -60,8 +60,22 @@ m2t_select_graphql_instance() {
 # Host state lives outside every worktree.
 m2t_state_dir() {
   local dir=${XDG_STATE_HOME:-$HOME/.local/state}/m2t
-  mkdir -p "$dir/locks" "$dir/instances"
+  # New coordinator storage is private regardless of the caller's umask.
+  # mkdir never changes permissions of pre-existing legacy/user directories.
+  (umask 077; mkdir -p "$dir/locks" "$dir/instances")
   printf '%s\n' "$dir"
+}
+
+# Explicit versioned environment API. identity/verify are mutation-free; ensure
+# atomically creates ownership, never Docker resources or application state.
+# Keep legacy instance selectors intact until their runtime migration.
+m2t_environment() {
+  local operation=$1 scope=$2 worktree=$3 job=${4:-}
+  local composer_args=()
+  [[ $# -lt 5 ]] || composer_args=(--composer-dir "$5")
+  python3 "$M2T_HOME/lib/environment.py" "$operation" \
+    --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
+    --worktree "$worktree" --scope "$scope" --job "$job" "${composer_args[@]}"
 }
 
 # Sets M2T_WORKTREE and M2T_INSTANCE for the target worktree (--worktree or $PWD).
@@ -70,4 +84,14 @@ m2t_select_worktree() {
   M2T_INSTANCE=$(m2t_instance_name "$M2T_WORKTREE")
   # Compose interpolates both into compose/instance.yaml.
   export M2T_WORKTREE M2T_INSTANCE
+}
+
+# Shared lifecycle selector: follows execution's canonical ancestors and full
+# private custom-root ownership, without manufacturing state during discovery.
+m2t_lifecycle_root() {
+  local explicit=()
+  [[ -z ${M2T_WORKTREE_ARG:-} ]] || explicit=(--explicit)
+  python3 -I "$M2T_HOME/lib/environment.py" resolve \
+    --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
+    --worktree "${M2T_WORKTREE_ARG:-$PWD}" "${explicit[@]}"
 }

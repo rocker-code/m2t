@@ -475,6 +475,7 @@ m2t_run_update() {
     [[ ! -L $dir/update.lock ]] || exit 1
     exec {update_fd}>"$dir/update.lock" && flock -w 2 "$update_fd" && m2t_run_record_read "$dir" || exit 1
     case $event in
+      runtime_selection) R[instance]=$M2T_INSTANCE ;;
       snapshot) m2t_run_identity_update snapshot || exit 1 ;;
       running) R[running_at]=$(m2t_run_now) || exit 1; R[state]=running ;;
       phase) R[phase]=$2 ;;

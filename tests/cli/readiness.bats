@@ -5,6 +5,7 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_integration_ownership
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_INSTANCE=m2t-readiness-smoke
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
@@ -15,6 +16,9 @@ setup() {
   m2t_ensure_runner_image() { :; }
   m2t_ensure_vendor() { :; }
   m2t_lock_instance() { :; }
+  # Isolate application service recovery from the separately live-tested shared DB.
+  m2t_select_persistent_environment() { :; }
+  m2t_prepare_persistent_database() { :; }
   m2t_record_last_run() { printf 'recorded\n' >"$BATS_TEST_TMPDIR/recorded"; }
   stub_readiness
 }

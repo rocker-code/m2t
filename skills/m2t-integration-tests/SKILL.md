@@ -1,8 +1,8 @@
 ---
 name: m2t-integration-tests
-description: Run Magento 2 integration or unit tests from a git worktree, or generic PHP tooling via m2t exec. Integration has isolated PHP/services per worktree; unit uses a disposable service-free PHP container. Exec defaults to a disposable copy and requires explicit --write/--git for source/Git access.
+description: Run Magento integration/unit tests or generic PHP tools with m2t. Tool/unit PHP environments persist with refreshed isolated invocation scratch; explicit --write/--git use authority-specific helpers. Integration and GraphQL retain separate mutable state.
 license: MIT
-compatibility: Linux host with Docker Engine and Docker Compose v2; m2t on PATH; repo.magento.com credentials for the first build of each composer.lock.
+compatibility: Linux host with Docker Engine and Docker Compose v2; m2t on PATH; Python 3 and fixed Composer credentials for vendor-dependent commands, including warm reuse.
 metadata:
   author: rocker-code
   version: "1.0"
@@ -11,8 +11,9 @@ metadata:
 # Magento 2 integration tests with m2t
 
 `m2t` runs a Magento 2 project's integration suite in an isolated Docker instance per git
-worktree. Concurrent runs in different worktrees never share a database, sandbox, generated
-code or vendor directory, so you do not need to coordinate with other agents. The worktree is
+worktree. Concurrent runs in different worktrees never share mutable databases,
+sandboxes or generated code. Compatible immutable vendor revisions may be shared.
+The worktree is
 read-only to m2t: it never creates `vendor/`, `generated/` or `install-config-mysql.php` there.
 
 The worktree must use the layout where the Magento root is `src/` (it contains
@@ -89,14 +90,26 @@ and legacy or ambiguous volumes. Report preserved ambiguous resources to a
 human/operator; agents must not inspect Docker internals or manually remove
 containers, volumes or shared caches.
 
-By default, source is copied into a disposable volume with no Git metadata or
-host vendor. `--write` explicitly binds the selected project under your UID/GID;
+By default, a persistent PHP runtime uses freshly copied writable invocation
+scratch with no Git metadata, host source mount or host vendor. Tool edits and
+HOME/tmp scratch are discarded before reuse. `--write` explicitly binds the selected project under your UID/GID;
 project secrets and files are readable/writable by the tool. `--git` explicitly
 grants Git context (including linked gitdir/common-dir), read-only without
 `--write`, writable only with both flags. No host HOME, auth file or Docker socket
 is mounted. Only vendor **preparation** receives configured Composer auth;
-shared vendor stays read-only and mutable path/script dependencies rebuild each
-invocation. With no lock, dependency preparation is skipped. These are access
+`--write`, `--git` and interactive TTY run in invocation-specific helpers:
+their authority is never left mounted in the persistent runtime. Catchable
+interruption stops attributed invocation processes, not the runtime. A proven
+orphan token may be reconciled on reuse; unknown process/helper liveness blocks
+the workspace with 73, preserving resources for operator diagnosis.
+shared vendor stays read-only. V2 reuses one compatible installed revision across
+exec/unit/integration/GraphQL, including Magento plugins. Recognized inputs and
+local path-package content/targets invalidate it; opaque script/plugin inputs
+are worktree-scoped and require `m2t --worktree /path/to/project reset --scope vendor`
+when custom inputs change. That refresh does not reset databases or run setup
+upgrade just for a tool. Reuse does not claim fresh-install equivalence or a
+current remote audit; an independent audit is a separate authorized operation.
+With no lock, dependency preparation is skipped. These are access
 limits, **not** a security sandbox for untrusted project tools. Stages and native
 tool output are retained in a private host log under
 `$XDG_STATE_HOME/m2t/executions/<id>/output.log`; only a bounded result or error
@@ -129,12 +142,14 @@ Use `m2t unit app/code/Vendor/Module/Test/Unit/MyTest.php` or
 --junit /tmp/unit.xml app/code/Vendor/Module/Test/Unit --filter testMethod`.
 Paths are relative to `src/`; the default config is
 `src/dev/tests/unit/phpunit.xml.dist`, and `--config` is relative to its directory.
-No host PHP/Composer or integration services are needed. The unit process uses
-a new writable `/app` snapshot with a nested read-only vendor volume; `/src` remains
-read-only **but visible to executed test code**, so this is not a general secrets
-sandbox. The known runtime-secret files are excluded from `/app`, and Composer
-credentials are used only by the isolated vendor builder. Do not run untrusted
-test code with sensitive files accessible in `/src`.
+No host PHP/Composer or integration services are needed. Unit reuses its own
+service-free PHP runtime, separate from tool/application mutable workspaces.
+Every invocation receives current source in writable `/app` scratch and a
+read-only installed vendor. Only the short-lived source-copy helper mounts
+`/src`; the persistent test process has no host source, Git, HOME, credential or
+Docker-socket mount. Known runtime-secret files are excluded from `/app`,
+and Composer credentials reach only the isolated builder. This still is not
+a security sandbox for untrusted project code.
 
 Image, vendor hit/build, snapshot, PHPUnit output, duration/status and cleanup
 are retained in a private host log and receipt under
@@ -142,11 +157,12 @@ are retained in a private host log and receipt under
 A zero-test/skipped-only selection exits 64,
 not success; actual PHPUnit failure status is preserved. A host JUnit is written
 only with `--junit`, including on failure if PHPUnit produced it. Unit runs are
-not in `m2t runs` v1. Do not use `m2t reset`/`down` for the unit container:
-normal exit/Ctrl-C removes its anonymous volume. After SIGKILL use read-only
-`m2t doctor` to report a possible leftover, then preserve it and escalate to
-a human/operator: no verified public unit-orphan cleanup command exists, and
-doctor does not prove ownership or authorize deletion.
+not in `m2t runs` v1. Normal exit/Ctrl-C discards invocation scratch but keeps
+the runtime and installed dependencies. SIGKILL can leave a detached attributed
+process: the next invocation reconciles only its exact token under workspace
+locking. Unknown liveness blocks reuse instead of killing the container.
+Preserve ambiguous state and escalate to a human/operator; read-only diagnostics
+do not authorize manual deletion.
 
 The worktree and Git index are never written; however, keep the checkout stable
 during the snapshot for reproducible evidence. Keep the permission, credential
@@ -282,6 +298,27 @@ Do not routinely open complete successful logs or request verbose/live output.
 
 ## Instance housekeeping
 
+### Persistent environment transition (#45)
+
+The approved v2 identity combines the canonical project (Git common directory
+or non-Git Composer root), canonical worktree, scope and optional GraphQL job.
+The local v2 candidate implements persistent runtimes and scoped lifecycle;
+final review and published-image delivery remain separate gates. This is not
+evidence that an installed version already supports these commands.
+Check the installed CLI contract before operating. Select the intended
+worktree explicitly, never infer it from the most recent run or a basename.
+An explicit custom `--composer-dir packages/tool` remains supported outside Git;
+it does not change the selected project owner.
+
+The target lifecycle separates persistent infrastructure/vendor/application
+state from invocation scratch and process authority. Tool edits must not
+contaminate later runs, and `--write`/`--git` grants never carry over. Teardown
+does not mean removing a Git worktree. Preserve shared resources, other jobs
+and historical evidence; private ownership records are not an agent editing
+interface. The [v2 lifecycle reference](https://github.com/rocker-code/m2t/wiki/Ambientes-persistentes)
+labels target interfaces and migration status; the existing operational rules
+below remain applicable until command migration is delivered.
+
 ### Direct sandbox SQL
 
 `m2t db:sql 'SELECT COUNT(*) FROM catalog_product_entity'` reads the existing
@@ -294,8 +331,15 @@ does not hide that requested output. Protect or redirect stdout accordingly.
 One literal argument or non-interactive stdin is required, never both.
 Results are MariaDB XML result sets on stdout (SQL NULL has `xsi:nil="true"`,
 distinct from text `NULL`); bounded operational status alone is on stderr.
-The CLI uses only the sandbox's database-scoped `magento` account, never root;
-it does not start or reset services. `--no-wait` returns busy status 73.
+Caller SQL uses only the selected environment's existing database-scoped account,
+never root or an administrative fallback. On v2 shared MariaDB, a separate
+isolated ephemeral helper performs only fixed trusted read-only metadata
+verification of private catalog/full ownership/authentication/grants/quiescence;
+no caller SQL enters it or receives its credentials/configuration/catalog data.
+Missing/conflicting or pending state refuses SQL without startup, provisioning,
+repair, reconciliation or grant changes. Admission and the selected scope lock
+remain held through verification, execution and accounting. `--no-wait` returns
+busy status 73. Read-only status/doctor observations are not this SQL admission.
 Failed SQL returns the client's status without echoing raw diagnostics or
 retaining a SQL log; earlier DML/DDL may persist. Integration reset may discard
 manual changes. GraphQL SQL marks READY state DIRTY *before* sending even
@@ -304,7 +348,8 @@ SELECT, so normal `m2t graphql` verification/recovery is required afterwards.
 ```sh
 m2t status          # every instance: running/stopped/busy, last run, vendor key, orphaned
 m2t reset           # discard this worktree's database, sandbox, generated code, test modules
-m2t down            # remove this worktree's instance entirely (keeps the shared vendor cache)
+m2t down --dry-run  # v2: exact worktree-wide preview, no startup/provisioning/deletion
+m2t down --yes      # v2: explicitly authorized worktree-wide cleanup; never Git removal
 m2t gc              # potentially removes deleted-worktree instances and unused vendor caches
 m2t gc --idle 12h   # potentially removes idle instances; operator-approved housekeeping only
 ```
@@ -318,6 +363,18 @@ m2t gc --idle 12h   # potentially removes idle instances; operator-approved hous
 - Use scoped `m2t reset`/`m2t down` only when a broken selected instance is
   evidenced and state discard is authorized. Coordinate teardown with the
   worktree owner; never remove another worker's instance or shared cache.
+- For a v2 CLI, down without a scope includes tool/unit/integration/GraphQL
+  environments of that worktree; `--scope graphql --sandbox-id <token>` narrows
+  cleanup to one functional job. Automation must pass `--yes`; interactive
+  use previews and asks for consent. Consent never bypasses locks, provenance
+  or liveness checks, including another UID's processes.
+- Preserve pending deletion records on failure. Down never starts a stopped
+  shared MariaDB to finish deletion; correct its availability and retry the
+  same selection. Never delete host ownership files to force reuse. Keep the
+  shared service/volume/network, dependency caches and historical evidence.
+- Legacy-to-v2 transition requires previewed, explicitly confirmed cleanup of
+  idle legacy resources, not adoption of tmpfs data. For rollback, preserve v2
+  infrastructure/catalog state and never run an older MariaDB against its volume.
 - Each live instance holds about 1.5 GB of RAM. Coordinate optional `m2t gc`
   with owners; never use it as a timeout/orphan recovery action or discard busy
   instances belonging to another run.
@@ -345,3 +402,20 @@ for sandbox preparation, safe cleanup, diagnostics and the published-image
 delivery gate; keep the essential selection and cleanup limits in this skill.
 `m2t test`
 remains the integration command; its reset default has not changed.
+
+V2 tracks baseline, setup/patches, DI/signatures and index validity separately.
+Ordinary method-body/test edits refresh source without install/import/upgrade,
+full compilation or full reindex solely for that edit. Constructor/DI changes
+refresh generated state; module/schema/new patches affect only the selected
+application database. A changed already-applied patch or incomplete upgrade
+requires explicit scoped reset/recovery guidance, not blind retries. An
+unsupported integration in-place upgrade similarly refuses reuse and requests
+`reset --scope integration`; never substitute manual shared-server SQL.
+
+Selected PHPUnit templates retain bootstrap/suites/filter behavior. Effective
+XML/install configuration is generated in private `/m2t/etc`, outside source;
+relative paths resolve from the original template directory. Receipts live in
+the environment's durable state and verify inputs/dependencies/backing state,
+not container ID. Regenerating transient config is not a database reinstall.
+GraphQL DIRTY/HTTP fixture hygiene remains separate from installed-phase reuse;
+read each invalidation/reuse reason in the private log, not just a READY marker.

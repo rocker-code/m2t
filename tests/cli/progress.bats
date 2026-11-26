@@ -5,6 +5,7 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_integration_ownership
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
   M2T_INSTANCE=m2t-test
@@ -13,6 +14,10 @@ setup() {
   m2t_ensure_runner_image() { :; }
   m2t_ensure_vendor() { :; }
   m2t_lock_instance() { :; }
+  # This suite isolates run-stage/output behavior; real v2 admission and
+  # provisioning are covered by environment-lock/persistent-routing fixtures.
+  m2t_select_persistent_environment() { :; }
+  m2t_prepare_persistent_database() { :; }
   m2t_services_ready() { :; }
   m2t_record_last_run() { :; }
   m2t_compose() { :; }
@@ -28,7 +33,7 @@ setup() {
   grep -q 'integration tests | selection:' "$log"
   grep -Fq 'app/code/My\ Test --filter Example' "$log"
   grep -q 'docker checked' "$log"
-  for label in 'runner image' 'vendor cache' 'instance lock' services 'snapshot sync'; do
+  for label in 'runner image' 'environment lock' 'vendor cache' services 'snapshot sync' 'ownership attestation'; do
     [[ $stderr != *"m2t: $label: started"* ]]
     grep -q "m2t: $label: started" "$log"
     grep -q "m2t: $label: done in " "$log"
@@ -119,6 +124,7 @@ M2T_SOURCE=/code
 for lib in common cli worktree lock image vendor instance run_registry cmd_runs cmd_test cmd_graphql cmd_down cmd_reset cmd_status cmd_gc; do source "$M2T_HOME/lib/$lib.sh"; done
 failure=$2
 m2t_require_docker() { :; }
+m2t_sql_activity() { :; }
 m2t_ensure_runner_image() { if [[ $failure == image ]]; then return 78; fi; }
 m2t_ensure_vendor() { return 70; }
 m2t_main --worktree "$1" test Test.php

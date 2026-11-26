@@ -1,0 +1,81 @@
+#!/usr/local/bin/php
+<?php
+// Run as the invocation UID. A runtime has only root-owned init/sleep otherwise.
+// Unknown same-UID processes (including deliberately cleared environments) block
+// reuse; they are never signalled on guessed ancestry, PID or container name.
+if ($argc !== 3 || !in_array($argv[1], ['check', 'stop'], true)
+    || !preg_match('/^[a-f0-9]{32}$/D', $argv[2])) {
+    exit(64);
+}
+$token = $argv[2];
+$uid = posix_getuid();
+$self = getmypid();
+function scan(): array {
+    global $uid, $self, $token;
+    $found = [];
+    foreach (glob('/proc/[0-9]*', GLOB_ONLYDIR) as $path) {
+        $pid = (int) basename($path);
+        if ($pid === $self) {
+            continue;
+        }
+        $status = @file_get_contents("$path/status");
+        if ($status === false) {
+            if (is_dir($path)) {
+                throw new RuntimeException('unreadable process identity');
+            }
+            continue;
+        }
+        if (!preg_match('/^Uid:\s+(\d+)/m', $status, $match)) {
+            throw new RuntimeException('unknown process uid');
+        }
+        if ((int) $match[1] !== $uid || preg_match('/^State:\s+[ZX]/m', $status)) {
+            continue;
+        }
+        $environment = @file_get_contents("$path/environ");
+        $stat = @file_get_contents("$path/stat");
+        if ($environment === false || $stat === false) {
+            if (is_dir($path)) {
+                throw new RuntimeException('unverifiable invocation');
+            }
+            continue;
+        }
+        if (!in_array("M2T_INVOCATION_TOKEN=$token", explode("\0", $environment), true)) {
+            throw new RuntimeException('unattributed process');
+        }
+        $fields = explode(' ', substr($stat, strrpos($stat, ')') + 2));
+        $found[$pid] = $fields[19]; // kernel start ticks, field 22
+    }
+    return $found;
+}
+try {
+    $found = scan();
+    if ($argv[1] === 'check') {
+        exit($found ? 73 : 0);
+    }
+    foreach ([SIGTERM, SIGKILL] as $signal) {
+        foreach ($found as $pid => $ticks) {
+            $stat = @file_get_contents("/proc/$pid/stat");
+            if ($stat === false) {
+                continue;
+            }
+            $fields = explode(' ', substr($stat, strrpos($stat, ')') + 2));
+            if ($fields[19] !== $ticks) {
+                throw new RuntimeException('process replaced');
+            }
+            if (!posix_kill($pid, $signal) && is_dir("/proc/$pid")) {
+                throw new RuntimeException('invocation signal failed');
+            }
+        }
+        for ($attempt = 0; $attempt < 20; ++$attempt) {
+            usleep(50000);
+            $found = scan();
+            if (!$found) {
+                exit(0);
+            }
+        }
+    }
+} catch (Throwable $error) {
+    // No /proc contents or arbitrary process command lines are printed.
+    fwrite(STDERR, "m2t: PHP invocation liveness ambiguous; preserve runtime and reconcile\n");
+}
+exit(73);

@@ -1,0 +1,23 @@
+{
+  "base": "62212189ad54db488c649ae0ada7fd2852ad475b",
+  "revision": "0d70c8f9c01e1de838e4371a296a063a8dd828b43987ed50bdbc4387309d66db",
+  "supersedes_revision": "282435aebf530f9b37b006f2b8e1fc59cf46ce83686e006c77abda0a2029fffa",
+  "algorithm": "sha256 of UTF-8 json.dumps(files, sort_keys=True, separators=(',', ':')); each value is the file's SHA-256",
+  "issue": "https://github.com/rocker-code/m2t/issues/45",
+  "decision": "https://github.com/rocker-code/m2t/issues/45#issuecomment-7167431878",
+  "prior_decision": "https://github.com/rocker-code/m2t/issues/45#issuecomment-7151438322",
+  "review_status": "PENDING REVIEW, NOT READY FOR APPLY",
+  "files": {
+    "openspec/changes/persistent-agent-development-environment/.openspec.yaml": "0b89965c6919ee9f0b3679bc8491b3c9efd623f2ceac7e5bd3929eff87f22215",
+    "openspec/changes/persistent-agent-development-environment/proposal.md": "20961203288d422330cc95c07397de6cd05aa95b9e8737762c2dc5552cd352a0",
+    "openspec/changes/persistent-agent-development-environment/design.md": "94b87e5a6fea1b10309bbaaa52603030aac69fd319b70c7eeb858b64d6edf717",
+    "openspec/changes/persistent-agent-development-environment/tasks.md": "9250bd7458954d65097cedffd4764a71b5af9efe2891799e27df7f1fd682932d",
+    "openspec/changes/persistent-agent-development-environment/specs/container-php-execution/spec.md": "708b7dfbb4e91515da8d9ec35db5b5eb0992ae664219163c52aecd924e35b3f2",
+    "openspec/changes/persistent-agent-development-environment/specs/graphql-functional-sandbox/spec.md": "74d54dc18f3bfd909ff7dcd3a47972e7ee0022d65b6b37ff461163ad5dba5504",
+    "openspec/changes/persistent-agent-development-environment/specs/magento-unit-execution/spec.md": "590b9238606d0794ea510efb4bcde83037ff490601bd34649080adc63691ab20",
+    "openspec/changes/persistent-agent-development-environment/specs/persistent-development-environments/spec.md": "444737c703fced69292ec2c77848818f4061d24550dc5c7d6a2a830e0cc0cd46",
+    "openspec/changes/persistent-agent-development-environment/specs/sandbox-sql-execution/spec.md": "075e19391ae1e88c012e5bdf944fd41206d0268a73e9b70f0f1409d494b3b12c",
+    "openspec/changes/persistent-agent-development-environment/specs/test-job-lifecycle/spec.md": "6d99ca7f9aa9b3b6c06d0bbf412d0056a642bc3125035f6e68c6c9401f99b460",
+    "openspec/changes/persistent-agent-development-environment/specs/worktree-snapshot-boundaries/spec.md": "a752e7841e884c2ba6389b30daf74dbd0aa63a5349e1be72c2838e41aaf7068b"
+  }
+}

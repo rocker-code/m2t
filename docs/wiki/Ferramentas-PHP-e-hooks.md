@@ -15,7 +15,7 @@ informe também `--worktree` apontando à raiz. Opções de `exec` vêm **antes*
 o programa e argumentos posteriores são passados literalmente, sem shell implícito
 (`m2t exec -- sh -c '...'` solicita shell explicitamente). `--worktree` é opção global.
 
-Por padrão, o código executa sobre cópia descartável, sem `.git`, vendor do host nem
+Por padrão, o código executa sobre cópia renovada e limpa por invocação, sem `.git`, vendor do host nem
 arquivos de runtime conhecidos (`auth.json`, `.env`, `app/etc/env.php` relativos ao
 diretório Composer e os dois arquivos da raiz). `--write` monta a raiz real com
 permissão de escrita do UID/GID do usuário; **o comando pode editar arquivos e ler
@@ -27,17 +27,74 @@ HOME, credenciais do host e socket Docker não são montados. Credenciais Compos
 do arquivo fixo `$HOME/.composer/auth.json` chegam apenas ao builder,
 nunca ao processo da ferramenta. O comando roda em container sem serviços Magento;
 o vendor compartilhado fica somente-leitura, e um vendor ausente do checkout não
-é instalado no host. Repositórios `path` e scripts/plugins com entradas locais
-mutáveis constroem vendor descartável em **cada** invocação; somente entradas
-locked comprovadamente compatíveis usam cache. Sem lock, não há instalação e o
+é instalado no host. Com lock, `exec`, unit, integração e GraphQL selecionam a
+mesma API de revisão instalada v2. Manifest/lock, diretório Composer, imagem
+imutável, opções do preparador, entradas reconhecidas e conteúdo de pacotes
+`path` determinam a compatibilidade. Plugins Magento não forçam uma instalação
+nova em cada ferramenta. Sem lock, não há instalação e o
 vendor do host é mascarado quando presente. Preparação com falha interrompe antes
 da ferramenta. Argumentos literais, stdin, código de saída e interrupção são preservados;
 saída nativa e etapas de projeto/imagem/cópia/vendor/acesso/Git/processo/limpeza ficam
 no log privado persistente; o retorno em pipe/CI é limitado ao resultado, sem imprimir
 argv ou auth. O processo não registra
 histórico `m2t runs` v1. Verifique UID/userns e permissões do volume em Docker rootless.
-`m2t gc` remove também caches genéricos de vendor sem uso, mas preserva uma
-invocação em curso por lock; volumes descartáveis saem ao terminar `exec`.
+
+O container PHP e o volume de workspace permanecem disponíveis após exec/unit;
+os arquivos de execução são descartados e recopiados do host, inclusive alterações
+não commitadas. Ferramentas e unit têm workspaces distintos dos ambientes de
+integração/GraphQL. Apenas o helper de cópia lê o source do host: o runtime comum
+não monta o checkout, Git, HOME, socket Docker ou credenciais. Não inicia
+MariaDB/search/queue/HTTP apenas para uma ferramenta ou unit.
+
+`--write`, `--git` e TTY usam helpers por invocação com os mounts necessários,
+reutilizando a preparação. Nenhuma dessas permissões fica no runtime comum.
+Interrupções param somente processos atribuídos ao token da invocação; o
+container persistente não é removido. Se um processo destacado ou referência de
+helper não puder ser atribuído/verificado, o workspace fica bloqueado (73) sem
+limpeza destrutiva. Preserve o diagnóstico e peça reconciliação ao operador;
+não remova containers/volumes por prefixo. A próxima execução pode reconciliar
+um órfão com atribuição comprovada, não um processo desconhecido.
+O vendor publicado é imutável: falha/interrupção não publica sucesso nem
+sobrescreve uma revisão anterior. Locks e referências protegem revisões em uso;
+não remova volumes manualmente. O ciclo de limpeza v2 está descrito em
+[Ambientes persistentes](https://github.com/rocker-code/m2t/wiki/Ambientes-persistentes).
+Lotes preparam e fixam a revisão concreta antes de registrar equivalência.
+Essa preparação tem recibo privado `dependency-preparation`; sucesso ali não é
+resultado de PHPUnit nem substitui os resultados dos grupos.
+
+### Reuso instalado, entradas locais e atualização explícita
+
+Uma repetição com entradas reconhecidas iguais reutiliza o vendor sem executar
+Composer, inclusive quando um plugin de auditoria Magento foi instalado. Isso
+**não promete equivalência a um novo clean install**, nem uma auditoria remota
+atualizada. Auditoria independente é uma operação separada em ambiente autorizado
+com rede; o processo padrão de ferramentas continua sem rede.
+
+Alterações em arquivos/inventário ou destinos de symlinks seguros de pacotes
+`path` invalidam a revisão mesmo sem alterar o lock. Links escapando do projeto,
+pendentes ou cíclicos falham em vez de importar arquivos externos.
+Classes/inventário de autoload são reconhecidos sem tratar mudanças em corpos
+de métodos como uma nova instalação. PHP de negócio fora das entradas
+relevantes atualiza somente a cópia de execução.
+
+Efeitos opacos de scripts/plugins ficam vinculados à worktree. Se um script
+customizado passa a consumir outro arquivo local, ou esse input não reconhecido
+muda, solicite explicitamente:
+
+```sh
+m2t --worktree /caminho/projeto reset --scope vendor
+m2t --worktree /caminho/projeto exec --composer-dir src -- vendor/bin/phpcs
+```
+
+O reset incrementa a geração da worktree; o próximo uso de dependências prepara
+uma revisão nova mesmo com o mesmo lock. Revisões antigas de outras worktrees
+permanecem intactas. Não descarta bancos nem executa `setup:upgrade` apenas para
+PHPCS. A compatibilidade de fases de aplicação será reavaliada quando um comando
+que realmente precise delas for executado.
+
+O preflight do arquivo fixo de credenciais continua obrigatório em repetições
+locked, mas somente o builder efêmero recebe os valores. Nem essa validação nem
+o cache de downloads certificam uma nova auditoria.
 
 ### GrumPHP durante `git commit`
 

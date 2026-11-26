@@ -59,6 +59,7 @@ privado da execução. Consulte o ID com `m2t runs show <id> --json`.
 ```sh
 m2t unit app/code/Vendor/Module/Test/Unit
 m2t exec -- php -v
+m2t --worktree /caminho/da/worktree reset --scope vendor
 m2t runs --limit 5
 m2t status
 m2t down
@@ -75,6 +76,12 @@ m2t down --scope graphql
 `down` remove a instância de integração da worktree atual e conserva o cache compartilhado de
 vendor. `exec --write` e `--git` concedem acessos explícitos: leia os limites
 antes de executar ferramentas que alteram arquivos ou Git.
+
+Dependências v2 têm semântica de **ambiente instalado**, não de clean install
+equivalente a cada comando. Exec/unit/test/GraphQL reutilizam a mesma revisão
+compatível, inclusive com plugins Magento. Inputs reconhecidos e pacotes `path`
+invalidam a revisão; mudanças customizadas opacas exigem o reset explícito de
+vendor. Ele não remove bancos nem executa upgrade só para uma ferramenta.
 
 ## Documentação
 

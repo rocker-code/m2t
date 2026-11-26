@@ -4,6 +4,7 @@ load helpers
 
 setup() {
   common_setup
+  stub_installed_dependency
   mkdir -p "$BATS_TEST_TMPDIR/project/src/nested" "$BATS_TEST_TMPDIR/project/packages/tool"
   printf '{"name":"fixture/root"}\n' >"$BATS_TEST_TMPDIR/project/composer.json"
   printf '{"name":"fixture/custom"}\n' >"$BATS_TEST_TMPDIR/project/packages/tool/composer.json"
@@ -276,7 +277,17 @@ case $1 in
     exit 0 ;;
   ps) exit 0 ;;
   inspect) exit 1 ;;
+  exec)
+    if [[ " $* " == *" php -r "* ]]; then
+      touch "$BATS_TEST_TMPDIR/ran-tool"
+      printf "<%s>\n" "$@" >"$DOCKER_ARGS"
+      printf "tool-output\n"
+      exit 19
+    fi
+    exit 0 ;;
   run)
+    if [[ " $* " == *"find /workspace "* && ${FAIL_CLEANUP:-0} == 1 \
+      && -e $BATS_TEST_TMPDIR/ran-tool ]]; then exit 55; fi
     if [[ " $* " == *" sha256sum <"* ]]; then
       sha256sum <"$DOCKER_HOST_PROJECT/composer.json"
       printf "no-lock\n"
@@ -301,14 +312,17 @@ exit 1'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" \
     exec -- php -r 'echo $argv[1];' 'a;$(echo injected) "two words"'
   [ "$status" -eq 19 ]
-  [[ $output != *tool-output* && $stderr == *'stage exec tool | exit 19'* ]]
+  [[ $output != *tool-output* && $stderr == *'stage exec tool | exit 19'* ]] || {
+    printf 'stdout=%s\nstderr=%s\n' "$output" "$stderr"; false;
+  }
   grep -Fx tool-output "$(exec_log)"
   grep -F 'exec tool: failed' "$(exec_log)"
   grep -F 'exec cleanup: done' "$(exec_log)"
   grep -Fx '<a;$(echo injected) "two words">' "$DOCKER_ARGS"
   ! grep -E '^compose ' "$DOCKER_LOG"
-  ! grep -q 'injected' "$stderr"
+  [[ $stderr != *injected* ]]
   export FAIL_CLEANUP=1
+  rm "$BATS_TEST_TMPDIR/ran-tool"
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" \
     exec -- php -r 'exit(19);'
   [ "$status" -eq 19 ]
@@ -316,13 +330,13 @@ exit 1'
   grep -F 'exec cleanup: failed' "$(exec_log)"
   unset FAIL_CLEANUP
   export TOOL_COLLISION=1
-  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 125 ]
   grep -F 'cidfile absent or unverified' "$(exec_log)"
   ! grep -q '^rm -f ' "$DOCKER_LOG"
   unset TOOL_COLLISION
   export MALFORMED_CID=1
-  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 19 ]
   grep -F 'cidfile absent or unverified' "$(exec_log)"
   ! grep -q '^rm -f ' "$DOCKER_LOG"
@@ -355,12 +369,12 @@ case $1 in
     esac ;;
 esac
 exit 1'
-  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 78 ]
   grep -F 'unverified volume creation' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
   export STUB_MATCH=1
-  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 78 ]
   grep -F 'volume predates creation' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
@@ -380,7 +394,7 @@ case $1 in
   image) echo sha256:stub; exit 0 ;;
 esac
 exit 1'
-  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 78 ]
   grep -F 'no verified receipt' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
@@ -425,7 +439,7 @@ case $1 in
     esac ;;
 esac
 exit 1'
-  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 78 ]
   grep -F 'cannot record verified volume' "$(exec_log)"
   [ "$(cat "$BATS_TEST_TMPDIR/mv-count")" -eq 2 ]
@@ -433,7 +447,7 @@ exit 1'
   [ ! -e "$receipt" ]
   ! grep -q '^volume rm ' "$DOCKER_LOG"
   # Even a later invocation cannot recover a volume with no persisted row.
-  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 78 ]
   grep -F 'no verified receipt' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
@@ -477,13 +491,13 @@ case $1 in
     esac ;;
 esac
 exit 1'
-  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 78 ]
   grep -F 'cannot record verified volume' "$(exec_log)"
   receipt="$XDG_STATE_HOME/m2t/exec-receipts/$(cat "$BATS_TEST_TMPDIR/token")"
   [ ! -e "$receipt" ]
   ! grep -q '^volume rm ' "$DOCKER_LOG"
-  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec -- php -v
+  run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 78 ]
   grep -F 'no verified receipt' "$(exec_log)"
   ! grep -q '^volume rm ' "$DOCKER_LOG"
