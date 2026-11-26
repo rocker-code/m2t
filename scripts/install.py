@@ -66,19 +66,22 @@ def payload(revision):
     return files
 
 
-def runner(revision):
-    tag = IMAGE + ':sha-' + revision[:7]
+def runner(revision=None):
+    tag = IMAGE + (':sha-' + revision[:7] if revision else ':latest')
     print('m2t: pulling runner ' + tag, flush=True)
     if subprocess.run(['docker', 'pull', tag]).returncode:
         raise RuntimeError('docker pull failed; check GHCR access/publication and retry')
     details = json.loads(run('docker', 'image', 'inspect', tag))[0]
-    if (details.get('Config', {}).get('Labels') or {}).get('org.opencontainers.image.revision') != revision:
+    image_revision = (details.get('Config', {}).get('Labels') or {}).get('org.opencontainers.image.revision')
+    if not isinstance(image_revision, str) or not re.fullmatch(r'[0-9a-f]{40}', image_revision):
+        raise RuntimeError('runner has no valid package revision')
+    if revision is not None and image_revision != revision:
         raise RuntimeError('runner revision does not match package; wait for publication and retry')
     digests = sorted(d for d in details.get('RepoDigests', [])
                      if re.fullmatch(re.escape(IMAGE) + r'@sha256:[0-9a-f]{64}', d))
     if not digests:
         raise RuntimeError('runner has no immutable GHCR digest')
-    return digests[0]
+    return image_revision, digests[0]
 
 
 def check_link(path, target):
@@ -128,7 +131,7 @@ def validate_version(version, manifest):
 
 
 def install(revision, mode):
-    if not re.fullmatch('[0-9a-f]{40}', revision):
+    if revision is not None and not re.fullmatch('[0-9a-f]{40}', revision):
         raise RuntimeError('invalid package revision')
     for tool in ('gh', 'bash', 'docker', 'readlink', 'flock', 'sha256sum', 'realpath', 'timeout'):
         if not shutil.which(tool):
@@ -169,9 +172,9 @@ def install(revision, mode):
         }
         for path, target in links.items():
             check_link(path, target)
+        revision, digest = runner(revision)
         print('m2t: verifying complete package ' + revision, flush=True)
         files = payload(revision)
-        digest = runner(revision)
         manifest = {'revision': revision, 'image': digest, 'files': {
             PREFIX + name: {'sha': item['sha'], 'mode': 0o755 if item['mode'] == '100755' else 0o644}
             for name, item in files.items()}}
@@ -232,7 +235,10 @@ def install(revision, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--revision', required=True)
+    channel = parser.add_mutually_exclusive_group(required=True)
+    channel.add_argument('--revision')
+    channel.add_argument('--latest', action='store_true',
+                         help='pull latest and install the package at its exact image revision')
     parser.add_argument('--mode', choices=('install', 'update'), required=True)
     args = parser.parse_args()
     try:

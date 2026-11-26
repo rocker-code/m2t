@@ -16,7 +16,7 @@ gh auth refresh -h github.com -s read:packages
 gh auth token | docker login ghcr.io -u "$(gh api user -q .login)" --password-stdin
 ```
 
-Instale a versão da `main`, com CLI global e skill para OpenCode:
+Instale a versão publicada como `latest`, com CLI global e skill para OpenCode:
 
 ```sh
 curl -fsSL -H "Authorization: Bearer $(gh auth token)" \

@@ -115,6 +115,8 @@ else:
             self.assertIn(b'm2t exec -- php -v', destination.read_bytes())
         # Filesystem delivery does not prove that a fresh agent discovers or invokes the skill.
         self.assertEqual(self.log.read_text().count('docker pull '), 4)
+        self.assertEqual(self.log.read_text().count('docker pull ghcr.io/rocker-code/m2t-runner:latest'), 4)
+        self.assertNotIn('docker pull ghcr.io/rocker-code/m2t-runner:sha-', self.log.read_text())
         self.assertFalse((self.active / 'runner').exists())
         script = '''M2T_HOME="$1/scripts"; M2T_SOURCE=; source "$M2T_HOME/lib/image.sh";
         m2t_die() { exit 90; }; m2t_ensure_runner_image; printf '%s' "$M2T_RUNNER_IMAGE"'''
@@ -141,7 +143,8 @@ else:
     def test_failed_update_preserves_prior_version_and_digest(self):
         self.success(self.invoke())
         old = self.active.resolve()
-        for failure in ({'FAIL_PULL': '1'}, {'LABEL': 'd'*40}, {'DIGEST': 'foreign@sha256:'+'c'*64}):
+        for failure in ({'FAIL_PULL': '1'}, {'LABEL': ''}, {'LABEL': 'invalid'},
+                        {'DIGEST': 'foreign@sha256:'+'c'*64}):
             self.assertNotEqual(self.invoke('update', **failure).returncode, 0)
             self.assertEqual(self.active.resolve(), old)
             self.assertEqual((old / 'runner-image').read_text().strip(), DIGEST)
@@ -150,6 +153,38 @@ else:
         self.assertNotEqual(old, self.active.resolve())
         self.assertTrue((old / 'skills/m2t-integration-tests/scripts/m2t').exists())
         self.assertEqual((old / 'runner-image').read_text().strip(), DIGEST)
+
+    def test_latest_selects_package_revision_not_unreleased_main(self):
+        published = 'd' * 40
+        self.success(self.invoke(LABEL=published))
+        manifest = json.loads((self.active / 'manifest.json').read_text())
+        self.assertEqual(manifest['revision'], published)
+        self.assertEqual(manifest['image'], DIGEST)
+        calls = self.log.read_text()
+        self.assertIn('contents/scripts/install.py?ref=' + REVISION, calls)
+        self.assertIn('/git/trees/' + published + '?recursive=1', calls)
+        self.assertNotIn('/git/trees/' + REVISION, calls)
+
+    def test_unavailable_latest_never_falls_back_to_sha_or_changes_active(self):
+        self.success(self.invoke())
+        before = os.readlink(self.active)
+        self.log.write_text('')
+        self.assertNotEqual(self.invoke('update', FAIL_PULL='1').returncode, 0)
+        calls = self.log.read_text()
+        self.assertIn('docker pull ghcr.io/rocker-code/m2t-runner:latest', calls)
+        self.assertNotIn('docker pull ghcr.io/rocker-code/m2t-runner:sha-', calls)
+        self.assertEqual(os.readlink(self.active), before)
+
+    def test_explicit_revision_still_rejects_a_different_image_revision(self):
+        self.success(self.invoke())
+        old = self.active.resolve()
+        result = subprocess.run(
+            ['python3', str(ROOT / 'scripts/install.py'), '--revision', REVISION, '--mode', 'update'],
+            env=dict(self.env, LABEL='d' * 40), capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'runner revision does not match package', result.stderr)
+        self.assertEqual(self.active.resolve(), old)
 
     def test_api_truncation_corruption_and_unsafe_resources(self):
         original = json.loads(json.dumps(self.data))

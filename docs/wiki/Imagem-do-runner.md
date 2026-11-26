@@ -23,6 +23,10 @@ manuais não publicam imagens:
 Publicar uma tag antiga ou uma pré-release também move esse alias. Imagens
 anteriores com `:main` não são removidas, mas deixam de ser atualizadas.
 
+O instalador global baixa `latest`, seleciona CLI e skill pelo commit declarado
+na imagem e salva seu digest imutável. Assim, atualizar o pacote não depende de
+uma imagem para commits ainda não lançados da `main`.
+
 Para fixar uma versão (recomendado em equipe, para todos compartilharem o mesmo cache de
 vendor):
 

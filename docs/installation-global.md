@@ -2,14 +2,12 @@
 
 A distribuição é por usuário Linux. Instala CLI, scripts, Compose e a skill própria
 uma vez para todos os projetos; cada worktree mantém o isolamento já existente.
-Os comandos estão disponíveis na `main`. O instalador exige uma imagem publicada
-para a mesma revisão; se ela faltar, falha sem trocar a versão ativa.
-
-A publicação de imagens ocorre somente em pushes de tags `v*`. O instalador
-continua resolvendo o commit atual da `main`: se esse commit ainda não tiver
-uma tag publicada com sucesso, a instalação/atualização não terá a imagem
-`sha-<7 caracteres>` correspondente e falhará preservando a versão ativa.
-O alias `latest` não substitui a verificação de revisão e digest do instalador.
+Os comandos de bootstrap estão disponíveis na `main`. Instalação e atualização
+sempre baixam `ghcr.io/rocker-code/m2t-runner:latest` e usam a revisão completa
+declarada na imagem para baixar o pacote correspondente, não o pacote da `main`.
+A imagem é publicada somente em pushes de tags `v*`; commits ainda não lançados
+na `main` não alteram a versão instalada. Se `latest` faltar ou seus metadados
+forem inválidos, a operação falha sem trocar a versão ativa.
 
 ## Pré-requisitos e acesso privado
 
@@ -41,10 +39,13 @@ curl -fsSL \
   'https://api.github.com/repos/rocker-code/m2t/contents/scripts/update.sh?ref=main' | sh
 ```
 
-Cada execução resolve `main` uma vez, verifica os blobs Git do instalador e de
-todos os recursos da skill, baixa novamente a imagem `sha-<7 caracteres>` mesmo
-se ela já existir e compara a label `org.opencontainers.image.revision` com o
-commit completo. A imagem efetiva é fixada por digest GHCR imutável. O hash do
+Cada execução resolve `main` uma vez para obter o instalador verificado, baixa
+novamente `latest` mesmo se ela já existir e valida a label
+`org.opencontainers.image.revision` como commit completo. Os recursos da skill
+são obtidos dessa revisão, com verificação de todos os blobs Git. A imagem
+efetiva é fixada por digest GHCR imutável; ela não muda durante uma execução
+por causa de uma nova publicação de `latest`. Não há fallback para `main`
+nem para uma imagem antiga se o pull falhar. O hash do
 blob comprova consistência com a API HTTPS do GitHub, não uma assinatura externa.
 
 A função shell completa evita executar uma definição truncada. Entretanto, sem

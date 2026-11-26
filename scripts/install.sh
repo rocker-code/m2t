@@ -11,7 +11,7 @@ m2t_bootstrap() (
     tmp=$(mktemp -d) || exit 1
     trap 'rm -rf "$tmp"' 0
     trap 'exit 1' HUP INT TERM
-    echo 'm2t: resolving main and downloading verified installer'
+    echo 'm2t: downloading verified installer; package follows the latest runner'
     revision=$(gh api repos/rocker-code/m2t/commits/main --jq .sha) || exit 1
     gh api "repos/rocker-code/m2t/contents/scripts/install.py?ref=$revision" > "$tmp/installer.json" || exit 1
     python3 - "$tmp" "$revision" <<'PY'
@@ -28,6 +28,6 @@ if blob != metadata.get('sha') or len(content) != metadata.get('size'):
     raise SystemExit('m2t: incomplete or corrupted installer')
 (root / 'install.py').write_bytes(content)
 PY
-    python3 "$tmp/install.py" --revision "$revision" --mode install
+    python3 "$tmp/install.py" --latest --mode install
 )
 m2t_bootstrap

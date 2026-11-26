@@ -16,7 +16,7 @@ gh auth refresh -h github.com -s read:packages
 gh auth token | docker login ghcr.io -u "$(gh api user -q .login)" --password-stdin
 ```
 
-Instale a versão da `main`, com CLI global e skill para Codex e OpenCode:
+Instale a versão publicada como `latest`, com CLI global e skill para Codex e OpenCode:
 
 ```sh
 curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
@@ -35,8 +35,9 @@ curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
 No Bash, use `set -o pipefail` antes do pipeline para detectar também falhas
 de transporte do curl. Inclua `~/.local/bin` no `PATH` se necessário e confira
 `m2t --help`.
-O instalador baixa o runner correspondente à revisão instalada; a atualização
-prepara a nova versão antes de ativá-la. Veja detalhes e recuperação em
+O instalador baixa `latest`, obtém o pacote na revisão declarada pela imagem e
+fixa o runner por digest; a atualização prepara a nova versão antes de ativá-la.
+Commits não lançados da `main` não são instalados. Veja detalhes e recuperação em
 [guia operacional da instalação global](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md).
 
 A instalação global usa `${XDG_DATA_HOME:-$HOME/.local/share}/m2t`, com versões
