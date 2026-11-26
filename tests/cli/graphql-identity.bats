@@ -55,45 +55,68 @@ setup() {
   exec {fd}>&-
 }
 
-@test "reset defaults to integration, but graphql reset removes only selected functional instance" {
-  m2t_require_docker() { :; }
-  m2t_instance_exists() { return 0; }
-  m2t_instance_remove() { printf '%s\n' "$1" >"$BATS_TEST_TMPDIR/removed"; }
+@test "reset delegates explicit scoped consent to the exact lifecycle coordinator" {
+  m2t_cmd_down() { printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/selection"; }
   m2t_cmd_reset --scope graphql --sandbox-id job-1
-  expected=$(m2t_graphql_instance_name "$BATS_TEST_TMPDIR/wt" job-1)
-  [ "$(cat "$BATS_TEST_TMPDIR/removed")" = "$expected" ]
-  [ "$expected" != "$(m2t_instance_name "$BATS_TEST_TMPDIR/wt")" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/selection")" = $'--yes\n--scope\ngraphql\n--sandbox-id\njob-1' ]
+  m2t_cmd_reset
+  [ "$(cat "$BATS_TEST_TMPDIR/selection")" = $'--yes\n--scope\nintegration' ]
 }
 
 @test "down selects exact functional job and rejects job token without functional scope" {
-  m2t_require_docker() { :; }
-  m2t_instance_exists() { return 0; }
-  m2t_instance_remove() { printf '%s\n' "$1" >"$BATS_TEST_TMPDIR/removed"; }
-  m2t_cmd_down --scope graphql --sandbox-id job-2
-  [ "$(cat "$BATS_TEST_TMPDIR/removed")" = "$(m2t_graphql_instance_name "$BATS_TEST_TMPDIR/wt" job-2)" ]
+  stub_docker 'exit 0'
+  M2T_TMP=$BATS_TEST_TMPDIR/scratch
+  mkdir "$M2T_TMP"
+  for job in job-1 job-2; do
+    python3 -I "$M2T_HOME/lib/environment.py" ensure --state "$XDG_STATE_HOME/m2t" \
+      --worktree "$M2T_WORKTREE_ARG" --scope graphql --job "$job" >/dev/null
+  done
+  m2t_cmd_down --scope graphql --sandbox-id job-2 --yes
+  run python3 -I "$M2T_HOME/lib/environment.py" verify --state "$XDG_STATE_HOME/m2t" \
+    --worktree "$M2T_WORKTREE_ARG" --scope graphql --job job-1
+  [ "$status" = 0 ]
+  run python3 -I "$M2T_HOME/lib/environment.py" verify --state "$XDG_STATE_HOME/m2t" \
+    --worktree "$M2T_WORKTREE_ARG" --scope graphql --job job-2
+  [ "$status" != 0 ]
+  [ "$(find "$XDG_STATE_HOME/m2t/removed-environments-v2" -name ownership.json | wc -l)" = 1 ]
   run --separate-stderr m2t_cmd_down --sandbox-id job-1
   [ "$status" -eq 64 ]
-  [[ "$stderr" == *"requires --scope graphql"* ]]
+  [[ "$stderr" == *"requires GraphQL"* ]]
   run --separate-stderr m2t_cmd_down --scope graphql --sandbox-id=
   [ "$status" -eq 64 ]
 }
 
 @test "gc skips a locked GraphQL job without touching the other job at the same path" {
-  local busy other_job
-  busy=$(m2t_graphql_instance_name "$M2T_WORKTREE_ARG" job-busy)
-  other_job=$(m2t_graphql_instance_name "$M2T_WORKTREE_ARG" job-idle)
-  m2t_require_docker() { :; }
-  m2t_list_instances() {
-    printf '%s\t%s\tkey\n%s\t%s\tkey\n' "$busy" "$M2T_WORKTREE_ARG" "$other_job" "$M2T_WORKTREE_ARG"
-  }
-  m2t_last_activity() { echo 0; }
-  m2t_instance_size() { echo 0; }
-  m2t_instance_remove() { printf '%s\n' "$1" >>"$BATS_TEST_TMPDIR/removed"; }
-  m2t_volumes_size() { echo 0; }
-  docker() { :; }
-  exec {fd}>>"$(m2t_state_dir)/locks/$busy.lock"
-  flock -x "$fd"
-  m2t_cmd_gc --idle 0s
-  [ "$(cat "$BATS_TEST_TMPDIR/removed")" = "$other_job" ]
-  exec {fd}>&-
+  python3 -B - "$M2T_HOME/lib" "$M2T_WORKTREE_ARG" "$XDG_STATE_HOME/m2t" <<'PY'
+from pathlib import Path
+import fcntl
+import os
+import sys
+sys.path.insert(0, sys.argv[1])
+import environment
+import environment_lifecycle as lifecycle
+import lifecycle_gc as gc
+worktree, state = sys.argv[2], Path(sys.argv[3])
+state.mkdir(parents=True)
+environment.private_directory(state / "locks")
+busy = lifecycle.legacy_name(worktree, "graphql", "job-busy")
+idle = lifecycle.legacy_name(worktree, "graphql", "job-idle")
+groups = [{"project": name, "worktree": worktree, "scope": "graphql", "job": job, "resources": []}
+          for name, job in ((busy, "job-busy"), (idle, "job-idle"))]
+seen = []
+gc.lifecycle.legacy_resources = lambda *args: groups
+gc.lifecycle.external_references = lambda values: None
+gc.lifecycle.remove = lambda state, snapshot: seen.append(snapshot) or {}
+fd = os.open(state / "locks" / (busy + ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+try:
+    try: gc.collect_legacy(state, busy, worktree)
+    except BlockingIOError: pass
+    else: raise AssertionError("locked legacy job admitted")
+    assert not seen
+    gc.collect_legacy(state, idle, worktree)
+    assert len(seen) == 1 and seen[0]["legacy"] == [groups[1]]
+finally:
+    os.close(fd)
+PY
 }

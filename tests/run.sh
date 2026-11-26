@@ -11,6 +11,7 @@ docker run --rm -v "$root":/code:ro m2t-test:dev bash -c '
   export HOME=$(mktemp -d)
   trap '\''rm -rf -- "$HOME"'\'' EXIT
   mkdir -p "$HOME/.composer"
+  readonly M2T_HOME=/code/skills/m2t-integration-tests/scripts
   source /code/skills/m2t-integration-tests/scripts/lib/common.sh
   source /code/skills/m2t-integration-tests/scripts/lib/vendor.sh
   printf "{}" >"$HOME/.composer/auth.json"

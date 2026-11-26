@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# One disposable, service-free Magento unit invocation. No persistent run-registry kind.
+# Service-free unit workspace, independent from tool/application mutable state.
 m2t_unit_cleanup() {
   [[ -n ${M2T_UNIT_CONTAINER:-} ]] || return 0
   local name=$M2T_UNIT_CONTAINER
@@ -50,6 +50,8 @@ m2t_cmd_unit() {
   }
   m2t_output_begin unit || m2t_die "$M2T_EX_CONFIG" 'execution log unavailable; command not started'
   m2t_select_worktree
+  M2T_SCOPE=unit
+  export M2T_SCOPE
   m2t_vendor_preflight
   m2t_log "unit worktree: $M2T_WORKTREE | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker
@@ -57,6 +59,7 @@ m2t_cmd_unit() {
   m2t_ensure_runner_image
   m2t_log "runner image: $M2T_RUNNER_IMAGE ($M2T_RUNNER_IMAGE_ID)"
   m2t_stage_end
+  m2t_lock_environment unit "$M2T_WORKTREE" '' 0 || return "$?"
   m2t_stage_start 'vendor cache'
   m2t_ensure_vendor "$M2T_WORKTREE"
   if [[ $M2T_VENDOR_CACHE_HIT == 1 ]]; then
@@ -66,36 +69,44 @@ m2t_cmd_unit() {
   fi
   m2t_stage_end
 
-  # The only host bind is read-only. Docker's nested vendor mount is read-only
-  # even though the anonymous /app volume is writable; no host credential path
-  # or Docker socket is exposed to the final runner.
-  M2T_UNIT_CONTAINER="m2t-unit-$(date +%s)-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-  m2t_log "unit container: $M2T_UNIT_CONTAINER"
   m2t_stage_start 'unit container'
-  docker run -d --rm --name "$M2T_UNIT_CONTAINER" --network none \
-    --label m2t.kind=unit --label "m2t.worktree=$M2T_WORKTREE" \
-    --label "m2t.vendor-key=$M2T_VENDOR_KEY" \
-    -e M2T_SCOPE=unit -v "$M2T_WORKTREE:/src:ro" -v /app \
-    -v "$M2T_VENDOR_VOLUME:/app/src/vendor:ro" \
-    "$M2T_RUNNER_IMAGE" sleep infinity >/dev/null || m2t_die "$M2T_EX_CONFIG" 'unit container could not start'
+  m2t_php_prepare "$M2T_WORKTREE" unit src 10001 10001 || return "$?"
+  m2t_php_clear || return "$?"
+  local container=$M2T_PHP_CONTAINER
+  m2t_log "unit container: $container"
   m2t_stage_end
-  trap 'exit 130' INT TERM
+  trap 'exit 130' INT TERM HUP
   m2t_stage_start 'unit snapshot'
-  docker exec -u root "$M2T_UNIT_CONTAINER" m2t-sync || status=$?
+  # Source exists only in this short-lived copy helper, not the persistent runner.
+  docker run --rm --network none -u root -e M2T_SCOPE=unit \
+    -v "$M2T_WORKTREE:/src:ro" -v "$M2T_PHP_VOLUME:/app" \
+    --entrypoint bash "$M2T_RUNNER_IMAGE_ID" -c '
+      set -e
+      mkdir -p /app/src/generated /app/src/var /app/src/dev/tests/integration/tmp
+      m2t-sync
+      # Vendor is mounted read-only at /app/src/vendor by the persistent
+      # runtime, preserving Composer project-relative autoload resolution.
+    ' || status=$?
+  if ((status == 0)); then
+    python3 -I "$M2T_HOME/lib/dependency_store.py" verify \
+      --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
+      --root "$M2T_WORKTREE" --directory src --scope unit \
+      --image "$M2T_RUNNER_IMAGE_ID" --expected-key "$M2T_VENDOR_KEY" >/dev/null || status=$?
+  fi
   m2t_stage_end "$status"
   if ((status == 0)); then
     m2t_stage_start 'unit PHPUnit'
     local -a command=(m2t-unit)
     [[ -z $config ]] || command+=(--config "$config")
     command+=(-- "${args[@]}")
-    docker exec -u m2t "$M2T_UNIT_CONTAINER" "${command[@]}" || status=$?
+    m2t_php_command /app "${command[@]}" || status=$?
     m2t_stage_end "$status"
   fi
   if [[ -n $junit ]]; then
-    if docker exec "$M2T_UNIT_CONTAINER" test -s /app/unit-junit.xml; then
+    if docker exec "$container" test -s /app/unit-junit.xml; then
       local tmp
       tmp=$(mktemp "$(dirname -- "$junit")/.m2t-unit.XXXXXXXX") || m2t_die "$M2T_EX_CONFIG" 'cannot create JUnit destination'
-      if docker exec "$M2T_UNIT_CONTAINER" cat /app/unit-junit.xml >"$tmp" && mv -f -- "$tmp" "$junit"; then
+      if docker exec "$container" cat /app/unit-junit.xml >"$tmp" && mv -f -- "$tmp" "$junit"; then
         m2t_log "JUnit report written to $junit"
       else
         rm -f -- "$tmp"
@@ -107,8 +118,12 @@ m2t_cmd_unit() {
       ((status != 0)) || status=$M2T_EX_CONFIG
     fi
   fi
-  m2t_unit_cleanup || { ((status != 0)) || status=$M2T_EX_CONFIG; }
-  trap - INT TERM
+  m2t_stage_start 'unit cleanup'
+  local cleanup_status=0
+  m2t_php_finish || cleanup_status=$?
+  m2t_stage_end "$cleanup_status"
+  ((status != 0 || cleanup_status == 0)) || status=$cleanup_status
+  trap - INT TERM HUP
   return "$status"
 }
 

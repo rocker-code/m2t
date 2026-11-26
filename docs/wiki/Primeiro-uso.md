@@ -24,15 +24,19 @@ de logs continua opt-in (`m2t runs export <id> <destino> --include-logs`).
 O que aconteceu, e quanto custa:
 
 1. **Imagem do runner:** baixada ou construída uma única vez.
-2. **Cache de vendor:** `composer install` num container temporário, cerca de 3 minutos. Só
-   acontece uma vez por `composer.lock`. Outras worktrees com o mesmo lock reaproveitam o cache.
-3. **Instância:** os quatro containers sobem e ficam saudáveis em menos de 1 minuto. Eles
-   continuam rodando para as próximas execuções.
+2. **Vendor instalado v2:** `composer install` num builder temporário quando não
+   há revisão completa compatível. A identidade inclui mais que o lock: manifest,
+   imagem, preparador/opções e pacotes/inputs locais. Efeitos opacos de plugins
+   ficam vinculados à worktree; mudanças customizadas podem exigir
+   `m2t reset --scope vendor`.
+3. **Instância:** somente serviços necessários ao escopo são preparados. O
+   MariaDB durável é compartilhado, com bancos e contas isolados. Imagem/configuração
+   incompatível falha sem substituir dados existentes.
 4. **Sandbox:** o Magento instala o sandbox de testes, em 1 a 2 minutos.
 5. **Testes.**
 
-**A segunda execução** na mesma worktree pula os passos 1 a 3: reaproveita os containers,
-atualiza a cópia da worktree (menos de 1 segundo) e vai direto para o sandbox e os testes. No
+**Na medição histórica anterior à migração v2**, a segunda execução na mesma worktree reaproveitou os containers,
+atualizou a cópia da worktree (menos de 1 segundo) e foi direto para o sandbox e os testes. No
 teste acima, ela levou cerca de 1 min 45 s.
 
 Quando terminar de trabalhar nessa worktree:

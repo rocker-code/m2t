@@ -7,7 +7,7 @@ source /m2t/bin/m2t-lib.sh
 source /m2t/bin/m2t-snapshot-lib.sh
 composer_dir=${M2T_EXEC_COMPOSER_DIR:-}
 mapfile -t excluded < <(m2t_snapshot_runtime_paths "/${composer_dir:+$composer_dir/}")
-excluded+=(/.env /auth.json '/.git' '*/.git' '*/vendor' '*/generated' '*/var')
+excluded+=(/.env /auth.json '/.git' '*/.git' '/vendor' '*/vendor' '*/generated' '*/var')
 m2t_snapshot_preflight 'exec source recheck' "$M2T_EX_CONFIG" /source '' "${excluded[@]}"
 changes=$(rsync -rlnc --delete --itemize-changes "${excluded[@]/#/--exclude=}" /source/ /project/) \
   || m2t_die "$M2T_EX_CONFIG" 'exec: cannot recheck source'

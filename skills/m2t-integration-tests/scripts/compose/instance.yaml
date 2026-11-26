@@ -8,6 +8,7 @@
 x-resource-labels: &resource-labels
   m2t.instance: ${M2T_INSTANCE:?M2T_INSTANCE is required}
   m2t.worktree: ${M2T_WORKTREE:?M2T_WORKTREE is required}
+  m2t.environment: ${M2T_ENVIRONMENT_DIGEST:?}
 
 x-runner-labels: &runner-labels
   <<: *resource-labels
@@ -20,20 +21,21 @@ services:
     image: ${M2T_RUNNER_IMAGE:?M2T_RUNNER_IMAGE is required}
     labels: *runner-labels
     init: false
+    env_file: ${M2T_DB_ENV_FILE:?}
     environment:
       M2T_INSTANCE: ${M2T_INSTANCE}
+      M2T_ENVIRONMENT_DIGEST: ${M2T_ENVIRONMENT_DIGEST:?}
+      M2T_VENDOR_KEY: ${M2T_VENDOR_KEY:?}
+      M2T_RUNNER_IMAGE_ID: ${M2T_RUNNER_IMAGE_ID:?}
+      M2T_SCOPE: integration
       M2T_OPCACHE_CLI: ${M2T_OPCACHE_CLI:-1}
-      M2T_DB_HOST: db
-      M2T_DB_ROOT_PASSWORD: m2t-root
-      M2T_DB_NAME: magento_integration_tests
-      M2T_DB_USER: magento
-      M2T_DB_PASSWORD: magento
       M2T_SEARCH_HOST: search
       M2T_SEARCH_PORT: "9200"
       M2T_AMQP_HOST: amqp
       M2T_AMQP_PORT: "5672"
       M2T_AMQP_USER: guest
       M2T_AMQP_PASSWORD: guest
+    networks: [default, database]
     volumes:
       # Snapshot layout settled by spike S1 (design.md Decision 4): the worktree is only ever
       # read, from /src; /app is a per-instance snapshot refreshed before every run.
@@ -50,36 +52,14 @@ services:
       - testmodules:/app/src/app/code/Magento
       - sandbox:/app/src/dev/tests/integration/tmp
       - var:/app/src/var
+      - state:/m2t/state
     tmpfs:
       - /m2t/etc:uid=10001,gid=10001,mode=0700
       - /m2t/out:uid=10001,gid=10001,mode=0700
+    # PHP/helpers are explicitly probed under the selected execution lock.
+    # Periodic exec probes would themselves violate all-process quiescence.
     healthcheck:
-      test: ["CMD", "php", "-r", "exit(0);"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 5s
-
-  db:
-    image: ${M2T_DB_IMAGE:-mariadb:11.4}
-    labels: *resource-labels
-    environment:
-      MARIADB_ROOT_PASSWORD: m2t-root
-    command:
-      - --max_allowed_packet=64M
-      - --optimizer_use_condition_selectivity=1
-      - --optimizer_switch=rowid_filter=off
-      - --log_bin_trust_function_creators=1
-      - --skip-log-bin
-      - --innodb_flush_log_at_trx_commit=0
-    tmpfs:
-      - /var/lib/mysql:size=${M2T_DB_TMPFS_SIZE:-2g}
-    healthcheck:
-      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
-      interval: 2s
-      timeout: 5s
-      retries: 60
-      start_period: 5s
+      disable: true
 
   search:
     image: ${M2T_SEARCH_IMAGE:-opensearchproject/opensearch:3}
@@ -125,6 +105,9 @@ services:
       start_period: 5s
 
 networks:
+  database:
+    external: true
+    name: ${M2T_SHARED_DB_NETWORK:?}
   default:
     labels: *resource-labels
 
@@ -141,4 +124,6 @@ volumes:
   sandbox:
     labels: *resource-labels
   var:
+    labels: *resource-labels
+  state:
     labels: *resource-labels

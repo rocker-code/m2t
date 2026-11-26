@@ -4,7 +4,7 @@
 # m2t_last_run <instance>: "YYYY-MM-DD HH:MM:SS" of the last run, or "never".
 m2t_last_run() {
   local file
-  file=$(m2t_last_run_file "$1")
+  file="${XDG_STATE_HOME:-$HOME/.local/state}/m2t/instances/$1.last-run"
   if [[ -f $file ]]; then
     date -r "$file" '+%Y-%m-%d %H:%M:%S'
   else
@@ -25,9 +25,18 @@ m2t_table() {
     }'
 }
 
+m2t_v2_diagnostics() {
+  local state=${XDG_STATE_HOME:-$HOME/.local/state}/m2t args=()
+  [[ -d $state/environments-v2 || -L $state/environments-v2 ||
+     -d $state/shared-infrastructure-v2 || -L $state/shared-infrastructure-v2 ]] || return 0
+  [[ -z ${1:-} ]] || args+=(--worktree "$1")
+  python3 -I "$M2T_HOME/lib/diagnostics_v2.py" --state "$state" "${args[@]}"
+}
+
 m2t_cmd_status() {
   [[ $# -eq 0 ]] || m2t_die "$M2T_EX_USAGE" "m2t status: unexpected argument '$1'"
   m2t_require_docker
+  m2t_v2_diagnostics '' || return "$?"
   local instances instance worktree key state note
   instances=$(m2t_list_instances)
   if [[ -z $instances ]]; then
@@ -44,6 +53,7 @@ m2t_cmd_status() {
       fi
       note=
       [[ -n $worktree && -d $worktree ]] || note=' (orphaned: worktree missing)'
+      [[ $instance == m2t-v2-* ]] || note+=' (legacy)'
       printf '%s\t%s\t%s\t%s\t%s%s\n' "$instance" "$state" "$(m2t_last_run "$instance")" \
         "${key:--}" "${worktree:--}" "$note"
     done <<<"$instances"

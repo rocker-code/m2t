@@ -21,7 +21,7 @@ Enables isolated execution of Magento unit tests from a developer's selected wor
 - **THEN** the command fails with an actionable selection/configuration diagnostic and does not report test success
 
 ### Requirement: Service-free, isolated current code
-The unit command SHALL use the selected worktree's current code, including uncommitted edits, without modifying its content, Git index, owner or permissions. It SHALL provide a writable disposable execution area while keeping the original source read-only and SHALL NOT start Magento installation, MariaDB, OpenSearch, RabbitMQ or Valkey.
+The unit command SHALL use current source, including uncommitted edits, in its own writable execution workspace while preserving the host worktree, Git index and permissions. It SHALL reuse the environment's PHP/dependency preparation, discard invocation-specific mutations, and SHALL NOT start Magento installation, MariaDB, OpenSearch, RabbitMQ or Valkey or consume another scope's mutable sandbox.
 
 #### Scenario: Repeated run after an uncommitted edit
 - **WHEN** a test is edited or added without a commit and the same command is repeated
@@ -33,18 +33,22 @@ The unit command SHALL use the selected worktree's current code, including uncom
 
 #### Scenario: Cleanup after interruption or failure
 - **WHEN** PHPUnit fails, preparation fails or the operator interrupts a run
-- **THEN** m2t cleans up that invocation's disposable container and writable code area without deleting another run's resources or the original worktree
+- **THEN** M2T stops that invocation's attributed process and cleans its scratch without deleting the persistent environment, another run's resources or the original worktree
 
 ### Requirement: Compatible dependency reuse and credential boundary
-The unit command SHALL reuse the existing complete Composer vendor cache only for matching `composer.json`, `composer.lock` and runner image identity. An incompatible or incomplete entry SHALL be rebuilt using the existing isolated credential-bearing preparation, while the final unit-test process SHALL NOT receive Composer credentials, a host credential mount or the Docker socket.
+Unit SHALL reuse the environment's complete installed dependency revision for unchanged tracked inputs, including manifest, lock, runner and local path packages. Incompatible or incomplete dependencies SHALL be prepared separately before execution. The final test process SHALL receive neither Composer credentials, database administration credentials, host credential mounts nor Docker socket access.
 
 #### Scenario: Cache hit and incompatible lock
-- **WHEN** one unit run completes and is repeated with the same lock/image, then repeated after a lock or image change
-- **THEN** the compatible cache is reused for the first repetition and a different compatible entry is selected or prepared after the change
+- **WHEN** one unit run completes and repeats with unchanged tracked inputs, then repeats after a lock or image change
+- **THEN** the warm run reuses prepared dependencies without install and the changed inputs select or prepare a new compatible revision
 
 #### Scenario: Preparation cannot complete
-- **WHEN** credentials are missing for a cache miss or dependency platform requirements cannot be met
-- **THEN** the command reports the vendor/platform preparation failure with its existing distinct exit status and does not start PHPUnit or claim tests passed
+- **WHEN** credentials are missing for a required build or dependency platform requirements cannot be met
+- **THEN** M2T reports the existing distinct vendor/platform preparation failure and does not start PHPUnit or claim tests passed
+
+#### Scenario: Exec prepared dependencies first
+- **WHEN** exec prepared the same dependency revision before a unit invocation
+- **THEN** unit uses that installed revision without installing it again or importing exec's mutable scratch
 
 ### Requirement: Observable, trustworthy unit results
 The command SHALL retain the resolved target and applicable image, cache, snapshot, PHPUnit and cleanup stages in a persistent private host log. It SHALL return only bounded stderr transitions for long stages and a final summary/error with equivalent ID, available duration and log status. Native PHPUnit stdout/stderr SHALL be captured, not streamed. It SHALL retain PHPUnit failure status, fail on zero executable tests even if PHPUnit exits zero, and write a host JUnit report when requested.

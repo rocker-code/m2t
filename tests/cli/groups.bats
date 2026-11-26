@@ -189,6 +189,9 @@ supervisor_setup() {
   M2T_WORKTREE_ARG=$M2T_WORKTREE
   m2t_require_docker() { :; }
   m2t_ensure_runner_image() { M2T_RUNNER_IMAGE=fixture; M2T_RUNNER_IMAGE_ID=fixture; }
+  # Pure supervisor fixtures replace preparation and the child boundary; live
+  # dependency-store fixtures prove actual installed generation/marker checks.
+  m2t_batch_prepare_vendor() { :; }
   m2t_batch_identity() {
     B_IDENTITY_DIGEST=$(printf '%s' "${FAKE_IDENTITY:-stable}" | sha256sum)
     B_IDENTITY_DIGEST=${B_IDENTITY_DIGEST%% *} B_IDENTITY_AVAILABLE=true
@@ -476,6 +479,7 @@ supervisor_setup() {
   git -C "$M2T_WORKTREE" -c user.name=Test -c user.email=test@example.invalid commit -qm initial
   export FAKE_IMAGE_ID=sha256:1111111111111111111111111111111111111111111111111111111111111111
   M2T_RUNNER_IMAGE=fixture M2T_RUNNER_IMAGE_ID=$FAKE_IMAGE_ID
+  m2t_dependency_observed_identity() { printf '%064d\n' 1; }
   stub_docker 'case "$*" in
     "image inspect"*) printf "%s\n" "$FAKE_IMAGE_ID" ;;
     "run "*)
@@ -492,11 +496,18 @@ supervisor_setup() {
   original_home=$M2T_HOME
   M2T_HOME=$BATS_TEST_TMPDIR/copied-cli
   mkdir -p "$M2T_HOME/compose"
-  cp -r "$original_home/lib" "$M2T_HOME/lib"
+  mkdir "$M2T_HOME/lib"
+  find "$original_home/lib" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' -o -name '*.php' \) \
+    -exec cp -- {} "$M2T_HOME/lib/" \;
   cp "$original_home/m2t" "$M2T_HOME/m2t"
   cp "$original_home/compose/instance.yaml" "$M2T_HOME/compose/instance.yaml"
+  cp "$original_home/compose/shared-database.yaml" "$M2T_HOME/compose/shared-database.yaml"
   m2t_batch_identity
   [ "$B_IDENTITY_DIGEST" = "$stable" ]
+  printf '\n# changed installed-revision helper\n' >>"$M2T_HOME/lib/dependency_store.py"
+  m2t_batch_identity
+  [ "$B_IDENTITY_DIGEST" != "$stable" ]
+  cp "$original_home/lib/dependency_store.py" "$M2T_HOME/lib/dependency_store.py"
   printf '\n# changed entry point\n' >>"$M2T_HOME/m2t"
   m2t_batch_identity
   [ "$B_IDENTITY_DIGEST" != "$stable" ]
@@ -540,6 +551,22 @@ supervisor_setup() {
   m2t_json_read "$M2T_TMP/identity.json"
   [ "${M2T_JSON[/reason]}" = toolchain-unavailable ]
   chmod 600 "$M2T_WORKTREE/src/auth.json"
+}
+
+@test "batch dependency preparation keeps native output private and is not a test receipt" {
+  M2T_TMP=$BATS_TEST_TMPDIR/scratch
+  mkdir "$M2T_TMP"
+  m2t_ensure_vendor() { printf 'native preparation stdout\n'; printf 'native preparation stderr\n' >&2; }
+  run --separate-stderr m2t_batch_prepare_vendor
+  [ "$status" = 0 ]
+  [ -z "$output" ]
+  [[ $stderr == *'execution dependency-preparation-'* ]]
+  [[ $stderr != *'native preparation'* ]]
+  log=$(find "$XDG_STATE_HOME/m2t/executions" -name output.log -print -quit)
+  grep -Fx 'native preparation stdout' "$log"
+  grep -Fx 'native preparation stderr' "$log"
+  grep -Fx 'phase=dependencies' "${log%/*}/result"
+  [ ! -e "$XDG_STATE_HOME/m2t/runs" ]
 }
 
 @test "missing report preserves first child failures and null counts instead of zero success" {

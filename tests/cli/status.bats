@@ -57,3 +57,11 @@ setup() {
   [ "$status" -eq 0 ]
   [[ "$stderr" == *"no instances"* ]]
 }
+
+@test "read-only status never creates missing host state or lock files for discovered labels" {
+  [ ! -e "$XDG_STATE_HOME/m2t" ]
+  run "$M2T_BIN" status
+  [ "$status" = 0 ]
+  [[ "$output" == *m2t-alive-1* ]]
+  [ ! -e "$XDG_STATE_HOME/m2t" ]
+}

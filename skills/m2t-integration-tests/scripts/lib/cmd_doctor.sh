@@ -382,6 +382,9 @@ m2t_cmd_doctor() {
       m2t_doctor_line WARN image "Source $source; not cached locally. Use the normal image setup path; no pull or build was attempted."
     fi
     m2t_doctor_resources
+    if ! m2t_v2_diagnostics "$worktree"; then
+      m2t_doctor_problem UNKNOWN v2-ownership 'Private persistent state could not be verified; preserve it and inspect ownership locally.'
+    fi
   fi
   if [[ -z $worktree ]]; then
     m2t_doctor_line N/A composer-auth 'No Magento checkout; credential presence not checked.'

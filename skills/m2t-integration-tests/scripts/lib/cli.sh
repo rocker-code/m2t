@@ -17,19 +17,25 @@ Commands:
             Run an explicit integration file partition sequentially with durable evidence.
             Reported/skipped files do not prove all methods or the consumer's full suite.
   unit [--config <file>] [--junit <host-path>] <src-relative-path>... [PHPUnit options]
-            Run Magento unit tests in a disposable service-free container. The default
+            Run Magento unit tests in a persistent service-free PHP environment. The default
             config is src/dev/tests/unit/phpunit.xml.dist; --config is relative to
             src/dev/tests/unit. --filter and other PHPUnit options retain their values.
             Empty/skipped-only selections exit 64. Private execution logs and receipts
             live under $XDG_STATE_HOME/m2t/executions (not in m2t runs history).
   exec [--composer-dir <relative-dir>] [--write] [--git] [--require-coverage-driver] -- <program> [args...]
-            Run literal argv in a one-shot PHP container without Magento services.
+            Run literal argv using a persistent PHP environment without Magento services.
             Default: isolated source copy, no Git; --write grants project writes;
             --git grants Git metadata (writable only with --write). Vendor is protected.
             Project code is trusted with the access you grant; no host HOME/socket is mounted.
             Catchable interruptions clean verified-owned resources; a later exec attempts
             bounded recovery of old, unreferenced disposable volumes in the same state dir.
-            Ambiguous/legacy resources and caches are preserved for manual diagnosis.
+             Ambiguous/legacy resources and caches are preserved for manual diagnosis.
+             Locked commands reuse a complete v2 installed revision across exec/unit/tests.
+             Tracked local path-package changes invalidate it; opaque custom script/plugin
+             input changes require reset --scope vendor. Warm reuse is not a fresh audit.
+             Each invocation refreshes and discards its own writable source scratch.
+             --write, --git and interactive TTY use disposable authority-specific helpers;
+             they never widen persistent mounts. Unknown detached liveness blocks reuse.
   hooks install [--composer-dir <relative-dir>] [--write] [--require-coverage-driver] [--shared]
   hooks uninstall [--shared]
             Opt into a managed pre-commit GrumPHP gate. Never overwrites another hook or
@@ -50,15 +56,24 @@ Commands:
             The scoped magento account cannot write other databases. Failed scripts
             may leave earlier DML/DDL effects; integration reset or normal GraphQL
             baseline recovery handles disposable sandbox changes, not automatic rollback.
-  down [--scope integration|graphql] [--sandbox-id <token>]
-            Remove the selected worktree instance, its network and volumes.
-  reset [--scope integration|graphql] [--sandbox-id <token>]
+  down [--scope integration|graphql] [--sandbox-id <token>] [--dry-run|--yes]
+            Default: remove all owned tool/unit/application environments of this worktree.
+            Preview without mutation with --dry-run; deletion requires TTY confirmation
+             or --yes. Scoped selection removes only that integration/GraphQL job.
+            Preserve shared MariaDB, dependencies, run evidence and Git worktree.
+            Busy or unverifiable ownership refuses deletion; partial failures retain
+             pending records. Retry the same selection after correcting the cause.
+  reset [--scope integration|graphql|vendor] [--sandbox-id <token>]
             Default integration: discard database, sandbox, generated code and test modules.
             GraphQL: remove only the selected functional instance's mutable resources.
-            Both preserve shared vendor caches; --sandbox-id requires --scope graphql.
-  status    List every instance: worktree, state, last run, vendor key, orphan marker.
+             Both preserve shared vendor caches; --sandbox-id requires --scope graphql.
+             Vendor: force the selected worktree's next dependency generation without
+             resetting databases, running setup upgrade or deleting shared revisions.
+  status    Read-only legacy/runtime inventory plus private v2 database/phase/deletion state.
+             Shared MariaDB health/storage is reported once; cached readiness is unverified.
   doctor    Read-only prerequisites and conservative managed-resource diagnosis.
-            Outside Magento, project checks are not applicable; no setup or cleanup.
+             Outside Magento, project checks are not applicable; no setup or cleanup.
+             V2 ownership conflicts remain unknown/failed; stopped is not automatically corrupt.
   runs [--json] [--limit N] [--tag key=value]
             List durable run history (verified state and time).
   runs show <id> [--json]
@@ -86,6 +101,8 @@ Test options:
 Output:  test and graphql retain stages, PHPUnit output and per-test diagnostics
          in private m2t runs output.log. unit and exec retain preparation and
          program output in private $XDG_STATE_HOME/m2t/executions/<id>/output.log.
+         Batch dependency preparation has a separate dependency-preparation
+         execution receipt; its success is not a test result.
          The caller receives a bounded result on stderr; errors include stage,
          exit code and an accessible host log path when capture succeeded.
          No verbose or operational-streaming mode is offered. --junit,
@@ -184,6 +201,7 @@ m2t_cli_exit() {
   m2t_stage_fail "$status" || true
   phase=${M2T_STAGE_FAILED:-$phase}
   local cleanup_status=0
+  m2t_php_finish || cleanup_status=$?
   if [[ -n ${M2T_UNIT_CONTAINER:-} ]]; then
     m2t_unit_cleanup || cleanup_status=$?
   fi

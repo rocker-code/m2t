@@ -1,7 +1,11 @@
 # GraphQL functional sandbox (experimental, issue #9)
 
+> V2 transition (#45): use a matching candidate/version; published-image delivery
+> and lifecycle migration are separate verification gates.
+
 `m2t graphql` is separate from `m2t test`: it has a separate Compose project,
-tmpfs database, Valkey, search, HTTP process and mutable snapshot. The source
+logical durable database/account on the owned shared MariaDB, Valkey, search,
+HTTP process and mutable snapshot. The source
 checkout is bind-mounted read-only; PHP and Composer run in the image. The
 first supported adapter is explicit (`--adapter rancho`); other projects must
 provide a reviewed adapter rather than reuse Rancho's database or credentials.
@@ -15,7 +19,7 @@ bin/m2t --worktree /path/to/pinned-rancho graphql --adapter rancho \
   --junit /tmp/graphql.xml --timings /tmp/graphql.tsv \
   app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
 bin/m2t --worktree /path/to/pinned-rancho reset --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
-bin/m2t --worktree /path/to/pinned-rancho down --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
+bin/m2t --worktree /path/to/pinned-rancho down --scope graphql --sandbox-id "$M2T_SANDBOX_ID" --yes
 ```
 
 Use the **same** token for the command and its cleanup; use distinct run/job/attempt
@@ -32,10 +36,15 @@ API-functional install-config `.dist` and `phpunit-rancho-graphql.xml.dist`.
 It renders a fixed test-only crypt key and service addresses inside the
 snapshot, never copying the checkout's `env.php` or generated install config.
 Its key matches Rancho's CI test dump; never use it for real credentials. A
-versioned installation fingerprint includes image, vendor, dump, template,
-module registration, DI, schema, patches and config; source-only edits resync
-and restart HTTP without reinstalling. A lost DB or partial marker triggers
-rebuild; an interrupted or dirty test restores the installed baseline. HTTP
+versioned phase model separates baseline, module/schema/patch upgrade, DI and
+index validity. Ordinary method/test edits resync and restart HTTP without
+install, source-dump import, setup upgrade, full DI compile or full reindex.
+Constructor/signature or DI changes refresh generated state; a new module/patch
+upgrades only this database. Changed already-applied patches and incomplete
+upgrade attempts require scoped reset guidance, not blind retries.
+Effective PHPUnit/install configs live in private `/m2t/etc`, preserving source
+templates and original relative paths. Lost/inconsistent backing state prevents
+false reuse; an interrupted or dirty test restores the installed baseline. HTTP
 mutations are not necessarily undone by PHPUnit fixture transactions or
 `TESTS_CLEANUP=enabled`. The baseline check covers the full database and a
 bounded digest of the functional search indexes (documents, mappings and
@@ -75,8 +84,8 @@ to the caller. Native PHPUnit output in that log includes totals, failure
 messages, diffs and locations; `--junit`, `--timings` and exit codes remain
 unchanged. If the per-test tracer cannot activate (including PHPUnit older
 than 10), its warning remains in the log and tests still run. Upgrading the
-runner image changes its ID, so the
-first run rebuilds the vendor cache and GraphQL installation once.
+runner image changes its ID, so compatible dependency/application phases are
+rechecked. It does not force a source-dump import solely for a new container ID.
 Inspect `m2t status`, `docker compose -p <instance> -f
 skills/m2t-integration-tests/scripts/compose/graphql.yaml logs http db search`
 for readiness errors; use `reset --scope graphql` for an invalid installation

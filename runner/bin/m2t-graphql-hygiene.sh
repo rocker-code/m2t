@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Called after HTTP is quiesced by the host coordinator. A failed test remains
+# authoritative even when subsequent baseline recovery also fails.
+m2t_graphql_hygiene() {
+  local status=$1 hygiene_status=0 search_clean=0
+  local hygiene_state=${state:?GraphQL state path required}
+  m2t_stage_start 'data hygiene'
+  if [[ -s $hygiene_state/baseline.sql ]] && dbdump >"$hygiene_state/after.tmp"; then
+    if m2t-search-digest >"$hygiene_state/search-after.tmp" &&
+      cmp -s "$hygiene_state/search.sha256" "$hygiene_state/search-after.tmp"; then
+      search_clean=1
+    fi
+    if ((status == 0 && search_clean == 1)) && cmp -s "$hygiene_state/baseline.sql" "$hygiene_state/after.tmp"; then
+      m2t_log 'database and functional search baselines match; flushing mutable cache'
+      if flush; then
+        mark READY
+      else
+        mark DIRTY
+        hygiene_status=$M2T_EX_SERVICE
+        status=$M2T_EX_SERVICE
+      fi
+    else
+      m2t_log 'HTTP/fixture data differs from clean baseline; restoring before reuse'
+      mark DIRTY
+      if ! restore; then
+        m2t_warn 'baseline restore failed; state quarantined'
+        hygiene_status=$M2T_EX_SERVICE
+        ((status != 0)) || status=$M2T_EX_SERVICE
+      fi
+    fi
+  else
+    mark DIRTY
+    m2t_warn 'could not verify database hygiene; state quarantined'
+    hygiene_status=$M2T_EX_SERVICE
+    ((status != 0)) || status=$M2T_EX_SERVICE
+  fi
+  rm -f "$hygiene_state/after.tmp" "$hygiene_state/search-after.tmp"
+  m2t_stage_end "$hygiene_status"
+  if ((hygiene_status != 0)); then progress_failure 'data hygiene' "$hygiene_status"; fi
+  m2t_timing_record hygiene "$status"
+  return "$hygiene_status"
+}

@@ -81,7 +81,7 @@ jobs:
         if: always()
         run: |
           if [[ -f benchmark-fixture/src/composer.json ]]; then
-            bin/m2t --worktree benchmark-fixture down
+            bin/m2t --worktree benchmark-fixture down --yes
           fi
 
       - name: Remove job-owned Composer credentials

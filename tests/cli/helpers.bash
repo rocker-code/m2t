@@ -29,6 +29,9 @@ stub_docker() {
   cat >"$STUB_BIN/docker" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$DOCKER_LOG"
+if [[ \${STUB_PHP_RUNTIME:-0} == 1 && " \$* " == *" m2t-php-process "* ]]; then
+  exit "\${STUB_PHP_PROCESS_STATUS:-0}"
+fi
 $1
 STUB
   chmod +x "$STUB_BIN/docker"
@@ -39,10 +42,63 @@ load_libs() {
   M2T_HOME=$M2T_SCRIPTS
   M2T_SOURCE=$M2T_REPO
   local lib
-  for lib in common cli worktree lock image vendor instance run_registry output_capture cmd_runs batch_manifest cmd_batch cmd_test cmd_unit cmd_exec cmd_graphql cmd_db_sql cmd_down cmd_reset cmd_status cmd_gc; do
+  for lib in common cli worktree lock image vendor instance php_runtime run_registry output_capture cmd_runs batch_manifest cmd_batch cmd_test cmd_unit cmd_exec cmd_graphql cmd_db_sql cmd_down cmd_reset cmd_status cmd_gc; do
     # shellcheck source=/dev/null
     source "$M2T_SCRIPTS/lib/$lib.sh"
   done
+}
+
+# Explicit ownership protocol fixture for tests of unrelated output/timings.
+stub_integration_ownership() {
+  # Output/timing fixtures model this boundary explicitly. Journal, quiescence,
+  # real locks and publication order have dedicated operation/live tests.
+  m2t_integration_operation() {
+    case $1 in
+      begin) printf '%064d\n' 1 ;;
+      finish|recover|idle) : ;;
+      *) return 64 ;;
+    esac
+  }
+}
+
+# Explicit installed-revision protocol fixture for command argv/output tests.
+# Real publication, concurrency, plugins and credentials are exercised separately
+# by dependency-revision.bats and tests/live/dependency-store.py.
+stub_installed_dependency() {
+  export STUB_PHP_RUNTIME=1
+  cat >"$STUB_BIN/python3" <<'SH'
+#!/usr/bin/env bash
+if [[ ${1:-} == -I && ${2:-} == */lib/dependency_store.py ]]; then
+  exec /usr/bin/python3 - "$3" "$BATS_TEST_TMPDIR/dependency-use.lock" <<'PY'
+import json
+import os
+import sys
+key = "1" * 64
+path = sys.argv[2]
+fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+os.close(fd)
+if sys.argv[1] == "identity":
+    value = {"digest": key, "use_lock": path}
+elif sys.argv[1] == "prepare":
+    value = {"digest": key, "volume": "m2t-vendor-v2-fixture", "cache_hit": True}
+elif sys.argv[1] == "verify":
+    value = {"digest": key, "volume": "m2t-vendor-v2-fixture"}
+else:
+    raise SystemExit("unexpected dependency protocol operation")
+print(json.dumps(value))
+PY
+fi
+if [[ ${1:-} == -I && ${2:-} == */lib/php_runtime.py ]]; then
+  printf '<%s>\n' "$@" >"$BATS_TEST_TMPDIR/php-runtime-args"
+  exec /usr/bin/python3 - "$BATS_TEST_TMPDIR" <<'PY'
+import json, sys
+print(json.dumps({"container": "2" * 64, "volume": "m2t-php-workspace-fixture",
+                  "invocation": sys.argv[1] + "/php-invocation.json"}))
+PY
+fi
+exec /usr/bin/python3 "$@"
+SH
+  chmod +x "$STUB_BIN/python3"
 }
 
 # Fixed full-width clock observations, shared across command substitutions.
