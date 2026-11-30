@@ -13,11 +13,11 @@
 ## 3. Validate the supported Minimum path
 
 - [x] 3.1 Verify Minimum on native Magento integration and GraphQL: fresh integration install, warm adapter test, cold GraphQL fixture setup/upgrade and targeted reindex, and warm GraphQL reuse with #60 hygiene. Preserve the exact hosted run and JUnit provenance below.
-- [ ] 3.2 Run the final repository checks: ShellCheck, installer and benchmark Python suites, Bats, runner and Minimum image smoke, benchmark PHP syntax and Compose render; include existing GraphQL baseline/search-digest and scoped lifecycle regressions.
+- [x] 3.2 Run the final repository checks: ShellCheck, installer and benchmark Python suites, Bats, runner and Minimum image smoke, benchmark PHP syntax and Compose render; include existing GraphQL baseline/search-digest and scoped lifecycle regressions.
 
 ## Minimum evidence
 
-Both hosted runs used Linux amd64, Docker 28.0.4, Compose 5.0.2 and the published Rancho Magento 2.4.8-p4 fixture at `4262823d4b9887d59a69fcae0de34fdaa92cf97c`. The fixture source fingerprint was `sha256:6b27e16f6a18cfb8bb3b857fb9a8ed41e5d50e321ad9742349d91dc86b23b23d`. Each run logged successful selected-run verification and non-skipped JUnit with zero errors or failures: fresh integration `QuickSearchTest::testQuickSearchWithMinimumTermsToMatch` and warm `SearchAdapter/AdapterTest.php` (1 test / 2 assertions each); cold and warm GraphQL `ProductSearchTest::testSearch` (3 tests / 54 assertions each).
+Both hosted runs used Linux amd64, Docker 28.0.4, Compose 5.0.2 and the published Rancho Magento 2.4.8-p4 fixture at `4262823d4b9887d59a69fcae0de34fdaa92cf97c`. The fixture source fingerprint was `sha256:6b27e16f6a18cfb8bb3b857fb9a8ed41e5d50e321ad9742349d91dc86b23b23d`. Each run logged successful selected-run verification and non-skipped JUnit with zero errors or failures: fresh integration `QuickSearchTest::testQuickSearchWithMinimumTermsToMatch` and warm `SearchAdapter/AdapterTest::testMatchQuery` (1 test / 2 assertions each); cold and warm GraphQL `ProductSearchTest.php --filter testSearch` (3 tests / 54 assertions each): `testSearchAndFilterByCustomAttribute`, `testSearchAndSortByRelevance`, and `testSearchWithFilterWithPageSizeEqualTotalCount`.
 
 | Hosted run | Exact M2T commit | Minimum run IDs (integration fresh/warm; GraphQL cold/warm) |
 | --- | --- | --- |
@@ -27,6 +27,13 @@ Both hosted runs used Linux amd64, Docker 28.0.4, Compose 5.0.2 and the publishe
 The linked logs contain the per-run JUnit hashes and exact runner/search image IDs. Both workflow runs had an overall failure after passing these Minimum stages. For Minimum's native catalog GraphQL workload, the cold/warm peak cgroup charges were 398,118,912 / 411,029,504 bytes in run 46494384989 and 417,333,248 / 422,027,264 bytes in run 46502553377. Neither run reported swap, OOM events, OOM kills or restarts. These are workload-specific measurements. The runtime sources, runner, Compose and search recipe are unchanged from both commits. No Full validation or baseline comparison was run for this scope revision.
 
 Legacy and ambiguous selections are still covered by the existing read-only guard and scoped lifecycle regression fixtures. Production retirement is separate from acceptance and requires separate authorization. The tag-only immutable GHCR publication, exact-revision installed CLI proof and alias promotion gate remain separate release checks; the hosted Minimum evidence is not release proof.
+
+## Final local checks
+
+- ShellCheck and distribution shell syntax; 42 installer and 18 benchmark Python tests; 415 Bats cases using a candidate-built runner and test image.
+- Runner image smoke, benchmark PHP syntax, Compose render of both isolated search scopes, GraphQL search digest, and the isolated MariaDB lifecycle fixture (seven checks).
+- Minimum image smoke: non-root OpenSearch 3.10.0 with equal 128 MiB heap and two effective CPUs, graceful stop, and rejection of a bad upstream checksum. An isolated Minimum container was also healthy with equal 192 MiB heap.
+- Verified the pinned Compose 5.0.2 download against its checksum and version in an isolated Docker config. The official installed-consumer test remains part of the separately authorized release.
 
 ## Workflow follow-up
 
