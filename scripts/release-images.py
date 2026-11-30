@@ -121,6 +121,33 @@ def attach(ref, tags):
             raise ValueError(f'published tag did not retain exact digest: {tag}')
 
 
+def amd64_attestation(data):
+    if not isinstance(data, dict):
+        return {}
+    # Buildx flattens the result for a single platform. A platform map must
+    # explicitly contain amd64, even if the expected predicate appears elsewhere.
+    if any('/' in key for key in data):
+        data = data.get('linux/amd64')
+    return data if isinstance(data, dict) else {}
+
+
+def has_slsa_provenance(predicate):
+    if not isinstance(predicate, dict):
+        return False
+    # BuildKit can emit either SLSA v0.2 or v1.
+    if 'buildDefinition' in predicate or 'runDetails' in predicate:
+        definition = predicate.get('buildDefinition')
+        details = predicate.get('runDetails')
+        if not isinstance(definition, dict) or not isinstance(details, dict):
+            return False
+    else:
+        definition = details = predicate
+    build_type = definition.get('buildType')
+    builder = details.get('builder')
+    return (isinstance(build_type, str) and bool(build_type)
+            and isinstance(builder, dict) and isinstance(builder.get('id'), str))
+
+
 def search_manifest(root):
     manifest = inspect(root, 'Manifest')
     children = manifest.get('manifests', [])
@@ -128,17 +155,29 @@ def search_manifest(root):
                if child.get('platform') == {'architecture': 'amd64', 'os': 'linux'}]
     if len(runtime) != 1 or len(children) < 2:
         raise ValueError('Minimum publication requires one Linux amd64 manifest and attestations')
-    for child in children:
-        if child in runtime:
-            continue
-        metadata = child.get('annotations', {})
-        if (metadata.get('vnd.docker.reference.type') != 'attestation-manifest'
-                or metadata.get('vnd.docker.reference.digest') != runtime[0]['digest']):
-            raise ValueError('unexpected or unbound Minimum manifest in index')
     ref = digest_reference(SEARCH, runtime[0])
-    sbom = (inspect(root, 'SBOM') or {}).get('linux/amd64', {}).get('SPDX') or {}
-    provenance = (inspect(root, 'Provenance') or {}).get('linux/amd64') or {}
-    if not sbom.get('packages') or not provenance:
+    runtime_digest = runtime[0]['digest']
+    for child in children:
+        metadata = child.get('annotations', {})
+        # A nested index can introduce platforms not covered by this check.
+        if child.get('mediaType') not in ('application/vnd.oci.image.manifest.v1+json',
+                                         'application/vnd.docker.distribution.manifest.v2+json'):
+            raise ValueError('unexpected or unbound Minimum manifest in index')
+        if child in runtime:
+            if 'vnd.docker.reference.digest' in metadata or 'com.docker.reference.digest' in metadata:
+                raise ValueError('unexpected or unbound Minimum manifest in index')
+            continue
+        if (metadata.get('vnd.docker.reference.type') != 'attestation-manifest'
+                or metadata.get('vnd.docker.reference.digest') != runtime_digest
+                or metadata.get('com.docker.reference.digest', runtime_digest) != runtime_digest):
+            raise ValueError('unexpected or unbound Minimum manifest in index')
+    sbom = amd64_attestation(inspect(root, 'SBOM')).get('SPDX')
+    packages = sbom.get('packages') if isinstance(sbom, dict) else None
+    provenance = amd64_attestation(inspect(root, 'Provenance'))
+    if (not isinstance(packages, list) or not packages
+            or not all(isinstance(package, dict) and isinstance(package.get('SPDXID'), str)
+                       and package['SPDXID'].startswith('SPDXRef-') for package in packages)
+            or not has_slsa_provenance(provenance.get('SLSA'))):
         raise ValueError('Minimum SBOM or provenance unavailable')
     return ref, sbom, provenance
 
