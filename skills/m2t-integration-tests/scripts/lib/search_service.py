@@ -75,6 +75,7 @@ def load_transition(path, expected):
     except FileNotFoundError:
         return None
     if (pending['version'] != 1 or pending['environment'] != expected['digest']
+            or pending['phase'] not in ('reserved', 'removing', 'replacing')
             or not re.fullmatch(r'[a-f0-9]{32}', pending['id'])):
         raise ValueError('search transition journal does not match the selected scope')
     return pending
@@ -129,8 +130,9 @@ def replace(plan, path, *, mutate):
     receipt = {
         'version': 1, 'environment': expected['digest'], 'id': plan['transition'],
         'original': pending['original'] if pending else current, 'before': current, 'goal': wanted,
-        'authorized_generations': sorted({wanted['generation']} |
-                                         ({volume['Labels'][GENERATION_LABEL]} if volume else set())),
+        'authorized_generations': sorted(
+            {wanted['generation']} | ({volume['Labels'][GENERATION_LABEL]} if volume else set())
+        ),
         'phase': 'removing' if mutate else 'reserved',
     }
     atomic_json(path, receipt)
@@ -204,14 +206,17 @@ def ready(plan, timeout):
         time.sleep(min(1, max(0, end - time.monotonic())))
 
 
+def safe_reference(ref):
+    if not isinstance(ref, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}', ref):
+        return False
+    return '://' not in ref and 'token' not in ref.lower() and 'secret' not in ref.lower()
+
+
 def evidence(plan, current=None):
     wanted = plan['desired']
     report = {key: wanted[key] for key in ('profile', 'image_id', 'heap', 'cpus', 'identity', 'generation')}
-    safe = lambda ref: isinstance(ref, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}', ref) and (
-        '://' not in ref and 'token' not in ref.lower() and 'secret' not in ref.lower()
-    )
-    report['reference'] = wanted['reference'] if safe(wanted['reference']) else None
-    report['manifests'] = [ref for ref in wanted['manifest_identity'] if safe(ref)]
+    report['reference'] = wanted['reference'] if safe_reference(wanted['reference']) else None
+    report['manifests'] = [ref for ref in wanted['manifest_identity'] if safe_reference(ref)]
     if 'legacy_backing' in wanted:
         report['backing_identity'] = wanted['legacy_backing']
     if current:

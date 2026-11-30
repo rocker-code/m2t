@@ -67,7 +67,10 @@ import sys
 import xml.etree.ElementTree as ET
 report, revision, runner, search, image, fixture = sys.argv[1:]
 tests = ET.parse(report).findall(".//testcase")
-passing = [test.get("name") for test in tests if not len(test)]
+passing = [
+    test.get("name") for test in tests
+    if all(test.find(tag) is None for tag in ("skipped", "failure", "error"))
+]
 assert tests and all(test.find("error") is None and test.find("failure") is None for test in tests)
 assert any(name and name.startswith("testSearch") for name in passing), passing
 print(json.dumps({

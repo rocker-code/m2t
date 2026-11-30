@@ -5,6 +5,7 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_search_coordinator
   stub_integration_ownership
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
