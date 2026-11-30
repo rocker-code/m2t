@@ -173,8 +173,11 @@ def cli(lab, label, binary, fixture, *args, legacy=False, expected=0, heap=128):
     with log.open("wb") as output:
         proc = subprocess.run([binary, "--worktree", fixture, *args], env=env, stdout=output,
                               stderr=subprocess.STDOUT, timeout=1200)
+    output = log.read_text(errors="replace")
+    if proc.returncode != expected and args[0] in ("test", "graphql"):
+        native_failure(label, binary, fixture, args[0], output, proc.returncode)
     require(proc.returncode == expected, f"{label}: exit {proc.returncode}, expected {expected}")
-    return log.read_text(errors="replace")
+    return output
 
 
 def selected(fixture, scope, service=None, *, running=False):
@@ -260,6 +263,133 @@ def run_id(output):
     ids = set(re.findall(r"\bm2t: run (run-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8})\b", output))
     require(len(ids) == 1, "Missing or ambiguous CLI run ID")
     return ids.pop()
+
+
+
+RUN_FAILURE_PHASES = {
+    "prerequisites", "runner image", "environment lock", "instance lock", "vendor cache", "services",
+    "snapshot sync", "preparation", "phpunit", "runner", "ownership attestation", "data hygiene",
+    "http readiness", "config import and upgrade", "targeted index recovery", "baseline restore",
+}
+FAILURE_SIGNALS = {
+    "search_inspection": r"m2t: Docker search inspection failed; check the Docker server and preserve the selection",
+    "search_startup_timeout": r"m2t: error: instance m2t-v2-[a-f0-9]{24} exhausted its startup timeout waiting for search",
+    "search_not_ready": r"m2t: search did not pass its Compose healthcheck",
+    "search_legacy": r"m2t: search image is legacy or differs from the packaged Minimum",
+    "search_backing_changed": r"m2t: selected search container, backing or network changed",
+    "runner_readiness": r"m2t: runner PHP/helper readiness failed or timed out; preserve runtime",
+    "runtime_ownership": r"m2t: error: application resource ownership mismatch; preserve resources and inspect provenance",
+    "runtime_busy": r"m2t: application runner active or liveness unverifiable; preserve it and refuse replacement/refresh",
+    "shared_database": r"m2t: error: shared database unavailable or incompatible; preserve owned state, "
+                       r"use its original image/configuration and inspect private ownership; no automatic upgrade",
+    "database_provisioning": r"m2t: error: database ownership/provisioning could not be verified; "
+                             r"private intent retained, no foreign state adopted",
+    "integration_operation": r"m2t: integration ownership operation incomplete/unverifiable; "
+                              r"preserve journal and reconcile exact invocation",
+    "integration_schema": r"m2t: error: (?:cannot verify integration schema|cannot observe integration database backing|"
+                          r"integration bootstrap did not leave a verified Magento setup schema|"
+                          r"integration setup/module schema is empty|cannot verify completed integration schema)",
+    "container_unhealthy": r"(?:dependency failed to start: )?[Cc]ontainer "
+                           r"(?:m2t-v2-[a-f0-9]{24}-(?:search|runner|amqp|valkey|http)|m2t-shared-[a-f0-9]{24}-db)-1 "
+                           r"(?:is unhealthy|Unhealthy)",
+    "compose_daemon_error": r"(?:Error response from daemon: .+|Cannot connect to the Docker daemon at .+)",
+    "compose_readiness": r"m2t: error: (?:instance m2t-v2-[a-f0-9]{24} did not become healthy within [0-9]+s;.*|"
+                         r"services phase failed \(status [0-9]+\))",
+    "daemon_unreachable": r"m2t: error: services phase failed after .+; cause: Docker daemon became unreachable during readiness; "
+                          r"recovery attempted: (?:none|amqp restart x1)",
+    "amqp_cookie": r"m2t: warning: services: AMQP Erlang cookie unreadable \(eacces\); "
+                   r"restarting only AMQP of instance m2t-v2-[a-f0-9]{24} \(1/1\)",
+}
+
+
+def failure_signals(log):
+    # Report classification tokens, never matched text, even for Compose's variable diagnostics.
+    lines = log.splitlines()
+    return [name for name, pattern in FAILURE_SIGNALS.items()
+            if any(re.fullmatch(pattern, line.strip()) for line in lines)]
+
+
+def selected_service_states(binary, fixture, scope, state):
+    # Compute the normal selected IDs without using arbitrary values from output.log.
+    library = binary.resolve().parent / "lib"
+    args = ("--job", JOB) if scope == "graphql" else ()
+    env = json.loads(command("python3", "-I", library / "environment.py", "identity",
+                             "--state", state, "--worktree", fixture, "--scope", scope, *args, timeout=10))
+    project = env["name"]
+    digest = env["digest"]
+    require(re.fullmatch(r"m2t-v2-[a-f0-9]{24}", project) and re.fullmatch(r"[a-f0-9]{64}", digest),
+            "Invalid selected project identity")
+    # The shared database is executor-owned: match only this private state/daemon's namespace.
+    daemon = command("docker", "info", "--format", "{{.ID}}", timeout=10)
+    require(bool(daemon), "Docker daemon identity unavailable")
+    namespace = hashlib.sha256(json.dumps({"version": 2, "state": str(state.resolve()), "daemon": daemon},
+                                         sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    searches = (
+        (("runner", "search", "amqp", "valkey", "http") if scope == "graphql" else ("runner", "search", "amqp"),
+         (f"m2t.worktree={fixture}", f"m2t.environment={digest}", f"com.docker.compose.project={project}")),
+        (("db",), ("m2t.kind=shared-database", f"m2t.infrastructure={namespace}",
+                   f"com.docker.compose.project=m2t-shared-{namespace[:24]}")),
+    )
+    status_format = ("{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} "
+                     "{{.State.ExitCode}} {{.State.OOMKilled}} {{.RestartCount}}")
+    rows = {}
+    for services, labels in searches:
+        filters = tuple(arg for label in labels for arg in ("--filter", f"label={label}"))
+        for service in services:
+            ids = command("docker", "ps", "-aq", "--no-trunc", *filters, "--filter",
+                          f"label=com.docker.compose.service={service}", timeout=10).splitlines()
+            if len(ids) != 1 or not re.fullmatch(r"[a-f0-9]{64}", ids[0]):
+                rows[service] = {"state": "missing" if not ids else "unverified"}
+                continue
+            cid = ids[0]
+            output = command("docker", "inspect", "--type", "container", "--format", status_format, cid, timeout=10)
+            result = re.fullmatch(r"(created|running|restarting|removing|paused|exited|dead) "
+                                  r"(none|starting|healthy|unhealthy) ([0-9]{1,3}) (true|false) ([0-9]{1,9})", output)
+            if result is None:
+                rows[service] = {"state": "unverified"}
+            else:
+                status, health, exit_code, oom, restarts = result.groups()
+                rows[service] = {"id": cid, "state": status, "health": health, "exit": int(exit_code),
+                                 "oom": oom == "true", "restarts": int(restarts)}
+    return rows
+
+
+def native_failure(label, binary, fixture, entrypoint, output, status):
+    details = {"stage": label, "exit": status, "phase": "unavailable", "signals": [],
+               "run_evidence": "unavailable", "service_inventory": "unavailable"}
+    state = Path(os.environ["XDG_STATE_HOME"]) / "m2t"
+    scope = "graphql" if entrypoint == "graphql" else "integration"
+    try:
+        rid = run_id(output)
+        details["run_id"] = rid
+        cmd = (binary, "--worktree", fixture, "runs")
+        record = json.loads(command(*cmd, "show", rid, "--json", timeout=15))
+        require(record["run_id"] == rid and record["terminal"] is True and record["exit_code"] == status
+                and record["kind"] == scope and record["code"]["worktree"] == str(fixture)
+                and record["code"]["head"] == FIXTURE_SHA
+                and (scope != "graphql" or record["process"]["sandbox_id"] == JOB), "Unattributed failure record")
+        command(*cmd, "verify", rid, timeout=15)
+        details["run_evidence"] = "verified"
+        if record["phase"] in RUN_FAILURE_PHASES:
+            details["phase"] = record["phase"]
+        # Do not consult an unverified run log and cap private log processing.
+        log = state / "runs" / rid / "output.log"
+        if not log.is_symlink() and log.is_file():
+            with log.open("rb") as stream:
+                stream.seek(max(0, log.stat().st_size - 256 * 1024))
+                details["signals"] = failure_signals(stream.read(256 * 1024).decode(errors="replace"))
+    except Exception:
+        # Diagnostics are best effort; preserve the original CLI exit and print no exception text.
+        pass
+    try:
+        details["services"] = selected_service_states(binary, fixture, scope, state)
+        details["service_inventory"] = "observed"
+    except Exception:
+        pass
+    try:
+        describe(**details)
+    except OSError:
+        pass  # The original command status remains authoritative.
 
 
 def receipt(lab, binary, fixture, tag, run, expected):
