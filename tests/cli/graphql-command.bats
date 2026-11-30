@@ -5,6 +5,7 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_search_coordinator
   make_worktree "$BATS_TEST_TMPDIR/wt"
   M2T_WORKTREE_ARG=$BATS_TEST_TMPDIR/wt
 }

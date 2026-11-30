@@ -39,6 +39,24 @@ O instalador baixa o runner correspondente à revisão instalada; a atualizaçã
 prepara a nova versão antes de ativá-la. Veja detalhes e recuperação em
 [Instalação](https://github.com/rocker-code/m2t/wiki/Instalacao).
 
+## OpenSearch no sandbox
+
+Em Linux amd64, uma seleção nova usa OpenSearch Minimum 3.10.0 com heap de
+128 MiB e dois CPUs. O modo padrão preserva o OpenSearch v2 legado se a
+propriedade, a imagem e os recursos forem compatíveis. Para optar pelo
+Minimum numa seleção v2 já instalada, use `M2T_SEARCH_PROFILE=auto`.
+
+- `M2T_SEARCH_PROFILE=full` seleciona o Full compatível (256 MiB e dois CPUs
+  em Linux amd64). Fora dessa plataforma, mantém o Full anterior.
+- `M2T_SEARCH_IMAGE` tem prioridade sobre o perfil e usa a inicialização
+  original da imagem customizada, com heap de 512 MiB por padrão.
+- `M2T_SEARCH_HEAP` substitui o heap inicial e máximo em qualquer perfil.
+
+O Minimum não inclui o plugin Security nem os plugins distribuídos com o
+Full; cada seleção tem um nó privado. Se a imagem não puder ser preparada ou
+não ficar pronta, use o Full ou uma imagem compatível no comando original.
+Veja [rollback de perfil](installation-global.md#rollback-de-perfil-de-busca).
+
 ## Primeiro teste
 
 Configure `$HOME/.composer/auth.json` como JSON legível e Python 3 no host antes

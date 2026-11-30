@@ -16,4 +16,5 @@ for lib in common cli worktree lock image vendor instance php_runtime run_regist
   source "$M2T_HOME/lib/$lib.sh"
 done
 
+M2T_SEARCH_ACTION='' M2T_SEARCH_EVIDENCE='' M2T_SEARCH_TRANSITION=''
 m2t_main "$@"

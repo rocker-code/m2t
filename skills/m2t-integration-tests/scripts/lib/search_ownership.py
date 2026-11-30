@@ -8,6 +8,8 @@ from search_runtime import docker, inspect_image, DIGEST
 DATA = '/usr/share/opensearch/data'
 POLICY_LABEL = 'm2t.search.policy'
 GENERATION_LABEL = 'm2t.search.generation'
+PROFILE_LABEL = 'm2t.search.profile'
+RUNTIME_LABEL = 'm2t.search.runtime'
 SERVICES = {
     'integration': {'runner', 'search', 'amqp'},
     'graphql': {'runner', 'http', 'search', 'amqp', 'valkey'},
@@ -63,8 +65,13 @@ def verify_network(expected, container, wanted):
     network = inspect('network', name)
     verify_labels(network.get('Labels') or {}, {**wanted, 'com.docker.compose.network': 'default'})
     endpoint = networks[name]
+    # A never-started Compose container has a declared network but no
+    # allocated endpoint yet. Verify the actual network and configured name
+    # now; running readiness must attest its exact attached endpoint.
+    pending_endpoint = container['State'].get('Status') == 'created' and not endpoint.get('NetworkID')
     if (network.get('Name') != name or network.get('Driver') != 'bridge'
-            or network.get('Scope') != 'local' or endpoint.get('NetworkID') != network['Id']
+            or network.get('Scope') != 'local'
+            or (not pending_endpoint and endpoint.get('NetworkID') != network['Id'])
             or (expected['identity']['scope'] == 'graphql' and not network.get('Internal'))):
         raise ValueError('search network identity or driver is incompatible')
     attached = network.get('Containers') or {}
@@ -143,8 +150,13 @@ def observe(expected):
         raise ValueError('search process state is ambiguous')
     policy = labels.get(POLICY_LABEL)
     generation = labels.get(GENERATION_LABEL)
+    runtime = labels.get(RUNTIME_LABEL)
+    profile = labels.get(PROFILE_LABEL)
     if (policy, generation) != (None, None) and (policy != '1' or not re.fullmatch(r'[a-f0-9]{32}', generation or '')):
         raise ValueError('unknown or incomplete managed search provenance')
+    if policy and (not re.fullmatch(r'[a-f0-9]{64}', runtime or '') or profile not in
+                   ('minimum', 'full', 'stock', 'custom', 'legacy')):
+        raise ValueError('managed search is missing verified runtime and profile labels')
     backing = volume_backing(expected, wanted, identifier, container.get('Mounts', []), generation, image)
     options = [value.removeprefix('OPENSEARCH_JAVA_OPTS=') for value in config.get('Env', [])
                if value.startswith('OPENSEARCH_JAVA_OPTS=')]
@@ -157,6 +169,7 @@ def observe(expected):
     return {
         'container_id': identifier, 'network_id': network, 'backing': backing,
         'mounts': container['Mounts'], 'policy': policy, 'image_id': image_id,
+        'runtime': runtime, 'profile': profile,
         'reference': reference, 'heap': minimum[0], 'jvm_options': options[0],
         'resources': {name: container['HostConfig'].get(name) for name in
                       ('NanoCpus', 'CpuPeriod', 'CpuQuota', 'CpuShares', 'CpusetCpus', 'Memory', 'MemorySwap', 'Ulimits')},
@@ -165,7 +178,7 @@ def observe(expected):
 
 
 def legacy_request(observation):
-    if observation is None or observation['policy'] is not None:
+    if observation is None or (observation['policy'] is not None and observation.get('profile') != 'legacy'):
         return None
     # Check the actual literal local reference without pulling it. A retagged
     # reference must not authorize adopting the former image's storage.

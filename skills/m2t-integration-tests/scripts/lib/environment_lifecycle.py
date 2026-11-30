@@ -172,7 +172,15 @@ def application(expected):
             found = inspected(kind, name)
             if not all(found.get("Labels", {}).get(key) == value for key, value in wanted.items()):
                 raise ValueError("application lifecycle storage ownership conflicts")
-            values.append(resource(kind, found, name.removeprefix(project + "_")))
+            role = name.removeprefix(project + "_")
+            if kind == "volume" and role == "search":
+                search_containers = {item["id"] for item in values
+                                     if item["kind"] == "container" and item["role"] == "search"}
+                references = set(docker("ps", "-aq", "--no-trunc", "--filter",
+                                        "volume=" + name).splitlines())
+                if references - search_containers:
+                    raise BlockingIOError("selected search backing has a non-search reference")
+            values.append(resource(kind, found, role))
     return values
 
 

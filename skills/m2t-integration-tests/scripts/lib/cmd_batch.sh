@@ -86,7 +86,7 @@ m2t_batch_verify() {
 }
 
 m2t_batch_identity() {
-  local image id key value cli policy vendor available=true reason='' comma='' toolchain
+  local resume_check=${1:-} image id key value cli policy vendor available=true reason='' comma='' toolchain
   R=([kind]=integration [worktree]=$M2T_WORKTREE)
   m2t_run_identity_update before || return 1
   [[ ${R[identity]} == clean || ${R[identity]} == dirty ]] || { available=false; reason=${R[identity_reason]}; }
@@ -113,27 +113,38 @@ m2t_batch_identity() {
   else
     available=false; reason='toolchain-unavailable'; toolchain=null
   fi
-  local environment
+  local environment search
+  search=$(m2t_search_service identity) || return "$?"
+  if ! search=$(python3 -c '
+import json,sys
+settings=json.load(sys.stdin)
+pending=settings.pop("pending_transition",None)
+if pending and sys.argv[1]=="resume":
+    raise SystemExit(78)
+print(json.dumps(settings,sort_keys=True))
+' "$resume_check" <<<"$search"); then
+    m2t_error 'search identity unavailable or a search transition is pending; start a new non-resume batch'
+    return "$M2T_EX_CONFIG"
+  fi
   environment=$(printf '{"images":['
-    for image in "$M2T_RUNNER_IMAGE" "${M2T_DB_IMAGE:-mariadb:11.4}" "${M2T_SEARCH_IMAGE:-opensearchproject/opensearch:3}" "${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}"; do
+    for image in "$M2T_RUNNER_IMAGE" "${M2T_DB_IMAGE:-mariadb:11.4}" "${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}"; do
       id=$(timeout --kill-after=1 5 docker image inspect -f '{{.Id}}' "$image" 2>/dev/null) || id=''
       [[ $id =~ ^sha256:[a-f0-9]{64}$ ]] || id=unavailable
       printf '%s' "$comma"; m2t_run_json_string "$id"; comma=,
     done
     printf '],"toolchain":%s,"vendor_key":"%s","cli":"%s","compose":"%s","settings":{' "$toolchain" "$vendor" "${cli%% *}" "${policy%% *}"
     comma=''
-    for key in M2T_PHP_MEMORY_LIMIT M2T_OPCACHE_CLI M2T_STARTUP_TIMEOUT M2T_DB_TMPFS_SIZE M2T_SEARCH_HEAP; do
+    for key in M2T_PHP_MEMORY_LIMIT M2T_OPCACHE_CLI M2T_STARTUP_TIMEOUT M2T_DB_TMPFS_SIZE; do
       case $key in
         M2T_PHP_MEMORY_LIMIT) value=${M2T_PHP_MEMORY_LIMIT:-4G} ;;
         M2T_OPCACHE_CLI) value=${M2T_OPCACHE_CLI:-1} ;;
         M2T_STARTUP_TIMEOUT) value=${M2T_STARTUP_TIMEOUT:-180} ;;
         M2T_DB_TMPFS_SIZE) value=${M2T_DB_TMPFS_SIZE:-2g} ;;
-        M2T_SEARCH_HEAP) value=${M2T_SEARCH_HEAP:-512m} ;;
       esac
       [[ $value =~ ^[A-Za-z0-9.-]{1,64}$ ]] || value=unavailable
       printf '%s"%s":' "$comma" "$key"; m2t_run_json_string "$value"; comma=,
     done
-    printf '}}') || return 1
+    printf '},"search":%s}' "$search") || return 1
   [[ $environment != *'"unavailable"'* ]] || { available=false; reason='environment-unavailable'; }
   B_IDENTITY_DIGEST=$(printf '%s\0' "$M2T_WORKTREE" "${R[head]}" "${R[identity]}" "${R[fingerprint]}" "$B_SELECTION_DIGEST" "$environment" | sha256sum)
   B_IDENTITY_DIGEST=${B_IDENTITY_DIGEST%% *}
@@ -159,7 +170,7 @@ m2t_batch_prepare_vendor() {
 
 m2t_batch_inputs_equal() (
   m2t_batch_manifest "$1"
-  m2t_batch_identity
+  m2t_batch_identity || return "$?"
   [[ $B_IDENTITY_AVAILABLE == true && $B_IDENTITY_DIGEST == "$2" && $B_SELECTION_DIGEST == "$3" ]]
 )
 
@@ -480,13 +491,13 @@ m2t_cmd_batch() {
   m2t_batch_prepare_vendor || return "$?"
   if [[ -z $resume ]]; then
     local image
-    for image in "${M2T_DB_IMAGE:-mariadb:11.4}" "${M2T_SEARCH_IMAGE:-opensearchproject/opensearch:3}" "${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}"; do
+    for image in "${M2T_DB_IMAGE:-mariadb:11.4}" "${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}"; do
       if ! docker image inspect "$image" >/dev/null 2>&1; then
         docker pull -q "$image" >/dev/null || m2t_die 69 'cannot resolve immutable service image'
       fi
     done
   fi
-  m2t_batch_identity
+  m2t_batch_identity "${resume:+resume}" || return "$?"
   root=$(m2t_batch_root)
   m2t_batch_safe_destination "$root" || m2t_die 69 'unsafe batch state directory'
   B_STATE=() B_CHILD=() B_EXIT=() B_REASON=() B_COUNTS=() B_EVIDENCE=() B_REUSED=() B_ATTEMPT=() B_CHILD_STATE=()

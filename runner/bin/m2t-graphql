@@ -6,6 +6,7 @@ source /m2t/bin/m2t-phase-lib.sh
 source /m2t/bin/m2t-graphql-baseline.sh
 source /m2t/bin/m2t-graphql-phases.sh
 source /m2t/bin/m2t-graphql-hygiene.sh
+source /m2t/bin/m2t-graphql-search-transition.sh
 src=/app/src
 readonly state=/m2t/state
 phase=${1:-}; shift || true
@@ -208,7 +209,16 @@ check_xml() {
     || m2t_die "$M2T_EX_CONFIG" 'Rancho PHPUnit XML must select isolated GraphQL endpoint and preserve cleanup/installation policy'
 }
 case $phase in
+  search-prove|search-reindex)
+    # An unconditional call preserves the transition subshell's errexit.
+    m2t_graphql_search_transition "$phase" "${1:-}"
+    ;;
+  search-commit)
+    m2t_graphql_search_commit "${1:-}" ||
+      m2t_die "$M2T_EX_CONFIG" 'cannot publish scoped GraphQL search readiness'
+    ;;
   prepare)
+    ! m2t_graphql_search_pending || m2t_die "$M2T_EX_CONFIG" 'search transition pending; normal GraphQL preparation is gated'
     mkdir -p "$state" /m2t/out
     if [[ -d $state/phases-v2 ]]; then
       php /m2t/bin/m2t-phase-state.php begin "$state/phases-v2" application \
@@ -226,6 +236,7 @@ case $phase in
     m2t_graphql_prepare_phases
     ;;
   test)
+    ! m2t_graphql_search_pending || m2t_die "$M2T_EX_CONFIG" 'search transition pending; GraphQL tests are gated'
     rm -f /m2t/out/test-failure-stage || true
     M2T_TIMING_FILE=/m2t/out/graphql-timings.tsv
     config=phpunit-rancho-graphql.xml.dist
@@ -286,6 +297,7 @@ case $phase in
     exit "$status"
     ;;
   hygiene)
+    ! m2t_graphql_search_pending || m2t_die "$M2T_EX_CONFIG" 'search transition pending; GraphQL hygiene is gated'
     [[ ${M2T_HTTP_QUIESCED:-0} == 1 && ${1:-} =~ ^[0-9]{1,3}$ && $1 -le 255 ]] \
       || m2t_die "$M2T_EX_USAGE" 'hygiene requires quiesced HTTP and a test exit status'
     M2T_TIMING_FILE=/m2t/out/graphql-timings.tsv

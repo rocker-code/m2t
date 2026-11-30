@@ -382,12 +382,12 @@ m2t_run_environment_json() {
   printf ',"runner_image_id":'; m2t_run_nullable "$image_id"
   printf ',"vendor_key":'; m2t_run_nullable "$vendor"
   printf ',"settings":{'
-  for key in M2T_PHP_MEMORY_LIMIT M2T_OPCACHE_CLI M2T_STARTUP_TIMEOUT M2T_DB_IMAGE M2T_SEARCH_IMAGE M2T_AMQP_IMAGE M2T_DB_TMPFS_SIZE M2T_SEARCH_HEAP M2T_RUNNER_IMAGE M2T_GRAPHQL_ADAPTER; do
+  for key in M2T_PHP_MEMORY_LIMIT M2T_OPCACHE_CLI M2T_STARTUP_TIMEOUT M2T_DB_IMAGE M2T_AMQP_IMAGE M2T_DB_TMPFS_SIZE M2T_RUNNER_IMAGE M2T_GRAPHQL_ADAPTER; do
     value=${!key:-}
     [[ -n $value && $value =~ ^[A-Za-z0-9._:/-]{1,200}$ && $value != *'@'* && $value != *'token'* && $value != *'secret'* ]] || continue
     printf '%s"%s":' "$comma" "$key"; m2t_run_json_string "$value"; comma=,
   done
-  printf '}}'
+  printf '},"search":%s}' "${M2T_SEARCH_EVIDENCE:-null}"
 }
 
 m2t_run_init_record() {
@@ -477,6 +477,7 @@ m2t_run_update() {
     case $event in
       runtime_selection) R[instance]=$M2T_INSTANCE ;;
       snapshot) m2t_run_identity_update snapshot || exit 1 ;;
+      search) : ;;
       running) R[running_at]=$(m2t_run_now) || exit 1; R[state]=running ;;
       phase) R[phase]=$2 ;;
       exported)

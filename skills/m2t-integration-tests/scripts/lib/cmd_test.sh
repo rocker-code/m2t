@@ -119,6 +119,7 @@ print(d["name"])
   m2t_timing_record vendor
   m2t_log "instance $M2T_INSTANCE for $M2T_WORKTREE"
   m2t_prepare_persistent_database integration '' || return "$?"
+  m2t_search_plan || return "$?"
   m2t_stage_start services
   m2t_services_ready || status=$?
   m2t_stage_end "$status"
@@ -156,20 +157,24 @@ print(d["name"])
   trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
   m2t_run_reports_eligible
   m2t_run_update running
-  local operation_nonce operation_runtime operation_status=0
+  local operation_nonce operation_runtime operation_status=0 search_args=()
+  [[ -z ${M2T_SEARCH_TRANSITION:-} ]] || search_args=(-e "M2T_SEARCH_TRANSITION=$M2T_SEARCH_TRANSITION")
   operation_nonce=$(m2t_integration_operation begin) || return "$?"
   [[ $operation_nonce =~ ^[a-f0-9]{64}$ ]] || return "$M2T_EX_CONFIG"
   # Read the already authorized immutable producer, never authorize twice.
   operation_runtime=$(m2t_compose ps -q runner) || return "$M2T_EX_CONFIG"
   m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_DB_OPERATION=$operation_nonce" \
     -e "M2T_OPERATION_RUNTIME=$operation_runtime" \
-    -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" runner "${run[@]}" || status=$?
+    -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" "${search_args[@]}" runner "${run[@]}" || status=$?
   m2t_stage_start 'ownership attestation'
   m2t_integration_operation finish --status "$status" || operation_status=$?
   m2t_stage_end "$operation_status"
   if ((operation_status != 0)); then
     m2t_warn 'integration ownership/phase finalization incomplete; original PHPUnit failure remains authoritative'
     ((status != 0)) || status=$operation_status
+  fi
+  if ((status == 0)) && [[ -n ${M2T_SEARCH_TRANSITION:-} ]]; then
+    m2t_search_transition_idle && m2t_search_service finish || status=$?
   fi
   m2t_run_restore_traps
   m2t_timing_record runner_wall "$status"

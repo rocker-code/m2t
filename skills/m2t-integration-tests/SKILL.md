@@ -419,3 +419,13 @@ the environment's durable state and verify inputs/dependencies/backing state,
 not container ID. Regenerating transient config is not a database reinstall.
 GraphQL DIRTY/HTTP fixture hygiene remains separate from installed-phase reuse;
 read each invalidation/reuse reason in the private log, not just a READY marker.
+
+### Search used by persistent test commands
+
+Integration and GraphQL use a dedicated OpenSearch node for the exact
+selection. New Linux amd64 selections use Minimum by default. Keep the
+worktree and GraphQL token when changing profiles on the current CLI;
+`M2T_SEARCH_PROFILE=full` selects Full and `M2T_SEARCH_IMAGE` overrides the
+profile. `M2T_SEARCH_HEAP` sets both heap sizes. If a transition is pending,
+recheck the same idle selection and use its scoped retry; an older CLI must
+use a fresh isolated selection. Unit and exec do not provision search.

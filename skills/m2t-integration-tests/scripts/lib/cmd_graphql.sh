@@ -109,6 +109,7 @@ m2t_cmd_graphql() {
     --filter label=com.docker.compose.service=http) ]] \
      || m2t_die "$M2T_EX_SERVICE" 'HTTP process remained running; refusing to synchronize live Magento snapshot'
   m2t_prepare_persistent_database graphql "$sandbox_id" || return "$?"
+  m2t_search_plan || return "$?"
   m2t_stage_start services
   m2t_services_ready || status=$?
   m2t_stage_end "$status"
@@ -127,6 +128,13 @@ m2t_cmd_graphql() {
     fi
     m2t_stage_end "$status"
     if ((status != 0)); then failed_stage='snapshot sync'; stage_status=$status; fi
+  fi
+  if ((status == 0)) && [[ -n ${M2T_SEARCH_TRANSITION:-} ]]; then
+    m2t_stage_start 'search reindex'
+    m2t_search_graphql_reindex || status=$?
+    m2t_stage_end "$status"
+    m2t_timing_record search_reindex "$status"
+    if ((status != 0)); then failed_stage='search reindex'; stage_status=$status; fi
   fi
   local reset_hint
   printf -v reset_hint 'run m2t --worktree %q reset --scope graphql' "$M2T_WORKTREE"

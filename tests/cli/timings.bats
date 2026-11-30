@@ -5,6 +5,7 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_search_coordinator
   stub_integration_ownership
   # Isolate timing/report behavior; persistent-routing/live cover real provisioning.
   m2t_select_persistent_environment() { :; }

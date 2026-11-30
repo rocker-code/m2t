@@ -118,8 +118,10 @@ No environment or project-local credential fallback. Exact unselected exec -- ph
 help, status, doctor and lockless exec do not require the file; a selected or
 authorized php -v on a locked project still requires it.
 Environment: see README.md (M2T_STARTUP_TIMEOUT,
-M2T_DB_IMAGE, M2T_SEARCH_IMAGE, M2T_AMQP_IMAGE, M2T_DB_TMPFS_SIZE, M2T_SEARCH_HEAP,
+M2T_DB_IMAGE, M2T_SEARCH_PROFILE, M2T_SEARCH_IMAGE, M2T_AMQP_IMAGE, M2T_DB_TMPFS_SIZE, M2T_SEARCH_HEAP,
 M2T_RUNNER_IMAGE, XDG_STATE_HOME).
+Search: auto (default) uses Minimum on Linux amd64, full selects stock Full.
+M2T_SEARCH_IMAGE overrides the profile; M2T_SEARCH_HEAP overrides the equal heap.
 EOF
 }
 
