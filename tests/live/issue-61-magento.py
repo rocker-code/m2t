@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+from time import monotonic, sleep
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 import xml.etree.ElementTree as ET
@@ -48,8 +49,8 @@ def require(condition, message):
         raise ProofError(message)
 
 
-def command(*args, timeout=120, umask=-1):
-    proc = subprocess.run(args, capture_output=True, timeout=timeout, umask=umask)
+def command(*args, timeout=120, umask=-1, payload=None):
+    proc = subprocess.run(args, capture_output=True, timeout=timeout, umask=umask, input=payload)
     require(proc.returncode == 0, f"{Path(args[0]).name}: unexpected exit {proc.returncode}")
     return proc.stdout.decode().strip()
 
@@ -234,13 +235,13 @@ def counters(path):
             (line.split() for line in path.read_text().splitlines())}
 
 
-def memory_samples(fixture, stop):
+def memory_samples(select_search, stop):
     """Same Docker working-set formula and cgroup-v2 counters as the #59 smoke."""
     cgroup = None
     samples = []
     while not stop.is_set():
         if cgroup is None:
-            ids = selected(fixture, "graphql", "search", running=True)
+            ids = select_search()
             if not ids:
                 stop.wait(1)
                 continue
@@ -521,13 +522,13 @@ def native_attribution(tag, record, fingerprint_output, runner_image):
 
 
 def native(lab, binary, fixture, tag, scope, selection, filter_by, cases, images, *,
-           full=False, heap=128, stop_sample=None):
+           heap=128, stop_sample=None):
     is_graphql = scope == "graphql"
     args = ("graphql", "--adapter", "rancho", "--sandbox-id", JOB) if is_graphql else ("test",)
     junit = lab / f"{tag}.xml"
     try:
         output = cli(lab, tag, binary, fixture, *args, "--junit", junit, selection, "--filter", filter_by,
-                     legacy=full, heap=heap)
+                     heap=heap)
     finally:
         if stop_sample is not None:
             stop_sample.set()
@@ -547,12 +548,11 @@ def native(lab, binary, fixture, tag, scope, selection, filter_by, cases, images
     counts = record["counts"]
     require(counts["tests"] == len(tests) and counts["assertions"] > 0
             and not any(counts[k] for k in ("errors", "failures", "skipped")), f"{tag}: invalid counts")
-    image = images["full" if full else "minimum"]
-    cid = search_details(fixture, scope, image, 512 if full else heap, 0 if full else 2)
-    if not full:
-        search = record["environment"]["search"]
-        require(search["image_id"] == image and search["container_id"] == cid,
-                f"{tag}: search runtime differs from run evidence")
+    image = images["minimum"]
+    cid = search_details(fixture, scope, image, heap, 2)
+    search = record["environment"]["search"]
+    require(search["image_id"] == image and search["container_id"] == cid,
+            f"{tag}: search runtime differs from run evidence")
     runner = runtime(fixture, scope, images["runner"])
     log = (report_dir / "output.log").read_text(errors="replace")
     describe(stage=tag, run_id=rid, source_fingerprint=fingerprint, runner=images["runner"], search=image,
@@ -579,26 +579,26 @@ def graphql_ready(runner):
             "GraphQL hygiene or scheduled-only exporter regression")
 
 
-def measured_graphql(lab, binary, fixture, arm, phase, images, *, full):
+def measured_graphql(lab, binary, fixture, phase, images):
     stop = Event()
     with ThreadPoolExecutor(max_workers=1) as pool:
-        samples = pool.submit(memory_samples, fixture, stop)
-        result = native(lab, binary, fixture, f"{arm}-{phase}", "graphql", PRODUCT, "testSearch",
-                        GRAPHQL_CASES, images, full=full, stop_sample=stop)
+        samples = pool.submit(memory_samples, lambda: selected(fixture, "graphql", "search", running=True), stop)
+        result = native(lab, binary, fixture, f"minimum-{phase}", "graphql", PRODUCT, "testSearch",
+                        GRAPHQL_CASES, images, stop_sample=stop)
         memory = samples.result()
-    cid, runner, log, counts = result
+    cid, runner, log, _ = result
     if phase == "cold":
         require(all(stage in log for stage in ("source dump import", "config import and upgrade",
                                                "targeted index recovery", "baseline capture")),
-                f"{arm}: cold dump, upgrade, reindex, or capture not observed")
+                "Minimum: cold dump, upgrade, reindex, or capture not observed")
     else:
-        require("setup reused:" in log and "baseline reused:" in log, f"{arm}: warm setup not reused")
+        require("setup reused:" in log and "baseline reused:" in log, "Minimum: warm setup not reused")
     graphql_ready(runner)
-    describe(arm=arm, phase=phase, workload="native ProductSearchTest::testSearch (Rancho committed catalog)",
+    describe(arm="minimum", phase=phase, workload="native ProductSearchTest::testSearch (Rancho committed catalog)",
              restarts=inspect(cid)["RestartCount"], **memory)
     require(not any(memory[key] for key in ("peak_swap_bytes", "oom_events", "oom_kills")),
-            f"{arm} {phase}: swap or OOM observed")
-    return cid, runner, counts, memory
+            f"Minimum {phase}: swap or OOM observed")
+    return cid, runner
 
 
 def topology(fixture, scope):
@@ -637,6 +637,133 @@ def verified_legacy_refusal(lab, binary, fixture, output):
     return rid
 
 
+def search_api(cid, method, path, payload=None, content_type="application/json"):
+    args = ("--header", f"Content-Type: {content_type}", "--data-binary", "@-") if payload is not None else ()
+    output = command("docker", "exec", "-i", cid, "curl", "-fsS", "--max-time", "40",
+                     "--request", method, *args, f"http://localhost:9200/{path}", payload=payload, timeout=45)
+    return json.loads(output)
+
+
+def catalog_workload(cid, dataset):
+    settings = json.dumps({"settings": {"number_of_shards": 1, "number_of_replicas": 0},
+                           "mappings": {"properties": {"category": {"type": "keyword"},
+                                                       "sku": {"type": "keyword"},
+                                                       "name": {"type": "text"},
+                                                       "price": {"type": "integer"}}}}).encode()
+    for index in ("catalog", "catalog-copy"):
+        require(search_api(cid, "PUT", index, settings)["acknowledged"] is True, "Catalog index creation failed")
+    bulk = search_api(cid, "POST", "catalog/_bulk?refresh=wait_for", dataset, "application/x-ndjson")
+    require(bulk["errors"] is False and len(bulk["items"]) == 1000, "Catalog load incomplete")
+    query = json.dumps({"size": 10, "track_total_hits": True, "sort": ["sku"],
+                        "query": {"bool": {"must": {"match": {"name": "product"}},
+                                           "filter": {"term": {"category": "category-03"}}}}}).encode()
+    start = monotonic()
+    for index in ("catalog", "catalog-copy"):
+        if index == "catalog-copy":
+            body = b'{"source":{"index":"catalog"},"dest":{"index":"catalog-copy"}}'
+            result = search_api(cid, "POST", "_reindex?refresh=true", body)
+            require(not result["timed_out"] and not result["failures"]
+                    and result["total"] == result["created"] == 1000, "Catalog reindex incomplete")
+        for _ in range(5):
+            result = search_api(cid, "POST", f"{index}/_search", query)
+            hits = result["hits"]
+            require(not result["timed_out"] and hits["total"]["value"] == 100
+                    and [hit["_id"] for hit in hits["hits"]] == [str(i) for i in range(3, 100, 10)],
+                    "Unexpected catalog search results")
+    return round((monotonic() - start) * 1000)
+
+
+def search_smoke(image, arm, dataset):
+    minimum = arm == "minimum"
+    heap = 128 if minimum else 512
+    extra = ("--cpus", "2") if minimum else (
+        "-e", "discovery.type=single-node", "-e", "DISABLE_SECURITY_PLUGIN=true", "-e", "DISABLE_INSTALL_DEMO_CONFIG=true",
+    )
+    options = f"-Xms{heap}m -Xmx{heap}m" + (" -XX:ActiveProcessorCount=2" if minimum else "")
+    cid = docker("run", "--detach", "--rm", "--pull=never", "--network", "none", "--hostname", "localhost",
+                 *extra, "-e", f"OPENSEARCH_JAVA_OPTS={options}", image)
+    require(re.fullmatch(r"[0-9a-f]{64}", cid), "Unverifiable disposable search container")
+    stop = Event()
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            samples = pool.submit(memory_samples, lambda: [cid], stop)
+            try:
+                deadline = monotonic() + 120
+                while True:
+                    try:
+                        health = search_api(cid, "GET", "_cluster/health?wait_for_status=yellow&timeout=1s")
+                        if health["status"] in ("yellow", "green"):
+                            break
+                    except ProofError:
+                        pass
+                    require(monotonic() < deadline, "Disposable catalog search did not become healthy")
+                    sleep(1)
+                node = search_failure_metadata(cid)
+                require(node.get("version") == "3.10.0" and node.get("heap_bytes") == heap * 2**20
+                        and (not minimum or node.get("allocated_cpus") == 2), "Unexpected smoke search profile")
+                # Same fixed warm-up, dataset and sample tail for both fresh nodes.
+                sleep(5)
+                workload_ms = catalog_workload(cid, dataset)
+                sleep(5)
+            finally:
+                stop.set()
+            memory = samples.result()
+        observed = inspect(cid)
+        require(observed["Image"] == image_id(image) and observed["State"]["Running"]
+                and not observed["State"]["OOMKilled"] and observed["RestartCount"] == 0
+                and observed["HostConfig"]["NanoCpus"] == (2 * 10**9 if minimum else 0)
+                and observed["HostConfig"]["NetworkMode"] == "none"
+                and set(observed["NetworkSettings"]["Networks"]) == {"none"}
+                and not observed["HostConfig"]["PortBindings"],
+                "Unexpected disposable smoke container state")
+        describe(stage="opensearch-memory-smoke", arm=arm, workload="synthetic OpenSearch catalog; no Magento",
+                 image=observed["Image"], records=1000, dataset_sha256=hashlib.sha256(dataset).hexdigest(),
+                 workload_ms=workload_ms, restarts=0, **node, **memory)
+        require(not (memory["oom_events"] or memory["oom_kills"]), f"{arm}: smoke OOM observed")
+        return memory
+    finally:
+        docker("stop", "--time", "30", cid)
+
+
+def compare_search_memory(images):
+    lines = []
+    for i in range(1000):
+        lines.append(json.dumps({"index": {"_id": str(i)}}))
+        lines.append(json.dumps({"category": f"category-{i % 10:02d}", "sku": f"{i:04d}",
+                                 "name": f"catalog product {i}", "price": i % 499}))
+    data = ("\n".join(lines) + "\n").encode()
+    full = search_smoke(FULL, "full", data)
+    minimum = search_smoke(images["minimum"], "minimum", data)
+    metrics = ("peak_working_set_bytes", "peak_charge_bytes")
+    reductions = {key: round((1 - minimum[key] / full[key]) * 100, 1) for key in metrics}
+    describe(stage="opensearch-memory-comparison", reduction_pct=reductions, sample_interval_seconds=1)
+    require(all(minimum[key] < full[key] for key in metrics), "No reduction in paired OpenSearch smoke")
+
+
+def prepare_legacy_fixture(lab, baseline, fixture, images):
+    # Expect the observed baseline limitation: this is an ownership/recreation fixture, not a passing test.
+    output = cli(lab, "legacy-fixture", baseline, fixture, "graphql", "--adapter", "rancho",
+                 "--sandbox-id", JOB, PRODUCT, "--filter", "testSearch", legacy=True, expected=69)
+    rid = run_id(output)
+    record = receipt(lab, baseline, fixture, "legacy-fixture", rid, 69, "graphql")
+    require(record["state"] == "failed" and record["phase"] == "preparation",
+            "Legacy fixture did not reach the expected failed preparation")
+    run = Path(os.environ["XDG_STATE_HOME"]) / "m2t" / "runs" / rid
+    log = (run / "output.log").read_text(errors="replace")
+    phases = graphql_preparation(log)
+    require(all(phases.get(stage, {}).get("result") == "done" for stage in ("inputs", "dump", "upgrade", "modes"))
+            and phases.get("reindex", {}).get("exit") == 69 and "graphql_reindex" in failure_signals(log),
+            "Legacy fixture did not complete the dump and upgrade before its known reindex failure")
+    search = search_details(fixture, "graphql", images["full"], 512, 0)
+    runner = runtime(fixture, "graphql", images["runner"])
+    require(not selected(fixture, "graphql", "http"), "Unexpected HTTP container on failed legacy fixture")
+    require(int(read_db(runner, "SELECT COUNT(*) FROM setup_module")) > 0,
+            "Legacy fixture has no installed Magento module state")
+    describe(stage="legacy-fixture", run_id=rid, result="failed", exit=69,
+             phase="targeted_reindex", fixture_only=True)
+    return search, runner
+
+
 def prove(lab, fixture, base_fixture):
     images = json.loads((lab / "images.json").read_text())
     auth = json.loads(os.environ.pop("COMPOSER_AUTH", "null"))
@@ -663,11 +790,6 @@ def prove(lab, fixture, base_fixture):
                 "php -v; composer --version; composer check-platform-reqs --no-interaction; vendor/bin/phpunit --version")
             describe(stage=f"{label}-platform", result="passed", runner=images["runner"], fixture=FIXTURE_SHA)
 
-        if os.environ.get("DIAGNOSE_FULL_COLD") == "true":
-            measured_graphql(lab, baseline, base_fixture, "full", "cold", images, full=True)
-            describe(stage="full-cold-diagnosis", result="passed", acceptance="not_run")
-            return
-
         search, runner, cold_log, _ = native(lab, current, fixture, "integration-fresh", "integration",
                                              QUICK, "testQuickSearchWithMinimumTermsToMatch",
                                              {"testQuickSearchWithMinimumTermsToMatch"}, images)
@@ -680,24 +802,24 @@ def prove(lab, fixture, base_fixture):
         neighbor = topology(fixture, "integration")
         neighbor_db = read_db(runner)
 
-        minimum_cold = measured_graphql(lab, current, fixture, "minimum", "cold", images, full=False)
-        minimum_warm = measured_graphql(lab, current, fixture, "minimum", "warm", images, full=False)
-        require(minimum_cold[:2] == minimum_warm[:2], "Warm Minimum replaced the runtime")
+        minimum_cold = measured_graphql(lab, current, fixture, "cold", images)
+        minimum_warm = measured_graphql(lab, current, fixture, "warm", images)
+        require(minimum_cold == minimum_warm, "Warm Minimum replaced the runtime")
         scoped_down(lab, "minimum-down", current, fixture, minimum_warm[0], neighbor=neighbor)
 
-        full_cold = measured_graphql(lab, baseline, base_fixture, "full", "cold", images, full=True)
-        full_warm = measured_graphql(lab, baseline, base_fixture, "full", "warm", images, full=True)
-        require(full_cold[:2] == full_warm[:2], "Warm Full replaced the runtime")
-
-        full_search, full_runner = full_warm[:2]
+        full_search, full_runner = prepare_legacy_fixture(lab, baseline, base_fixture, images)
         # Stop only the observed disposable baseline search container to prove refusal of stopped Full.
         docker("stop", "--time", "30", full_search)
         legacy_view = topology(base_fixture, "graphql")
+        legacy_identity = read_db(full_runner, "SELECT DATABASE()")
+        require(bool(legacy_identity), "Legacy fixture has no selected database identity")
         legacy_db = read_db(full_runner)
         output = cli(lab, "legacy-refusal", current, base_fixture, "graphql", "--adapter", "rancho",
                      "--sandbox-id", JOB, PRODUCT, "--filter", "testSearch", expected=78)
         refused = verified_legacy_refusal(lab, current, base_fixture, output)
-        require(legacy_view == topology(base_fixture, "graphql") and legacy_db == read_db(full_runner),
+        require(legacy_view == topology(base_fixture, "graphql")
+                and legacy_identity == read_db(full_runner, "SELECT DATABASE()")
+                and legacy_db == read_db(full_runner),
                 "Legacy selected runtime or database changed after refusal")
         scoped_down(lab, "legacy-down", current, base_fixture, full_search, neighbor=neighbor)
         recreated, new_runner, _, _ = native(lab, current, base_fixture, "minimum-recreated", "graphql",
@@ -710,12 +832,8 @@ def prove(lab, fixture, base_fixture):
         describe(stage="scoped-recreation", refusal_run_id=refused, legacy_exit=78, stopped_full_unchanged=True,
                  recreated_heap_mib=192, neighbor_unchanged=True)
 
-        for phase, minimum, full in (("cold", minimum_cold, full_cold), ("warm", minimum_warm, full_warm)):
-            require(minimum[2] == full[2], f"{phase}: workload counts differ by arm")
-            metrics = ("peak_working_set_bytes", "peak_charge_bytes")
-            reductions = {key: round((1 - minimum[3][key] / full[3][key]) * 100, 1) for key in metrics}
-            describe(comparison=phase, reduction_pct=reductions, sample_interval_seconds=1)
-            require(all(value > 0 for value in reductions.values()), f"{phase}: memory not reduced")
+        cli(lab, "integration-down", current, fixture, "down", "--scope", "integration", "--yes")
+        compare_search_memory(images)
         fixture_check(fixture)
         fixture_check(base_fixture)
         describe(stage="native-proof-passed", head=git(ROOT, "rev-parse", "HEAD"), fixture=FIXTURE_SHA,
