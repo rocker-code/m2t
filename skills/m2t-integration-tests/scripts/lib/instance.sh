@@ -158,9 +158,10 @@ m2t_search_prepare_transition() {
   [[ ${M2T_SEARCH_ACTION:-} == replace || ${M2T_SEARCH_ACTION:-} == cancel ]] || return 0
   M2T_SEARCH_TRANSITION=$(m2t_search_service transition-id) || return "$?"
   m2t_search_transition_idle pre-start || return "$?"
-  if [[ $M2T_SCOPE == graphql ]]; then
+  if [[ $M2T_SCOPE == graphql && $M2T_SEARCH_ACTION == replace ]]; then
     M2T_SEARCH_SOURCE_FINGERPRINT=$(m2t_search_source_fingerprint) || return "$?"
   fi
+  m2t_search_service pre-start || return "$?"
   # Prepare only the application runner on the original scope. Never put
   # legacy search or its future volume into this Compose startup.
   M2T_SEARCH_ACTION='' m2t_compose up -d --wait --wait-timeout "$(m2t_startup_timeout)" runner \

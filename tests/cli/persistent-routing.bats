@@ -135,7 +135,7 @@ PY
     esac
   }
   m2t_search_prepare_transition
-  [ "$(cat "$log")" = $'transition-id\npre-start\nup\nidle\nreserve\nm2t-sync\nm2t-integration-search-check\nidle\nreplace' ]
+  [ "$(cat "$log")" = $'transition-id\npre-start\npre-start\nup\nidle\nreserve\nm2t-sync\nm2t-integration-search-check\nidle\nreplace' ]
 }
 
 @test "original GraphQL configuration resumes hygiene only after effect-free cancellation" {
@@ -163,5 +163,5 @@ PY
   m2t_search_prepare_transition
   [ "$M2T_SEARCH_ACTION" = keep ]
   [ -z "$M2T_SEARCH_TRANSITION" ]
-  [ "$(cat "$log")" = $'transition-id\nidle\nup\nidle\nproof\nidle\ncancel' ]
+  [ "$(cat "$log")" = $'transition-id\nidle\npre-start\nup\nidle\nproof\nidle\ncancel' ]
 }

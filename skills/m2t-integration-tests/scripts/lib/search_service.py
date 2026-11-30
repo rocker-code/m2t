@@ -305,7 +305,7 @@ def evidence(plan, current=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('operation', choices=('plan', 'identity', 'transition-id', 'reserve', 'replace', 'cancel', 'start', 'check', 'finish'))
+    parser.add_argument('operation', choices=('plan', 'identity', 'transition-id', 'reserve', 'replace', 'cancel', 'pre-start', 'start', 'check', 'finish'))
     parser.add_argument('--state', type=Path, required=True)
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--skill', type=Path, required=True)
@@ -369,19 +369,31 @@ def main():
                     raise ValueError('search materialization does not match the pending replacement')
                 ready(plan, args.timeout)
                 retire(transition_path)
-            elif args.operation == 'start':
+            elif args.operation in ('pre-start', 'start'):
                 current = observe(expected)
                 network = current['network_id'] if current else (private_network(expected) or {}).get('Id')
-                if network != plan['network_id']:
+                if network != plan['network_id'] and not (plan['action'] == 'new' and plan['network_id'] is None):
                     raise ValueError('private search network changed before Compose startup')
+                if args.operation == 'pre-start':
+                    if current != plan['before']:
+                        raise ValueError('search changed before preparing the scoped runner')
+                    if plan['action'] == 'cancel':
+                        unchanged_reservation(expected, load_transition(transition_path, expected), current)
+                    return 0
                 if plan['action'] == 'new':
-                    if current:
-                        raise ValueError('search appeared after fresh-scope admission; re-plan the selection')
-                    volume = named_backing(expected, {plan['desired']['generation']})
-                    if volume and docker('ps', '-aq', '--no-trunc', '--filter',
-                                         'volume=' + volume['Name'], timeout=15):
-                        raise ValueError('managed search bootstrap volume is externally referenced')
                     bootstrap(plan, args.state, bootstrap_path, admit=False)
+                    if current:
+                        # Compose may have started search before AMQP failed. Reuse
+                        # only the exact generation from the authorized first start.
+                        attest(plan)
+                    else:
+                        volume = named_backing(expected, {plan['desired']['generation']})
+                        if volume and docker('ps', '-aq', '--no-trunc', '--filter',
+                                             'volume=' + volume['Name'], timeout=15):
+                            raise ValueError('managed search bootstrap volume is externally referenced')
+                    if network != plan['network_id']:
+                        plan['network_id'] = network
+                        plan_path.write_text(json.dumps(plan))
                 if plan['action'] == 'replace':
                     pending = load_transition(transition_path, expected)
                     if not pending or pending['phase'] != 'replacing' or (
