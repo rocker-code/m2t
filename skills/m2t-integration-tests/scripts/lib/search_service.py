@@ -278,6 +278,11 @@ def main():
                     raise ValueError('search materialization does not match the pending replacement')
                 ready(plan, args.timeout)
                 transition_path.unlink()
+                fd = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
             elif args.operation == 'start':
                 if plan['action'] == 'replace':
                     pending = load_transition(transition_path, expected)

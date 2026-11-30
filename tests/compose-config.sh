@@ -21,3 +21,46 @@ for template in instance graphql shared-database; do
   fi
 done
 echo 'Compose instance/GraphQL/shared-database render and no-host-ports: PASS'
+
+# Exercise the exact generated overlay, rather than duplicating its fields
+# in a hand-rendered test profile.
+python3 - "$root" "$scratch" <<'PY'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+sys.dont_write_bytecode = True
+root, scratch = map(Path, sys.argv[1:])
+skill = root / 'skills/m2t-integration-tests'
+sys.path.insert(0, str(skill / 'scripts/lib'))
+from search_service import overlay
+
+for template, scope in (('instance', 'integration'), ('graphql', 'graphql')):
+    expected = {'name': os.environ['M2T_INSTANCE'], 'digest': os.environ['M2T_ENVIRONMENT_DIGEST'],
+                'identity': {'scope': scope, 'job': '', 'worktree': os.environ['M2T_WORKTREE']}}
+    for profile, heap, cpus, flags in (
+        ('minimum', '128m', 2, ' -XX:ActiveProcessorCount=2'),
+        ('full', '256m', 2, ''),
+        ('custom', '644m', None, ''),
+    ):
+        desired = {'profile': profile, 'identity': 'a' * 64, 'generation': 'b' * 32,
+                   'reference': 'local.example/search:' + profile, 'cpus': cpus,
+                   'jvm_options': f'-Xms{heap} -Xmx{heap}' + flags}
+        override = scratch / 'search-overlay.json'
+        override.write_text(json.dumps(overlay({'expected': expected, 'desired': desired})))
+        rendered = json.loads(subprocess.check_output(
+            ['docker', 'compose', '-p', expected['name'], '-f', str(skill / f'scripts/compose/{template}.yaml'),
+             '-f', str(override), 'config', '--format', 'json'], text=True))
+        search = rendered['services']['search']
+        assert search['image'] == desired['reference']
+        assert search['environment']['OPENSEARCH_JAVA_OPTS'] == desired['jvm_options']
+        assert float(search.get('cpus') or 0) == (cpus or 0) and search.get('entrypoint') is None
+        assert search['pull_policy'] == 'never'
+        assert not search.get('ports') and set(search['networks']) == {'default'}
+        assert [mount['source'] for mount in search['volumes']] == ['search']
+        assert 'search' not in {mount.get('source') for mount in rendered['services']['runner']['volumes']}
+        assert rendered['volumes']['search']['labels']['m2t.search.generation'] == desired['generation']
+print('Resolved Minimum, Full and custom overlays: integration and GraphQL PASS')
+PY
