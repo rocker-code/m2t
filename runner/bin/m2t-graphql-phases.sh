@@ -146,7 +146,7 @@ m2t_graphql_prepare_phases() {
     m2t_phase_begin index
     # Native unsubscribe may remove a changelog before saving the new mode.
     # Never route an interrupted transition through setup/schema recovery.
-    if ! ((umask 077; printf '%s\n' "$scheduled" >"$state/mode.attempt.tmp") &&
+    if ! (umask 077; printf '%s\n' "$scheduled" >"$state/mode.attempt.tmp" &&
       mv -f "$state/mode.attempt.tmp" "$state/mode.attempt"); then
       m2t_die "$M2T_EX_CONFIG" 'cannot record pending GraphQL index mode attempt'
     fi

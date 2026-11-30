@@ -42,8 +42,10 @@ reset_search() {
     || { m2t_error "functional search cleanup returned HTTP $response"; return "$M2T_EX_SERVICE"; }
 }
 mark() {
-  printf '%s\n' "$1" >"$state/phase.tmp" && mv -f "$state/phase.tmp" "$state/phase" \
-    || m2t_die "$M2T_EX_CONFIG" 'cannot publish GraphQL phase'
+  if ! { printf '%s\n' "$1" >"$state/phase.tmp" && mv -f "$state/phase.tmp" "$state/phase"; }; then
+    m2t_error 'cannot publish GraphQL phase'
+    return "$M2T_EX_CONFIG"
+  fi
   m2t_log "GraphQL state: $1"
 }
 magento() { (cd "$src" && php -d memory_limit=4G bin/magento "$@"); }
@@ -273,7 +275,9 @@ case $phase in
     if [[ ${M2T_DEFER_HYGIENE:-0} == 1 ]]; then
       # Never restore a database while the HTTP process can still write it.
       # The host stops/verifies HTTP, then invokes the hygiene phase.
-      mark DIRTY
+      if ! mark DIRTY && ((status == 0)); then
+        status=$M2T_EX_CONFIG
+      fi
       exit "$status"
     fi
     recovery_status=0

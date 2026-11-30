@@ -1,4 +1,6 @@
 # shellcheck shell=bash
+# The GraphQL runner supplies the scope's state and application snapshot paths.
+# shellcheck disable=SC2154
 # Only GraphQL owns this policy. The observer and native Magento command are
 # shared with other scopes, whose modes this policy must not change.
 readonly -a M2T_GRAPHQL_REALTIME_INDEXERS=(

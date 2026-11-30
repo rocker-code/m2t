@@ -13,25 +13,22 @@ m2t_graphql_hygiene() {
     if ((status == 0 && search_clean == 1)) &&
       cmp -s "$hygiene_state/baseline.sql" "$hygiene_state/after.tmp" && (m2t_graphql_verify_application); then
       m2t_log 'database and functional search baselines match; flushing mutable cache'
-      if flush; then
-        mark READY
-      else
-        mark DIRTY
+      if ! flush || ! mark READY; then
+        mark DIRTY || true
         hygiene_status=$M2T_EX_SERVICE
         status=$M2T_EX_SERVICE
       fi
     else
       m2t_log 'HTTP/fixture data differs from clean baseline; restoring before reuse'
-      mark DIRTY
-      if ! restore; then
+      if ! mark DIRTY || ! restore; then
         m2t_warn 'baseline restore failed; state quarantined'
         hygiene_status=$M2T_EX_SERVICE
         ((status != 0)) || status=$M2T_EX_SERVICE
       fi
     fi
   else
-    mark DIRTY
-    m2t_warn 'could not verify database hygiene; state quarantined'
+    mark DIRTY || true
+    m2t_warn "could not verify GraphQL baseline hygiene; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
     hygiene_status=$M2T_EX_SERVICE
     ((status != 0)) || status=$M2T_EX_SERVICE
   fi
