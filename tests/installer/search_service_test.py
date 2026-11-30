@@ -79,20 +79,21 @@ class SearchServiceTest(TestCase):
         with mock.patch.object(search, 'empty_schema_identity', side_effect=ValueError('installed database')), \
              mock.patch.object(search, 'docker') as docker:
             with self.assertRaisesRegex(ValueError, 'installed database'):
-                search.bootstrap(plan, Path('/state'), self.journal, admit=True)
+                search.bootstrap(plan, Path('/state'), self.journal, None, admit=True)
             self.assertFalse(self.journal.exists())
             docker.assert_not_called()
         with mock.patch.object(search, 'empty_schema_identity', return_value='owned-empty') as proof, \
-             mock.patch.object(search, 'docker', return_value=EXPECTED['name'] + '_state') as docker:
+             mock.patch.object(search, 'docker', return_value=EXPECTED['name'] + '_state') as docker, \
+             mock.patch.object(search, 'named_backing', return_value=None):
             with self.assertRaisesRegex(ValueError, 'previous application backing'):
-                search.bootstrap(plan, Path('/state'), self.journal, admit=True)
+                search.bootstrap(plan, Path('/state'), self.journal, None, admit=True)
             self.assertFalse(self.journal.exists())
             docker.return_value = ''
-            search.bootstrap(plan, Path('/state'), self.journal, admit=True)
-            search.bootstrap(plan, Path('/state'), self.journal, admit=False)
+            search.bootstrap(plan, Path('/state'), self.journal, None, admit=True)
+            search.bootstrap(plan, Path('/state'), self.journal, None, admit=False)
             proof.return_value = 'different-empty'
             with self.assertRaisesRegex(ValueError, 'no longer matches'):
-                search.bootstrap(plan, Path('/state'), self.journal, admit=False)
+                search.bootstrap(plan, Path('/state'), self.journal, None, admit=False)
 
     def test_original_state_reservation_can_cancel_but_not_after_mutation_intent(self):
         with mock.patch.object(search, 'observe', return_value=self.before), \
@@ -125,3 +126,134 @@ class SearchServiceTest(TestCase):
             with self.assertRaisesRegex(ValueError, 'foreign peer'):
                 search.select(EXPECTED, Path('/fixture'), None)
             resolve.assert_not_called()
+
+
+class BootstrapRedirectTest(TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.receipt = Path(scratch.name) / 'search-bootstrap.json'
+        self.state = Path(scratch.name)
+        self.old = search.new_generation(EXPECTED, WANTED['identity'])
+        self.full = {**WANTED, 'identity': 'b' * 64}
+        self.full['generation'] = search.new_generation(EXPECTED, self.full['identity'])
+        self.plan = {'expected': EXPECTED, 'before': None, 'desired': self.full, 'action': 'new'}
+        self.saved = {'version': 1, 'environment': EXPECTED['digest'],
+                      'database': 'owned-empty', 'generation': self.old}
+        search.atomic_json(self.receipt, self.saved)
+        self.proof = self.patch('empty_schema_identity', return_value='owned-empty')
+        self.observe = self.patch('observe', return_value=None)
+        self.patch('named_backing', side_effect=self.named_volume)
+        self.docker = self.patch('docker', side_effect=self.docker_action)
+        self.container = None
+        self.volume = None
+        self.attached = ''
+        self.fail_remove_volume = False
+
+    def patch(self, name, **kwargs):
+        patch = mock.patch.object(search, name, **kwargs)
+        self.addCleanup(patch.stop)
+        return patch.start()
+
+    def named_volume(self, expected, allowed):
+        self.assertEqual(expected, EXPECTED)
+        if self.volume and self.volume['Labels'][search.GENERATION_LABEL] not in allowed:
+            raise ValueError('foreign managed search volume')
+        return self.volume
+
+    def docker_action(self, *args, **kwargs):
+        if args[0] == 'ps':
+            return self.attached
+        self.assertEqual(search.load_bootstrap(self.receipt, EXPECTED), self.saved)
+        if args[0] == 'stop':
+            self.assertEqual(args[-1], self.container['container_id'])
+        elif args[0] == 'rm':
+            self.assertEqual(args[-1], self.container['container_id'])
+            self.container = self.observe.return_value = None
+            self.attached = ''
+        elif args[:2] == ('volume', 'rm'):
+            self.assertEqual(args[-1], self.volume['Name'])
+            if self.fail_remove_volume:
+                raise RuntimeError('interrupted before volume removal')
+            self.volume = None
+        else:
+            self.fail(f'Unexpected Docker mutation: {args}')
+
+    def partial(self, *, container):
+        self.volume = {'Name': EXPECTED['name'] + '_search', 'CreatedAt': 'original',
+                       'Labels': {search.GENERATION_LABEL: self.old}}
+        if container:
+            self.container = {**WANTED, 'container_id': 'a' * 64, 'runtime': WANTED['identity'],
+                              'backing': {'name': self.volume['Name'], 'generation': self.old}}
+            self.attached = self.container['container_id']
+            self.observe.return_value = self.container
+
+    def plan_redirect(self):
+        self.plan['before'] = self.container
+        search.bootstrap(self.plan, self.state, self.receipt, self.container, admit=True)
+        self.assertEqual(search.load_bootstrap(self.receipt, EXPECTED), self.saved)
+
+    def start_redirect(self):
+        search.bootstrap(self.plan, self.state, self.receipt, self.container, start=True)
+
+    def test_profile_selection_stays_bootstrap_with_a_partial_container(self):
+        settings = {**self.full, 'manifest_identity': []}
+        with mock.patch.object(search, 'resolve', return_value=settings), \
+             mock.patch.object(search, 'private_network', return_value=None):
+            absent = search.select(EXPECTED, Path('/fixture'), None, bootstrapping=True)
+            self.partial(container=True)
+            self.container.update(network_id='8' * 64, policy='1')
+            present = search.select(EXPECTED, Path('/fixture'), None, bootstrapping=True)
+        self.assertEqual(absent['desired'], present['desired'])
+        self.assertEqual(present['action'], 'new')
+        self.assertIsNone(present['transition'])
+
+    def test_redirect_before_any_resources_and_retry_without_mutation(self):
+        self.plan_redirect()
+        self.start_redirect()
+        self.start_redirect()
+        self.docker.assert_not_called()
+        self.assertEqual(search.load_bootstrap(self.receipt, EXPECTED)['generation'], self.full['generation'])
+
+    def test_owned_partial_container_removed_and_interrupted_volume_removal_retries(self):
+        self.partial(container=True)
+        self.plan_redirect()
+        self.fail_remove_volume = True
+        with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+            self.start_redirect()
+        self.assertIsNone(self.container)
+        self.assertIsNotNone(self.volume)
+        self.assertEqual(search.load_bootstrap(self.receipt, EXPECTED), self.saved)
+        self.fail_remove_volume = False
+        self.plan_redirect()
+        self.start_redirect()
+        self.assertIsNone(self.volume)
+        self.assertEqual(search.load_bootstrap(self.receipt, EXPECTED)['generation'], self.full['generation'])
+
+    def test_redirect_refuses_db_drift_or_replaced_or_referenced_backing(self):
+        self.partial(container=False)
+        self.plan_redirect()
+        self.proof.side_effect = ValueError('installed database')
+        with self.assertRaisesRegex(ValueError, 'installed database'):
+            self.start_redirect()
+        self.proof.side_effect = None
+        self.volume = {**self.volume, 'CreatedAt': 'replacement'}
+        with self.assertRaisesRegex(ValueError, 'changed after redirect planning'):
+            self.start_redirect()
+        self.attached = 'foreign'
+        with self.assertRaisesRegex(ValueError, 'externally referenced'):
+            self.plan_redirect()
+        self.assertEqual(search.load_bootstrap(self.receipt, EXPECTED), self.saved)
+        self.assertTrue(all(call.args[0] == 'ps' for call in self.docker.call_args_list))
+
+    def test_interruption_after_removal_keeps_receipt_and_can_retry_with_no_backing(self):
+        self.partial(container=False)
+        self.plan_redirect()
+        with mock.patch.object(search, 'atomic_json', side_effect=OSError('interrupted before receipt')):
+            with self.assertRaisesRegex(OSError, 'interrupted'):
+                self.start_redirect()
+        self.assertIsNone(self.volume)
+        self.assertEqual(search.load_bootstrap(self.receipt, EXPECTED), self.saved)
+        self.plan_redirect()
+        self.start_redirect()
+        self.assertEqual(search.load_bootstrap(self.receipt, EXPECTED)['generation'], self.full['generation'])

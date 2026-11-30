@@ -23,7 +23,7 @@ from search_runtime import docker, inspect_image, resolve
 PROFILE = ('minimum', 'full', 'stock', 'custom', 'legacy')
 
 
-def select(expected, skill, source, pending=None):
+def select(expected, skill, source, pending=None, *, bootstrapping=False):
     before = observe(expected)
     network = before['network_id'] if before else (private_network(expected) or {}).get('Id')
     if pending and pending['original'] and network != pending['original']['network_id']:
@@ -50,6 +50,11 @@ def select(expected, skill, source, pending=None):
             digest({'scope': expected['digest'], 'runtime': stable['identity'], 'previous': prior_goal['generation']})[:32]
         )
         action = 'replace'
+    elif bootstrapping:
+        # The attempt generation must not depend on whether Compose managed
+        # to create a container before the previous invocation stopped.
+        stable['generation'] = new_generation(expected, stable['identity'])
+        action = 'new'
     elif before and legacy is not None and before['jvm_options'] == stable['jvm_options']:
         stable['generation'] = current_generation
         if current_generation is None:
@@ -59,12 +64,14 @@ def select(expected, skill, source, pending=None):
         stable['generation'] = current_generation
         action = 'keep'
     else:
-        stable['generation'] = digest(
-            {'scope': expected['digest'], 'runtime': stable['identity'], 'previous': prior_generation}
-        )[:32]
+        stable['generation'] = new_generation(expected, stable['identity'], prior_generation)
         action = 'replace' if before else 'new'
     return {'expected': expected, 'desired': stable, 'before': before, 'action': action, 'network_id': network,
             'transition': pending['id'] if pending else (secrets.token_hex(16) if action == 'replace' else None)}
+
+
+def new_generation(expected, runtime, previous=None):
+    return digest({'scope': expected['digest'], 'runtime': runtime, 'previous': previous})[:32]
 
 
 def current_matches(current, wanted):
@@ -86,15 +93,40 @@ def load_transition(path, expected):
     return pending
 
 
-def bootstrap(plan, state, path, *, admit):
-    expected = plan['expected']
-    receipt = {'version': 1, 'environment': expected['digest'],
-               'database': empty_schema_identity(state, expected),
-               'generation': plan['desired']['generation']}
+def load_bootstrap(path, expected):
     try:
         saved = json.loads(read_private(path))
     except FileNotFoundError:
-        if not admit:
+        return None
+    if (not isinstance(saved, dict) or set(saved) != {'version', 'environment', 'database', 'generation'}
+            or saved['version'] != 1 or saved['environment'] != expected['digest']
+            or not re.fullmatch(r'[a-f0-9]{32}', saved['generation'])):
+        raise ValueError('search bootstrap receipt does not match the selected scope')
+    return saved
+
+
+def bootstrap_backing(expected, generation, current):
+    volume = named_backing(expected, {generation})
+    if current and (not volume or not current['backing'] or current['backing']['name'] != volume['Name']
+                    or current['backing']['generation'] != generation
+                    or new_generation(expected, current['runtime']) != generation):
+        raise ValueError('search container does not belong to the incomplete bootstrap')
+    if volume:
+        references = set(docker('ps', '-aq', '--no-trunc', '--filter', 'volume=' + volume['Name'],
+                                timeout=15).splitlines())
+        if references != ({current['container_id']} if current else set()):
+            raise ValueError('managed search bootstrap volume is externally referenced')
+    return volume
+
+
+def bootstrap(plan, state, path, current, *, admit=False, start=False):
+    expected = plan['expected']
+    saved = load_bootstrap(path, expected)
+    receipt = {'version': 1, 'environment': expected['digest'],
+               'database': empty_schema_identity(state, expected),
+               'generation': plan['desired']['generation']}
+    if saved is None:
+        if not admit or current:
             raise ValueError('missing scoped search bootstrap authority')
         project = expected['name']
         volumes = docker('volume', 'ls', '--format', '{{.Name}}', timeout=15).splitlines()
@@ -102,8 +134,32 @@ def bootstrap(plan, state, path, *, admit):
             raise ValueError('previous application backing without search proof; preserve the selected scope')
         atomic_json(path, receipt)
         return
-    if saved != receipt:
-        raise ValueError('scoped search bootstrap no longer matches the owned empty database and image')
+    if saved['database'] != receipt['database']:
+        raise ValueError('scoped search bootstrap no longer matches the owned empty database')
+
+    old_generation = saved['generation']
+    volume = bootstrap_backing(expected, old_generation, current)
+    if saved == receipt:
+        if current:
+            attest(plan)
+        return
+    if admit:
+        plan['bootstrap_redirect'] = {'generation': old_generation, 'volume': volume}
+        return
+    if (not start or current != plan['before']
+            or plan.get('bootstrap_redirect') != {'generation': old_generation, 'volume': volume}):
+        raise ValueError('search bootstrap changed after redirect planning')
+
+    # A bootstrap receipt precedes all application backing and is retired
+    # before Magento can install or publish a baseline. The live empty-schema
+    # proof above, under the same scope lock, also rules out installed state.
+    # Keep the old receipt durable until the exact partial backing is gone.
+    # A crash between Docker operations leaves the remaining old resources
+    # attributable to that receipt; a crash after the write retries the goal.
+    remove_search(expected, current, volume, {old_generation})
+    if observe(expected) or named_backing(expected, {old_generation}):
+        raise ValueError('search bootstrap backing still present after removal')
+    atomic_json(path, receipt)
 
 
 def retire(path):
@@ -213,6 +269,11 @@ def replace(plan, path, *, mutate):
     atomic_json(path, receipt)
     if not mutate:
         return
+    remove_search(expected, current, volume, generations)
+    atomic_json(path, {**receipt, 'phase': 'replacing'})
+
+
+def remove_search(expected, current, volume, generations):
     if current:
         if observe(expected) != current:
             raise ValueError('search changed before container removal')
@@ -226,7 +287,6 @@ def replace(plan, path, *, mutate):
         ):
             raise ValueError('search backing changed or gained a reference; preserve it')
         docker('volume', 'rm', volume['Name'], timeout=30)
-    atomic_json(path, {**receipt, 'phase': 'replacing'})
 
 
 def overlay(plan):
@@ -327,7 +387,10 @@ def main():
         bootstrap_path = project / 'search-bootstrap.json'
         if args.operation in ('plan', 'identity'):
             pending = load_transition(transition_path, expected)
-            plan = select(expected, args.skill, args.source, pending)
+            receipt = load_bootstrap(bootstrap_path, expected)
+            if pending and receipt:
+                raise ValueError('conflicting search bootstrap and replacement authority')
+            plan = select(expected, args.skill, args.source, pending, bootstrapping=receipt is not None)
             if args.operation == 'identity':
                 report = evidence(plan)
                 if pending:
@@ -340,11 +403,7 @@ def main():
                     unchanged_reservation(expected, pending, original['before'])
                     plan = {**original, 'action': 'cancel', 'transition': pending['id']}
             if plan['action'] == 'new':
-                volume = named_backing(expected, {plan['desired']['generation']})
-                if volume and docker('ps', '-aq', '--no-trunc', '--filter',
-                                     'volume=' + volume['Name'], timeout=15):
-                    raise ValueError('managed search bootstrap volume is externally referenced')
-                bootstrap(plan, args.state, bootstrap_path, admit=True)
+                bootstrap(plan, args.state, bootstrap_path, plan['before'], admit=True)
             plan_path.write_text(json.dumps(plan))
             if plan['action'] in ('new', 'replace'):
                 (args.directory / 'search-compose.json').write_text(json.dumps(overlay(plan)))
@@ -381,16 +440,9 @@ def main():
                         unchanged_reservation(expected, load_transition(transition_path, expected), current)
                     return 0
                 if plan['action'] == 'new':
-                    bootstrap(plan, args.state, bootstrap_path, admit=False)
-                    if current:
-                        # Compose may have started search before AMQP failed. Reuse
-                        # only the exact generation from the authorized first start.
-                        attest(plan)
-                    else:
-                        volume = named_backing(expected, {plan['desired']['generation']})
-                        if volume and docker('ps', '-aq', '--no-trunc', '--filter',
-                                             'volume=' + volume['Name'], timeout=15):
-                            raise ValueError('managed search bootstrap volume is externally referenced')
+                    if inspect_image(plan['desired']['reference'])['Id'] != plan['desired']['image_id']:
+                        raise ValueError('resolved search image changed before Compose startup')
+                    bootstrap(plan, args.state, bootstrap_path, current, start=True)
                     if network != plan['network_id']:
                         plan['network_id'] = network
                         plan_path.write_text(json.dumps(plan))
@@ -411,17 +463,13 @@ def main():
                     if not state['Running']:
                         docker('start', current['container_id'], timeout=args.timeout)
                     ready(plan, args.timeout)
-                elif inspect_image(plan['desired']['reference'])['Id'] != plan['desired']['image_id']:
+                elif plan['action'] == 'replace' and inspect_image(plan['desired']['reference'])['Id'] != plan['desired']['image_id']:
                     raise ValueError('resolved search image changed before Compose startup')
             else:
                 current = ready(plan, args.timeout)
-                if plan['action'] == 'new' or bootstrap_path.exists() or bootstrap_path.is_symlink():
-                    # Interrupted first readiness can be adopted after attesting
-                    # the actual container. Never retain cold-start authority
-                    # once the application can write its schema.
-                    saved = json.loads(read_private(bootstrap_path))
-                    if not current['backing'] or saved['generation'] != current['backing']['generation']:
-                        raise ValueError('unexpected search bootstrap provenance at readiness')
+                if plan['action'] == 'new':
+                    # Retire this authority before handing control to Magento.
+                    bootstrap(plan, args.state, bootstrap_path, current)
                     retire(bootstrap_path)
                 print(json.dumps(evidence(plan, current), sort_keys=True))
         return 0
