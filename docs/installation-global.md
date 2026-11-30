@@ -105,6 +105,34 @@ de portas no host; não é um serviço compartilhado.
 [opensearch-archive]: https://artifacts.opensearch.org/releases/core/opensearch/3.10.0/opensearch-min-3.10.0-linux-x64.tar.gz
 [opensearch-checksum]: https://artifacts.opensearch.org/releases/core/opensearch/3.10.0/opensearch-min-3.10.0-linux-x64.tar.gz.sha512
 
+Uma publicação com suporte a Minimum associa a revisão do pacote aos digests do
+runner e de `ghcr.io/rocker-code/m2t-opensearch`. Se faltar o digest emparelhado
+ou a receita não corresponder, o instalador mantém a versão ativa. O pacote e a
+imagem de busca são validados sem iniciar um nó durante a instalação.
+
+Em uma release com esse suporte, o workflow publica primeiro as coordenadas
+imutáveis. Um consumidor isolado e somente leitura instala a revisão exata
+pelo instalador oficial, executa o teste de busca com o CLI instalado e
+confere o digest da imagem em execução. Só então o workflow atualiza os aliases
+do runner. Se o smoke falhar, os aliases anteriores permanecem disponíveis
+e a mesma versão pode ser revalidada sem sobrescrever as coordenadas
+imutáveis conflitantes. A imagem de busca não tem alias `latest`.
+
+### Rollback de perfil de busca
+
+Depois de instalar um CLI que suporta `M2T_SEARCH_PROFILE`, preserve a seleção
+original: a mesma worktree no teste de integração ou a mesma worktree e o
+mesmo token no GraphQL. Com a seleção ociosa, execute novamente o comando
+original com `M2T_SEARCH_PROFILE=full`. Para uma configuração anterior
+customizada, use seu `M2T_SEARCH_IMAGE` e o `M2T_SEARCH_HEAP` compatível.
+Aguarde a reconstrução e verificação do índice nessa seleção antes de
+reutilizá-la.
+
+Esse rollback exige o CLI **atual**. Para voltar a um executável antigo, use
+outra worktree isolada em integração, ou outro token GraphQL isolado (ou outra
+worktree). Preserve os recursos da seleção existente, que a versão antiga
+não sabe adotar com segurança.
+
 ## Falhas, migração e recuperação
 
 Se houver arquivo, diretório ou link de outra instalação em um destino, o processo
