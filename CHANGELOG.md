@@ -2,6 +2,8 @@
 
 ## Não lançado
 
+## 0.2.0 — 2026-11-30
+
 ### Alterado
 
 - Os sandboxes de integração e GraphQL usam OpenSearch Minimum 3.10.0 no Docker Linux amd64, com heap de 128 MiB ajustável por `M2T_SEARCH_HEAP`. Para sandboxes legados, use uma seleção nova ou recrie explicitamente a seleção descartável; o M2T preserva o ambiente existente no startup ([#61](https://github.com/rocker-code/m2t/issues/61)).
