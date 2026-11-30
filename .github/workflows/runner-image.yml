@@ -211,7 +211,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: rocker-code/rancho-das-figueiras-magento2
-          ref: 58c7c64a286eebaeba04659d22f08fdb869414ca
+          ref: 4262823d4b9887d59a69fcae0de34fdaa92cf97c
           path: issue-61-fixture
           token: ${{ secrets.M2T_BENCHMARK_TOKEN }}
           persist-credentials: false

@@ -17,7 +17,13 @@
 
 ## Pre-flight
 
-Use the reviewed candidate checkout's `bin/m2t`, exact runner/search image identities and a fresh, isolated ext4 fixture of Rancho Magento 2.4.8-p4 at `58c7c64a286eebaeba04659d22f08fdb869414ca` (authorized checkout or verified #59 bundle SHA-256 `695ad553d064363d87cbaaf2297dad23ee9d04dbf759d0cdc683c502cad8ad96`). Verify clean source, committed dump, template, Composer lock and native selections; verify read-only `/src` mount and private `XDG_STATE_HOME` with exact scope/job. Run Docker server/Compose/Buildx checks, selected `doctor`, PHP/Composer platform and PHPUnit checks using candidate `exec`; confirm read credentials privately and RAM, disk, swap and cgroup headroom. Run arms sequentially with isolated fixture state; do not use active/shared test sandboxes.
+Use the reviewed candidate checkout's `bin/m2t`, exact runner/search image identities and a fresh, isolated ext4 fixture of Rancho Magento 2.4.8-p4 at `4262823d4b9887d59a69fcae0de34fdaa92cf97c` for both hosted arms (exact published SHA; do not follow a moving branch). Verify clean source, committed dump, template, Composer lock and native selections; verify read-only `/src` mount and private `XDG_STATE_HOME` with exact scope/job. Run Docker server/Compose/Buildx checks, selected `doctor`, PHP/Composer platform and PHPUnit checks using candidate `exec`; confirm read credentials privately and RAM, disk, swap and cgroup headroom. Run arms sequentially with isolated fixture state; do not use active/shared test sandboxes.
+
+### Hosted fixture substitution
+
+[Workflow run 46483149365](https://github.com/rocker-code/m2t/actions/runs/46483149365) at `9a303b1ce269de2ba061346b214ac3eec61706fa` passed the reviewed-SHA gate and stopped at fixture checkout: GitHub did not serve the local Rancho #448 revision `58c7c64a286eebaeba04659d22f08fdb869414ca` (`upload-pack: not our ref`). It did not build images or run Magento.
+
+The published replacement is the verified ancestor `4262823d4b9887d59a69fcae0de34fdaa92cf97c`, merge commit of [Rancho #478](https://github.com/rocker-code/rancho-das-figueiras-magento2/pull/478) on `main`. Git tree and blob comparison found no changes in `src/composer.json`, `src/composer.lock`, `docker/` (including `docker/db/dump.sql`), `src/app/etc/` (including `env.php.template` and `config.php`), or all of `src/dev/tests/` (including PHPUnit configs, the GraphQL install config and selected native tests). This establishes equivalence of the selected inputs, not of the entire application tree: #448 adds Rancho Club code, schema and indexer changes. Both Full and Minimum will use the same published revision so the measured workload is comparable between those arms. The verified #59 bundle of the old revision (SHA-256 `695ad553d064363d87cbaaf2297dad23ee9d04dbf759d0cdc683c502cad8ad96`) remains historical evidence; the acceptance criteria and pending native proof are unchanged.
 
 ## Acceptance evidence
 

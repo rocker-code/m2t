@@ -14,7 +14,7 @@ from threading import Event
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_SHA = "58c7c64a286eebaeba04659d22f08fdb869414ca"
+FIXTURE_SHA = "4262823d4b9887d59a69fcae0de34fdaa92cf97c"
 BASE_SHA = "b2585db20f0f7a6387d0afc812bd6672f9c76f2f"
 # #59's Full/512m default-CPU control.
 FULL = "opensearchproject/opensearch@sha256:02d6d6e40c820ae08233b60540aa5d3d9364d64e2dc724e38d6c8c794879b2a0"
