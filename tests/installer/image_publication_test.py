@@ -12,6 +12,8 @@ SHA = 'a' * 40
 RUNNER = release.RUNNER + '@sha256:' + '1' * 64
 SEARCH = release.SEARCH + '@sha256:' + '2' * 64
 OTHER = release.RUNNER + '@sha256:' + '3' * 64
+SEARCH_INDEX = release.SEARCH + '@sha256:' + '4' * 64
+MANIFEST_TYPE = 'application/vnd.oci.image.manifest.v1+json'
 
 
 class ImagePublicationTest(TestCase):
@@ -101,6 +103,99 @@ class ImagePublicationTest(TestCase):
             with self.assertRaisesRegex(ValueError, 'newer or conflicting alias'):
                 release.promote(RUNNER, SEARCH, release.proof(SHA, RUNNER, SEARCH))
             write.assert_not_called()
+
+
+class SearchManifestTest(TestCase):
+    def setUp(self):
+        self.runtime = {
+            'mediaType': MANIFEST_TYPE,
+            'digest': SEARCH.split('@')[1],
+            'platform': {'os': 'linux', 'architecture': 'amd64'},
+        }
+        self.attestation = {
+            'mediaType': MANIFEST_TYPE,
+            'digest': 'sha256:' + '5' * 64,
+            'platform': {'os': 'unknown', 'architecture': 'unknown'},
+            'annotations': {
+                'vnd.docker.reference.type': 'attestation-manifest',
+                'vnd.docker.reference.digest': self.runtime['digest'],
+            },
+        }
+        self.index = {'manifests': [self.runtime, self.attestation]}
+        self.sbom = {'SPDX': {'packages': [{'SPDXID': 'SPDXRef-opensearch', 'name': 'opensearch'}]}}
+        self.provenance = {'SLSA': {
+            'buildDefinition': {'buildType': 'https://mobyproject.org/buildkit@v1'},
+            'runDetails': {'builder': {'id': ''}},
+        }}
+
+    def inspect_search(self, sbom, provenance):
+        outputs = {'Manifest': self.index, 'SBOM': sbom, 'Provenance': provenance}
+
+        def inspect(ref, field):
+            self.assertEqual(ref, SEARCH_INDEX)
+            return outputs[field]
+
+        with mock.patch.object(release, 'inspect', side_effect=inspect):
+            return release.search_manifest(SEARCH_INDEX)
+
+    def test_flat_buildx_attestations(self):
+        self.assertEqual(self.inspect_search(self.sbom, self.provenance),
+                         (SEARCH, self.sbom['SPDX'], self.provenance))
+
+    def test_platform_keyed_attestations_with_legacy_slsa(self):
+        legacy = {'SLSA': {'buildType': 'https://mobyproject.org/buildkit@v1', 'builder': {'id': ''}}}
+        self.assertEqual(self.inspect_search({'linux/amd64': self.sbom}, {'linux/amd64': legacy}),
+                         (SEARCH, self.sbom['SPDX'], legacy))
+
+    def test_missing_or_invalid_attestations_are_rejected(self):
+        for sbom, provenance in (
+            (None, self.provenance),
+            ({'SPDX': {'packages': []}}, self.provenance),
+            ({'SPDX': {'packages': 'not a package list'}}, self.provenance),
+            ({'SPDX': {'packages': [{'unrelated': True}]}}, self.provenance),
+            (self.sbom, None),
+            (self.sbom, {'linux/amd64': {'unrelated': True}}),
+            (self.sbom, {'SLSA': {}}),
+            (self.sbom, {'SLSA': {'buildDefinition': {}, 'runDetails': {}}}),
+        ):
+            with self.subTest(sbom=sbom, provenance=provenance):
+                with self.assertRaisesRegex(ValueError, 'SBOM or provenance unavailable'):
+                    self.inspect_search(sbom, provenance)
+
+    def test_other_platform_or_flat_fallback_cannot_supply_amd64_evidence(self):
+        for sbom, provenance in (
+            ({'linux/arm64': self.sbom}, self.provenance),
+            (self.sbom, {'linux/arm64': self.provenance}),
+            (self.sbom, {'linux/amd64': None, **self.provenance}),
+        ):
+            with self.subTest(sbom=sbom, provenance=provenance):
+                with self.assertRaisesRegex(ValueError, 'SBOM or provenance unavailable'):
+                    self.inspect_search(sbom, provenance)
+
+    def test_flat_attestations_cannot_bypass_index_binding(self):
+        annotations = self.attestation['annotations']
+        for children, message in (
+            ([self.runtime], 'requires one Linux amd64 manifest and attestations'),
+            ([self.runtime, self.runtime, self.attestation], 'requires one Linux amd64 manifest'),
+            ([self.runtime, dict(self.attestation, annotations={})], 'unbound Minimum manifest'),
+            ([self.runtime, dict(self.attestation, annotations={
+                **annotations, 'vnd.docker.reference.digest': self.attestation['digest'],
+            })], 'unbound Minimum manifest'),
+            ([self.runtime, dict(self.attestation, annotations={
+                **annotations, 'com.docker.reference.digest': self.attestation['digest'],
+            })], 'unbound Minimum manifest'),
+            ([dict(self.runtime, annotations={
+                'com.docker.reference.digest': self.attestation['digest'],
+            }), self.attestation], 'unbound Minimum manifest'),
+            ([self.runtime, dict(self.attestation, mediaType='application/vnd.oci.image.index.v1+json')],
+             'unbound Minimum manifest'),
+        ):
+            with self.subTest(children=children):
+                self.index['manifests'] = children
+                with mock.patch.object(release, 'inspect', return_value=self.index) as inspect:
+                    with self.assertRaisesRegex(ValueError, message):
+                        release.search_manifest(SEARCH_INDEX)
+                    inspect.assert_called_once_with(SEARCH_INDEX, 'Manifest')
 
 
 if __name__ == "__main__":

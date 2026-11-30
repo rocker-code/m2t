@@ -2,6 +2,10 @@
 
 ## Não lançado
 
+### Corrigido
+
+- A publicação do OpenSearch Minimum reconhece SBOM e proveniência retornados pelo Buildx tanto no formato de plataforma única quanto no formato por plataforma, preservando a validação do manifesto Linux amd64 ([#61](https://github.com/rocker-code/m2t/issues/61)).
+
 ## 0.2.0 — 2026-11-30
 
 ### Alterado
