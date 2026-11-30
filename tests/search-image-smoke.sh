@@ -42,11 +42,12 @@ config = image["Config"]
 labels = config["Labels"]
 assert config["User"] == "10001:10001"
 assert labels["m2t.kind"] == "opensearch-minimum"
+assert labels["org.opencontainers.image.version"] == sys.argv[2]
 assert labels["m2t.opensearch.upstream.sha512"] == sys.argv[1]
 assert labels["org.opencontainers.image.base.name"] == "docker.io/library/ubuntu:24.04"
 assert len(image["RootFS"]["Layers"]) == 6, image["RootFS"]["Layers"]
 print("Minimum image:", image["Id"])
-' "$expected_sha"
+' "$expected_sha" "$(cat "$recipe/recipe-version")"
 
 volume=$(docker volume create)
 cid=$(docker run --detach --pull=never --network none --hostname localhost --cpus 2 \

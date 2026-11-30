@@ -18,6 +18,13 @@ class ImagePublicationTest(unittest.TestCase):
                 self.assertIn(trigger, self.tests)
         self.assertIn("run: tests/run.sh", self.tests)
 
+    def test_candidate_builds_and_checks_search_read_only(self):
+        self.assertIn('docker build --platform linux/amd64 -t m2t-opensearch:ci', self.tests)
+        self.assertIn('tests/search-image-smoke.sh m2t-opensearch:ci', self.tests)
+        self.assertIn('tests/search-image-smoke.sh --checksum-failure', self.tests)
+        for write in ('packages: write', 'push: true', 'docker/login-action', 'secrets.', 'docker push '):
+            self.assertNotIn(write, self.tests)
+
     def test_publication_requires_tag_push_and_successful_tests(self):
         self.assertIn("    needs: test\n", self.publish)
         self.assertIn(

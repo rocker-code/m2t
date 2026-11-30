@@ -30,7 +30,7 @@ jobs:
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x -s bash \
             -e SC2034,SC1091,SC2016 \
             skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh \
-            "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/compose-config.sh tests/live/*.sh
+            "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/search-image-smoke.sh tests/compose-config.sh tests/live/*.sh
 
       - name: Distribution shell checks
         run: |
@@ -51,6 +51,12 @@ jobs:
 
       - name: Runner image smoke test
         run: tests/image-smoke.sh m2t-runner:dev
+
+      - name: Build and test the Linux amd64 search image locally
+        run: |
+          docker build --platform linux/amd64 -t m2t-opensearch:ci skills/m2t-integration-tests/search
+          tests/search-image-smoke.sh m2t-opensearch:ci
+          tests/search-image-smoke.sh --checksum-failure
 
       - name: Benchmark scenario PHP syntax
         run: docker run --rm -v "$PWD/tests/benchmark:/benchmark:ro" m2t-runner:dev php -l /benchmark/EnvironmentTest.php
