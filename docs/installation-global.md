@@ -79,6 +79,32 @@ ou atualizar sempre valida a imagem padrão correspondente, sem salvar ou altera
 a variável do usuário. Um checkout de desenvolvimento continua construindo o
 runner local a partir das fontes; o pacote instalado não contém `runner/`.
 
+## Receita da imagem OpenSearch Minimum
+
+A receita versionada em `skills/m2t-integration-tests/search/` empacota
+OpenSearch Minimum 3.10.0 Linux amd64 para a variante `3.10.0-m2t.1`.
+O download vem de [artifacts.opensearch.org][opensearch-archive]. O SHA-512
+esperado, comparável ao [checksum upstream][opensearch-checksum], fica em
+`archive.sha512`. A base Ubuntu 24.04 é fixada pelo digest do manifesto amd64
+no Dockerfile. O estágio de extração não faz parte da imagem final, que
+leva apenas o runtime Minimum, o JDK incluído e os arquivos de licença e aviso.
+Atualizações da receita devem ser versionadas independentemente da tag upstream.
+
+Para desenvolver e testar a receita localmente, sem publicar:
+
+```sh
+docker build --platform linux/amd64 -t m2t-opensearch:dev skills/m2t-integration-tests/search
+tests/search-image-smoke.sh m2t-opensearch:dev
+tests/search-image-smoke.sh --checksum-failure
+```
+
+O smoke usa uma rede sem interfaces externas e um volume novo exclusivo. A
+imagem é própria para ambientes de teste, sem o plugin Security e sem exposição
+de portas no host; não é um serviço compartilhado.
+
+[opensearch-archive]: https://artifacts.opensearch.org/releases/core/opensearch/3.10.0/opensearch-min-3.10.0-linux-x64.tar.gz
+[opensearch-checksum]: https://artifacts.opensearch.org/releases/core/opensearch/3.10.0/opensearch-min-3.10.0-linux-x64.tar.gz.sha512
+
 ## Falhas, migração e recuperação
 
 Se houver arquivo, diretório ou link de outra instalação em um destino, o processo

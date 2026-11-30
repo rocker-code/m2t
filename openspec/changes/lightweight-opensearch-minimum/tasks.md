@@ -2,7 +2,7 @@
 
 ## 1. Package and distribute the search image
 
-- [ ] 1.1 Package verified Minimum 3.10.0 Linux amd64 on a pinned non-Full base, with bundled JDK, non-root UID/GID, owned writable data/logs and signal-safe launcher; add release input/provenance documentation and image smoke (check checksum failure, image contents/layers, version, non-root process, yellow/green readiness, clean stop, heap, GC/JIT and effective CPU).
+- [x] 1.1 Package verified Minimum 3.10.0 Linux amd64 on a pinned non-Full base, with bundled JDK, non-root UID/GID, owned writable data/logs and signal-safe launcher; add release input/provenance documentation and image smoke (check checksum failure, image contents/layers, version, non-root process, yellow/green readiness, clean stop, heap, GC/JIT and effective CPU).
 - [ ] 1.2 Extend runner tag-only publication to build/test search without package writes on PR/main/manual, and separate immutable paired publication, read-only official installer/installed CLI smoke, and runner alias promotion on authorized tags. Prove no publication on non-tag events; reject a conflicting immutable tag, verify digest/source pairing, SBOM, licenses and scan results, and show failed/mismatched consumer smoke leaves both moving aliases untouched; keep CI/release gate assertions in `tests/installer/image_publication_test.py`.
 - [ ] 1.3 Integrate official digest pairing into verified installation, preserve older packages and explicit runner overrides, and validate clone and skill-only image discovery. Extend `tests/installer/distribution_test.py` for old/new, bad/missing metadata, mismatched recipe and atomic activation; document versioned image consumption and release failure handling in existing install/development docs.
 
