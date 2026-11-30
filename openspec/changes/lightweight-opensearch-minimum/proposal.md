@@ -6,9 +6,9 @@ The Full OpenSearch default uses disproportionate memory in local Magento test s
 
 ## What Changes
 
-- Package official OpenSearch Minimum 3.10.0 for Linux amd64 as a non-root M2T search image, validated on PRs and published to GHCR through the existing version-tag release workflow.
+- Package official OpenSearch Minimum 3.10.0 for Linux amd64 as a non-root M2T search image, validated on PRs and published to GHCR through the existing version-tag release workflow, with official consumer installation proof before runner alias promotion.
 - Select Minimum with a 128 MiB equal heap and two CPUs for new supported integration and GraphQL environments; provide Full fallback and retain explicit image and heap overrides.
-- Keep search dedicated to each existing sandbox identity. Adopt compatible installed search where safe; switch or roll back only owned disposable search storage and rebuild indexes from the preserved Magento database.
+- Keep search dedicated to each existing sandbox identity. Adopt compatible installed search where safe; switch or roll back only owned disposable search storage, rebuilding from verified preserved Magento database state.
 - Document effective settings, scope-specific switching/recovery, architecture and extension limits. Shared search, cleanup redesign and another tuning matrix are out of scope.
 
 ## Capabilities

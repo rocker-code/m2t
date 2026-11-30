@@ -12,7 +12,8 @@ M2T SHALL deliver a non-root Linux amd64 image of verified official OpenSearch M
 #### Scenario: Release image on supported Docker
 - **WHEN** an authorized version-tag release publishes a new Minimum image
 - **THEN** its manifest, upstream version and archive checksum, pinned base, image digest, provenance and license/security check results are traceable
-- **AND** an installed M2T package can pull that image by digest, start it as non-root and reach bounded cluster readiness
+- **AND** a clean read-only consumer installs the exact runner/package revision through the official installer, runs the installed CLI and proves the running search container used the paired published digest, reached readiness and ran a search test
+- **AND** moving runner aliases advance to the verified runner digest only after that proof; failure leaves prior aliases in place
 - **AND** pull requests, main pushes and manual validation do not publish it
 
 ### Requirement: Effective search selection
@@ -51,7 +52,7 @@ M2T SHALL use effective configuration, immutable image identity, ownership and b
 
 #### Scenario: Repeat and safe legacy adoption
 - **WHEN** the requested search is compatible, or a verified legacy sandbox has no profile or image override requesting a change
-- **THEN** M2T retains the compatible runtime and storage and reports legacy effective settings where applicable
+- **THEN** M2T retains the compatible runtime and storage and reports legacy effective settings where applicable; on first legacy adoption the literal configured Compose image reference, container ID and exact mounts remain unchanged through service startup
 - **AND** it does not reindex or reinstall solely because of adoption or a warm repeat
 
 ### Requirement: DB-preserving search transition
@@ -60,12 +61,14 @@ When effective search identity changes, M2T SHALL verify ownership and quiescenc
 #### Scenario: Switch or roll back an owned idle sandbox
 - **WHEN** an operator changes the effective profile or image on an owned compatible installation, or explicitly selects a previously compatible fallback
 - **THEN** the selected sandbox gets fresh compatible search backing, reindexes from its preserved DB and retains unrelated state and all neighboring sandboxes
-- **AND** GraphQL's clean SQL proof, realtime policy and materialized search are verified together before publishing readiness, without a search-triggered SQL restore
+- **AND** GraphQL attests the complete clean SQL before changing search; before publishing readiness it proves durable DB contents and schema are unchanged except for narrowly allowed derived fulltext indexer and scoped query-processing state, and verifies realtime policy and newly materialized indexes without a search-triggered SQL restore
+- **AND** same-sandbox profile rollback uses the current CLI; an older CLI without equivalent ownership and compatibility proof requires a new isolated selection
 
 #### Scenario: Uncertain or interrupted transition
 - **WHEN** activity or identity is uncertain, GraphQL clean SQL cannot be proven, or replacement, readiness or reindex fails partway
 - **THEN** M2T preserves the database, neighbor resources and all storage of uncertain ownership, reports the selected scope and actionable next step, and publishes no false ready state
-- **AND** a later invocation can reconcile a proven partial transition or safely select a compatible rollback without reusing incompatible search data
+- **AND** after interruption during native reindex with SQL writes, a later invocation must prove quiescence and compare the current DB with the same durable pre-reindex proof, accepting only permitted partial derived writes; only then may it resume or roll back without reusing incompatible search data
+- **AND** unexpected SQL changes or unverifiable evidence prevent retry and readiness publication and cannot be hidden by dumping a new baseline or restoring SQL
 
 #### Scenario: Reset or down after switching
 - **WHEN** the existing reset or down command targets a known selection that uses managed search
