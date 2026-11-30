@@ -93,6 +93,22 @@ def fixture_check(fixture):
         require((fixture / relative).stat().st_size > 0, "Missing tracked fixture or test input")
 
 
+def baseline_checkouts(lab, fixture, base_fixture):
+    # Keep the lab parent private. Preserve normal source modes inside the
+    # checkouts: rsync preserves them, and Docker directly bind-mounts CLI
+    # helpers as files read by the unprivileged runner UID.
+    command("git", "clone", "--local", "--no-hardlinks", "--no-checkout", fixture, base_fixture, umask=0o022)
+    git(base_fixture, "checkout", "--detach", FIXTURE_SHA, umask=0o022)
+    baseline = lab / "baseline-cli"
+    git(ROOT, "worktree", "add", "--detach", baseline, BASE_SHA, umask=0o022)
+    for cli_root in (ROOT, baseline):
+        lib = cli_root / "skills/m2t-integration-tests/scripts/lib"
+        for name in ("dependency_build.sh", "autoload_inventory.php"):
+            helper = lib / name
+            require(helper.is_file() and not helper.is_symlink() and helper.stat().st_mode & 0o004,
+                    "Runner bind helper must be a regular file readable by the container UID")
+
+
 def prepare(lab, fixture, base_fixture, revision):
     lab.mkdir(mode=0o700)
     require(not docker("ps", "-aq") and not docker("volume", "ls", "-q"),
@@ -118,11 +134,8 @@ def prepare(lab, fixture, base_fixture, revision):
              free_disk_mib=min(available.values()))
 
     fixture_check(fixture)
-    # The lab parent is private; rsync must preserve normal fixture file modes in /app.
-    command("git", "clone", "--local", "--no-hardlinks", "--no-checkout", fixture, base_fixture, umask=0o022)
-    git(base_fixture, "checkout", "--detach", FIXTURE_SHA, umask=0o022)
+    baseline_checkouts(lab, fixture, base_fixture)
     fixture_check(base_fixture)
-    git(ROOT, "worktree", "add", "--detach", lab / "baseline-cli", BASE_SHA)
     # Share exactly one runner image across the arms only while their recipe/inputs are identical.
     require(not git(ROOT, "diff", "--name-only", BASE_SHA, revision, "--", "runner", ".dockerignore",
                     "skills/m2t-integration-tests/scripts/lib/common.sh"), "Runner inputs differ by arm")
@@ -388,6 +401,7 @@ def prove(lab, fixture, base_fixture):
         for label, binary, source in (("candidate", current, fixture), ("baseline", baseline, base_fixture)):
             cli(lab, f"{label}-platform", binary, source, "exec", "--composer-dir", "src", "--", "sh", "-ec",
                 "php -v; composer --version; composer check-platform-reqs --no-interaction; vendor/bin/phpunit --version")
+            describe(stage=f"{label}-platform", result="passed", runner=images["runner"], fixture=FIXTURE_SHA)
 
         search, runner, cold_log, _ = native(lab, current, fixture, "integration-fresh", "integration",
                                              QUICK, "testQuickSearchWithMinimumTermsToMatch",
