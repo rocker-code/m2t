@@ -290,6 +290,28 @@ FAILURE_SIGNALS = {
                              r"private intent retained, no foreign state adopted",
     "integration_operation": r"m2t: integration ownership operation incomplete/unverifiable; "
                               r"preserve journal and reconcile exact invocation",
+    "graphql_database_unavailable": r"m2t: error: owned functional database is unavailable",
+    "graphql_dump_import": r"m2t: error: source dump import failed; reset GraphQL sandbox",
+    "graphql_schema": r"m2t: error: (?:cannot verify (?:scoped schema state|upgraded schema|final application schema)|"
+                      r"upgraded database has no verified Magento setup schema|final application installation backing state invalid)",
+    "graphql_valkey_reset": r"m2t: error: Valkey reset before baseline preparation failed",
+    "graphql_search_reset": r"m2t: error: (?:cannot clear functional search indexes|functional search reset failed|"
+                            r"functional search cleanup returned HTTP [0-9]{3})",
+    "graphql_config_import": r"m2t: error: Magento config import failed; reset --scope graphql",
+    "graphql_upgrade": r"m2t: error: Magento upgrade failed; reset --scope graphql",
+    "graphql_base_url": r"m2t: error: Magento (?:secure )?base URL setup failed",
+    "graphql_di": r"m2t: error: Magento DI compile failed; generated phase invalid",
+    "graphql_index_mode": r"m2t: error: (?:GraphQL index mode transition failed; .+|"
+                          r"cannot verify (?:scoped GraphQL index modes|realtime GraphQL modes after transition|"
+                          r"GraphQL modes after index recovery))",
+    "graphql_reindex": r"m2t: error: (?:targeted Magento reindex failed|Magento indexes remain invalid after targeted recovery)",
+    "graphql_cache_flush": r"m2t: error: Magento cache flush failed during phase preparation",
+    "graphql_baseline_capture": r"m2t: error: cannot capture verified GraphQL database/search baseline",
+    "graphql_baseline_restore": r"m2t: error: (?:baseline hygiene recovery failed; .+|baseline restore failed; reset GraphQL sandbox)",
+    "graphql_digest_http": r"functional search digest failed at \S+ \(HTTP [0-9]{1,3}\)",
+    "graphql_digest_refresh": r"functional search refresh incomplete; cannot prove hygiene",
+    "graphql_digest_limit": r"functional search index exceeds bounded full-digest limit; cannot prove hygiene",
+    "graphql_digest_namespace": r"unexpected functional index name",
     "integration_schema": r"m2t: error: (?:cannot verify integration schema|cannot observe integration database backing|"
                           r"integration bootstrap did not leave a verified Magento setup schema|"
                           r"integration setup/module schema is empty|cannot verify completed integration schema)",
@@ -320,6 +342,57 @@ def failure_signals(log):
     lines = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", log).splitlines()
     return [name for name, pattern in FAILURE_SIGNALS.items()
             if any(re.fullmatch(pattern, line.strip()) for line in lines)]
+
+
+GRAPHQL_STAGE_LABELS = {
+    "application phase inputs": "inputs",
+    "source dump import": "dump",
+    "config import and upgrade": "upgrade",
+    "DI compile": "di",
+    "GraphQL realtime index modes": "modes",
+    "targeted index recovery": "reindex",
+    "baseline capture": "baseline_capture",
+    "baseline restore": "baseline_restore",
+}
+GRAPHQL_STAGE_LINE = re.compile(
+    r"m2t: ([^:]+): (started|done in [0-9]+\.[0-9]+s|done \(duration unavailable\)|"
+    r"failed (?:after (?P<elapsed>[0-9]{1,5}\.[0-9]{1,3})s \(status (?P<status>[0-9]{1,3})\)|"
+    r"\(duration unavailable; status (?P<untimed>[0-9]{1,3})\)))"
+)
+
+
+def graphql_preparation(log):
+    phases = {}
+    for line in log.splitlines():
+        m = GRAPHQL_STAGE_LINE.fullmatch(line)
+        if not m or m[1] not in GRAPHQL_STAGE_LABELS:
+            continue
+        result = m[2].split(" ", 1)[0]
+        observation = {"result": result}
+        if result == "failed":
+            observation["exit"] = int(m["status"] or m["untimed"])
+            if m["elapsed"]:
+                whole, fraction = m["elapsed"].split(".")
+                observation["elapsed_ms"] = int(whole) * 1000 + int(fraction.ljust(3, "0"))
+        phases[GRAPHQL_STAGE_LABELS[m[1]]] = observation
+    return phases
+
+
+def search_failure_metadata(cid):
+    # Exact selected search ID from the filtered service inventory. Read only fixed API fields.
+    response = json.loads(command("docker", "exec", cid, "curl", "-fsS", "--max-time", "5",
+                                  "http://localhost:9200/_nodes/jvm,os", timeout=10))
+    node, = response["nodes"].values()
+    metadata = {}
+    if isinstance(node["version"], str) and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", node["version"]):
+        metadata["version"] = node["version"]
+    for key, value in (
+        ("heap_bytes", node["jvm"]["mem"]["heap_max_in_bytes"]),
+        ("allocated_cpus", node["os"]["allocated_processors"]),
+    ):
+        if type(value) is int and 0 < value <= 2**50:
+            metadata[key] = value
+    return metadata
 
 
 def selected_service_states(binary, fixture, scope, state):
@@ -392,6 +465,8 @@ def native_failure(label, binary, fixture, entrypoint, output, status):
                 stream.seek(max(0, log.stat().st_size - 256 * 1024))
                 private_log = stream.read(256 * 1024).decode(errors="replace")
             details["signals"] = failure_signals(private_log)
+            if scope == "graphql":
+                details["graphql_preparation"] = graphql_preparation(private_log)
         timings = state / "runs" / rid / "timings.tsv"
         if not timings.is_symlink() and timings.is_file() and timings.stat().st_size <= 64 * 1024:
             rows = re.findall(r"^services\t([0-9]{1,5}\.[0-9]{3})\t([0-9]{1,3})$",
@@ -407,6 +482,9 @@ def native_failure(label, binary, fixture, entrypoint, output, status):
     try:
         details["services"] = selected_service_states(binary, fixture, scope, state)
         details["service_inventory"] = "observed"
+        search = details["services"].get("search", {})
+        if scope == "graphql" and search.get("state") == "running":
+            details["search_runtime"] = search_failure_metadata(search["id"])
     except Exception:
         pass
     try:
@@ -584,6 +662,11 @@ def prove(lab, fixture, base_fixture):
             cli(lab, f"{label}-platform", binary, source, "exec", "--composer-dir", "src", "--", "sh", "-ec",
                 "php -v; composer --version; composer check-platform-reqs --no-interaction; vendor/bin/phpunit --version")
             describe(stage=f"{label}-platform", result="passed", runner=images["runner"], fixture=FIXTURE_SHA)
+
+        if os.environ.get("DIAGNOSE_FULL_COLD") == "true":
+            measured_graphql(lab, baseline, base_fixture, "full", "cold", images, full=True)
+            describe(stage="full-cold-diagnosis", result="passed", acceptance="not_run")
+            return
 
         search, runner, cold_log, _ = native(lab, current, fixture, "integration-fresh", "integration",
                                              QUICK, "testQuickSearchWithMinimumTermsToMatch",

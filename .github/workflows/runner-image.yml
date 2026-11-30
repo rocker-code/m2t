@@ -12,6 +12,10 @@ on:
         description: 'Run the disposable Rancho Magento proof for #61'
         type: boolean
         default: false
+      diagnose_full_cold:
+        description: 'With #61 proof selected, diagnose only Full cold (not acceptance)'
+        type: boolean
+        default: false
       reviewed_sha:
         description: 'Full independently reviewed commit SHA (required for #61 proof)'
         type: string
@@ -238,5 +242,6 @@ jobs:
       - name: Prove native fresh, warm, and scoped recreation paths
         env:
           COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+          DIAGNOSE_FULL_COLD: ${{ inputs.diagnose_full_cold }}
           DOCKER_CONFIG: ${{ runner.temp }}/issue-61-docker
         run: python3 tests/live/issue-61-magento.py prove
