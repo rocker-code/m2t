@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+"""Focused #61 acceptance on a fresh GitHub-hosted VM; emit metadata only."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE_SHA = "58c7c64a286eebaeba04659d22f08fdb869414ca"
+BASE_SHA = "b2585db20f0f7a6387d0afc812bd6672f9c76f2f"
+# #59's Full/512m default-CPU control.
+FULL = "opensearchproject/opensearch@sha256:02d6d6e40c820ae08233b60540aa5d3d9364d64e2dc724e38d6c8c794879b2a0"
+RUNNER_BASES = {
+    "php:8.4-cli-bookworm": "0492c81c09517864dce04ab729961fe6df0aa549cfb57f22ce7022fdef132577",
+    "mlocati/php-extension-installer:2": "43945535a8dd4ce22c923cb685f0679b9cad8f79f317e2c49d8d3770959b3bfb",
+    "composer:2": "00c34bf107ea859ce808b598ac1edad6ad3879136fc4425c8c8ab3cfb45b1b83",
+}
+SERVICE_IMAGES = {
+    "M2T_DB_IMAGE": "mariadb@sha256:1e6006c6d5ba9e11d067d6ec31b745cee59032bad44f151353aed0a98830e85a",
+    "M2T_AMQP_IMAGE": "rabbitmq@sha256:85908ad0de1dc0668114e9549c4a0ade7af92351c7b0e5608bdcc1e016fe1d26",
+    "M2T_VALKEY_IMAGE": "valkey/valkey@sha256:bba7a8ff03d38e61a98c3ce3d37ababcff29ff73b8e0ee06a1b14a22a1fa1005",
+}
+QUICK = "dev/tests/integration/testsuite/Magento/Elasticsearch/Controller/QuickSearchTest.php"
+ADAPTER = "dev/tests/integration/testsuite/Magento/Elasticsearch/SearchAdapter/AdapterTest.php"
+PRODUCT = "dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php"
+GRAPHQL_CASES = {
+    "testSearchAndFilterByCustomAttribute",
+    "testSearchAndSortByRelevance",
+    "testSearchWithFilterWithPageSizeEqualTotalCount",
+}
+JOB = "issue61"  # The same token on separate fixture checkouts selects separate jobs.
+
+
+class ProofError(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise ProofError(message)
+
+
+def command(*args, timeout=120, umask=-1):
+    proc = subprocess.run(args, capture_output=True, timeout=timeout, umask=umask)
+    require(proc.returncode == 0, f"{Path(args[0]).name}: unexpected exit {proc.returncode}")
+    return proc.stdout.decode().strip()
+
+
+def docker(*args):
+    return command("docker", *args)
+
+
+def inspect(container):
+    item, = json.loads(docker("inspect", "--type", "container", container))
+    return item
+
+
+def image_id(ref):
+    value = docker("image", "inspect", "--format", "{{.Id}}", ref)
+    require(re.fullmatch(r"sha256:[0-9a-f]{64}", value), "Missing content-addressed image ID")
+    return value
+
+
+def describe(**fields):
+    print(json.dumps(fields, sort_keys=True), flush=True)
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as summary:
+        summary.write("```json\n" + json.dumps(fields, sort_keys=True) + "\n```\n")
+
+
+def git(repo, *args, umask=-1):
+    return command("git", "-C", repo, *args, umask=umask)
+
+
+def fixture_check(fixture):
+    require(git(fixture, "rev-parse", "HEAD") == FIXTURE_SHA, "Fixture SHA mismatch")
+    require(not git(fixture, "status", "--porcelain", "--untracked-files=all"), "Fixture not clean")
+    require(command("findmnt", "-T", fixture, "-n", "-o", "FSTYPE") == "ext4", "Fixture needs ext4")
+    for relative in (
+        "docker/db/dump.sql", "src/app/etc/env.php.template", "src/composer.json", "src/composer.lock",
+        "src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist",
+        "src/dev/tests/api-functional/config/install-config-mysql.php.dist",
+        f"src/{QUICK}", f"src/{ADAPTER}", f"src/{PRODUCT}",
+    ):
+        git(fixture, "ls-files", "--error-unmatch", "--", relative)
+        require((fixture / relative).stat().st_size > 0, "Missing tracked fixture or test input")
+
+
+def prepare(lab, fixture, base_fixture, revision):
+    lab.mkdir(mode=0o700)
+    require(not docker("ps", "-aq") and not docker("volume", "ls", "-q"),
+            "Required a fresh VM Docker daemon with no containers or volumes")
+    require(docker("version", "--format", "{{.Server.Os}}/{{.Server.Arch}}") in
+            {"linux/amd64", "linux/x86_64"}, "Expected Linux amd64 daemon")
+    docker("compose", "version")
+    docker("buildx", "version")
+    info = json.loads(docker("info", "--format", "{{json .}}"))
+    docker_root = Path(info["DockerRootDir"])
+    # Ubuntu's Docker root is typically root-only; measure its containing filesystem.
+    disk_root = next(path for path in [docker_root, *docker_root.parents] if path.is_dir())
+    available = {p: shutil.disk_usage(p).free // 2**20 for p in (lab, disk_root)}
+    require(info["CgroupVersion"] == "2" and info["MemTotal"] >= 7 * 2**30
+            and min(available.values()) >= 10 * 1024, "Inadequate cgroup/RAM/disk headroom")
+    if int(Path("/proc/sys/vm/max_map_count").read_text()) < 262144:
+        # Old Full's bootstrap prerequisite on this disposable VM only.
+        command("sudo", "sysctl", "-w", "vm.max_map_count=262144")
+    swap_kib = next(int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
+                    if line.startswith("SwapTotal:"))
+    describe(head=revision, fixture=FIXTURE_SHA, baseline=BASE_SHA, cgroup=2,
+             vm_cpus=info["NCPU"], vm_ram_mib=info["MemTotal"] // 2**20, vm_swap_mib=swap_kib // 1024,
+             free_disk_mib=min(available.values()))
+
+    fixture_check(fixture)
+    # The lab parent is private; rsync must preserve normal fixture file modes in /app.
+    command("git", "clone", "--local", "--no-hardlinks", "--no-checkout", fixture, base_fixture, umask=0o022)
+    git(base_fixture, "checkout", "--detach", FIXTURE_SHA, umask=0o022)
+    fixture_check(base_fixture)
+    git(ROOT, "worktree", "add", "--detach", lab / "baseline-cli", BASE_SHA)
+    # Share exactly one runner image across the arms only while their recipe/inputs are identical.
+    require(not git(ROOT, "diff", "--name-only", BASE_SHA, revision, "--", "runner", ".dockerignore",
+                    "skills/m2t-integration-tests/scripts/lib/common.sh"), "Runner inputs differ by arm")
+    dockerfile = (ROOT / "runner/Dockerfile").read_text()
+    for image, digest in RUNNER_BASES.items():
+        dockerfile, count = re.subn(r"(?<=\s|=)" + re.escape(image) + r"(?=\s|$)",
+                                    f"{image}@sha256:{digest}", dockerfile)
+        require(count == 1, "Runner image pin did not match its reviewed recipe")
+    refs = re.findall(r"(?:^FROM |--from=)(\S+)", dockerfile, flags=re.MULTILINE)
+    require(len(refs) == 3 and all("@sha256:" in ref for ref in refs), "Unpinned runner base")
+    pinned = lab / "Runner.Dockerfile"
+    pinned.write_text(dockerfile)
+    command("docker", "build", "--platform", "linux/amd64", "-f", pinned, "-t",
+            "m2t-runner:issue61", ROOT, timeout=1200)
+
+    skill = "skills/m2t-integration-tests"
+    recipe_tree = git(ROOT, "rev-parse", f"{revision}:{skill}/search")
+    minimum = f"m2t-opensearch:{recipe_tree}"
+    command("docker", "build", "--platform", "linux/amd64", "--label", f"m2t.search.recipe-tree={recipe_tree}",
+            "-t", minimum, ROOT / skill / "search", timeout=900)
+    for ref in (FULL, *SERVICE_IMAGES.values()):
+        command("docker", "pull", "--platform", "linux/amd64", ref, timeout=600)
+    images = {"runner": image_id("m2t-runner:issue61"), "minimum": image_id(minimum), "full": image_id(FULL)}
+    (lab / "images.json").write_text(json.dumps(images))
+    describe(images=images, minimum_recipe_tree=recipe_tree, full_ref=FULL)
+
+
+def cli(lab, label, binary, fixture, *args, legacy=False, expected=0, heap=128):
+    env = dict(os.environ)
+    if legacy:
+        env["M2T_SEARCH_IMAGE"] = FULL
+    else:
+        env["M2T_SEARCH_HEAP"] = f"{heap}m"
+    log = lab / f"{label}.log"
+    with log.open("wb") as output:
+        proc = subprocess.run([binary, "--worktree", fixture, *args], env=env, stdout=output,
+                              stderr=subprocess.STDOUT, timeout=1200)
+    require(proc.returncode == expected, f"{label}: exit {proc.returncode}, expected {expected}")
+    return log.read_text(errors="replace")
+
+
+def selected(fixture, scope, service=None, *, running=False):
+    labels = [f"m2t.worktree={fixture}", "m2t.environment", "com.docker.compose.project"]
+    if scope == "graphql":
+        labels.extend(("m2t.scope=graphql", f"m2t.sandbox-id={JOB}"))
+    if service:
+        labels.append(f"com.docker.compose.service={service}")
+    args = [arg for label in labels for arg in ("--filter", f"label={label}")]
+    ids = docker("ps", "-q" if running else "-aq", "--no-trunc", *args).splitlines()
+    if scope == "integration":
+        # Integration's Compose resources have no m2t.scope label.
+        return [cid for cid in ids if "m2t.scope" not in inspect(cid)["Config"]["Labels"]]
+    return ids
+
+
+def runtime(fixture, scope, runner_id):
+    container, = selected(fixture, scope, "runner", running=True)
+    details = inspect(container)
+    source, = [mount for mount in details["Mounts"] if mount["Destination"] == "/src"]
+    require(details["Image"] == runner_id and source["Source"] == str(fixture) and not source["RW"],
+            "Runner image or read-only fixture mount mismatch")
+    require(not any("auth.json" in m["Destination"] for m in details["Mounts"]),
+            "Unexpected auth mount on application runner")
+    return container
+
+
+def search_details(fixture, scope, image, heap_mib, cpus):
+    cid, = selected(fixture, scope, "search", running=True)
+    data = inspect(cid)
+    project = data["Config"]["Labels"]["com.docker.compose.project"]
+    require(data["Image"] == image and data["State"]["Health"]["Status"] == "healthy"
+            and not data["State"]["OOMKilled"] and data["RestartCount"] == 0
+            and not data["HostConfig"]["PortBindings"]
+            and set(data["NetworkSettings"]["Networks"]) == {project + "_default"}
+            and data["HostConfig"]["NanoCpus"] == cpus * 10**9, "Search image, isolation or runtime state mismatch")
+    if cpus:
+        backing, = [mount for mount in data["Mounts"] if mount["Destination"] == "/usr/share/opensearch/data"]
+        require(backing["Name"] == project + "_search" and backing["RW"], "Unexpected Minimum search backing")
+    nodes = json.loads(docker("exec", cid, "curl", "-fsS", "http://localhost:9200/_nodes/jvm,os"))["nodes"]
+    node, = nodes.values()
+    memory = node["jvm"]["mem"]
+    require(memory["heap_init_in_bytes"] == memory["heap_max_in_bytes"] == heap_mib * 2**20
+            and (not cpus or node["os"]["allocated_processors"] == cpus), "Unexpected JVM heap/CPU settings")
+    return cid
+
+
+def counters(path):
+    return {key: int(value) for key, value in
+            (line.split() for line in path.read_text().splitlines())}
+
+
+def memory_samples(fixture, stop):
+    """Same Docker working-set formula and cgroup-v2 counters as the #59 smoke."""
+    cgroup = None
+    samples = []
+    while not stop.is_set():
+        if cgroup is None:
+            ids = selected(fixture, "graphql", "search", running=True)
+            if not ids:
+                stop.wait(1)
+                continue
+            cid, = ids
+            pid = inspect(cid)["State"]["Pid"]
+            line, = Path(f"/proc/{pid}/cgroup").read_text().splitlines()
+            require(line.startswith("0::/") and cid in line, "Unverified search cgroup identity")
+            cgroup = Path("/sys/fs/cgroup") / line.removeprefix("0::/")
+
+        charge = int((cgroup / "memory.current").read_text())
+        inactive = counters(cgroup / "memory.stat")["inactive_file"]
+        working_set = charge - inactive if inactive < charge else charge
+        swap = int((cgroup / "memory.swap.current").read_text())
+        events = counters(cgroup / "memory.events")
+        samples.append((working_set, charge, swap, events["oom"], events["oom_kill"]))
+        stop.wait(1)
+    require(len(samples) >= 3, "Insufficient search cgroup samples")
+    return {"samples": len(samples), "peak_working_set_bytes": max(row[0] for row in samples),
+            "peak_charge_bytes": max(row[1] for row in samples), "peak_swap_bytes": max(row[2] for row in samples),
+            "oom_events": max(row[3] for row in samples), "oom_kills": max(row[4] for row in samples)}
+
+
+def run_id(output):
+    ids = set(re.findall(r"\bm2t: run (run-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8})\b", output))
+    require(len(ids) == 1, "Missing or ambiguous CLI run ID")
+    return ids.pop()
+
+
+def receipt(lab, binary, fixture, tag, run, expected):
+    record = json.loads(cli(lab, f"{tag}-record", binary, fixture, "runs", "show", run, "--json"))
+    require(record["run_id"] == run and record["terminal"] and record["exit_code"] == expected
+            and record["code"]["head"] == FIXTURE_SHA and record["code"]["worktree"] == str(fixture),
+            f"{tag}: invalid terminal run identity or status")
+    cli(lab, f"{tag}-verify", binary, fixture, "runs", "verify", run)
+    return record
+
+
+def native(lab, binary, fixture, tag, scope, selection, filter_by, cases, images, *,
+           full=False, heap=128, stop_sample=None):
+    is_graphql = scope == "graphql"
+    args = ("graphql", "--adapter", "rancho", "--sandbox-id", JOB) if is_graphql else ("test",)
+    junit = lab / f"{tag}.xml"
+    try:
+        output = cli(lab, tag, binary, fixture, *args, "--junit", junit, selection, "--filter", filter_by,
+                     legacy=full, heap=heap)
+    finally:
+        if stop_sample is not None:
+            stop_sample.set()
+    rid = run_id(output)
+    record = receipt(lab, binary, fixture, tag, rid, 0)
+    report_dir = Path(os.environ["XDG_STATE_HOME"]) / "m2t" / "runs" / rid
+    fingerprint = cli(lab, f"{tag}-fingerprint", binary, fixture, "runs", "fingerprint", "--run", rid)
+    require(record["state"] == "passed" and record["code"]["identity"] == "clean"
+            and fingerprint == record["code"]["fingerprint"] == record["code"]["fingerprint_after_snapshot"]
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", fingerprint)
+            and record["environment"]["runner_image_id"] == images["runner"],
+            f"{tag}: source fingerprint/runner attribution failed")
+    data = junit.read_bytes()
+    require(data == (report_dir / "junit.xml").read_bytes(), f"{tag}: JUnit differs from verified capture")
+    tests = ET.fromstring(data).findall(".//testcase")
+    names = {test.get("name") for test in tests}
+    require(tests and names == cases and all(test.find(outcome) is None for test in tests
+            for outcome in ("error", "failure", "skipped")), f"{tag}: incomplete or failed native selection")
+    counts = record["counts"]
+    require(counts["tests"] == len(tests) and counts["assertions"] > 0
+            and not any(counts[k] for k in ("errors", "failures", "skipped")), f"{tag}: invalid counts")
+    image = images["full" if full else "minimum"]
+    cid = search_details(fixture, scope, image, 512 if full else heap, 0 if full else 2)
+    if not full:
+        search = record["environment"]["search"]
+        require(search["image_id"] == image and search["container_id"] == cid,
+                f"{tag}: search runtime differs from run evidence")
+    runner = runtime(fixture, scope, images["runner"])
+    log = (report_dir / "output.log").read_text(errors="replace")
+    describe(stage=tag, run_id=rid, source_fingerprint=fingerprint, runner=images["runner"], search=image,
+             counts=counts, junit_sha256=hashlib.sha256(data).hexdigest())
+    return cid, runner, log, counts
+
+
+def read_db(runner, query=None):
+    # The runner's existing sandbox-scoped account, used exactly as in m2t-graphql.
+    # A public GraphQL db:sql would mark READY as DIRTY even for a read.
+    client = 'export MYSQL_PWD="$M2T_DB_PASSWORD"; '
+    connect = '--skip-ssl -h "$M2T_DB_HOST" -u"$M2T_DB_USER" "$M2T_DB_NAME"'
+    if query:
+        return docker("exec", runner, "sh", "-ec", f'{client}mariadb {connect} -N -B -e "$1"', "probe", query)
+    payload = docker("exec", runner, "sh", "-ec",
+                     f"{client}mariadb-dump {connect} --single-transaction --skip-dump-date --triggers --routines")
+    require(bool(payload), "Missing selected database contents")
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def graphql_ready(runner):
+    require(docker("exec", runner, "cat", "/m2t/state/phase") == "READY"
+            and read_db(runner, "SELECT mode FROM mview_state WHERE view_id='sales_order_data_exporter'") == "enabled",
+            "GraphQL hygiene or scheduled-only exporter regression")
+
+
+def measured_graphql(lab, binary, fixture, arm, phase, images, *, full):
+    stop = Event()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        samples = pool.submit(memory_samples, fixture, stop)
+        result = native(lab, binary, fixture, f"{arm}-{phase}", "graphql", PRODUCT, "testSearch",
+                        GRAPHQL_CASES, images, full=full, stop_sample=stop)
+        memory = samples.result()
+    cid, runner, log, counts = result
+    if phase == "cold":
+        require(all(stage in log for stage in ("source dump import", "config import and upgrade",
+                                               "targeted index recovery", "baseline capture")),
+                f"{arm}: cold dump, upgrade, reindex, or capture not observed")
+    else:
+        require("setup reused:" in log and "baseline reused:" in log, f"{arm}: warm setup not reused")
+    graphql_ready(runner)
+    describe(arm=arm, phase=phase, workload="native ProductSearchTest::testSearch (Rancho committed catalog)",
+             restarts=inspect(cid)["RestartCount"], **memory)
+    require(not any(memory[key] for key in ("peak_swap_bytes", "oom_events", "oom_kills")),
+            f"{arm} {phase}: swap or OOM observed")
+    return cid, runner, counts, memory
+
+
+def topology(fixture, scope):
+    view = {}
+    for cid in selected(fixture, scope):
+        item = inspect(cid)
+        state = item["State"]
+        view[cid] = (item["Name"], item["Image"], item["Mounts"], item["NetworkSettings"]["Networks"],
+                     state["Running"], state["StartedAt"], state["FinishedAt"], item["RestartCount"])
+    return view
+
+
+def scoped_down(lab, label, binary, fixture, cid, *, neighbor):
+    project = inspect(cid)["Config"]["Labels"]["com.docker.compose.project"]
+    args = ("down", "--scope", "graphql", "--sandbox-id", JOB)
+    preview = cli(lab, f"{label}-preview", binary, fixture, *args, "--dry-run")
+    lines = [line for line in preview.splitlines() if line.startswith("environment ")]
+    require(lines == [f"environment {project} scope=graphql job={JOB}"]
+            and not any(line.startswith("legacy ") for line in preview.splitlines())
+            and all(observed[0].lstrip("/") not in preview for observed in neighbor.values()),
+            "Scoped preview did not select exactly the reviewed GraphQL job")
+    cli(lab, label, binary, fixture, *args, "--yes")
+    require(not selected(fixture, "graphql"), "Scoped down left selected containers")
+
+
+def prove(lab, fixture, base_fixture):
+    images = json.loads((lab / "images.json").read_text())
+    auth = json.loads(os.environ.pop("COMPOSER_AUTH", "null"))
+    require(isinstance(auth, dict) and bool(auth), "Composer read credentials required")
+    home = lab / "home"
+    composer = home / ".composer"
+    composer.mkdir(parents=True)
+    auth_file = composer / "auth.json"
+    try:
+        auth_file.write_text(json.dumps(auth))
+        del auth
+        for name in tuple(os.environ):
+            if name.startswith(("M2T_", "COMPOSE_")):
+                del os.environ[name]
+        os.environ.update(HOME=str(home), XDG_STATE_HOME=str(home / "state"), XDG_CONFIG_HOME=str(home / "config"),
+                          XDG_DATA_HOME=str(home / "data"), DOCKER_CONFIG=str(home / ".docker"),
+                          M2T_RUNNER_IMAGE=images["runner"], M2T_OPCACHE_CLI="1", **SERVICE_IMAGES)
+        current = ROOT / "bin/m2t"
+        baseline = lab / "baseline-cli/bin/m2t"
+        for label, binary, source in (("candidate", current, fixture), ("baseline", baseline, base_fixture)):
+            cli(lab, f"{label}-doctor", binary, source, "doctor")
+        for label, binary, source in (("candidate", current, fixture), ("baseline", baseline, base_fixture)):
+            cli(lab, f"{label}-platform", binary, source, "exec", "--composer-dir", "src", "--", "sh", "-ec",
+                "php -v; composer --version; composer check-platform-reqs --no-interaction; vendor/bin/phpunit --version")
+
+        search, runner, cold_log, _ = native(lab, current, fixture, "integration-fresh", "integration",
+                                             QUICK, "testQuickSearchWithMinimumTermsToMatch",
+                                             {"testQuickSearchWithMinimumTermsToMatch"}, images)
+        warm_search, warm_runner, warm_log, _ = native(lab, current, fixture, "integration-warm-adapter",
+                                                        "integration", ADAPTER, "testMatchQuery$",
+                                                        {"testMatchQuery"}, images)
+        require((search, runner) == (warm_search, warm_runner)
+                and "integration installation pending:" in cold_log and "integration installation reused:" in warm_log,
+                "Integration runtime or installed state was not reused")
+        neighbor = topology(fixture, "integration")
+        neighbor_db = read_db(runner)
+
+        minimum_cold = measured_graphql(lab, current, fixture, "minimum", "cold", images, full=False)
+        minimum_warm = measured_graphql(lab, current, fixture, "minimum", "warm", images, full=False)
+        require(minimum_cold[:2] == minimum_warm[:2], "Warm Minimum replaced the runtime")
+        scoped_down(lab, "minimum-down", current, fixture, minimum_warm[0], neighbor=neighbor)
+
+        full_cold = measured_graphql(lab, baseline, base_fixture, "full", "cold", images, full=True)
+        full_warm = measured_graphql(lab, baseline, base_fixture, "full", "warm", images, full=True)
+        require(full_cold[:2] == full_warm[:2], "Warm Full replaced the runtime")
+
+        full_search, full_runner = full_warm[:2]
+        # Stop only the observed disposable baseline search container to prove refusal of stopped Full.
+        docker("stop", "--time", "30", full_search)
+        legacy_view = topology(base_fixture, "graphql")
+        legacy_db = read_db(full_runner)
+        output = cli(lab, "legacy-refusal", current, base_fixture, "graphql", "--adapter", "rancho",
+                     "--sandbox-id", JOB, PRODUCT, "--filter", "testSearch", expected=78)
+        refused = run_id(output)
+        receipt(lab, current, base_fixture, "legacy-refusal", refused, 78)
+        require("search image is legacy" in output and f"--scope graphql --sandbox-id {JOB} --dry-run" in output
+                and legacy_view == topology(base_fixture, "graphql") and legacy_db == read_db(full_runner),
+                "Legacy refusal diagnostic or preservation check failed")
+        scoped_down(lab, "legacy-down", current, base_fixture, full_search, neighbor=neighbor)
+        recreated, new_runner, _, _ = native(lab, current, base_fixture, "minimum-recreated", "graphql",
+                                               PRODUCT, "testSearch", GRAPHQL_CASES, images, heap=192)
+        require(recreated != full_search and new_runner != full_runner, "Expected fresh Minimum after scoped down")
+        graphql_ready(new_runner)
+        cli(lab, "recreated-reset", current, base_fixture, "reset", "--scope", "graphql", "--sandbox-id", JOB)
+        require(not selected(base_fixture, "graphql") and neighbor == topology(fixture, "integration")
+                and neighbor_db == read_db(runner), "Scoped reset removed the neighbor or changed its data/access")
+        describe(stage="scoped-recreation", refusal_run_id=refused, legacy_exit=78, stopped_full_unchanged=True,
+                 recreated_heap_mib=192, neighbor_unchanged=True)
+
+        for phase, minimum, full in (("cold", minimum_cold, full_cold), ("warm", minimum_warm, full_warm)):
+            require(minimum[2] == full[2], f"{phase}: workload counts differ by arm")
+            metrics = ("peak_working_set_bytes", "peak_charge_bytes")
+            reductions = {key: round((1 - minimum[3][key] / full[3][key]) * 100, 1) for key in metrics}
+            describe(comparison=phase, reduction_pct=reductions, sample_interval_seconds=1)
+            require(all(value > 0 for value in reductions.values()), f"{phase}: memory not reduced")
+        fixture_check(fixture)
+        fixture_check(base_fixture)
+        describe(stage="native-proof-passed", head=git(ROOT, "rev-parse", "HEAD"), fixture=FIXTURE_SHA,
+                 baseline=BASE_SHA)
+    finally:
+        auth_file.unlink(missing_ok=True)
+
+
+def main():
+    os.umask(0o077)
+    require(os.environ.get("GITHUB_ACTIONS") == "true" and
+            os.environ.get("GITHUB_REPOSITORY") == "rocker-code/m2t" and
+            os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and
+            os.environ.get("GITHUB_REF") == "refs/heads/issue-61-opensearch-minimum",
+            "This proof requires the manual #61 GitHub-hosted job")
+    revision = git(ROOT, "rev-parse", "HEAD")
+    require(revision == os.environ["GITHUB_SHA"] == os.environ["GITHUB_WORKFLOW_SHA"], "Unreviewed checkout")
+    require(not os.environ.get("DOCKER_HOST") and docker("context", "show") == "default",
+            "Require the fresh local VM daemon")
+    lab = Path(os.environ["RUNNER_TEMP"]).resolve() / "m2t-issue61"
+    fixture = (ROOT / "issue-61-fixture").resolve()
+    base_fixture = lab / "baseline-fixture"
+    if sys.argv[1:] == ["prepare"]:
+        prepare(lab, fixture, base_fixture, revision)
+    elif sys.argv[1:] == ["prove"]:
+        prove(lab, fixture, base_fixture)
+    else:
+        raise ProofError("Expected prepare or prove")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ProofError as error:
+        sys.exit(f"Issue #61 proof: {error}")
+    except Exception as error:
+        # Never log subprocess errors, local paths, fixture content, auth or reports.
+        sys.exit(f"Issue #61 proof: {type(error).__name__}; private diagnostics were not exported")

@@ -7,6 +7,15 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      prove_issue_61:
+        description: 'Run the disposable Rancho Magento proof for #61'
+        type: boolean
+        default: false
+      reviewed_sha:
+        description: 'Full independently reviewed commit SHA (required for #61 proof)'
+        type: string
+        required: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -14,6 +23,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch' || !inputs.prove_issue_61
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -173,3 +183,41 @@ jobs:
           password: ${{ github.token }}
       - name: Promote only the verified runner aliases
         run: python3 scripts/release-images.py promote "$RELEASE_RUNNER" "$RELEASE_SEARCH" "$CONSUMER_RECEIPT"
+
+  prove-issue-61:
+    if: github.repository == 'rocker-code/m2t' && github.event_name == 'workflow_dispatch' && inputs.prove_issue_61
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - name: Confirm the reviewed issue-branch revision
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/issue-61-opensearch-minimum ||
+                ! "$REVIEWED_SHA" =~ ^[0-9a-f]{40}$ ||
+                "$REVIEWED_SHA" != "$GITHUB_SHA" ||
+                "$GITHUB_WORKFLOW_SHA" != "$GITHUB_SHA" ]]; then
+            echo 'Dispatch the #61 branch at its exact independently reviewed SHA.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: rocker-code/rancho-das-figueiras-magento2
+          ref: 58c7c64a286eebaeba04659d22f08fdb869414ca
+          path: issue-61-fixture
+          token: ${{ secrets.M2T_BENCHMARK_TOKEN }}
+          persist-credentials: false
+      - name: Verify isolated executor and prepare the pinned images
+        run: python3 tests/live/issue-61-magento.py prepare
+      - name: Prove native fresh, warm, and scoped recreation paths
+        env:
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+        run: python3 tests/live/issue-61-magento.py prove
