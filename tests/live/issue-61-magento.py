@@ -115,7 +115,11 @@ def prepare(lab, fixture, base_fixture, revision):
             "Required a fresh VM Docker daemon with no containers or volumes")
     require(docker("version", "--format", "{{.Server.Os}}/{{.Server.Arch}}") in
             {"linux/amd64", "linux/x86_64"}, "Expected Linux amd64 daemon")
-    docker("compose", "version")
+    compose_version = docker("compose", "version", "--short")
+    server_version = docker("version", "--format", "{{.Server.Version}}")
+    versions = {}
+    for name, value in (("compose_version", compose_version), ("docker_server_version", server_version)):
+        versions[name] = value if re.fullmatch(r"v?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", value) else "unavailable"
     docker("buildx", "version")
     info = json.loads(docker("info", "--format", "{{json .}}"))
     docker_root = Path(info["DockerRootDir"])
@@ -131,7 +135,7 @@ def prepare(lab, fixture, base_fixture, revision):
                     if line.startswith("SwapTotal:"))
     describe(head=revision, fixture=FIXTURE_SHA, baseline=BASE_SHA, cgroup=2,
              vm_cpus=info["NCPU"], vm_ram_mib=info["MemTotal"] // 2**20, vm_swap_mib=swap_kib // 1024,
-             free_disk_mib=min(available.values()))
+             free_disk_mib=min(available.values()), **versions)
 
     fixture_check(fixture)
     baseline_checkouts(lab, fixture, base_fixture)
@@ -293,6 +297,14 @@ FAILURE_SIGNALS = {
                            r"(?:m2t-v2-[a-f0-9]{24}-(?:search|runner|amqp|valkey|http)|m2t-shared-[a-f0-9]{24}-db)-1 "
                            r"(?:is unhealthy|Unhealthy)",
     "compose_daemon_error": r"(?:Error response from daemon: .+|Cannot connect to the Docker daemon at .+)",
+    # Compose v2's waitDependencies errors can be colourized or folded into one progress line.
+    "compose_no_healthcheck": r"(?:dependency failed to start: )?[Cc]ontainer [^ ]+ has no healthcheck configured",
+    "compose_container_exited": r"(?:dependency failed to start: )?[Cc]ontainer [^ ]+ exited \([0-9]+\)",
+    "compose_wait_timeout": r"application not healthy after [0-9hms.]+",
+    "compose_context": r"(?:.+: )?context (?:canceled|deadline exceeded)",
+    "compose_missing_container": r"(?:Error response from daemon: )?[Nn]o such container: .+",
+    "compose_missing_service": r"(?:no such service: .+|service [^ ]+ (?:is not running|has no container to start))",
+    "compose_dependency_failed": r"(?:dependency failed to start: .+|[Cc]ontainer [^ ]+ Error dependency [^ ]+ failed to start)",
     "compose_readiness": r"m2t: error: (?:instance m2t-v2-[a-f0-9]{24} did not become healthy within [0-9]+s;.*|"
                          r"services phase failed \(status [0-9]+\))",
     "daemon_unreachable": r"m2t: error: services phase failed after .+; cause: Docker daemon became unreachable during readiness; "
@@ -304,7 +316,8 @@ FAILURE_SIGNALS = {
 
 def failure_signals(log):
     # Report classification tokens, never matched text, even for Compose's variable diagnostics.
-    lines = log.splitlines()
+    # CSI codes can be embedded in words; CR only rewrites the display line.
+    lines = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", log).splitlines()
     return [name for name, pattern in FAILURE_SIGNALS.items()
             if any(re.fullmatch(pattern, line.strip()) for line in lines)]
 
@@ -377,7 +390,17 @@ def native_failure(label, binary, fixture, entrypoint, output, status):
         if not log.is_symlink() and log.is_file():
             with log.open("rb") as stream:
                 stream.seek(max(0, log.stat().st_size - 256 * 1024))
-                details["signals"] = failure_signals(stream.read(256 * 1024).decode(errors="replace"))
+                private_log = stream.read(256 * 1024).decode(errors="replace")
+            details["signals"] = failure_signals(private_log)
+        timings = state / "runs" / rid / "timings.tsv"
+        if not timings.is_symlink() and timings.is_file() and timings.stat().st_size <= 64 * 1024:
+            rows = re.findall(r"^services\t([0-9]{1,5}\.[0-9]{3})\t([0-9]{1,3})$",
+                              timings.read_text(errors="replace"), re.MULTILINE)
+            if len(rows) == 1:
+                seconds, service_exit = rows[0]
+                whole, millis = seconds.split(".")
+                details["services_ms"] = int(whole) * 1000 + int(millis)
+                details["services_exit"] = int(service_exit)
     except Exception:
         # Diagnostics are best effort; preserve the original CLI exit and print no exception text.
         pass
@@ -522,7 +545,7 @@ def prove(lab, fixture, base_fixture):
             if name.startswith(("M2T_", "COMPOSE_")):
                 del os.environ[name]
         os.environ.update(HOME=str(home), XDG_STATE_HOME=str(home / "state"), XDG_CONFIG_HOME=str(home / "config"),
-                          XDG_DATA_HOME=str(home / "data"), DOCKER_CONFIG=str(home / ".docker"),
+                          XDG_DATA_HOME=str(home / "data"),
                           M2T_RUNNER_IMAGE=images["runner"], M2T_OPCACHE_CLI="1", **SERVICE_IMAGES)
         current = ROOT / "bin/m2t"
         baseline = lab / "baseline-cli/bin/m2t"
@@ -602,6 +625,8 @@ def main():
     require(revision == os.environ["GITHUB_SHA"] == os.environ["GITHUB_WORKFLOW_SHA"], "Unreviewed checkout")
     require(not os.environ.get("DOCKER_HOST") and docker("context", "show") == "default",
             "Require the fresh local VM daemon")
+    require(docker("compose", "version", "--short").removeprefix("v") == "5.0.2",
+            "Expected the verified Compose 5.0.2 plugin")
     lab = Path(os.environ["RUNNER_TEMP"]).resolve() / "m2t-issue61"
     fixture = (ROOT / "issue-61-fixture").resolve()
     base_fixture = lab / "baseline-fixture"

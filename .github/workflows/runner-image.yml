@@ -203,6 +203,22 @@ jobs:
             echo 'Dispatch the #61 branch at its exact independently reviewed SHA.' >&2
             exit 1
           fi
+      # 2.38.2 treats an explicitly disabled runner healthcheck as an error in --wait.
+      # Both CLIs keep the usual waits and explicit PHP/helper readiness checks.
+      - name: Install verified Compose with disabled-healthcheck wait support
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/issue-61-docker
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$DOCKER_CONFIG/cli-plugins"
+          plugin="$DOCKER_CONFIG/cli-plugins/docker-compose"
+          curl --fail --silent --show-error --location --proto '=https' \
+            https://github.com/docker/compose/releases/download/v5.0.2/docker-compose-linux-x86_64 \
+            -o "$plugin"
+          printf '%s  %s\n' 2d880f723d3da7c779c54fdaea91a842fca8af55d1397f1ed8d7cbab3dd7af67 "$plugin" | sha256sum --check --status
+          chmod 700 "$plugin"
+          test "$(docker compose version --short)" = 5.0.2
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
@@ -216,8 +232,11 @@ jobs:
           token: ${{ secrets.M2T_BENCHMARK_TOKEN }}
           persist-credentials: false
       - name: Verify isolated executor and prepare the pinned images
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/issue-61-docker
         run: python3 tests/live/issue-61-magento.py prepare
       - name: Prove native fresh, warm, and scoped recreation paths
         env:
           COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+          DOCKER_CONFIG: ${{ runner.temp }}/issue-61-docker
         run: python3 tests/live/issue-61-magento.py prove
