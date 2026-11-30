@@ -86,7 +86,7 @@ m2t_batch_verify() {
 }
 
 m2t_batch_identity() {
-  local resume_check=${1:-} image id key value cli policy vendor available=true reason='' comma='' toolchain
+  local image id key value cli policy vendor available=true reason='' comma='' toolchain
   R=([kind]=integration [worktree]=$M2T_WORKTREE)
   m2t_run_identity_update before || return 1
   [[ ${R[identity]} == clean || ${R[identity]} == dirty ]] || { available=false; reason=${R[identity_reason]}; }
@@ -115,17 +115,6 @@ m2t_batch_identity() {
   fi
   local environment search
   search=$(m2t_search_service identity) || return "$?"
-  if ! search=$(python3 -c '
-import json,sys
-settings=json.load(sys.stdin)
-pending=settings.pop("pending_transition",None)
-if pending and sys.argv[1]=="resume":
-    raise SystemExit(78)
-print(json.dumps(settings,sort_keys=True))
-' "$resume_check" <<<"$search"); then
-    m2t_error 'search identity unavailable or a search transition is pending; start a new non-resume batch'
-    return "$M2T_EX_CONFIG"
-  fi
   environment=$(printf '{"images":['
     for image in "$M2T_RUNNER_IMAGE" "${M2T_DB_IMAGE:-mariadb:11.4}" "${M2T_AMQP_IMAGE:-rabbitmq:3.13-alpine}"; do
       id=$(timeout --kill-after=1 5 docker image inspect -f '{{.Id}}' "$image" 2>/dev/null) || id=''
@@ -483,11 +472,13 @@ m2t_cmd_batch() {
   m2t_startup_timeout >/dev/null
   m2t_vendor_preflight
   m2t_require_docker
+  m2t_search_service preflight || return "$?"
   m2t_ensure_runner_image
   M2T_SCOPE=integration
   export M2T_SCOPE
   local legacy_lock_instance=$M2T_INSTANCE
   m2t_select_persistent_environment integration '' "$no_wait" || return "$?"
+  m2t_search_prepare || return "$?"
   m2t_batch_prepare_vendor || return "$?"
   if [[ -z $resume ]]; then
     local image
@@ -497,7 +488,7 @@ m2t_cmd_batch() {
       fi
     done
   fi
-  m2t_batch_identity "${resume:+resume}" || return "$?"
+  m2t_batch_identity || return "$?"
   root=$(m2t_batch_root)
   m2t_batch_safe_destination "$root" || m2t_die 69 'unsafe batch state directory'
   B_STATE=() B_CHILD=() B_EXIT=() B_REASON=() B_COUNTS=() B_EVIDENCE=() B_REUSED=() B_ATTEMPT=() B_CHILD_STATE=()

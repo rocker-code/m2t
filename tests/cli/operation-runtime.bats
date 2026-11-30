@@ -10,7 +10,7 @@ setup() {
 @test "host ownership adapter imports under the actual isolated CLI Python mode" {
   run python3 -I "$M2T_HOME/lib/integration_operation.py" --help
   [ "$status" = 0 ]
-  [[ $output == *'{begin,finish,recover,idle,pre-start}'* ]]
+  [[ $output == *'{begin,finish,recover,idle}'* ]]
 }
 
 @test "integration runtime binding rejects replacement image source authority database and unknown liveness" {

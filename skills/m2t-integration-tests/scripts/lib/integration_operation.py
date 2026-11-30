@@ -183,7 +183,7 @@ def finish(state, expected, infrastructure, value, observed_status=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("begin", "finish", "recover", "idle", "pre-start"))
+    parser.add_argument("action", choices=("begin", "finish", "recover", "idle"))
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--infrastructure", type=Path, required=True)
@@ -196,12 +196,10 @@ def main():
         path = args.state / "environments-v2" / expected["name"]
         infrastructure = json.loads(db.read_private(args.infrastructure))
         journal = path / "database-operation.json"
-        if args.action in ("recover", "pre-start"):
+        if args.action == "recover":
             # Check existing liveness before Compose may replace or refresh any
             # runtime. A completed prior journal does not authorize killing it.
             selected_runtime(expected, allow_missing=True)
-            if args.action == "pre-start":
-                return 0
         if args.action in ("begin", "idle"):
             if not args.image:
                 raise ValueError("candidate runner image is required")

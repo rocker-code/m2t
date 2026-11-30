@@ -3,12 +3,9 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 
-STOCK = 'opensearchproject/opensearch:3'
-FULL = 'opensearchproject/opensearch@sha256:ffa260e43be96b49144fb7ececbb135c3fd7081567adc781c49ec9232ce1e47f'
 MINIMUM = 'ghcr.io/rocker-code/m2t-opensearch'
 SOURCE = 'https://github.com/rocker-code/m2t'
 DIGEST = r'sha256:[a-f0-9]{64}'
@@ -16,34 +13,17 @@ RECIPE = r'[0-9]+\.[0-9]+\.[0-9]+-m2t\.[0-9]+'
 RECIPE_FILES = ('Dockerfile', 'archive.sha512', 'opensearch.yml', 'recipe-version')
 
 
-def request(environment, platform=None, legacy=None):
-    image = environment.get('M2T_SEARCH_IMAGE') or ''
-    selector = environment.get('M2T_SEARCH_PROFILE') or ''
-    heap = environment.get('M2T_SEARCH_HEAP') or ''
-    if heap and not re.fullmatch(r'[0-9]+[kKmMgGtT]?', heap):
-        raise ValueError('M2T_SEARCH_HEAP must be a JVM size such as 128m or 1g')
-    if image:
-        # Accept a Docker reference as one opaque argument. Environment and
-        # mapping labels are written as JSON, never evaluated as shell text.
-        return {'profile': 'custom', 'reference': image, 'heap': heap or '512m', 'cpus': None}
-    if selector not in ('', 'auto', 'full'):
-        raise ValueError('M2T_SEARCH_PROFILE must be auto or full')
-    if not selector and legacy is not None:
-        settings = {**legacy, 'profile': 'legacy'}
-        if heap and heap != legacy['heap']:
-            old = legacy['heap']
-            startup = legacy['jvm_options'].split()
-            for flag in ('-Xms', '-Xmx'):
-                if startup.count(flag + old) != 1:
-                    raise ValueError('cannot change heap on an unverified legacy JVM configuration')
-                startup[startup.index(flag + old)] = flag + heap
-            settings.update(heap=heap, jvm_options=' '.join(startup))
-        return settings
+def preflight(environment):
+    for key in ('M2T_SEARCH_IMAGE', 'M2T_SEARCH_PROFILE'):
+        if environment.get(key):
+            raise ValueError(f'{key} is obsolete; unset it to use packaged OpenSearch Minimum')
+    heap = environment.get('M2T_SEARCH_HEAP') or '128m'
+    if not re.fullmatch(r'[1-9][0-9]*[kKmMgGtT]?', heap):
+        raise ValueError('M2T_SEARCH_HEAP must be a positive JVM size such as 128m or 1g')
+    platform = docker('version', '--format', '{{.Server.Os}}/{{.Server.Arch}}', timeout=15).lower()
     if platform not in ('linux/amd64', 'linux/x86_64'):
-        return {'profile': 'stock', 'reference': STOCK, 'heap': heap or '512m', 'cpus': None}
-    if selector == 'full':
-        return {'profile': 'full', 'reference': FULL, 'heap': heap or '256m', 'cpus': 2}
-    return {'profile': 'minimum', 'heap': heap or '128m', 'cpus': 2}
+        raise ValueError('OpenSearch Minimum requires a Linux amd64 Docker server; use a supported Docker context')
+    return heap
 
 
 def git_object(kind, data):
@@ -139,36 +119,20 @@ def minimum(skill, source):
             raise ValueError('OpenSearch image provenance does not match this skill recipe')
         return reference, image
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
-        raise ValueError('cannot verify Minimum OpenSearch image; install the matching release or select Full') from error
+        raise ValueError('cannot verify Minimum OpenSearch image; check Docker access and install the matching M2T release') from error
 
 
-def resolve(skill, source=None, *, legacy=None, environment=None):
-    environment = os.environ if environment is None else environment
-    settings = request(environment, legacy=legacy)
-    # Only stock/managed requests need a platform query. Reject invalid
-    # effective settings independently of the daemon's availability.
-    if settings['profile'] == 'stock':
-        platform = docker('version', '--format', '{{.Server.Os}}/{{.Server.Arch}}', timeout=15).lower()
-        if not re.fullmatch(r'[a-z0-9_]+/[a-z0-9_]+', platform):
-            raise ValueError('cannot determine Docker server platform')
-        settings = request(environment, platform, legacy)
-    profile = settings['profile']
-    if profile == 'legacy':
-        return settings
-    if profile == 'minimum':
-        reference, image = minimum(skill, source)
-    else:
-        reference = settings['reference']
-        image = local_or_pull(reference, allow_pull=True)
-    heap = settings['heap']
-    startup = f'-Xms{heap} -Xmx{heap}'
-    if profile == 'minimum':
-        startup += ' -XX:ActiveProcessorCount=2'
+def resolve(skill, source=None):
+    heap = preflight(os.environ)
+    reference, image = minimum(skill, source)
     return {
-        **settings,
-        'policy': 1,
         'reference': reference,
         'image_id': image['Id'],
-        'manifest_identity': sorted(image.get('RepoDigests') or []),
-        'jvm_options': startup,
+        'manifests': sorted(ref for ref in (image.get('RepoDigests') or []) if published(ref)),
+        'heap': heap,
+        'cpus': 2,
     }
+
+
+def jvm_options(heap):
+    return f'-Xms{heap} -Xmx{heap} -XX:ActiveProcessorCount=2'

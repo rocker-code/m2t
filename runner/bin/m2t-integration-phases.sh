@@ -2,15 +2,21 @@
 # The integration test framework owns installation of its sandbox. Unsupported
 # in-place schema/patch upgrades are explicit reset guidance, never silent SQL
 # mutation or a reset of another worktree's/GraphQL database.
-m2t_integration_schema_check() {
-  local schema tables match_status
+m2t_integration_phase_prepare() {
+  local schema tables match_status backing
   m2t_phase_init integration
   m2t_phase_recheck || m2t_die "$M2T_EX_CONFIG" 'integration phase inputs moved'
   schema=$(m2t_phase_schema) || m2t_die "$M2T_EX_SERVICE" 'cannot verify integration schema'
   tables=$(m2t_phase_sql -e 'SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()') \
     || m2t_die "$M2T_EX_SERVICE" 'cannot observe integration database backing'
   [[ $tables =~ ^[0-9]+$ ]] || m2t_die "$M2T_EX_CONFIG" 'integration schema observation invalid'
-  if ((tables != 0)); then
+  M2T_INTEGRATION_INSTALL_PENDING=0 M2T_INTEGRATION_DI_PENDING=0
+  if ((tables == 0)); then
+    m2t_phase_begin integration
+    m2t_phase_begin di
+    M2T_INTEGRATION_INSTALL_PENDING=1
+    m2t_log 'integration installation pending: owned schema empty; Magento bootstrap installs this scope only'
+  else
     match_status=0
     m2t_phase_receipt matches integration "$schema" setup || match_status=$?
     ((match_status <= 1)) || m2t_die "$M2T_EX_CONFIG" 'integration preparation receipt unverifiable'
@@ -18,20 +24,6 @@ m2t_integration_schema_check() {
       m2t_die "$M2T_EX_CONFIG" \
         'integration module/schema/patch/dependency inputs or backing state changed; in-place sandbox upgrade unsupported, explicit reset --scope integration required'
     fi
-  fi
-  M2T_INTEGRATION_TABLES=$tables
-}
-
-m2t_integration_phase_prepare() {
-  local match_status backing
-  m2t_integration_schema_check
-  M2T_INTEGRATION_INSTALL_PENDING=0 M2T_INTEGRATION_DI_PENDING=0
-  if ((M2T_INTEGRATION_TABLES == 0)); then
-    m2t_phase_begin integration
-    m2t_phase_begin di
-    M2T_INTEGRATION_INSTALL_PENDING=1
-    m2t_log 'integration installation pending: owned schema empty; Magento bootstrap installs this scope only'
-  else
     m2t_log 'integration installation reused: inputs and backing schema verified; no upgrade/reinstall for restart'
   fi
   match_status=0

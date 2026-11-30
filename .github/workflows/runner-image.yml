@@ -28,7 +28,7 @@ jobs:
             -e SC2034,SC1091,SC2016 \
             skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh \
             "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/search-image-smoke.sh tests/compose-config.sh \
-            scripts/smoke-released-search.sh runner/bin/m2t-graphql-search-transition.sh tests/live/*.sh
+            scripts/smoke-released-search.sh tests/live/*.sh
 
       - name: Distribution shell checks
         run: |

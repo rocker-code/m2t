@@ -118,20 +118,26 @@ do runner. Se o smoke falhar, os aliases anteriores permanecem disponíveis
 e a mesma versão pode ser revalidada sem sobrescrever as coordenadas
 imutáveis conflitantes. A imagem de busca não tem alias `latest`.
 
-### Rollback de perfil de busca
+### Aposentar sandboxes Full
 
-Depois de instalar um CLI que suporta `M2T_SEARCH_PROFILE`, preserve a seleção
-original: a mesma worktree no teste de integração ou a mesma worktree e o
-mesmo token no GraphQL. Com a seleção ociosa, execute novamente o comando
-original com `M2T_SEARCH_PROFILE=full`. Para uma configuração anterior
-customizada, use seu `M2T_SEARCH_IMAGE` e o `M2T_SEARCH_HEAP` compatível.
-Aguarde a reconstrução e verificação do índice nessa seleção antes de
-reutilizá-la.
+Depois de validar a release com Minimum, inventarie os sandboxes Full
+gerenciados por contexto Docker, worktree, escopo e, no GraphQL, token.
+Confirme propriedade e ausência de trabalho ativo em cada seleção.
+Confira a prévia exata do sandbox descartável:
 
-Esse rollback exige o CLI **atual**. Para voltar a um executável antigo, use
-outra worktree isolada em integração, ou outro token GraphQL isolado (ou outra
-worktree). Preserve os recursos da seleção existente, que a versão antiga
-não sabe adotar com segurança.
+```sh
+m2t --worktree "$worktree" down --scope integration --dry-run
+m2t --worktree "$worktree" down --scope graphql --sandbox-id "$token" --dry-run
+```
+
+Omita `--sandbox-id` apenas para a seleção GraphQL padrão confirmada. Para
+aposentar a seleção, repita o comando correspondente sem `--dry-run` e
+confirme a remoção; isso descarta os dados exclusivos, inclusive o banco.
+Registre cada resultado e mantenha seleções ativas ou de propriedade
+incerta para verificação posterior. Os comandos de teste não removem
+sandboxes automaticamente. Quando precisar novamente, execute `m2t test`
+ou `m2t graphql` como de costume: o M2T prepara o Minimum com dados novos.
+Também é possível começar em outra worktree ou em um novo token GraphQL.
 
 ## Falhas, migração e recuperação
 

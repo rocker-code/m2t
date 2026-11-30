@@ -92,16 +92,6 @@ def check_activity(state, expected):
         assert_sessions_quiet(verifier, expected)
 
 
-def schema_objects_query(expected):
-    schema = db.literal(expected["database"])
-    return (
-        "SELECT (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=" + schema
-        + ") + (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=" + schema
-        + ") + (SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA=" + schema
-        + ") + (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=" + schema + ");"
-    )
-
-
 class Verifier:
     """Only this exact metadata vocabulary can reach the existing admin helper.
 
@@ -130,7 +120,6 @@ class Verifier:
             f"SELECT document FROM {operation.TABLE} WHERE environment_id="
             + db.literal(expected["digest"]) + ";",
             self.activity_query(expected),
-            schema_objects_query(expected),
         ))
 
     @staticmethod
@@ -165,16 +154,6 @@ def verify(state, expected):
             raise BlockingIOError("functional HTTP is not quiescent")
     assert_sessions_quiet(verifier, expected)
     return infrastructure, host, runner
-
-
-def empty_schema_identity(state, expected):
-    """Prove the exact owned schema is empty using a read-only, fixed query."""
-    infrastructure, host, _ = verify(state, expected)
-    verifier = Verifier(infrastructure, expected)
-    if verifier.query(schema_objects_query(expected)) != "0":
-        raise ValueError("installed database without search backing or transition proof; refusing fresh search")
-    return db.digest({"environment": expected["digest"], "token": host["token"],
-                      "infrastructure": host["infrastructure"]})
 
 
 def remove_client(record, cidfile):

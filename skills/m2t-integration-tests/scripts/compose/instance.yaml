@@ -62,18 +62,14 @@ services:
       disable: true
 
   search:
-    image: ${M2T_SEARCH_IMAGE:-opensearchproject/opensearch:3}
+    image: ${M2T_MINIMUM_IMAGE:?}
+    pull_policy: never
+    cpus: 2
     labels: *resource-labels
     environment:
-      discovery.type: single-node
-      DISABLE_SECURITY_PLUGIN: "true"
-      DISABLE_INSTALL_DEMO_CONFIG: "true"
-      cluster.routing.allocation.disk.threshold_enabled: "false"
-      OPENSEARCH_JAVA_OPTS: -Xms${M2T_SEARCH_HEAP:-512m} -Xmx${M2T_SEARCH_HEAP:-512m}
-    ulimits:
-      memlock:
-        soft: -1
-        hard: -1
+      OPENSEARCH_JAVA_OPTS: -Xms${M2T_MINIMUM_HEAP:?} -Xmx${M2T_MINIMUM_HEAP:?} -XX:ActiveProcessorCount=2
+    volumes:
+      - search:/usr/share/opensearch/data
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null"]
       interval: 3s
@@ -127,3 +123,7 @@ volumes:
     labels: *resource-labels
   state:
     labels: *resource-labels
+  search:
+    labels:
+      <<: *resource-labels
+      m2t.search.storage: minimum-v1

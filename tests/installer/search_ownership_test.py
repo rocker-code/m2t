@@ -1,4 +1,4 @@
-"""Fail-closed inspection of owned search backing and moving legacy tags."""
+"""Fail-closed inspection of owned search backing."""
 
 import sys
 from pathlib import Path
@@ -12,7 +12,6 @@ import search_ownership as ownership
 
 CID = 'a' * 64
 IMAGE = 'sha256:' + 'b' * 64
-GENERATION = 'c' * 32
 PROJECT = 'm2t-v2-owned'
 EXPECTED = {
     'name': PROJECT, 'digest': 'd' * 64,
@@ -28,20 +27,19 @@ class SearchOwnershipTest(unittest.TestCase):
         self.volume = {
             'Name': self.name, 'Mountpoint': self.source, 'Driver': 'local', 'Scope': 'local',
             'Options': {}, 'CreatedAt': 'timestamp',
-            'Labels': {**self.labels, 'com.docker.compose.volume': 'search', ownership.GENERATION_LABEL: GENERATION},
+            'Labels': {**self.labels, 'com.docker.compose.volume': 'search', 'm2t.search.storage': 'minimum-v1'},
         }
         self.mount = {'Type': 'volume', 'Destination': ownership.DATA, 'RW': True,
                       'Driver': 'local', 'Name': self.name, 'Source': self.source}
-        self.image = {'Id': IMAGE, 'Config': {'Volumes': None}}
 
     def observation(self, mount=None):
         return ownership.volume_backing(
-            EXPECTED, self.labels, CID, [mount or self.mount], GENERATION, self.image)
+            EXPECTED, self.labels, CID, [mount or self.mount])
 
     def test_managed_backing_requires_exclusive_reference(self):
         with mock.patch.object(ownership, 'inspect', return_value=self.volume), \
                 mock.patch.object(ownership, 'docker', return_value=CID) as refs:
-            self.assertEqual(self.observation()['generation'], GENERATION)
+            self.assertEqual(self.observation(), self.volume)
             refs.return_value = CID + '\n' + 'e' * 64
             with self.assertRaisesRegex(ValueError, 'not exclusively referenced'):
                 self.observation()
@@ -82,18 +80,17 @@ class SearchOwnershipTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'missing or ambiguous'):
                 ownership.private_network(EXPECTED)
 
-    def test_same_literal_tag_with_moved_content_cannot_adopt(self):
-        existing = {
-            'reference': 'opensearchproject/opensearch:3', 'policy': None, 'image_id': IMAGE,
-            'heap': '512m', 'jvm_options': '-Xms512m -Xmx512m',
-            'resources': {}, 'manifest_identity': [],
+    def test_same_tag_and_labels_cannot_mask_different_actual_image(self):
+        reference = 'm2t-opensearch:recipe'
+        container = {
+            'Id': CID, 'Name': f'/{PROJECT}-search-1', 'Image': 'sha256:' + 'e' * 64,
+            'Config': {'Labels': {**self.labels, 'com.docker.compose.service': 'search'}, 'Image': reference},
+            'State': {'Running': False, 'Status': 'exited'},
         }
-        with mock.patch.object(ownership, 'inspect_image', return_value=self.image) as inspect:
-            self.assertEqual(ownership.legacy_request(existing)['reference'], existing['reference'])
-            inspect.assert_called_once_with(existing['reference'])
-            inspect.return_value = {'Id': 'sha256:' + 'e' * 64}
-            with self.assertRaisesRegex(ValueError, 'no longer identifies'):
-                ownership.legacy_request(existing)
+        with mock.patch.object(ownership, 'candidates', return_value=CID), \
+                mock.patch.object(ownership, 'inspect', return_value=container):
+            with self.assertRaisesRegex(ValueError, 'legacy or differs'):
+                ownership.observe(EXPECTED, {'reference': reference, 'image_id': IMAGE}, {})
 
 
 if __name__ == '__main__':

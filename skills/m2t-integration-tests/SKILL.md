@@ -422,10 +422,20 @@ read each invalidation/reuse reason in the private log, not just a READY marker.
 
 ### Search used by persistent test commands
 
-Integration and GraphQL use a dedicated OpenSearch node for the exact
-selection. New Linux amd64 selections use Minimum by default. Keep the
-worktree and GraphQL token when changing profiles on the current CLI;
-`M2T_SEARCH_PROFILE=full` selects Full and `M2T_SEARCH_IMAGE` overrides the
-profile. `M2T_SEARCH_HEAP` sets both heap sizes. If a transition is pending,
-recheck the same idle selection and use its scoped retry; an older CLI must
-use a fresh isolated selection. Unit and exec do not provision search.
+Run `m2t test` and `m2t graphql` as usual. M2T prepares a dedicated OpenSearch
+Minimum 3.10.0 node on Linux amd64 Docker servers, with two CPUs and equal
+128 MiB heaps. `M2T_SEARCH_HEAP` sets both heaps on a fresh selection. Unset
+obsolete `M2T_SEARCH_IMAGE` and `M2T_SEARCH_PROFILE`. Minimum does not include
+the Security plugin or other Full plugins; a Magento extension requiring
+one of them cannot use this sandbox.
+
+An incompatible or unverifiable search sandbox is preserved. Use a fresh
+worktree or GraphQL token, or preview the exact disposable selection with
+`down --scope integration --dry-run` or
+`down --scope graphql --sandbox-id <token> --dry-run` (omit the token for
+the proven default job). Confirm ownership and quiescence before the
+corresponding confirmed `down` or explicit scoped `reset`; both discard
+exclusive data, including the database. Once a Minimum release is verified,
+apply that preview and confirmed `down` to each verified, inactive managed
+Full selection, retaining uncertain or busy selections. Unit and exec do
+not provision search.

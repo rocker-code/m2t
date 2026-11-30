@@ -167,6 +167,7 @@ def main():
             env.update({
                 "M2T_INSTANCE": expected["name"], "M2T_WORKTREE": expected["identity"]["worktree"],
                 "M2T_ENVIRONMENT_DIGEST": expected["digest"], "M2T_RUNNER_IMAGE": runner_image,
+                "M2T_MINIMUM_IMAGE": "m2t-opensearch:fixture-unused", "M2T_MINIMUM_HEAP": "128m",
                 "M2T_RUNNER_IMAGE_ID": runner_image, "M2T_VENDOR_KEY": "1" * 64,
                 "M2T_VENDOR_VOLUME": vendor, "M2T_DB_ENV_FILE": str(path / "database.env"),
                 "M2T_SHARED_DB_NETWORK": infra["name"] + "-network",

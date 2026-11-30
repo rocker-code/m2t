@@ -49,6 +49,17 @@ fake_adapter() {
   [ ! -e "$BATS_TEST_TMPDIR/compose-mutation" ]
 }
 
+@test "GraphQL search refusal preserves HTTP and database before any service mutation" {
+  fake_adapter
+  m2t_search_prepare() { return 78; }
+  m2t_prepare_persistent_database() { touch "$BATS_TEST_TMPDIR/database-mutation"; }
+  m2t_compose() { touch "$BATS_TEST_TMPDIR/compose-mutation"; }
+  run m2t_cmd_graphql --adapter rancho --sandbox-id selected Test.php
+  [ "$status" = 78 ]
+  [ ! -e "$BATS_TEST_TMPDIR/database-mutation" ]
+  [ ! -e "$BATS_TEST_TMPDIR/compose-mutation" ]
+}
+
 @test "GraphQL runner becoming nonquiet during service readiness refuses snapshot mutation" {
   fake_adapter
   m2t_graphql_idle() { [[ ! -e "$BATS_TEST_TMPDIR/detached" ]] || return 73; }

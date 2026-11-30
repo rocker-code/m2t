@@ -119,49 +119,20 @@ PY
   m2t_unlock_environment
 }
 
-@test "search transition checks existing integration runtime before up and candidate before destructive replacement" {
-  local log="$BATS_TEST_TMPDIR/search-routing"
-  M2T_SCOPE=integration M2T_SEARCH_ACTION=replace
-  m2t_sql_activity() { :; }
-  m2t_integration_operation() { printf '%s\n' "$1" >>"$log"; }
-  m2t_search_service() {
-    printf '%s\n' "$1" >>"$log"
-    if [[ $1 == transition-id ]]; then printf '%032d\n' 1; fi
-  }
-  m2t_compose() {
-    case $1 in
-      up) printf 'up\n' >>"$log" ;;
-      exec) printf '%s\n' "${*: -1}" >>"$log" ;;
-    esac
-  }
-  m2t_search_prepare_transition
-  [ "$(cat "$log")" = $'transition-id\npre-start\npre-start\nup\nidle\nreserve\nm2t-sync\nm2t-integration-search-check\nidle\nreplace' ]
-}
+@test "search refusal precedes integration database preparation and service startup" {
+  local events="$BATS_TEST_TMPDIR/legacy"
+  m2t_select_worktree() { :; }
+  m2t_require_docker() { :; }
+  m2t_vendor_preflight() { :; }
+  m2t_ensure_runner_image() { :; }
+  m2t_select_persistent_environment() { printf 'selection\n' >>"$events"; }
+  m2t_search_prepare() { printf 'guard\n' >>"$events"; return 78; }
+  m2t_ensure_vendor() { touch "$events.mutated"; }
+  m2t_prepare_persistent_database() { touch "$events.mutated"; }
+  m2t_services_ready() { touch "$events.mutated"; }
 
-@test "original GraphQL configuration resumes hygiene only after effect-free cancellation" {
-  local log="$BATS_TEST_TMPDIR/search-cancel"
-  M2T_SCOPE=graphql M2T_SEARCH_ACTION=cancel
-  m2t_search_source_fingerprint() { printf 'sha256:%064d\n' 1; }
-  m2t_search_transition_idle() { printf 'idle\n' >>"$log"; }
-  m2t_search_service() {
-    printf '%s\n' "$1" >>"$log"
-    if [[ $1 == transition-id ]]; then printf '%032d\n' 1; fi
-  }
-  m2t_compose() {
-    case $1 in
-      up) printf 'up\n' >>"$log" ;;
-      exec)
-        [[ $* == *search-cancel-check* ]] || return 99
-        printf 'proof\n' >>"$log"
-        return "${cancel_status:-0}" ;;
-    esac
-  }
-  cancel_status=78 run m2t_search_prepare_transition
+  run m2t_cmd_test dev/tests/integration/testsuite/ExampleTest.php
   [ "$status" -eq 78 ]
-  ! grep -qx cancel "$log"
-  : >"$log"
-  m2t_search_prepare_transition
-  [ "$M2T_SEARCH_ACTION" = keep ]
-  [ -z "$M2T_SEARCH_TRANSITION" ]
-  [ "$(cat "$log")" = $'transition-id\nidle\npre-start\nup\nidle\nproof\nidle\ncancel' ]
+  [ "$(cat "$events")" = $'selection\nguard' ]
+  [ ! -e "$events.mutated" ]
 }

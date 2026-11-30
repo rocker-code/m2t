@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -39,61 +40,34 @@ class SearchDiscoveryTest(unittest.TestCase):
             }},
         }
 
-    def test_profile_precedence(self):
-        cases = (
-            ({}, 'linux/amd64', 'minimum', '128m', 2),
-            ({'M2T_SEARCH_PROFILE': 'auto'}, 'linux/x86_64', 'minimum', '128m', 2),
-            ({'M2T_SEARCH_PROFILE': 'full'}, 'linux/amd64', 'full', '256m', 2),
-            ({'M2T_SEARCH_PROFILE': 'full', 'M2T_SEARCH_HEAP': '1G'}, 'linux/amd64', 'full', '1G', 2),
-            ({'M2T_SEARCH_PROFILE': 'auto'}, 'linux/arm64', 'stock', '512m', None),
-            ({'M2T_SEARCH_PROFILE': 'full'}, 'linux/unknown', 'stock', '512m', None),
-            ({'M2T_SEARCH_PROFILE': '', 'M2T_SEARCH_HEAP': '', 'M2T_SEARCH_IMAGE': ''},
-             'linux/amd64', 'minimum', '128m', 2),
-            ({'M2T_SEARCH_PROFILE': 'ignored', 'M2T_SEARCH_IMAGE': 'custom:latest'},
-             None, 'custom', '512m', None),
-        )
-        for environment, platform, profile, heap, cpus in cases:
-            with self.subTest(environment=environment, platform=platform):
-                settings = search.request(environment, platform)
-                self.assertEqual((settings['profile'], settings['heap'], settings['cpus']), (profile, heap, cpus))
+    def test_minimum_defaults_and_equal_heap_override(self):
+        for platform in ('linux/amd64', 'linux/x86_64'):
+            for environment, heap in (({}, '128m'), ({'M2T_SEARCH_HEAP': ''}, '128m'),
+                                      ({'M2T_SEARCH_HEAP': '1G'}, '1G')):
+                with self.subTest(platform=platform, environment=environment), \
+                        mock.patch.dict(os.environ, environment, clear=True), \
+                        mock.patch.object(search, 'docker', return_value=platform), \
+                        mock.patch.object(search, 'minimum', return_value=(PINNED, self.image)):
+                    result = search.resolve(self.skill)
+                    self.assertEqual(result['reference'], PINNED)
+                    self.assertEqual((result['heap'], result['cpus']), (heap, 2))
+                    self.assertEqual(search.jvm_options(heap), f'-Xms{heap} -Xmx{heap} -XX:ActiveProcessorCount=2')
 
-    def test_legacy_heap_override_does_not_change_other_settings(self):
-        legacy = {'jvm_options': '-XX:+Foo -Xms512m -Xmx512m', 'heap': '512m',
-                  'cpus': None, 'reference': search.STOCK, 'image_id': IMAGE_ID}
-        with mock.patch.object(search, 'docker') as docker:
-            unchanged = search.resolve(self.skill, legacy=legacy, environment={})
-            overridden = search.resolve(self.skill, legacy=legacy, environment={'M2T_SEARCH_HEAP': '142m'})
-            docker.assert_not_called()
-        self.assertEqual(unchanged, {**legacy, 'profile': 'legacy'})
-        self.assertEqual(overridden, {**legacy, 'profile': 'legacy', 'heap': '142m',
-                                      'jvm_options': '-XX:+Foo -Xms142m -Xmx142m'})
-
-    def test_non_amd64_daemon_never_discovers_or_pulls_minimum(self):
-        with mock.patch.object(search, 'docker', return_value='linux/arm64') as docker, \
-                mock.patch.object(search, 'minimum') as minimum, \
-                mock.patch.object(search, 'local_or_pull', return_value=self.image) as stock:
-            resolved = search.resolve(self.skill, environment={})
-            self.assertEqual(resolved['profile'], 'stock')
+    def test_unsupported_daemon_never_discovers_or_pulls_minimum(self):
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(search, 'docker', return_value='linux/arm64') as docker, \
+                mock.patch.object(search, 'minimum') as minimum:
+            with self.assertRaisesRegex(ValueError, 'requires a Linux amd64 Docker server'):
+                search.resolve(self.skill)
             docker.assert_called_once_with('version', '--format', '{{.Server.Os}}/{{.Server.Arch}}', timeout=15)
             minimum.assert_not_called()
-            stock.assert_called_once_with(search.STOCK, allow_pull=True)
-
-    def test_explicit_image_ignores_invalid_selector_and_uses_stock_jvm_contract(self):
-        with mock.patch.object(search, 'docker') as docker, \
-                mock.patch.object(search, 'local_or_pull', return_value=self.image):
-            resolved = search.resolve(self.skill, environment={'M2T_SEARCH_IMAGE': 'custom:3',
-                                                               'M2T_SEARCH_PROFILE': 'invalid',
-                                                               'M2T_SEARCH_HEAP': '799m'})
-            docker.assert_not_called()
-        self.assertEqual(resolved['reference'], 'custom:3')
-        self.assertEqual(resolved['jvm_options'], '-Xms799m -Xmx799m')
-        self.assertIsNone(resolved['cpus'])
 
     def test_invalid_effective_settings_fail_before_any_docker_call(self):
         with mock.patch.object(search, 'docker') as docker:
-            for environment in ({'M2T_SEARCH_PROFILE': 'invalid'}, {'M2T_SEARCH_HEAP': '128m -Xmx2g'}):
-                with self.assertRaisesRegex(ValueError, 'M2T_SEARCH_(PROFILE|HEAP)'):
-                    search.resolve(self.skill, environment=environment)
+            for key, value in (('M2T_SEARCH_PROFILE', 'auto'), ('M2T_SEARCH_IMAGE', 'custom:3'),
+                               ('M2T_SEARCH_HEAP', '128m -Xmx2g'), ('M2T_SEARCH_HEAP', '0')):
+                with mock.patch.dict(os.environ, {key: value}, clear=True), self.assertRaisesRegex(ValueError, key):
+                    search.resolve(self.skill)
             docker.assert_not_called()
 
     def test_clone_build_is_keyed_to_exact_recipe_contents(self):
@@ -128,12 +102,13 @@ class SearchDiscoveryTest(unittest.TestCase):
 
     def test_minimum_mismatch_or_unavailability_never_silently_falls_back(self):
         self.image['Config']['Labels']['m2t.search.recipe-tree'] = 'bad'
-        with mock.patch.object(search, 'docker', return_value='linux/amd64'), \
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(search, 'docker', return_value='linux/amd64'), \
                 mock.patch.object(search, 'local_or_pull', side_effect=[RuntimeError(), self.image]) as fetch, \
                 mock.patch.object(search, 'inspect_image', return_value=self.image):
             for _ in range(2):
                 with self.assertRaisesRegex(ValueError, 'cannot verify Minimum'):
-                    search.resolve(self.skill, environment={})
+                    search.resolve(self.skill)
             self.assertEqual(fetch.call_args_list, [mock.call(search.MINIMUM + ':' + self.version, allow_pull=True)] * 2)
 
 

@@ -106,9 +106,6 @@ php /m2t/bin/m2t-effective-phpunit.php "$ITEST/$config" /m2t/etc/phpunit-integra
   || m2t_die "$M2T_EX_CONFIG" 'integration effective PHPUnit configuration failed'
 m2t_stage_start 'application phase checks'
 m2t_integration_phase_prepare
-if [[ ${M2T_SEARCH_TRANSITION:-} =~ ^[a-f0-9]{32}$ ]] && ((M2T_INTEGRATION_INSTALL_PENDING == 0)); then
-  php /m2t/bin/m2t-integration-search.php reindex
-fi
 m2t_stage_end
 m2t_timing_record application_phases
 rm -f /m2t/out/junit.xml
@@ -127,12 +124,7 @@ if ((status == 0 && junit == 1)) && ! /m2t/bin/m2t-junit-executable /m2t/out/jun
   m2t_error 'PHPUnit discovered zero executable tests; not a successful integration validation'
   status=$M2T_EX_USAGE
 fi
-if ((status == 0)); then
-  if [[ ${M2T_SEARCH_TRANSITION:-} =~ ^[a-f0-9]{32}$ ]] && ((M2T_INTEGRATION_INSTALL_PENDING != 0)); then
-    php /m2t/bin/m2t-integration-search.php verify
-  fi
-  m2t_integration_phase_stage
-fi
+if ((status == 0)); then m2t_integration_phase_stage; fi
 m2t_stage_end "$status"
 m2t_timing_record phpunit "$status"
 rm -f "$SID_FILE"

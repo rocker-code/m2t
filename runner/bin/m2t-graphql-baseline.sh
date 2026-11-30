@@ -56,12 +56,7 @@ baseline_valid() {
 m2t_graphql_capture_baseline() (
   umask 077
   local checksum
-  if [[ -n ${1:-} ]]; then
-    cp -- "$1" "$state/baseline.tmp" || return 1
-  else
-    dbdump >"$state/baseline.tmp" || return 1
-  fi
-  [[ -s $state/baseline.tmp ]] || return 1
+  dbdump >"$state/baseline.tmp" && [[ -s $state/baseline.tmp ]] || return 1
   checksum=$(sha256sum "$state/baseline.tmp") || return
   checksum=${checksum%% *}
   printf '%s  baseline.sql\n' "$checksum" >"$state/baseline.sha256.tmp" &&

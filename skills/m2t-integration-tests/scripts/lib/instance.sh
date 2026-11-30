@@ -83,120 +83,35 @@ m2t_integration_operation() {
 
 # Caller holds admission/scope locks. Never stop an unknown process or allow
 # Compose to replace an old runner before its all-process liveness is checked.
-m2t_graphql_idle() {
+m2t_application_idle() {
   python3 "$M2T_HOME/lib/runtime_environment.py" --idle \
-    --worktree "$M2T_WORKTREE" --scope graphql --job "${M2T_SANDBOX_ID:-}"
+    --worktree "$M2T_WORKTREE" --scope "$1" --job "$2"
+}
+
+m2t_graphql_idle() {
+  m2t_application_idle graphql "${M2T_SANDBOX_ID:-}"
 }
 
 # Runs docker compose for the current instance. Stdin is closed so that no Compose prompt can
 # ever block a run. Needs M2T_INSTANCE, M2T_WORKTREE,
 # M2T_VENDOR_KEY, M2T_VENDOR_VOLUME and M2T_RUNNER_IMAGE.
 m2t_compose() {
-  local extra=()
-  if [[ ${M2T_SEARCH_ACTION:-} == new || ${M2T_SEARCH_ACTION:-} == replace ]]; then
-    extra=(-f "$M2T_TMP/search-compose.json")
-  fi
-  docker compose -p "$M2T_INSTANCE" -f "$M2T_HOME/compose/${M2T_COMPOSE_FILE:-instance.yaml}" "${extra[@]}" "$@" </dev/null
+  docker compose -p "$M2T_INSTANCE" -f "$M2T_HOME/compose/${M2T_COMPOSE_FILE:-instance.yaml}" "$@" </dev/null
 }
 
-# Only persistent test commands use this coordinator. Preview/status, unit
-# and exec keep their original read-only or search-free paths.
+# Only persistent application commands resolve search, including batch resume.
 m2t_search_service() {
   local source=()
   [[ -z $M2T_SOURCE ]] || source=(--source "$M2T_SOURCE")
   (umask 077; python3 "$M2T_HOME/lib/search_service.py" "$1" --state "$(m2t_state_dir)" \
-    --directory "$M2T_TMP" --skill "$M2T_HOME/.." "${source[@]}" \
-    --timeout "$(m2t_startup_timeout)" <<< "$M2T_ENVIRONMENT")
+    --directory "$M2T_TMP" --skill "$M2T_HOME/.." "${source[@]}" <<< "${M2T_ENVIRONMENT:-}")
 }
 
-m2t_search_plan() {
-  M2T_SEARCH_TRANSITION=
-  M2T_SEARCH_EVIDENCE=
-  M2T_SEARCH_ACTION=$(m2t_search_service plan) || return "$?"
-}
-
-m2t_search_transition_idle() {
-  m2t_sql_activity "$M2T_SCOPE" "${M2T_SANDBOX_ID:-}" || return "$?"
-  if [[ $M2T_SCOPE == graphql ]]; then
-    m2t_graphql_idle || return "$?"
-    local live
-    live=$(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
-      --filter label=com.docker.compose.service=http) || return "$M2T_EX_CONFIG"
-    [[ -z $live ]] || return "$M2T_EX_BUSY"
-  else
-    m2t_integration_operation "${1:-idle}"
-  fi
-}
-
-# Reuse the run fingerprint's exclusions and framing; only the digest goes
-# to the runner. The runner additionally verifies its synchronized phase inputs.
-m2t_search_source_fingerprint() (
-  m2t_run_fingerprint_capture "$M2T_WORKTREE" || return "$M2T_EX_CONFIG"
-  if [[ ( $F_IDENTITY != clean && $F_IDENTITY != dirty ) || ! $F_FINGERPRINT =~ ^sha256:[a-f0-9]{64}$ ]]; then
-    m2t_error 'cannot prove the selected GraphQL worktree snapshot for search replacement'
-    return "$M2T_EX_CONFIG"
-  fi
-  printf '%s\n' "$F_FINGERPRINT"
-)
-
-m2t_search_source_unchanged() {
-  local source
-  source=$(m2t_search_source_fingerprint) || return "$?"
-  if [[ $source != "$M2T_SEARCH_SOURCE_FINGERPRINT" ]]; then
-    m2t_error 'selected GraphQL source changed during search replacement; retain the original SQL proof'
-    return "$M2T_EX_CONFIG"
-  fi
-}
-
-m2t_search_graphql_step() {
-  m2t_search_source_unchanged || return "$?"
-  m2t_compose exec -T -e M2T_HTTP_QUIESCED=1 -e "M2T_SEARCH_SOURCE_FINGERPRINT=$M2T_SEARCH_SOURCE_FINGERPRINT" \
-    runner m2t-graphql "$1" "$M2T_SEARCH_TRANSITION"
-}
-
-m2t_search_prepare_transition() {
-  [[ ${M2T_SEARCH_ACTION:-} == replace || ${M2T_SEARCH_ACTION:-} == cancel ]] || return 0
-  M2T_SEARCH_TRANSITION=$(m2t_search_service transition-id) || return "$?"
-  m2t_search_transition_idle pre-start || return "$?"
-  if [[ $M2T_SCOPE == graphql && $M2T_SEARCH_ACTION == replace ]]; then
-    M2T_SEARCH_SOURCE_FINGERPRINT=$(m2t_search_source_fingerprint) || return "$?"
-  fi
-  m2t_search_service pre-start || return "$?"
-  # Prepare only the application runner on the original scope. Never put
-  # legacy search or its future volume into this Compose startup.
-  M2T_SEARCH_ACTION='' m2t_compose up -d --wait --wait-timeout "$(m2t_startup_timeout)" runner \
-    || return "$M2T_EX_SERVICE"
-  m2t_search_transition_idle || return "$?"
-  if [[ $M2T_SEARCH_ACTION == cancel ]]; then
-    m2t_compose exec -T -e M2T_HTTP_QUIESCED=1 runner m2t-graphql search-cancel-check "$M2T_SEARCH_TRANSITION" \
-      || return "$?"
-    m2t_search_transition_idle || return "$?"
-    m2t_search_service cancel || return "$?"
-    M2T_SEARCH_ACTION=keep M2T_SEARCH_TRANSITION=''
-    return 0
-  fi
-  m2t_search_service reserve || return "$?"
-  m2t_compose exec -T -u root runner m2t-sync || return "$?"
-  if [[ $M2T_SCOPE == graphql ]]; then
-    m2t_search_graphql_step search-prove || return "$?"
-    m2t_search_source_unchanged || return "$?"
-  else
-    m2t_compose exec -T runner m2t-integration-search-check || return "$?"
-  fi
-  m2t_search_transition_idle || return "$?"
-  m2t_search_service replace
-}
-
-m2t_search_graphql_reindex() {
-  [[ -n ${M2T_SEARCH_TRANSITION:-} ]] || return 0
-  m2t_search_transition_idle || return "$?"
-  m2t_search_graphql_step search-reindex || return "$?"
-  # Attest the effective backing again after the owned operation, then let
-  # GraphQL publish readiness. An interruption keeps the original SQL proof.
-  M2T_SEARCH_EVIDENCE=$(m2t_search_service check) || return "$?"
-  m2t_search_graphql_step search-commit || return "$?"
-  m2t_search_service finish || return "$?"
-  m2t_run_update search
+m2t_search_prepare() {
+  local settings
+  settings=$(m2t_search_service prepare) || return "$?"
+  IFS=$'\t' read -r M2T_MINIMUM_IMAGE M2T_MINIMUM_HEAP <<<"$settings"
+  export M2T_MINIMUM_IMAGE M2T_MINIMUM_HEAP
 }
 
 m2t_startup_timeout() {
@@ -257,7 +172,6 @@ m2t_services_ready() {
   local started status=0 states='' failed='' amqp_log='' cause=unknown actions=none first_err
   started=$(m2t_clock_ms) || started=''
   first_err="$M2T_TMP/readiness-first.err"
-  m2t_search_prepare_transition || return "$?"
   (m2t_instance_up) 2>"$first_err" || status=$?
   if ((status == M2T_EX_SERVICE)); then
     if ! docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
@@ -303,7 +217,7 @@ m2t_services_ready() {
       m2t_error "services phase failed after $duration; cause: $cause; recovery attempted: $actions"
     fi
   else
-    if [[ -n ${M2T_SEARCH_ACTION:-} ]]; then
+    if [[ -n ${M2T_MINIMUM_IMAGE:-} ]]; then
       M2T_SEARCH_EVIDENCE=$(m2t_search_service check) || return "$?"
       m2t_run_update search
     fi
@@ -320,12 +234,15 @@ m2t_instance_up() {
   local timeout states failed starting
   timeout=$(m2t_startup_timeout) || exit
   local services=()
-  if [[ -n ${M2T_SEARCH_ACTION:-} ]]; then
+  if [[ -n ${M2T_MINIMUM_IMAGE:-} ]]; then
     m2t_search_service start || return "$?"
-    if [[ $M2T_SEARCH_ACTION == keep ]]; then
-      services=(runner amqp)
-      [[ ${M2T_SCOPE:-} != graphql ]] || services+=(valkey)
+    # Never let Compose recreate an existing search container. The other
+    # services retain their normal Compose refresh and AMQP recovery.
+    if ! m2t_compose up -d --no-recreate --wait --wait-timeout "$timeout" search >/dev/null; then
+      return "$M2T_EX_SERVICE"
     fi
+    services=(runner amqp)
+    [[ ${M2T_SCOPE:-} != graphql ]] || services+=(valkey)
   fi
   if m2t_compose up -d --wait --wait-timeout "$timeout" --quiet-pull "${services[@]}" >/dev/null 2>"$M2T_TMP/up.log"; then
     return 0
