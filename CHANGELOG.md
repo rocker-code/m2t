@@ -2,13 +2,17 @@
 
 ## Não lançado
 
+## 0.2.2 — 2026-11-30
+
+Inclui as alterações das versões v0.2.0 e v0.2.1 para a distribuição do OpenSearch Minimum pelo instalador oficial.
+
 ### Corrigido
 
 - O CLI instalado usa o digest de runtime do OpenSearch Minimum gravado no manifesto, em vez de resolver a tag da receita. A prova de release cruza o JUnit nativo e o registro GraphQL com o contêiner saudável e o ID da imagem publicada; cada falha indica qual condição impediu a promoção ([#61](https://github.com/rocker-code/m2t/issues/61)).
 
 ## 0.2.1 — 2026-11-30
 
-Primeira distribuição do OpenSearch Minimum para o M2T instalado. Inclui as alterações da v0.2.0 abaixo.
+As imagens foram publicadas por versão, mas a validação do instalador não foi concluída e o `latest` permaneceu na v0.1.0. Inclui as alterações da v0.2.0 abaixo.
 
 ### Corrigido
 
