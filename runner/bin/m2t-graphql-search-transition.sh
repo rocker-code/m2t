@@ -6,6 +6,16 @@ m2t_graphql_search_pending() {
   [[ -e $state/search-transition || -L $state/search-transition ]]
 }
 
+m2t_graphql_search_cancel_check() {
+  local transition=$1
+  [[ $transition =~ ^[a-f0-9]{32}$ && ${M2T_HTTP_QUIESCED:-} == 1 ]] || return 78
+  [[ -d $state && ! -L $state ]] || return 78
+  ! m2t_graphql_search_pending || return 78
+  [[ ! -e $state/search-transition-$transition && ! -L $state/search-transition-$transition ]] || return 78
+  # Any staging directory may be an interrupted private proof publication.
+  ! compgen -G "$state/.search-proof.*" >/dev/null
+}
+
 m2t_graphql_search_clock() {
   sql -NB -e "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s')"
 }

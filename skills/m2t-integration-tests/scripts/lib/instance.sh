@@ -124,7 +124,7 @@ m2t_search_transition_idle() {
       --filter label=com.docker.compose.service=http) || return "$M2T_EX_CONFIG"
     [[ -z $live ]] || return "$M2T_EX_BUSY"
   else
-    m2t_integration_operation idle
+    m2t_integration_operation "${1:-idle}"
   fi
 }
 
@@ -155,18 +155,26 @@ m2t_search_graphql_step() {
 }
 
 m2t_search_prepare_transition() {
-  [[ ${M2T_SEARCH_ACTION:-} == replace ]] || return 0
+  [[ ${M2T_SEARCH_ACTION:-} == replace || ${M2T_SEARCH_ACTION:-} == cancel ]] || return 0
   M2T_SEARCH_TRANSITION=$(m2t_search_service transition-id) || return "$?"
-  m2t_search_transition_idle || return "$?"
+  m2t_search_transition_idle pre-start || return "$?"
   if [[ $M2T_SCOPE == graphql ]]; then
     M2T_SEARCH_SOURCE_FINGERPRINT=$(m2t_search_source_fingerprint) || return "$?"
   fi
-  m2t_search_service reserve || return "$?"
   # Prepare only the application runner on the original scope. Never put
   # legacy search or its future volume into this Compose startup.
   M2T_SEARCH_ACTION='' m2t_compose up -d --wait --wait-timeout "$(m2t_startup_timeout)" runner \
     || return "$M2T_EX_SERVICE"
   m2t_search_transition_idle || return "$?"
+  if [[ $M2T_SEARCH_ACTION == cancel ]]; then
+    m2t_compose exec -T -e M2T_HTTP_QUIESCED=1 runner m2t-graphql search-cancel-check "$M2T_SEARCH_TRANSITION" \
+      || return "$?"
+    m2t_search_transition_idle || return "$?"
+    m2t_search_service cancel || return "$?"
+    M2T_SEARCH_ACTION=keep M2T_SEARCH_TRANSITION=''
+    return 0
+  fi
+  m2t_search_service reserve || return "$?"
   m2t_compose exec -T -u root runner m2t-sync || return "$?"
   if [[ $M2T_SCOPE == graphql ]]; then
     m2t_search_graphql_step search-prove || return "$?"

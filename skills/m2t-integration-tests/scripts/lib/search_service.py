@@ -12,9 +12,11 @@ import time
 
 sys.dont_write_bytecode = True
 from database_provision import atomic_json, read_private
+from database_sql import empty_schema_identity
 from environment import checked_record, digest, private_directory, record_for
 from search_ownership import (
     DATA, GENERATION_LABEL, POLICY_LABEL, PROFILE_LABEL, RUNTIME_LABEL, inspect, labels_for, legacy_request, observe,
+    private_network,
 )
 from search_runtime import docker, inspect_image, resolve
 
@@ -23,6 +25,9 @@ PROFILE = ('minimum', 'full', 'stock', 'custom', 'legacy')
 
 def select(expected, skill, source, pending=None):
     before = observe(expected)
+    network = before['network_id'] if before else (private_network(expected) or {}).get('Id')
+    if pending and pending['original'] and network != pending['original']['network_id']:
+        raise ValueError('private network changed during the selected search transition')
     inherit = not (os.environ.get('M2T_SEARCH_IMAGE') or os.environ.get('M2T_SEARCH_PROFILE'))
     original = pending['original'] if pending else before
     legacy = legacy_request(original) if inherit else None
@@ -58,7 +63,7 @@ def select(expected, skill, source, pending=None):
             {'scope': expected['digest'], 'runtime': stable['identity'], 'previous': prior_generation}
         )[:32]
         action = 'replace' if before else 'new'
-    return {'expected': expected, 'desired': stable, 'before': before, 'action': action,
+    return {'expected': expected, 'desired': stable, 'before': before, 'action': action, 'network_id': network,
             'transition': pending['id'] if pending else (secrets.token_hex(16) if action == 'replace' else None)}
 
 
@@ -81,6 +86,35 @@ def load_transition(path, expected):
     return pending
 
 
+def bootstrap(plan, state, path, *, admit):
+    expected = plan['expected']
+    receipt = {'version': 1, 'environment': expected['digest'],
+               'database': empty_schema_identity(state, expected),
+               'generation': plan['desired']['generation']}
+    try:
+        saved = json.loads(read_private(path))
+    except FileNotFoundError:
+        if not admit:
+            raise ValueError('missing scoped search bootstrap authority')
+        project = expected['name']
+        volumes = docker('volume', 'ls', '--format', '{{.Name}}', timeout=15).splitlines()
+        if any(name.startswith(project + '_') for name in volumes):
+            raise ValueError('previous application backing without search proof; preserve the selected scope')
+        atomic_json(path, receipt)
+        return
+    if saved != receipt:
+        raise ValueError('scoped search bootstrap no longer matches the owned empty database and image')
+
+
+def retire(path):
+    path.unlink()
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def named_backing(expected, allowed_generations):
     name = expected['name'] + '_search'
     names = docker('volume', 'ls', '--format', '{{.Name}}', timeout=15).splitlines()
@@ -96,12 +130,46 @@ def named_backing(expected, allowed_generations):
     return volume
 
 
+def graphql_state_backing(expected):
+    name = expected['name'] + '_state'
+    backing = inspect('volume', name)
+    wanted = {**labels_for(expected), 'com.docker.compose.volume': 'state'}
+    if (backing.get('Name') != name or backing.get('Driver') != 'local' or backing.get('Scope') != 'local'
+            or backing.get('Options') or not backing.get('CreatedAt') or not backing.get('Mountpoint')
+            or any((backing.get('Labels') or {}).get(key) != value for key, value in wanted.items())):
+        raise ValueError('GraphQL proof backing cannot be verified')
+    return digest(backing)
+
+
+def unchanged_reservation(expected, pending, current):
+    if (not pending or pending['phase'] != 'reserved' or not current
+            or current != pending['original'] or current != pending['before']
+            or not pending.get('application_state')
+            or pending['application_state'] != graphql_state_backing(expected)):
+        raise ValueError('search reservation has possible effects; retain the original proof and backing')
+    generation = (current['backing'] or {}).get('generation')
+    named_backing(expected, {generation} if generation else set())
+    return pending
+
+
+def cancel(plan, path):
+    expected = plan['expected']
+    pending = unchanged_reservation(expected, load_transition(path, expected), observe(expected))
+    if plan['action'] != 'cancel' or pending['id'] != plan['transition']:
+        raise ValueError('search reservation cancellation does not match the selected plan')
+    retire(path)
+    return {**plan, 'action': 'keep', 'transition': None}
+
+
 def replace(plan, path, *, mutate):
     expected, before, wanted = plan['expected'], plan['before'], plan['desired']
     pending = load_transition(path, expected)
     if plan['action'] != 'replace' or (pending and pending['id'] != plan['transition']):
         raise ValueError('replacement lacks selected transition authority')
     current = observe(expected)
+    network = current['network_id'] if current else (private_network(expected) or {}).get('Id')
+    if network != plan.get('network_id'):
+        raise ValueError('private search network changed after preparation')
     if current != before or inspect_image(wanted['reference'])['Id'] != wanted['image_id']:
         raise ValueError('search identity changed after preparation; preserve the selected sandbox')
     if pending:
@@ -127,13 +195,20 @@ def replace(plan, path, *, mutate):
             current['backing']['name'] == volume['Name']) else set()
         if references != allowed:
             raise ValueError('search backing is still referenced outside this transition')
+    application_state = None
+    if expected['identity']['scope'] == 'graphql':
+        application_state = graphql_state_backing(expected)
+        if pending and pending.get('application_state') != application_state:
+            raise ValueError('GraphQL proof backing changed during search replacement')
     receipt = {
         'version': 1, 'environment': expected['digest'], 'id': plan['transition'],
         'original': pending['original'] if pending else current, 'before': current, 'goal': wanted,
         'authorized_generations': sorted(
             {wanted['generation']} | ({volume['Labels'][GENERATION_LABEL]} if volume else set())
         ),
-        'phase': 'removing' if mutate else 'reserved',
+        'application_state': application_state,
+        # A retry never makes a previously mutating journal cancellable.
+        'phase': 'removing' if mutate else pending['phase'] if pending else 'reserved',
     }
     atomic_json(path, receipt)
     if not mutate:
@@ -183,6 +258,8 @@ def attest(plan):
     current = observe(plan['expected'])
     if not current:
         raise ValueError('search container missing after Compose startup')
+    if plan.get('network_id') and current['network_id'] != plan['network_id']:
+        raise ValueError('private search network changed during startup')
     if plan['action'] == 'keep':
         if current != plan['before']:
             raise ValueError('search container, image, network or mounts changed during reuse')
@@ -228,7 +305,7 @@ def evidence(plan, current=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('operation', choices=('plan', 'identity', 'transition-id', 'reserve', 'replace', 'start', 'check', 'finish'))
+    parser.add_argument('operation', choices=('plan', 'identity', 'transition-id', 'reserve', 'replace', 'cancel', 'start', 'check', 'finish'))
     parser.add_argument('--state', type=Path, required=True)
     parser.add_argument('--directory', type=Path, required=True)
     parser.add_argument('--skill', type=Path, required=True)
@@ -247,6 +324,7 @@ def main():
         checked_record(project / 'ownership.json', expected)
         plan_path = args.directory / 'search-plan.json'
         transition_path = project / 'search-transition.json'
+        bootstrap_path = project / 'search-bootstrap.json'
         if args.operation in ('plan', 'identity'):
             pending = load_transition(transition_path, expected)
             plan = select(expected, args.skill, args.source, pending)
@@ -256,13 +334,19 @@ def main():
                     report['pending_transition'] = pending['id']
                 print(json.dumps(report, sort_keys=True))
                 return 0
+            if expected['identity']['scope'] == 'graphql' and pending and pending['phase'] == 'reserved':
+                original = select(expected, args.skill, args.source)
+                if original['action'] == 'keep':
+                    unchanged_reservation(expected, pending, original['before'])
+                    plan = {**original, 'action': 'cancel', 'transition': pending['id']}
             if plan['action'] == 'new':
                 volume = named_backing(expected, {plan['desired']['generation']})
                 if volume and docker('ps', '-aq', '--no-trunc', '--filter',
                                      'volume=' + volume['Name'], timeout=15):
                     raise ValueError('managed search bootstrap volume is externally referenced')
+                bootstrap(plan, args.state, bootstrap_path, admit=True)
             plan_path.write_text(json.dumps(plan))
-            if plan['action'] != 'keep':
+            if plan['action'] in ('new', 'replace'):
                 (args.directory / 'search-compose.json').write_text(json.dumps(overlay(plan)))
             print(plan['action'])
         else:
@@ -270,11 +354,13 @@ def main():
             if plan['expected'] != expected:
                 raise ValueError('search plan no longer matches the selected scope')
             if args.operation == 'transition-id':
-                if plan['action'] != 'replace':
-                    raise ValueError('selected search does not require replacement')
+                if plan['action'] not in ('replace', 'cancel'):
+                    raise ValueError('selected search does not have a transition')
                 print(plan['transition'])
             elif args.operation in ('reserve', 'replace'):
                 replace(plan, transition_path, mutate=args.operation == 'replace')
+            elif args.operation == 'cancel':
+                plan_path.write_text(json.dumps(cancel(plan, transition_path)))
             elif args.operation == 'finish':
                 pending = load_transition(transition_path, expected)
                 if not pending or pending['phase'] != 'replacing' or (
@@ -282,20 +368,26 @@ def main():
                     ):
                     raise ValueError('search materialization does not match the pending replacement')
                 ready(plan, args.timeout)
-                transition_path.unlink()
-                fd = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
+                retire(transition_path)
             elif args.operation == 'start':
+                current = observe(expected)
+                network = current['network_id'] if current else (private_network(expected) or {}).get('Id')
+                if network != plan['network_id']:
+                    raise ValueError('private search network changed before Compose startup')
+                if plan['action'] == 'new':
+                    if current:
+                        raise ValueError('search appeared after fresh-scope admission; re-plan the selection')
+                    volume = named_backing(expected, {plan['desired']['generation']})
+                    if volume and docker('ps', '-aq', '--no-trunc', '--filter',
+                                         'volume=' + volume['Name'], timeout=15):
+                        raise ValueError('managed search bootstrap volume is externally referenced')
+                    bootstrap(plan, args.state, bootstrap_path, admit=False)
                 if plan['action'] == 'replace':
                     pending = load_transition(transition_path, expected)
                     if not pending or pending['phase'] != 'replacing' or (
                         pending['id'] != plan['transition'] or pending['goal'] != plan['desired']
                     ):
                         raise ValueError('replacement was not authorized by the scoped transition')
-                    current = observe(expected)
                     if current and (not current_matches(current, plan['desired']) or
                                     current['runtime'] != plan['desired']['identity'] or not current['backing'] or
                                     current['backing']['generation'] != plan['desired']['generation']):
@@ -310,8 +402,20 @@ def main():
                 elif inspect_image(plan['desired']['reference'])['Id'] != plan['desired']['image_id']:
                     raise ValueError('resolved search image changed before Compose startup')
             else:
-                print(json.dumps(evidence(plan, ready(plan, args.timeout)), sort_keys=True))
+                current = ready(plan, args.timeout)
+                if plan['action'] == 'new' or bootstrap_path.exists() or bootstrap_path.is_symlink():
+                    # Interrupted first readiness can be adopted after attesting
+                    # the actual container. Never retain cold-start authority
+                    # once the application can write its schema.
+                    saved = json.loads(read_private(bootstrap_path))
+                    if not current['backing'] or saved['generation'] != current['backing']['generation']:
+                        raise ValueError('unexpected search bootstrap provenance at readiness')
+                    retire(bootstrap_path)
+                print(json.dumps(evidence(plan, current), sort_keys=True))
         return 0
+    except BlockingIOError:
+        print("m2t: selected sandbox still has active database or application work", file=sys.stderr)
+        return 73
     except (TimeoutError, subprocess.TimeoutExpired):
         print('m2t: search did not become healthy; use M2T_SEARCH_PROFILE=full or a compatible M2T_SEARCH_IMAGE', file=sys.stderr)
         return 69

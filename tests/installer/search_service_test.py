@@ -20,10 +20,13 @@ class SearchServiceTest(TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.journal = Path(self.tmp.name) / 'transition.json'
-        self.before = {'reference': 'legacy:3', 'image_id': 'sha256:' + '4' * 64,
+        backing = mock.patch.object(search, 'graphql_state_backing', return_value='same-state')
+        self.state_backing = backing.start()
+        self.addCleanup(backing.stop)
+        self.before = {'network_id': '8' * 64, 'reference': 'legacy:3', 'image_id': 'sha256:' + '4' * 64,
                        'container_id': '5' * 64, 'resources': {}, 'backing': None, 'mounts': []}
         self.plan = {'expected': EXPECTED, 'before': self.before, 'desired': WANTED,
-                     'transition': '6' * 32, 'action': 'replace'}
+                     'transition': '6' * 32, 'action': 'replace', 'network_id': '8' * 64}
 
     def test_overlay_changes_only_selected_search_and_has_no_network_exposure(self):
         config = search.overlay(self.plan)
@@ -70,3 +73,55 @@ class SearchServiceTest(TestCase):
             observe.return_value = {**self.before, 'container_id': 'different'}
             with self.assertRaisesRegex(ValueError, 'changed during reuse'):
                 search.attest(self.plan)
+
+    def test_missing_search_requires_owned_empty_database_without_stale_backing(self):
+        plan = {**self.plan, 'before': None, 'action': 'new'}
+        with mock.patch.object(search, 'empty_schema_identity', side_effect=ValueError('installed database')), \
+             mock.patch.object(search, 'docker') as docker:
+            with self.assertRaisesRegex(ValueError, 'installed database'):
+                search.bootstrap(plan, Path('/state'), self.journal, admit=True)
+            self.assertFalse(self.journal.exists())
+            docker.assert_not_called()
+        with mock.patch.object(search, 'empty_schema_identity', return_value='owned-empty') as proof, \
+             mock.patch.object(search, 'docker', return_value=EXPECTED['name'] + '_state') as docker:
+            with self.assertRaisesRegex(ValueError, 'previous application backing'):
+                search.bootstrap(plan, Path('/state'), self.journal, admit=True)
+            self.assertFalse(self.journal.exists())
+            docker.return_value = ''
+            search.bootstrap(plan, Path('/state'), self.journal, admit=True)
+            search.bootstrap(plan, Path('/state'), self.journal, admit=False)
+            proof.return_value = 'different-empty'
+            with self.assertRaisesRegex(ValueError, 'no longer matches'):
+                search.bootstrap(plan, Path('/state'), self.journal, admit=False)
+
+    def test_original_state_reservation_can_cancel_but_not_after_mutation_intent(self):
+        with mock.patch.object(search, 'observe', return_value=self.before), \
+             mock.patch.object(search, 'named_backing', return_value=None), \
+             mock.patch.object(search, 'inspect_image', return_value={'Id': WANTED['image_id']}), \
+             mock.patch.object(search, 'docker') as docker:
+            search.replace(self.plan, self.journal, mutate=False)
+            cancel = {**self.plan, 'action': 'cancel'}
+            self.state_backing.return_value = 'different-state'
+            with self.assertRaisesRegex(ValueError, 'possible effects'):
+                search.cancel(cancel, self.journal)
+            self.assertTrue(self.journal.exists())
+            self.state_backing.return_value = 'same-state'
+            self.assertEqual(search.cancel(cancel, self.journal)['action'], 'keep')
+            self.assertFalse(self.journal.exists())
+            docker.assert_not_called()
+            search.replace(self.plan, self.journal, mutate=False)
+            pending = search.load_transition(self.journal, EXPECTED)
+            search.atomic_json(self.journal, {**pending, 'phase': 'removing'})
+            search.replace(self.plan, self.journal, mutate=False)
+            self.assertEqual(search.load_transition(self.journal, EXPECTED)['phase'], 'removing')
+            with self.assertRaisesRegex(ValueError, 'possible effects'):
+                search.cancel(cancel, self.journal)
+            self.assertTrue(self.journal.exists())
+
+    def test_missing_container_still_checks_network_before_resolving_images(self):
+        with mock.patch.object(search, 'observe', return_value=None), \
+             mock.patch.object(search, 'private_network', side_effect=ValueError('foreign peer')), \
+             mock.patch.object(search, 'resolve') as resolve:
+            with self.assertRaisesRegex(ValueError, 'foreign peer'):
+                search.select(EXPECTED, Path('/fixture'), None)
+            resolve.assert_not_called()

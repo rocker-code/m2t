@@ -51,43 +51,60 @@ def candidates(project):
     return next(iter(selected), None)
 
 
-def verify_network(expected, container, wanted):
+def private_network(expected, search_id=None):
     project = expected['name']
-    identifier = container['Id']
-    host = container['HostConfig']
-    settings = container['NetworkSettings']
     name = project + '_default'
-    networks = settings['Networks']
-    if (host.get('PortBindings') or host.get('PublishAllPorts')
-            or any((settings.get('Ports') or {}).values()) or host.get('NetworkMode') != name
-            or set(networks) != {name} or host.get('Links')):
-        raise ValueError('search is attached outside its private network or publishes a host port')
-    network = inspect('network', name)
+    listed = docker('network', 'ls', '--no-trunc', '--format', '{{.ID}} {{.Name}}',
+                    '--filter', 'name=^' + name + '$', timeout=15).splitlines()
+    if not listed and search_id is None:
+        return None
+    if len(listed) != 1:
+        raise ValueError('selected private search network is missing or ambiguous')
+    identifier, listed_name = listed[0].split(' ', 1)
+    network = inspect('network', identifier)
+    wanted = labels_for(expected)
     verify_labels(network.get('Labels') or {}, {**wanted, 'com.docker.compose.network': 'default'})
-    endpoint = networks[name]
-    # A never-started Compose container has a declared network but no
-    # allocated endpoint yet. Verify the actual network and configured name
-    # now; running readiness must attest its exact attached endpoint.
-    pending_endpoint = container['State'].get('Status') == 'created' and not endpoint.get('NetworkID')
-    if (network.get('Name') != name or network.get('Driver') != 'bridge'
-            or network.get('Scope') != 'local'
-            or (not pending_endpoint and endpoint.get('NetworkID') != network['Id'])
-            or (expected['identity']['scope'] == 'graphql' and not network.get('Internal'))):
+    if (listed_name != name or network.get('Name') != name or network.get('Id') != identifier
+            or network.get('Driver') != 'bridge' or network.get('Scope') != 'local'
+            or network.get('Internal') is not (expected['identity']['scope'] == 'graphql')
+            or network.get('Ingress') or network.get('Options')):
         raise ValueError('search network identity or driver is incompatible')
-    attached = network.get('Containers') or {}
-    if container['State']['Running'] and (identifier not in attached or not endpoint.get('EndpointID')
-            or endpoint['EndpointID'] != attached[identifier].get('EndpointID')):
-        raise ValueError('running search endpoint identity cannot be verified')
-    for peer in attached:
-        if peer == identifier:
+    for peer, endpoint in (network.get('Containers') or {}).items():
+        if peer == search_id:
             continue
         other = inspect('container', peer)
         other_labels = other['Config'].get('Labels') or {}
         verify_labels(other_labels, wanted)
         service = other_labels.get('com.docker.compose.service')
+        attached = other['NetworkSettings']['Networks'].get(name) or {}
         if (other['Id'] != peer or service not in SERVICES[expected['identity']['scope']] - {'search'}
-                or other.get('Name') != f'/{project}-{service}-1'):
+                or other.get('Name') != f'/{project}-{service}-1'
+                or attached.get('NetworkID') != identifier or not endpoint.get('EndpointID')
+                or attached.get('EndpointID') != endpoint['EndpointID']):
             raise ValueError('search network has an unexpected peer')
+    return network
+
+
+def verify_network(expected, container):
+    identifier = container['Id']
+    host = container['HostConfig']
+    settings = container['NetworkSettings']
+    name = expected['name'] + '_default'
+    networks = settings['Networks']
+    if (host.get('PortBindings') or host.get('PublishAllPorts')
+            or any((settings.get('Ports') or {}).values()) or host.get('NetworkMode') != name
+            or set(networks) != {name} or host.get('Links')):
+        raise ValueError('search is attached outside its private network or publishes a host port')
+    network = private_network(expected, identifier)
+    endpoint = networks[name]
+    # A never-started Compose container has a declared network but no endpoint.
+    pending_endpoint = container['State'].get('Status') == 'created' and not endpoint.get('NetworkID')
+    if not pending_endpoint and endpoint.get('NetworkID') != network['Id']:
+        raise ValueError('search network identity or driver is incompatible')
+    attached = network.get('Containers') or {}
+    if container['State']['Running'] and (identifier not in attached or not endpoint.get('EndpointID')
+            or endpoint['EndpointID'] != attached[identifier].get('EndpointID')):
+        raise ValueError('running search endpoint identity cannot be verified')
     return network['Id']
 
 
@@ -133,7 +150,7 @@ def observe(expected):
     verify_labels(labels, {**wanted, 'com.docker.compose.service': 'search'})
     if container.get('Name') != f'/{project}-search-1' or container.get('Id') != identifier:
         raise ValueError('search container name or immutable identity mismatch')
-    network = verify_network(expected, container, wanted)
+    network = verify_network(expected, container)
     image_id = container['Image']
     reference = config.get('Image')
     if not isinstance(reference, str) or not reference or not re.fullmatch(DIGEST, image_id):

@@ -55,6 +55,33 @@ class SearchOwnershipTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'conflicting ownership labels'):
                 self.observation()
 
+    def test_existing_network_without_search_checks_exact_peers_and_config(self):
+        network_id = '9' * 64
+        name = PROJECT + '_default'
+        network = {
+            'Id': network_id, 'Name': name, 'Internal': True, 'Scope': 'local', 'Driver': 'bridge',
+            'Labels': {**self.labels, 'com.docker.compose.network': 'default'},
+            'Containers': {CID: {'EndpointID': 'endpoint'}}
+        }
+        runner = {
+            'Id': CID, 'Name': f'/{PROJECT}-runner-1',
+            'Config': {'Labels': {**self.labels, 'com.docker.compose.service': 'runner'}},
+            'NetworkSettings': {'Networks': {name: {'NetworkID': network_id, 'EndpointID': 'endpoint'}}}
+        }
+        with mock.patch.object(ownership, 'docker', return_value=network_id + ' ' + name) as listing, \
+             mock.patch.object(ownership, 'inspect', side_effect=lambda kind, _: network if kind == 'network' else runner):
+            self.assertEqual(ownership.private_network(EXPECTED)['Id'], network_id)
+            network['Internal'] = False
+            with self.assertRaisesRegex(ValueError, 'network identity or driver'):
+                ownership.private_network(EXPECTED)
+            network['Internal'] = True
+            runner['Config']['Labels']['m2t.sandbox-id'] = 'other'
+            with self.assertRaisesRegex(ValueError, 'conflicting ownership labels'):
+                ownership.private_network(EXPECTED)
+            listing.return_value = (network_id + ' ' + name + '\n') * 2
+            with self.assertRaisesRegex(ValueError, 'missing or ambiguous'):
+                ownership.private_network(EXPECTED)
+
     def test_same_literal_tag_with_moved_content_cannot_adopt(self):
         existing = {
             'reference': 'opensearchproject/opensearch:3', 'policy': None, 'image_id': IMAGE,

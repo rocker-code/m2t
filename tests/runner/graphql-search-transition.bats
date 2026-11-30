@@ -73,3 +73,19 @@ step() {
   [[ $(cat "$state/phase") == PREPARING ]]
   [[ $(sha256sum "$state/search-transition/original.sql") == "$original" ]]
 }
+
+@test "reservation cancellation requires quiescence and no active, staged or completed runner proof" {
+  m2t_graphql_search_cancel_check "$id"
+  M2T_HTTP_QUIESCED=0 run m2t_graphql_search_cancel_check "$id"
+  [ "$status" -eq 78 ]
+  mkdir "$state/.search-proof.partial"
+  run m2t_graphql_search_cancel_check "$id"
+  [ "$status" -ne 0 ]
+  rmdir "$state/.search-proof.partial"
+  step search-prove
+  run m2t_graphql_search_cancel_check "$id"
+  [ "$status" -eq 78 ]
+  mv "$state/search-transition" "$state/search-transition-$id"
+  run m2t_graphql_search_cancel_check "$id"
+  [ "$status" -eq 78 ]
+}
