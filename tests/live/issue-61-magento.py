@@ -568,7 +568,7 @@ def read_db(runner, query=None):
     if query:
         return docker("exec", runner, "sh", "-ec", f'{client}mariadb {connect} -N -B -e "$1"', "probe", query)
     payload = docker("exec", runner, "sh", "-ec",
-                     f"{client}mariadb-dump {connect} --single-transaction --skip-dump-date --triggers --routines")
+                     f"{client}mariadb-dump {connect} --single-transaction --skip-dump-date --order-by-primary --triggers --routines")
     require(bool(payload), "Missing selected database contents")
     return hashlib.sha256(payload.encode()).hexdigest()
 
@@ -601,13 +601,25 @@ def measured_graphql(lab, binary, fixture, phase, images):
     return cid, runner
 
 
+def canonical_mounts(mounts):
+    # Docker can serialize its mount map in a different order on each inspect.
+    require(isinstance(mounts, list), "Invalid Docker mount list")
+    require(all(isinstance(mount, dict) and isinstance(mount.get("Type"), str)
+                and isinstance(mount.get("Destination"), str) and mount["Destination"].startswith("/")
+                and isinstance(mount.get("Source"), str) and type(mount.get("RW")) is bool
+                for mount in mounts), "Invalid Docker mount entry")
+    require(len({mount["Destination"] for mount in mounts}) == len(mounts), "Duplicate Docker mount destination")
+    return sorted(mounts, key=lambda mount: (mount["Destination"], mount["Source"]))
+
+
 def topology(fixture, scope):
     view = {}
     for cid in selected(fixture, scope):
         item = inspect(cid)
         state = item["State"]
-        view[cid] = (item["Name"], item["Image"], item["Mounts"], item["NetworkSettings"]["Networks"],
-                     state["Running"], state["StartedAt"], state["FinishedAt"], item["RestartCount"])
+        view[cid] = (item["Name"], item["Image"], canonical_mounts(item["Mounts"]),
+                     item["NetworkSettings"]["Networks"], state["Running"], state["StartedAt"],
+                     state["FinishedAt"], item["RestartCount"])
     return view
 
 
@@ -817,18 +829,18 @@ def prove(lab, fixture, base_fixture):
         output = cli(lab, "legacy-refusal", current, base_fixture, "graphql", "--adapter", "rancho",
                      "--sandbox-id", JOB, PRODUCT, "--filter", "testSearch", expected=78)
         refused = verified_legacy_refusal(lab, current, base_fixture, output)
-        require(legacy_view == topology(base_fixture, "graphql")
-                and legacy_identity == read_db(full_runner, "SELECT DATABASE()")
-                and legacy_db == read_db(full_runner),
-                "Legacy selected runtime or database changed after refusal")
+        require(legacy_view == topology(base_fixture, "graphql"), "legacy-refusal: topology_changed")
+        require(legacy_identity == read_db(full_runner, "SELECT DATABASE()"), "legacy-refusal: database_identity_changed")
+        require(legacy_db == read_db(full_runner), "legacy-refusal: database_dump_changed")
         scoped_down(lab, "legacy-down", current, base_fixture, full_search, neighbor=neighbor)
         recreated, new_runner, _, _ = native(lab, current, base_fixture, "minimum-recreated", "graphql",
                                                PRODUCT, "testSearch", GRAPHQL_CASES, images, heap=192)
         require(recreated != full_search and new_runner != full_runner, "Expected fresh Minimum after scoped down")
         graphql_ready(new_runner)
         cli(lab, "recreated-reset", current, base_fixture, "reset", "--scope", "graphql", "--sandbox-id", JOB)
-        require(not selected(base_fixture, "graphql") and neighbor == topology(fixture, "integration")
-                and neighbor_db == read_db(runner), "Scoped reset removed the neighbor or changed its data/access")
+        require(not selected(base_fixture, "graphql"), "recreated-reset: selected_containers_remain")
+        require(neighbor == topology(fixture, "integration"), "recreated-reset: neighbor_topology_changed")
+        require(neighbor_db == read_db(runner), "recreated-reset: neighbor_database_dump_changed")
         describe(stage="scoped-recreation", refusal_run_id=refused, legacy_exit=78, stopped_full_unchanged=True,
                  recreated_heap_mib=192, neighbor_unchanged=True)
 
