@@ -177,7 +177,7 @@ def cli(lab, label, binary, fixture, *args, legacy=False, expected=0, heap=128):
     with log.open("wb") as output:
         proc = subprocess.run([binary, "--worktree", fixture, *args], env=env, stdout=output,
                               stderr=subprocess.STDOUT, timeout=1200)
-    output = log.read_text(errors="replace")
+    output = log.read_bytes().decode(errors="replace")
     if proc.returncode != expected and args[0] in ("test", "graphql"):
         native_failure(label, binary, fixture, args[0], output, proc.returncode)
     require(proc.returncode == expected, f"{label}: exit {proc.returncode}, expected {expected}")
@@ -415,13 +415,31 @@ def native_failure(label, binary, fixture, entrypoint, output, status):
         pass  # The original command status remains authoritative.
 
 
-def receipt(lab, binary, fixture, tag, run, expected):
+def receipt(lab, binary, fixture, tag, run, expected, scope):
     record = json.loads(cli(lab, f"{tag}-record", binary, fixture, "runs", "show", run, "--json"))
-    require(record["run_id"] == run and record["terminal"] and record["exit_code"] == expected
-            and record["code"]["head"] == FIXTURE_SHA and record["code"]["worktree"] == str(fixture),
+    require(record["run_id"] == run and record["terminal"] is True and record["exit_code"] == expected
+            and record["kind"] == scope and record["code"]["head"] == FIXTURE_SHA
+            and record["code"]["worktree"] == str(fixture)
+            and (scope != "graphql" or record["process"]["sandbox_id"] == JOB),
             f"{tag}: invalid terminal run identity or status")
     cli(lab, f"{tag}-verify", binary, fixture, "runs", "verify", run)
     return record
+
+
+def native_attribution(tag, record, fingerprint_output, runner_image):
+    # runs fingerprint emits one digest followed by an LF. Never strip generic whitespace
+    # or accept an extra line from the combined CLI output.
+    fingerprint = fingerprint_output.removesuffix("\n")
+    require(re.fullmatch(r"sha256:[0-9a-f]{64}", fingerprint), f"{tag}: invalid CLI fingerprint output")
+    require(record["state"] == "passed", f"{tag}: run receipt did not report passed")
+    code = record["code"]
+    require(code["identity"] == "clean", f"{tag}: source receipt did not attest clean input")
+    require(code["fingerprint"] == code["fingerprint_after_snapshot"],
+            f"{tag}: run source fingerprint changed during snapshot or is unavailable")
+    require(fingerprint == code["fingerprint"], f"{tag}: current fingerprint differs from the verified run")
+    require(record["environment"]["runner_image_id"] == runner_image,
+            f"{tag}: verified run used an unexpected runner image")
+    return fingerprint
 
 
 def native(lab, binary, fixture, tag, scope, selection, filter_by, cases, images, *,
@@ -436,16 +454,14 @@ def native(lab, binary, fixture, tag, scope, selection, filter_by, cases, images
         if stop_sample is not None:
             stop_sample.set()
     rid = run_id(output)
-    record = receipt(lab, binary, fixture, tag, rid, 0)
+    record = receipt(lab, binary, fixture, tag, rid, 0, scope)
     report_dir = Path(os.environ["XDG_STATE_HOME"]) / "m2t" / "runs" / rid
-    fingerprint = cli(lab, f"{tag}-fingerprint", binary, fixture, "runs", "fingerprint", "--run", rid)
-    require(record["state"] == "passed" and record["code"]["identity"] == "clean"
-            and fingerprint == record["code"]["fingerprint"] == record["code"]["fingerprint_after_snapshot"]
-            and re.fullmatch(r"sha256:[0-9a-f]{64}", fingerprint)
-            and record["environment"]["runner_image_id"] == images["runner"],
-            f"{tag}: source fingerprint/runner attribution failed")
+    fingerprint_output = cli(lab, f"{tag}-fingerprint", binary, fixture, "runs", "fingerprint", "--run", rid)
+    fingerprint = native_attribution(tag, record, fingerprint_output, images["runner"])
+    captured_junit = report_dir / "junit.xml"
+    require(junit.is_file() and captured_junit.is_file(), f"{tag}: exported or verified JUnit missing")
     data = junit.read_bytes()
-    require(data == (report_dir / "junit.xml").read_bytes(), f"{tag}: JUnit differs from verified capture")
+    require(data == captured_junit.read_bytes(), f"{tag}: JUnit differs from verified capture")
     tests = ET.fromstring(data).findall(".//testcase")
     names = {test.get("name") for test in tests}
     require(tests and names == cases and all(test.find(outcome) is None for test in tests
@@ -530,6 +546,19 @@ def scoped_down(lab, label, binary, fixture, cid, *, neighbor):
     require(not selected(fixture, "graphql"), "Scoped down left selected containers")
 
 
+def verified_legacy_refusal(lab, binary, fixture, output):
+    rid = run_id(output)
+    receipt(lab, binary, fixture, "legacy-refusal", rid, 78, "graphql")
+    # After the run ID is announced, m2t writes diagnostics only to the private run log.
+    log = Path(os.environ["XDG_STATE_HOME"]) / "m2t" / "runs" / rid / "output.log"
+    require(log.is_file() and not log.is_symlink(), "Verified legacy refusal log missing")
+    diagnostic = log.read_text(errors="replace")
+    require("search image is legacy" in diagnostic
+            and f"--scope graphql --sandbox-id {JOB} --dry-run" in diagnostic,
+            "Verified legacy refusal lacks the expected scoped recreation diagnostic")
+    return rid
+
+
 def prove(lab, fixture, base_fixture):
     images = json.loads((lab / "images.json").read_text())
     auth = json.loads(os.environ.pop("COMPOSER_AUTH", "null"))
@@ -584,11 +613,9 @@ def prove(lab, fixture, base_fixture):
         legacy_db = read_db(full_runner)
         output = cli(lab, "legacy-refusal", current, base_fixture, "graphql", "--adapter", "rancho",
                      "--sandbox-id", JOB, PRODUCT, "--filter", "testSearch", expected=78)
-        refused = run_id(output)
-        receipt(lab, current, base_fixture, "legacy-refusal", refused, 78)
-        require("search image is legacy" in output and f"--scope graphql --sandbox-id {JOB} --dry-run" in output
-                and legacy_view == topology(base_fixture, "graphql") and legacy_db == read_db(full_runner),
-                "Legacy refusal diagnostic or preservation check failed")
+        refused = verified_legacy_refusal(lab, current, base_fixture, output)
+        require(legacy_view == topology(base_fixture, "graphql") and legacy_db == read_db(full_runner),
+                "Legacy selected runtime or database changed after refusal")
         scoped_down(lab, "legacy-down", current, base_fixture, full_search, neighbor=neighbor)
         recreated, new_runner, _, _ = native(lab, current, base_fixture, "minimum-recreated", "graphql",
                                                PRODUCT, "testSearch", GRAPHQL_CASES, images, heap=192)
