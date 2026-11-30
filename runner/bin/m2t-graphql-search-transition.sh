@@ -16,6 +16,22 @@ m2t_graphql_search_cancel_check() {
   ! compgen -G "$state/.search-proof.*" >/dev/null
 }
 
+# #60 dumps are intentionally byte-compatible with existing baselines and
+# omit events. Certify that omitted object class separately on the target DB,
+# using the already verified scoped account (ALL on its schema).
+m2t_graphql_search_no_events() {
+  local events
+  events=$(sql -NB -e 'SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()') || return 78
+  if [[ $events != 0 ]]; then
+    m2t_error 'GraphQL search transition cannot attest database events omitted by the baseline dump'
+    return 78
+  fi
+}
+
+m2t_graphql_search_dump() {
+  m2t_graphql_search_no_events && dbdump > "$1" && m2t_graphql_search_no_events
+}
+
 m2t_graphql_search_clock() {
   sql -NB -e "SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s')"
 }
@@ -89,7 +105,9 @@ m2t_graphql_search_transition() (
     [[ $intent == search-prove && $(cat "$state/phase") == READY ]] || return 78
     baseline_valid
     m2t_graphql_verify_application
+    m2t_graphql_search_no_events
     clean_state
+    m2t_graphql_search_no_events
     observation=$(m2t_graphql_search_observe valid)
     staging=$(mktemp -d "$state/.search-proof.XXXXXXXX")
     cp -- "$state/baseline.sql" "$staging/original.sql"
@@ -114,7 +132,7 @@ m2t_graphql_search_transition() (
     if ($old["stores"]!==$live["stores"] || $old["state_id"]!==$live["state_id"]) exit(78);
   ' "$dir/observation" "$observation"
   m2t_graphql_search_window close "$dir"
-  dbdump > "$dir/live.sql"
+  m2t_graphql_search_dump "$dir/live.sql"
   php /m2t/bin/m2t-search-sql-proof.php partial "$dir/original.sql" "$dir/live.sql" \
     "$dir/proof.json" "$dir/windows.json"
   mark PREPARING
@@ -122,7 +140,7 @@ m2t_graphql_search_transition() (
   m2t_graphql_search_window open "$dir"
   php -d memory_limit=4G /m2t/bin/m2t-catalogsearch-reindex.php reindex "$src" partial >/dev/null
   m2t_graphql_search_window close "$dir"
-  dbdump > "$dir/live.sql"
+  m2t_graphql_search_dump "$dir/live.sql"
   php /m2t/bin/m2t-search-sql-proof.php complete "$dir/original.sql" "$dir/live.sql" \
     "$dir/proof.json" "$dir/windows.json"
   m2t_graphql_modes_valid
@@ -134,6 +152,7 @@ m2t_graphql_search_transition() (
   m2t_graphql_capture_baseline "$dir/live.sql"
   m2t_graphql_verify_application
   clean_state
+  m2t_graphql_search_no_events
   printf '%s\n' "$transition" > "$dir/complete"
   sync -f "$dir"
 )
@@ -150,5 +169,5 @@ m2t_graphql_search_commit() {
   m2t_graphql_verify_application &&
     (cd "$evidence" && sha256sum --quiet -c SHA256SUMS) &&
     cmp -s "$evidence/authority" <(m2t_graphql_search_input "$transition") &&
-    baseline_valid && clean_state && mark READY
+    baseline_valid && m2t_graphql_search_no_events && clean_state && m2t_graphql_search_no_events && mark READY
 }

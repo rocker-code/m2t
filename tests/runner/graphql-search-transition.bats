@@ -18,7 +18,13 @@ m2t_graphql_verify_application() { :; }
 m2t_graphql_search_observe() { printf '{"stores":[1],"state_id":1,"status":"valid"}\n'; }
 render_env() { :; }
 mark() { printf '%s\n' "$1" > "$state/phase"; }
-sql() { cat "$state/clock"; }
+sql() {
+    if [[ $* == *information_schema.EVENTS* ]]; then
+        if [[ -f $state/events ]]; then cat "$state/events"; else printf '0\n'; fi
+    else
+        cat "$state/clock"
+    fi
+}
 clean_state() { cmp -s "$state/baseline.sql" "$state/live"; }
 m2t-search-digest() { printf '%064d\n' 3; }
 curl() { printf '[{"alias":"m2t_functional_product_1","index":"m2t_functional_product_1_v1"}]\n'; }
@@ -27,6 +33,7 @@ php() {
         sed -i -e "s/'working','2026-11-30 03:00:01'/'valid','2026-11-30 03:11:00'/" \
                -e "s/13,NULL,1,1,1,-1,'2026-11-30 01:00:00'/13,NULL,1,1,1,0,'2026-11-30 03:11:00'/" "$state/live"
         printf '2026-11-30 03:12:00\n' > "$state/clock"
+        if [[ ${ADD_EVENT_DURING_REINDEX:-0} == 1 ]]; then printf '1\n' > "$state/events"; fi
     else
         command php "$@"
     fi
@@ -88,4 +95,32 @@ step() {
   mv "$state/search-transition" "$state/search-transition-$id"
   run m2t_graphql_search_cancel_check "$id"
   [ "$status" -eq 78 ]
+}
+
+@test "legacy dump with live omitted events cannot authorize search mutation or reindex retry" {
+  printf '1\n' > "$state/events"
+  run step search-prove
+  [ "$status" -eq 78 ]
+  [[ $output == *"cannot attest database events"* ]]
+  [[ $(cat "$state/phase") == READY ]]
+  [[ ! -e $state/search-transition ]]
+  rm "$state/events"
+  step search-prove
+  printf '1\n' > "$state/events"
+  run step search-reindex
+  [ "$status" -eq 78 ]
+  [[ $(cat "$state/phase") == PREPARING ]]
+  [[ ! -e $state/search-transition/complete ]]
+}
+
+@test "event appearing during native reindex prevents publication of the observed dump" {
+  step search-prove
+  printf '2026-11-30 03:10:00\n' > "$state/clock"
+  before=$(sha256sum "$state/baseline.sql")
+  ADD_EVENT_DURING_REINDEX=1 run step search-reindex
+  [ "$status" -eq 78 ]
+  [[ $output == *"cannot attest database events"* ]]
+  [[ $(sha256sum "$state/baseline.sql") == "$before" ]]
+  [[ $(cat "$state/phase") == PREPARING ]]
+  [[ ! -e $state/search-transition/complete ]]
 }
