@@ -25,6 +25,10 @@ m2t_graphql_mode_pending() {
   [[ -e $state/mode.attempt || -L $state/mode.attempt ]]
 }
 
+m2t_graphql_restore_pending() {
+  [[ -e $state/restore.attempt || -L $state/restore.attempt ]]
+}
+
 m2t_graphql_index_backing() {
   local policy
   policy=$(m2t_graphql_policy) || return

@@ -4,7 +4,7 @@
 m2t_graphql_prepare_phases() {
   : "${state:?GraphQL state root required}" "${src:?GraphQL source root required}"
   local changed=0 baseline_new=0 schema final_schema backing match_status old_phase all invalid configured id remaining di_backing
-  local scheduled has_baseline=0
+  local scheduled has_baseline=0 deferred_restore=0
   local -a targets=() mode_targets=()
   local -A known=()
   m2t_stage_start 'application phase inputs'
@@ -12,6 +12,9 @@ m2t_graphql_prepare_phases() {
   m2t_phase_begin application
   if m2t_graphql_mode_pending; then
     m2t_die "$M2T_EX_CONFIG" "previous GraphQL index mode attempt did not complete; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
+  fi
+  if m2t_graphql_restore_pending; then
+    m2t_die "$M2T_EX_CONFIG" "previous deferred GraphQL baseline restore did not complete; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
   fi
   m2t_phase_recheck || m2t_die "$M2T_EX_CONFIG" 'snapshot/application input mismatch'
   m2t_stage_end
@@ -62,8 +65,13 @@ m2t_graphql_prepare_phases() {
       if [[ $old_phase != READY ]] || ! m2t_graphql_modes_valid || ! clean_state; then
         m2t_log 'hygiene recovery: interrupted/dirty live state, not a new installation'
         mark DIRTY
-        M2T_DEFER_RESTORE_INDEX=1 restore || m2t_die "$M2T_EX_SERVICE" 'baseline hygiene recovery failed; reset --scope graphql'
-        baseline_new=1 changed=1
+        # The restored SQL can report valid indexes even after search has
+        # been cleared. Keep this obligation separate from setup and mode changes.
+        (umask 077; mkdir -- "$state/restore.attempt") \
+          || m2t_die "$M2T_EX_CONFIG" 'cannot record pending deferred GraphQL baseline restore'
+        M2T_DEFER_RESTORE_INDEX=1 restore \
+          || m2t_die "$M2T_EX_SERVICE" "baseline hygiene recovery failed; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
+        deferred_restore=1 baseline_new=1 changed=1
         m2t_timing_record baseline_recovery
       fi
     fi
@@ -170,6 +178,9 @@ m2t_graphql_prepare_phases() {
     [[ -v known[$id] ]] || continue
     targets+=("$id")
   done < <(printf '%s\n' "$invalid" "$configured" "${mode_targets[@]}" | LC_ALL=C sort -u)
+  if ((deferred_restore && ${#targets[@]} == 0)); then
+    m2t_die "$M2T_EX_CONFIG" "no registered indexes to materialize after deferred GraphQL restore; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
+  fi
   if ((${#targets[@]} > 0 || match_status == 1)); then
     m2t_phase_begin index
     m2t_stage_start 'targeted index recovery'
@@ -219,12 +230,17 @@ m2t_graphql_prepare_phases() {
   fi
   m2t_phase_receipt publish application "$backing" readiness \
     || m2t_die "$M2T_EX_CONFIG" 'application readiness receipt publication failed'
+  # Keep the obligation through verified reindex, baseline and application
+  # publication. An interruption after removal has all the final backing.
+  if ((deferred_restore)); then
+    rmdir -- "$state/restore.attempt" || m2t_die "$M2T_EX_CONFIG" 'cannot complete deferred GraphQL baseline restore'
+  fi
   mark READY
 }
 
 m2t_graphql_verify_application() {
   local schema di all invalid backing
-  ! m2t_graphql_mode_pending || return "$M2T_EX_CONFIG"
+  if m2t_graphql_mode_pending || m2t_graphql_restore_pending; then return "$M2T_EX_CONFIG"; fi
   m2t_phase_init graphql
   m2t_phase_recheck || return "$M2T_EX_CONFIG"
   schema=$(m2t_phase_schema) || return "$M2T_EX_SERVICE"

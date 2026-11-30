@@ -46,17 +46,35 @@ setup() {
   m2t_phase_schema() { [[ -s $state/schema ]] && cat "$state/schema" || printf empty; }
   dbdump() { cat "$state/database"; }
   clean_state() { cmp -s "$state/database" "$state/baseline.sql"; }
-  mark() { printf '%s\n' "$1" >"$state/phase"; }
+  mark() {
+    if [[ $1 == READY && -f $state/interrupt-before-ready ]]; then
+      kill -KILL "$BASHPID"
+    fi
+    printf '%s\n' "$1" >"$state/phase"
+    if [[ $1 == PREPARING && -f $state/interrupt-restore && -f $state/search-empty ]]; then
+      kill -KILL "$BASHPID"
+    fi
+  }
   render_env() { touch "$state/env-rendered"; }
   flush() { :; }
   reset_search() { printf 'reset-search\n' >>"$state/calls"; }
   m2t-clear-database() { printf 'source-import\n' >>"$state/calls"; rm -f "$state/database"; }
-  m2t-search-digest() { printf '%064d\n' 3; }
+  m2t-search-digest() {
+    if [[ -f $state/search-empty ]]; then printf '%064d\n' 0; else printf '%064d\n' 3; fi
+  }
+  mv() {
+    if [[ -f $state/interrupt-publication && ${*: -1} == "$state/baseline.sha256" ]]; then
+      kill -KILL "$BASHPID"
+    fi
+    command mv "$@"
+  }
   restore() {
     printf 'hygiene-restore\n' >>"$state/calls"
+    [[ -d $state/restore.attempt ]] || return 78
     cp "$state/baseline.sql" "$state/database"
     rm -f "$state/scheduled"
-    printf 'catalog_a\ncatalog_b\n' >"$state/invalid"
+    rm -f "$state/invalid" # Imported SQL says all indexes are valid.
+    touch "$state/search-empty"
   }
   magento() {
     printf '%s\n' "$*" >>"$state/calls"
@@ -76,7 +94,7 @@ setup() {
         rm -f "$state/scheduled" ;;
       indexer:reindex)
         [[ ! -e $state/fail-reindex ]] || return 1
-        rm -f "$state/invalid" ;;
+        rm -f "$state/invalid" "$state/search-empty" ;;
     esac
   }
 }
@@ -308,4 +326,77 @@ prepare_phases() {
   [ ! -e /m2t/state/phases-v2/application.json ]
   run m2t_graphql_verify_application
   [ "$status" = 78 ]
+}
+
+@test "deferred GraphQL restore interrupted after search reset cannot attest the empty namespace" {
+  prepare_phases
+  cp /m2t/state/phases-v2/index.json "$state/prior-index"
+  cp "$state/baseline.attestation" "$state/prior-attestation"
+  mark DIRTY
+  touch "$state/interrupt-restore"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 137 ]
+  [ "$(cat "$state/phase")" = PREPARING ]
+  [ -f "$state/search-empty" ]
+  [ -d "$state/restore.attempt" ]
+  [ ! -e "$state/invalid" ]
+  [ ! -e "$state/scheduled" ]
+  [ ! -e "$state/setup.attempt" ]
+  baseline_valid
+  cmp "$state/database" "$state/baseline.sql"
+  cmp /m2t/state/phases-v2/index.json "$state/prior-index"
+  cp "$state/calls" "$state/interrupted-calls"
+  rm "$state/interrupt-restore"
+  export M2T_GRAPHQL_RESET_HINT='run m2t --worktree /private/checkout reset --scope graphql --sandbox-id owned'
+  run m2t_graphql_prepare_phases
+  if [[ $status != 78 ]]; then
+    printf 'Unexpected restart exit %s, phase %s, live digest %s, attested digest %s\n%s\n' \
+      "$status" "$(cat "$state/phase")" "$(m2t-search-digest)" "$(cat "$state/search.sha256")" "$output"
+    return 1
+  fi
+  [[ $output == *'previous deferred GraphQL baseline restore did not complete'*"$M2T_GRAPHQL_RESET_HINT"* ]]
+  cmp "$state/calls" "$state/interrupted-calls"
+  cmp "$state/baseline.attestation" "$state/prior-attestation"
+  [ ! -e /m2t/state/phases-v2/application.json ]
+  run m2t_graphql_verify_application
+  [ "$status" = 78 ]
+}
+
+@test "deferred GraphQL restore keeps its obligation through partial baseline publication after reindex" {
+  prepare_phases
+  mark DIRTY
+  touch "$state/interrupt-publication"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 69 ]
+  [ "$(cat "$state/phase")" = PREPARING ]
+  [ ! -e "$state/search-empty" ]
+  [ -d "$state/restore.attempt" ]
+  [ ! -e "$state/baseline.attestation" ]
+  [ ! -e /m2t/state/phases-v2/application.json ]
+  cp "$state/calls" "$state/interrupted-calls"
+  rm "$state/interrupt-publication"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 78 ]
+  [[ $output == *'previous deferred GraphQL baseline restore did not complete'* ]]
+  cmp "$state/calls" "$state/interrupted-calls"
+  [ ! -e "$state/baseline.attestation" ]
+}
+
+@test "deferred GraphQL restore interrupted just before READY has verified materialized backing" {
+  prepare_phases
+  mark DIRTY
+  touch "$state/interrupt-before-ready"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 137 ]
+  [ "$(cat "$state/phase")" = PREPARING ]
+  [ ! -e "$state/search-empty" ]
+  [ ! -e "$state/restore.attempt" ]
+  baseline_valid
+  cmp "$state/search.sha256" <(m2t-search-digest)
+  run m2t_graphql_verify_application
+  [ "$status" = 0 ]
+  cp "$state/calls" "$state/interrupted-calls"
+  rm "$state/interrupt-before-ready"
+  prepare_phases
+  cmp "$state/calls" "$state/interrupted-calls"
 }

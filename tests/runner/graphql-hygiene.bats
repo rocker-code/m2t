@@ -11,6 +11,7 @@ setup() {
   dbdump() { cat "$state/database"; }
   m2t-search-digest() { cat "$state/search.sha256"; }
   m2t_graphql_mode_pending() { [[ -e $state/mode.attempt ]]; }
+  m2t_graphql_restore_pending() { [[ -e $state/restore.attempt ]]; }
   baseline_valid() { [[ -s $state/baseline.sql && ! -e $state/fail-policy ]]; }
   m2t_graphql_verify_application() { [[ ! -e $state/fail-modes ]]; }
   flush() { [[ ! -e $state/fail-flush ]]; }
@@ -91,5 +92,15 @@ setup() {
   run m2t_graphql_hygiene 0
   [ "$status" = 69 ]
   [ "$(cat "$state/phase")" = DIRTY ]
+  [ ! -e "$state/calls" ]
+}
+
+@test "pending deferred restore quarantines hygiene without republishing readiness" {
+  mkdir "$state/restore.attempt"
+  mark PREPARING
+  run m2t_graphql_hygiene 0
+  [ "$status" = 69 ]
+  [ "$(cat "$state/phase")" = DIRTY ]
+  [ -d "$state/restore.attempt" ]
   [ ! -e "$state/calls" ]
 }
