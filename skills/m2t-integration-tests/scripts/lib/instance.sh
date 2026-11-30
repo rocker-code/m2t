@@ -236,30 +236,32 @@ m2t_services_ready() {
   return "$status"
 }
 
-# Creates the instance or reuses it (Compose leaves unchanged running services alone), and
-# waits until every service is healthy. Exits 69 naming the services that are not.
+# Creates or reuses the instance and waits for its healthchecked services.
+# The callers explicitly probe the runner's PHP/helpers and quiescence.
 m2t_instance_up() {
-  local timeout states failed starting search_started
+  local timeout states failed starting started=$SECONDS
   timeout=$(m2t_startup_timeout) || exit
-  local services=()
+  local services=(amqp)
+  [[ ${M2T_SCOPE:-} != graphql ]] || services+=(valkey)
   if [[ -n ${M2T_MINIMUM_IMAGE:-} ]]; then
     m2t_search_service start || return "$?"
     # Never let Compose recreate an existing search container. The other
     # services retain their normal Compose refresh and AMQP recovery.
-    search_started=$SECONDS
     if ! m2t_compose up -d --no-recreate --wait --wait-timeout "$timeout" search >/dev/null; then
       return "$M2T_EX_SERVICE"
     fi
-    timeout=$((timeout - (SECONDS - search_started)))
-    if ((timeout < 1)); then
-      m2t_error "instance $M2T_INSTANCE exhausted its startup timeout waiting for search"
+  fi
+  # Compose v2 can reject --wait when the selected runner has healthchecks disabled.
+  # Start it before waiting for AMQP so recovery still sees the runner in the inventory.
+  if m2t_compose up -d --quiet-pull runner >/dev/null 2>"$M2T_TMP/up.log"; then
+    local remaining=$((timeout - (SECONDS - started)))
+    if ((remaining < 1)); then
+      m2t_error "instance $M2T_INSTANCE exhausted its startup timeout before service readiness"
       return "$M2T_EX_SERVICE"
     fi
-    services=(runner amqp)
-    [[ ${M2T_SCOPE:-} != graphql ]] || services+=(valkey)
-  fi
-  if m2t_compose up -d --wait --wait-timeout "$timeout" --quiet-pull "${services[@]}" >/dev/null 2>"$M2T_TMP/up.log"; then
-    return 0
+    if m2t_compose up -d --wait --wait-timeout "$remaining" --quiet-pull "${services[@]}" >/dev/null 2>>"$M2T_TMP/up.log"; then
+      return 0
+    fi
   fi
   states=$(m2t_service_states || true)
   failed=$(awk -F'\t' '$2 != "running" || $3 == "unhealthy" { printf "%s%s (%s%s)", sep, $1, $2, ($3 == "" ? "" : ", " $3); sep = ", " }' <<<"$states")

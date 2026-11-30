@@ -35,7 +35,13 @@ stub_readiness() {
           search) printf "runner\trunning\thealthy\ndb\trunning\thealthy\nsearch\texited\nhttp\texited\namqp\trunning\thealthy\n" ;;
           *) printf "runner\trunning\thealthy\ndb\trunning\thealthy\nsearch\trunning\tstarting\namqp\texited\tunhealthy\nhttp\texited\n" ;;
         esac ;;
+      *" up -d --quiet-pull runner")
+        if [[ $SCENARIO == runner-start ]]; then echo "runner start failed" >&2; exit 1; fi ;;
       *" up -d --wait "*)
+        if [[ $* != *" --quiet-pull amqp" && $* != *" --quiet-pull amqp valkey" ]]; then
+          echo "unexpected wait targets: $*" >&2
+          exit 1
+        fi
         printf "attempt\n" >>"$BATS_TEST_TMPDIR/attempts"
         if [[ $SCENARIO == proof-lost && $(wc -l <"$BATS_TEST_TMPDIR/attempts") -gt 1 ]]; then
           touch "$BATS_TEST_TMPDIR/daemon-lost"
@@ -68,7 +74,16 @@ stub_readiness() {
   grep -q 'services ready after recovery' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   [[ $stderr != *'error:'* ]]
   grep -q -- 'compose -p m2t-readiness-smoke -f /code/skills/m2t-integration-tests/scripts/compose/instance.yaml restart amqp' "$DOCKER_LOG"
+  [ "$(grep -c ' up -d --quiet-pull runner$' "$DOCKER_LOG")" -eq 2 ]
   [ -e "$BATS_TEST_TMPDIR/recorded" ]
+}
+
+@test "runner start failure stops before waiting for dependent services" {
+  export SCENARIO=runner-start
+  run --separate-stderr m2t_instance_up
+  [ "$status" -eq 69 ]
+  [[ $stderr == *'runner start failed'* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/attempts" ]
 }
 
 @test "a second cookie failure exits 69 and reports cause, one action and time" {
