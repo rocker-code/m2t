@@ -77,6 +77,8 @@ def published(reference):
 
 
 def minimum(skill, source):
+    # The CLI passes scripts/..; resolve it before finding the package metadata.
+    skill = skill.resolve()
     directory = skill / 'search'
     version, tree, checksum = recipe_inputs(directory)
     wanted = {

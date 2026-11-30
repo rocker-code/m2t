@@ -100,6 +100,18 @@ class SearchDiscoveryTest(unittest.TestCase):
             self.assertEqual(search.minimum(self.skill, None)[0], PINNED)
             pull.assert_called_once_with(PINNED, allow_pull=True)
 
+    def test_installed_cli_resolves_scripts_dotdot_before_looking_for_the_manifest(self):
+        (self.skill / 'scripts').mkdir()
+        (self.version_dir / 'manifest.json').write_text(json.dumps({'search': {'recipe': self.version, 'image': PINNED}}))
+        (self.version_dir / 'search-image').write_text(PINNED + '\n')
+        index = search.MINIMUM + '@sha256:' + 'c' * 64
+        with mock.patch.object(search, 'local_or_pull', side_effect=lambda ref, **_: {
+                **self.image, 'RepoDigests': [PINNED if ref == PINNED else index],
+        }) as pull, mock.patch.object(search, 'inspect_image', return_value=self.image):
+            reference, image = search.minimum(self.skill / 'scripts/..', None)
+            self.assertEqual((reference, image['Id']), (PINNED, IMAGE_ID))
+            pull.assert_called_once_with(PINNED, allow_pull=True)
+
     def test_minimum_mismatch_or_unavailability_never_silently_falls_back(self):
         self.image['Config']['Labels']['m2t.search.recipe-tree'] = 'bad'
         with mock.patch.dict(os.environ, {}, clear=True), \

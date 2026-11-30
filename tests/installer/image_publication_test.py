@@ -1,13 +1,20 @@
 """Guard tag-only publication and exercise digest conflicts without registry writes."""
 
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 from unittest import TestCase, main, mock
 
 ROOT = Path(__file__).resolve().parents[2]
 loader = importlib.util.spec_from_file_location("release_images", ROOT / "scripts/release-images.py")
 release = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(release)
+loader = importlib.util.spec_from_file_location("verify_consumer_search", ROOT / "scripts/verify-consumer-search.py")
+consumer_search = importlib.util.module_from_spec(loader)
+loader.loader.exec_module(consumer_search)
 SHA = 'a' * 40
 RUNNER = release.RUNNER + '@sha256:' + '1' * 64
 SEARCH = release.SEARCH + '@sha256:' + '2' * 64
@@ -57,12 +64,9 @@ class ImagePublicationTest(TestCase):
         smoke = (ROOT / "scripts/smoke-released-search.sh").read_text()
         self.assertIn('scripts/install.py" --revision "$revision" --mode install', smoke)
         self.assertIn('unset COMPOSER_AUTH M2T_RUNNER_IMAGE M2T_SEARCH_IMAGE', smoke)
-        self.assertIn('"$home/.local/bin/m2t" --worktree "$fixture" graphql', smoke)
-        self.assertNotIn('/bin/m2t" graphql', smoke)
-        self.assertIn("{{.Config.Image}} {{.State.Health.Status}}", smoke)
-        self.assertIn('== "$search healthy"', smoke)
-        self.assertIn('docker pull --platform linux/amd64 "$search"', smoke)
-        self.assertIn('== "$recorded_image"', smoke)
+        self.assertIn('m2t="$home/.local/bin/m2t"', smoke)
+        self.assertIn('"$m2t" --worktree "$fixture" graphql', smoke)
+        self.assertLess(smoke.index('verify-consumer-search.py'), smoke.index('proof "$revision" "$runner" "$search"'))
         self.assertIn('proof "$revision" "$runner" "$search"', smoke)
 
     def test_conflicting_immutable_tag_causes_no_write(self):
@@ -103,6 +107,95 @@ class ImagePublicationTest(TestCase):
             with self.assertRaisesRegex(ValueError, 'newer or conflicting alias'):
                 release.promote(RUNNER, SEARCH, release.proof(SHA, RUNNER, SEARCH))
             write.assert_not_called()
+
+
+class ConsumerSearchTest(TestCase):
+    def setUp(self):
+        self.run_id = 'run-20261130T222512Z-b44398b1'
+        self.fixture = '/ci/pinned-fixture'
+        self.sandbox = 'release-46525057248-1'
+        self.test_path = 'dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php'
+        self.cid = 'c' * 64
+        self.image = 'sha256:' + 'f' * 64
+        report = b'<testsuites><testsuite><testcase name="testSearchExample"/></testsuite></testsuites>'
+        directory = self.enterContext(TemporaryDirectory())
+        self.junit = Path(directory) / 'native.xml'
+        self.junit.write_bytes(report)
+        self.record = {
+            'schema': 'm2t.run', 'schema_version': 1, 'run_id': self.run_id, 'kind': 'graphql',
+            'terminal': True, 'state': 'passed', 'exit_code': 0,
+            'code': {'worktree': self.fixture, 'head': SHA, 'identity': 'clean',
+                     'fingerprint': 'same', 'fingerprint_after_snapshot': 'same'},
+            'process': {'instance': 'expected', 'sandbox_id': self.sandbox},
+            'tags': {'workflow_run': self.sandbox},
+            'selection': {'adapter': 'rancho', 'args': [self.test_path, '--filter', 'testSearch']},
+            'environment': {'runner_image': RUNNER, 'search': {
+                'reference': SEARCH, 'image_id': self.image, 'container_id': self.cid}},
+            'artifacts': [{'name': 'junit.xml', 'status': 'present', 'partial': False,
+                           'sha256': hashlib.sha256(report).hexdigest()}],
+        }
+        self.container = {
+            'Id': self.cid, 'Image': self.image,
+            'State': {'Running': True, 'Status': 'running', 'Health': {'Status': 'healthy'}},
+            'Config': {'Image': SEARCH, 'Labels': {
+                'm2t.scope': 'graphql', 'm2t.sandbox-id': self.sandbox, 'm2t.worktree': self.fixture,
+                'm2t.instance': 'expected', 'com.docker.compose.project': 'expected',
+                'com.docker.compose.service': 'search',
+            }},
+        }
+        self.published = self.image
+        self.verified = True
+
+    def verify(self):
+        with mock.patch.object(consumer_search.subprocess, 'run', side_effect=self.command):
+            return consumer_search.verify('m2t', self.junit, SHA, RUNNER, SEARCH, self.fixture, SHA,
+                                          self.sandbox, self.test_path)
+
+    def command(self, args, **_):
+        responses = {
+            ('m2t', 'runs', '--json', '--limit', '2', '--tag', f'workflow_run={self.sandbox}'):
+                {'runs': [{'run_id': self.run_id}]},
+            ('m2t', 'runs', 'show', self.run_id, '--json'): self.record,
+            ('m2t', 'runs', 'verify', self.run_id): '',
+            ('docker', 'container', 'inspect', self.cid): [self.container],
+            ('docker', 'pull', '--platform', 'linux/amd64', SEARCH): '',
+            ('docker', 'image', 'inspect', '--format', '{{.Id}}', SEARCH): self.published,
+        }
+        if args == ('m2t', 'runs', 'verify', self.run_id) and not self.verified:
+            raise subprocess.CalledProcessError(1, args, stderr='private diagnostic')
+        result = responses[args]
+        return mock.Mock(stdout=result if isinstance(result, str) else json.dumps(result))
+
+    def test_accepts_digest_by_immutable_id_when_inspect_displays_another_image_string(self):
+        self.container['Config']['Image'] = self.image
+        proof = self.verify()
+        self.assertEqual(proof['search_container'], self.cid)
+        self.assertEqual(proof['passing_search_cases'], ['testSearchExample'])
+
+    def test_missing_health_has_a_bounded_failure(self):
+        del self.container['State']['Health']
+        with self.assertRaisesRegex(SystemExit, 'recorded search container is not running and healthy$'):
+            self.verify()
+
+    def test_wrong_worktree_has_a_bounded_failure(self):
+        self.container['Config']['Labels']['m2t.worktree'] = '/other'
+        with self.assertRaisesRegex(SystemExit, 'search container labels do not match the GraphQL run$'):
+            self.verify()
+
+    def test_wrong_digest_has_a_bounded_failure(self):
+        self.published = 'sha256:' + '0' * 64
+        with self.assertRaisesRegex(SystemExit, 'search container image ID does not match the published digest$'):
+            self.verify()
+
+    def test_unverified_run_has_a_bounded_failure(self):
+        self.verified = False
+        with self.assertRaisesRegex(SystemExit, 'GraphQL run integrity verification failed$'):
+            self.verify()
+
+    def test_unrelated_junit_has_a_bounded_failure(self):
+        self.junit.write_text('<testsuite><testcase name="testSearchSomeOtherRun"/></testsuite>')
+        with self.assertRaisesRegex(SystemExit, 'native JUnit export does not match the verified run$'):
+            self.verify()
 
 
 class SearchManifestTest(TestCase):
