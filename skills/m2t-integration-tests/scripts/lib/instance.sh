@@ -128,10 +128,39 @@ m2t_search_transition_idle() {
   fi
 }
 
+# Reuse the run fingerprint's exclusions and framing; only the digest goes
+# to the runner. The runner additionally verifies its synchronized phase inputs.
+m2t_search_source_fingerprint() (
+  m2t_run_fingerprint_capture "$M2T_WORKTREE" || return "$M2T_EX_CONFIG"
+  if [[ ( $F_IDENTITY != clean && $F_IDENTITY != dirty ) || ! $F_FINGERPRINT =~ ^sha256:[a-f0-9]{64}$ ]]; then
+    m2t_error 'cannot prove the selected GraphQL worktree snapshot for search replacement'
+    return "$M2T_EX_CONFIG"
+  fi
+  printf '%s\n' "$F_FINGERPRINT"
+)
+
+m2t_search_source_unchanged() {
+  local source
+  source=$(m2t_search_source_fingerprint) || return "$?"
+  if [[ $source != "$M2T_SEARCH_SOURCE_FINGERPRINT" ]]; then
+    m2t_error 'selected GraphQL source changed during search replacement; retain the original SQL proof'
+    return "$M2T_EX_CONFIG"
+  fi
+}
+
+m2t_search_graphql_step() {
+  m2t_search_source_unchanged || return "$?"
+  m2t_compose exec -T -e M2T_HTTP_QUIESCED=1 -e "M2T_SEARCH_SOURCE_FINGERPRINT=$M2T_SEARCH_SOURCE_FINGERPRINT" \
+    runner m2t-graphql "$1" "$M2T_SEARCH_TRANSITION"
+}
+
 m2t_search_prepare_transition() {
   [[ ${M2T_SEARCH_ACTION:-} == replace ]] || return 0
   M2T_SEARCH_TRANSITION=$(m2t_search_service transition-id) || return "$?"
   m2t_search_transition_idle || return "$?"
+  if [[ $M2T_SCOPE == graphql ]]; then
+    M2T_SEARCH_SOURCE_FINGERPRINT=$(m2t_search_source_fingerprint) || return "$?"
+  fi
   m2t_search_service reserve || return "$?"
   # Prepare only the application runner on the original scope. Never put
   # legacy search or its future volume into this Compose startup.
@@ -140,8 +169,8 @@ m2t_search_prepare_transition() {
   m2t_search_transition_idle || return "$?"
   m2t_compose exec -T -u root runner m2t-sync || return "$?"
   if [[ $M2T_SCOPE == graphql ]]; then
-    m2t_compose exec -T -e M2T_HTTP_QUIESCED=1 runner m2t-graphql search-prove "$M2T_SEARCH_TRANSITION" \
-      || return "$?"
+    m2t_search_graphql_step search-prove || return "$?"
+    m2t_search_source_unchanged || return "$?"
   else
     m2t_compose exec -T runner m2t-integration-search-check || return "$?"
   fi
@@ -152,13 +181,11 @@ m2t_search_prepare_transition() {
 m2t_search_graphql_reindex() {
   [[ -n ${M2T_SEARCH_TRANSITION:-} ]] || return 0
   m2t_search_transition_idle || return "$?"
-  m2t_compose exec -T -e M2T_HTTP_QUIESCED=1 runner m2t-graphql search-reindex "$M2T_SEARCH_TRANSITION" \
-    || return "$?"
+  m2t_search_graphql_step search-reindex || return "$?"
   # Attest the effective backing again after the owned operation, then let
   # GraphQL publish readiness. An interruption keeps the original SQL proof.
   M2T_SEARCH_EVIDENCE=$(m2t_search_service check) || return "$?"
-  m2t_compose exec -T -e M2T_HTTP_QUIESCED=1 runner m2t-graphql search-commit "$M2T_SEARCH_TRANSITION" \
-    || return "$?"
+  m2t_search_graphql_step search-commit || return "$?"
   m2t_search_service finish || return "$?"
   m2t_run_update search
 }

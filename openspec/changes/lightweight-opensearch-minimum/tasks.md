@@ -8,7 +8,7 @@
 
 ## 2. Resolve and isolate the effective runtime
 
-- [ ] 2.1 Implement shared resolution and both Compose paths, including Docker server platform, explicit precedence, heap, managed resource settings, legacy interpretation, and bounded failure diagnostics. Assert rendered service options and private topology with `tests/compose-config.sh`; extend focused CLI/runner checks for the selection table, unknown architecture without Minimum pull, unavailable image and unit/exec without search work. Document defaults, overrides and architecture/extensions in the CLI, docs and existing skill.
+- [x] 2.1 Implement shared resolution and both Compose paths, including Docker server platform, explicit precedence, heap, managed resource settings, legacy interpretation, and bounded failure diagnostics. Assert rendered service options and private topology with `tests/compose-config.sh`; extend focused CLI/runner checks for the selection table, unknown architecture without Minimum pull, unavailable image and unit/exec without search work. Document defaults, overrides and architecture/extensions in the CLI, docs and existing skill.
 - [x] 2.2 Route batch preflight/resume and run metadata through resolved search identity without changing stable sandbox identity; test an image/settings change invalidates batch resume and effective evidence does not report legacy defaults for Minimum. Keep batch control behavior, summary format and redaction.
 
 ## 3. Adopt, switch and roll back without touching the DB

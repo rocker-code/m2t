@@ -2,6 +2,7 @@
 
 setup() {
   export M2T_HTTP_QUIESCED=1 M2T_ENVIRONMENT_DIGEST=$(printf '%064d' 1) M2T_DB_ID=$(printf '%064d' 2)
+  export M2T_SEARCH_SOURCE_FINGERPRINT=sha256:$(printf '%064d' 3)
   scratch=$BATS_TEST_TMPDIR
   export state="$scratch/state" src=/fixture M2T_PHASE_INPUTS="$scratch/inputs"
   mkdir -p "$state"
@@ -50,6 +51,10 @@ step() {
          -e "s/5,12,NULL,1,1,1,1,'2026-11-30 02:00:00'/5,12,NULL,1,1,1,0,'2026-11-30 03:00:20'/" "$state/live"
   printf '2026-11-30 03:05:00\n' > "$state/clock"
   step search-prove
+  if M2T_SEARCH_SOURCE_FINGERPRINT=sha256:$(printf '%064d' 4) step search-prove; then
+    echo 'unexpectedly authorized a different source snapshot' >&2
+    exit 1
+  fi
   [[ $(sha256sum "$state/search-transition/original.sql") == "$original" ]]
   [[ $(cat "$state/search-transition/windows.json") == '[{"start":"2026-11-30 03:00:00","end":"2026-11-30 03:05:00"}]' ]]
   cp "$state/live" "$state/allowed"

@@ -35,7 +35,8 @@ m2t_graphql_search_window() {
 }
 
 m2t_graphql_search_input() {
-  printf 'v1\n%s\n%s\n%s\n%s\n%s\n' "$1" "$M2T_ENVIRONMENT_DIGEST" "$M2T_DB_ID" \
+  [[ ${M2T_SEARCH_SOURCE_FINGERPRINT:-} =~ ^sha256:[a-f0-9]{64}$ ]] || return 78
+  printf 'v1\n%s\n%s\n%s\n%s\n%s\n%s\n' "$1" "$M2T_ENVIRONMENT_DIGEST" "$M2T_DB_ID" "$M2T_SEARCH_SOURCE_FINGERPRINT" \
     "$(m2t_graphql_policy)" "$(sha256sum "$M2T_PHASE_INPUTS" | cut -d' ' -f1)"
 }
 
@@ -136,5 +137,8 @@ m2t_graphql_search_commit() {
   fi
   [[ -d $evidence && ! -L $evidence && $(cat "$evidence/complete") == "$transition" ]] || return 78
   render_env
-  baseline_valid && m2t_graphql_verify_application && clean_state && mark READY
+  m2t_graphql_verify_application &&
+    (cd "$evidence" && sha256sum --quiet -c SHA256SUMS) &&
+    cmp -s "$evidence/authority" <(m2t_graphql_search_input "$transition") &&
+    baseline_valid && clean_state && mark READY
 }
