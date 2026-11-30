@@ -3,6 +3,7 @@
 set -euo pipefail
 source /m2t/bin/m2t-lib.sh
 source /m2t/bin/m2t-phase-lib.sh
+source /m2t/bin/m2t-graphql-baseline.sh
 source /m2t/bin/m2t-graphql-phases.sh
 source /m2t/bin/m2t-graphql-hygiene.sh
 src=/app/src
@@ -40,7 +41,13 @@ reset_search() {
   [[ $response == 200 || $response == 404 ]] \
     || { m2t_error "functional search cleanup returned HTTP $response"; return "$M2T_EX_SERVICE"; }
 }
-mark() { printf '%s\n' "$1" >"$state/phase.tmp"; mv -f "$state/phase.tmp" "$state/phase"; m2t_log "GraphQL state: $1"; }
+mark() {
+  if ! { printf '%s\n' "$1" >"$state/phase.tmp" && mv -f "$state/phase.tmp" "$state/phase"; }; then
+    m2t_error 'cannot publish GraphQL phase'
+    return "$M2T_EX_CONFIG"
+  fi
+  m2t_log "GraphQL state: $1"
+}
 magento() { (cd "$src" && php -d memory_limit=4G bin/magento "$@"); }
 flush() {
   php -r '$r=new Redis(); $r->connect("valkey",6379); $r->flushAll();' \
@@ -51,11 +58,6 @@ tables() { sql -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE ta
 installed() {
   [[ $(tables) -gt 100 ]] &&
     [[ $(dbsql -N -B -e 'SELECT COUNT(*) FROM setup_module' 2>/dev/null) -gt 0 ]]
-}
-baseline_valid() {
-  [[ -s $state/baseline.sql && -s $state/baseline.sha256 && -s $state/search.sha256 ]] &&
-    (cd "$state" && sha256sum -c baseline.sha256 >/dev/null 2>&1) &&
-    [[ $(cat "$state/search.sha256") =~ ^[a-f0-9]{64}$ ]]
 }
 clean_state() {
   # READY is only a promise about the last check. Verify the live database and
@@ -69,7 +71,10 @@ clean_state() {
   return "$clean"
 }
 restore_body() {
-  baseline_valid && [[ -s $state/inputs ]] || { m2t_error 'missing or corrupt clean baseline; m2t reset --scope graphql'; return "$M2T_EX_CONFIG"; }
+  if m2t_graphql_mode_pending || ! baseline_valid || [[ ! -s $state/inputs ]]; then
+    m2t_error "missing or incompatible clean GraphQL baseline; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
+    return "$M2T_EX_CONFIG"
+  fi
   m2t_log 'restoring clean installed database baseline (not the source dump)'
   m2t-clear-database \
     || { m2t_error 'baseline database recreation failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"; }
@@ -82,17 +87,11 @@ restore_body() {
     m2t_log 'hygiene database restored; cache/index recovery deferred until application phases are valid'
     return 0
   fi
+  m2t_graphql_modes_valid || { m2t_error 'restored GraphQL index modes could not be verified'; return "$M2T_EX_CONFIG"; }
   flush || return "$M2T_EX_SERVICE"
   reset_search || return "$M2T_EX_SERVICE"
   magento indexer:reindex || { m2t_error 'reindex after baseline restore failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"; }
-  if ! (dbdump >"$state/baseline.tmp" && test -s "$state/baseline.tmp" && mv "$state/baseline.tmp" "$state/baseline.sql"); then
-    m2t_error 'cannot verify restored baseline'; return "$M2T_EX_SERVICE"
-  fi
-  (cd "$state" && sha256sum baseline.sql > baseline.sha256.tmp && mv baseline.sha256.tmp baseline.sha256)
-  if ! (m2t-search-digest >"$state/search.tmp" && mv "$state/search.tmp" "$state/search.sha256"); then
-    m2t_error 'cannot prove restored functional search baseline'; return "$M2T_EX_SERVICE"
-  fi
-  if ! (baseline_valid && installed); then
+  if ! (m2t_graphql_verify_application && installed && m2t_graphql_capture_baseline); then
     m2t_error 'restored baseline integrity check failed; reset GraphQL sandbox'; return "$M2T_EX_SERVICE"
   fi
   mark READY
@@ -242,9 +241,10 @@ case $phase in
         [[ $resolved == "$src/"* ]] || m2t_die "$M2T_EX_USAGE" "test path escapes sandbox src/: $path"
       fi
     done
-    if ! ([[ $(cat "$state/phase" 2>/dev/null) == READY ]] && installed && baseline_valid &&
-      m2t_graphql_verify_application); then
-      m2t_die "$M2T_EX_CONFIG" 'functional installation is not READY; reset GraphQL sandbox'
+    if ! ([[ $(cat "$state/phase" 2>/dev/null) == READY ]] && ! m2t_graphql_mode_pending &&
+      installed && baseline_valid && m2t_graphql_verify_application && clean_state); then
+      mark DIRTY
+      m2t_die "$M2T_EX_CONFIG" "functional installation is not READY; ${M2T_GRAPHQL_RESET_HINT:-reset GraphQL sandbox}"
     fi
     mark RUNNING
     rm -f /m2t/out/junit.xml
@@ -275,7 +275,9 @@ case $phase in
     if [[ ${M2T_DEFER_HYGIENE:-0} == 1 ]]; then
       # Never restore a database while the HTTP process can still write it.
       # The host stops/verifies HTTP, then invokes the hygiene phase.
-      mark DIRTY
+      if ! mark DIRTY && ((status == 0)); then
+        status=$M2T_EX_CONFIG
+      fi
       exit "$status"
     fi
     recovery_status=0
