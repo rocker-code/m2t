@@ -53,8 +53,9 @@ Before modifying an existing selection, a search-requiring command SHALL refuse 
 - **AND** only explicitly selected disposable state may be discarded, and any recreated sandbox starts fresh on Minimum
 
 ### Requirement: Validate supported Magento use and document the rollout
-Delivery SHALL verify fresh integration install, GraphQL setup upgrade and reindex, selected unchanged native tests and a comparable memory smoke against the former default. Operator guidance SHALL cover the heap override, verified platform and plugin limits, and scoped retirement and recreation.
+Delivery SHALL verify fresh integration install, GraphQL setup upgrade and reindex, and selected unchanged native Magento tests on fresh and reused Minimum selections. Operator guidance SHALL cover the heap override, verified platform and plugin limits, and scoped retirement and recreation.
 
 #### Scenario: Representative workload
-- **WHEN** the candidate runs the representative search and reindex workload and selected integration/GraphQL tests
-- **THEN** required tests pass without weakening assertions, search remains stable without OOM or restart, and the measured memory reduction and its limitations are recorded
+- **WHEN** Minimum runs the representative Magento search and reindex workload and selected integration/GraphQL tests
+- **THEN** required tests pass without weakening assertions, search remains stable without OOM or restart, and repeat runs reuse the compatible sandbox with existing fixture hygiene
+- **AND** delivery records the memory and stability observed for the Minimum workload

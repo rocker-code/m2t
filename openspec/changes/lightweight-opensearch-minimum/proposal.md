@@ -2,14 +2,14 @@
 
 ## Why
 
-Full OpenSearch uses disproportionate memory in disposable Magento agent test sandboxes. [#61](https://github.com/rocker-code/m2t/issues/61), updated 2026-11-30T17:26:45Z, selects Minimum for all supported agent sandboxes and explicitly replaces the earlier in-place profile-change design with scoped recreation.
+Full OpenSearch uses disproportionate memory in disposable Magento agent test sandboxes. [#61](https://github.com/rocker-code/m2t/issues/61) selects Minimum for all supported agent sandboxes and explicitly replaces the earlier in-place profile-change design with scoped recreation.
 
 ## What Changes
 
 - Package official OpenSearch Minimum 3.10.0 for Linux amd64 as a verified non-root M2T image and deliver it through the authorized version-tag release workflow.
 - Use Minimum with 128 MiB equal heap and two CPUs for integration and GraphQL, retaining the heap override. Diagnose unsupported Docker servers and obsolete image settings explicitly.
 - Refuse existing Full or unverifiable selections before mutation. Use a new sandbox or explicitly remove and recreate the owned disposable selection through the existing lifecycle.
-- After verified Minimum availability, retire all old M2T Full agent selections through existing scoped lifecycle commands as ownership and quiescence are established. Report and retain blocked candidates without touching unrelated resources.
+- Validate native Magento integration and GraphQL on Minimum. Document separately authorized rollout through the existing scoped lifecycle; startup never deletes existing sandboxes.
 
 ## Capabilities
 

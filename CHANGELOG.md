@@ -2,6 +2,10 @@
 
 ## Não lançado
 
+### Alterado
+
+- Os sandboxes de integração e GraphQL usam OpenSearch Minimum 3.10.0 no Docker Linux amd64, com heap de 128 MiB ajustável por `M2T_SEARCH_HEAP`. Para sandboxes legados, use uma seleção nova ou recrie explicitamente a seleção descartável; o M2T preserva o ambiente existente no startup ([#61](https://github.com/rocker-code/m2t/issues/61)).
+
 ### Corrigido
 
 - O sandbox GraphQL do Rancho prepara os indexadores de catálogo, estoque e busca em tempo real para que a busca encontre os produtos das fixtures nativas. Baselines antigos ou transições de modo interrompidas exigem reset do sandbox GraphQL selecionado ([#60](https://github.com/rocker-code/m2t/issues/60)).

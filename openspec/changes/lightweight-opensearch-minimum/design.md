@@ -2,13 +2,13 @@
 
 ## Context
 
-Current base `b2585db` declares per-sandbox Full search in `scripts/compose/{instance,graphql}.yaml`. The partial branch at `a7e4206` already contains Minimum packaging, digest pairing and release checks, plus now-obsolete in-place profile coordination. Preserve #60's GraphQL baseline/hygiene behavior and existing sandbox identity. The updated #61 makes these agent environments disposable and calls for retirement of all old M2T Full selections after Minimum is validated and available.
+Current base `b2585db` declares per-sandbox Full search in `scripts/compose/{instance,graphql}.yaml`. The partial branch at `a7e4206` already contains Minimum packaging, digest pairing and release checks, plus now-obsolete in-place profile coordination. Preserve #60's GraphQL baseline/hygiene behavior and existing sandbox identity. The updated #61 validates Minimum only. Retirement of old Full selections is a separate rollout operation.
 
 ## Goals / Non-Goals
 
-**Goals:** Single supported Minimum configuration; fail closed on legacy/unknown selection; clean Magento setup with scoped search and explicit lifecycle retirement.
+**Goals:** Single supported Minimum configuration; fail closed on legacy/unknown selection; clean Magento setup with scoped search; document the existing lifecycle for later retirement.
 
-**Non-goals:** Full fallback or arbitrary image overrides, managed profiles, in-place adoption or DB/data migration, search-triggered SQL comparison/restore or reindex recovery, rollback, new cleanup command or shared search.
+**Non-goals:** Full fallback or arbitrary image overrides, managed profiles, in-place adoption or DB/data migration, search-triggered SQL comparison/restore or reindex recovery, rollback, new cleanup command, shared search, Full validation or baseline comparisons.
 
 ## Decisions
 
@@ -28,7 +28,7 @@ Keep `down --dry-run`, confirmed `down` and explicit `reset` on their current in
 
 ### Reuse the release workflow and installed proof
 
-Keep the existing partial branch's read-only PR/main/manual image checks and tag-only split in `.github/workflows/runner-image.yml`: publish immutable `ghcr.io/rocker-code/m2t-opensearch` and matching runner coordinates, verify exact published amd64 digest and provenance/SBOM/licenses/security, then run the official exact-revision install/installed CLI smoke with consumer-read credentials on a fresh fixture. Match the running search service reference and image ID to the digest paired in the installed package. Promote runner aliases to that tested runner digest only after this proof; failed proof leaves aliases unchanged. Keep approved runner/image consumers usable, including prior installer revisions and clone/skill recipe discovery, without promoting branch candidates or exposing a shared runner or test sandbox. Existing release scripts and checks already cover this shape; avoid additional release tooling.
+Keep the existing partial branch's read-only PR/main/manual image checks and tag-only split in `.github/workflows/runner-image.yml`: publish immutable `ghcr.io/rocker-code/m2t-opensearch` and matching runner coordinates, verify exact published amd64 digest and provenance/SBOM/licenses/security, then run the official exact-revision install/installed CLI smoke with consumer-read credentials on the published Rancho fixture used for Minimum acceptance. Pin the same checksum-verified Compose in the clean consumer config for reliable `up --wait` with a disabled runner healthcheck. Match the running search service reference and image ID to the digest paired in the installed package. Promote runner aliases to that tested runner digest only after this proof; failed proof leaves aliases unchanged. Keep approved runner/image consumers usable, including prior installer revisions and clone/skill recipe discovery, without promoting branch candidates or exposing a shared runner or test sandbox.
 
 ## Partial implementation disposition
 
@@ -41,14 +41,13 @@ Apply this revision in forward commits on the existing branch; preserve all earl
 | `runner/bin/m2t-{catalogsearch-reindex.php,graphql-search-transition.sh,search-sql-proof.php,integration-search.php,integration-search-check}` and #61-specific glue in GraphQL baseline/runner and integration phases/operation, SQL guard and test routing | Remove the in-place SQL proof, recovery, reindex, event and transition-only gates; retain the prior #60 baseline, restore/hygiene, Magento installation and existing SQL/operation protections from base. Inspect each hunk rather than reverting commits or deleting unrelated behavior. |
 | `tests/fixtures/graphql-search-proof.sql`, `tests/runner/{graphql-search-transition,search-sql-proof}.bats`, migration-only cases in search service/discovery/ownership, routing and docs | Remove obsolete transition coverage and references; adapt existing tests for Minimum boot, legacy refusal, exact scoped lifecycle and provenance. Do not carry former completed checkboxes as proof of the new contract. |
 
-## Rollout
+## Rollout (separate from acceptance)
 
-1. Validate fresh Minimum and legacy refusal against the disposable fixture; publish only through the separately authorized release. Confirm the immutable installed pair actually works before retiring any live Full selection.
-2. Inventory all Full M2T agent candidates read-only by Docker context, checked-out worktree, exact scope/job and existing M2T lifecycle ownership. On this executor, the three stopped candidates observed under Rancho #447/#448 are leads only. No evidence here authorizes removing them. Keep rollout on the executor owning the sandbox; CI/consumer fixtures must be isolated from any shared runner/test environment.
+1. Publish only through the separately authorized release. Confirm the immutable installed pair works before retiring any live Full selection. Obtain separate authorization for retirement.
+2. Inventory all Full M2T agent candidates read-only by Docker context, checked-out worktree, exact scope/job and existing M2T lifecycle ownership. Keep rollout on the executor owning the sandbox; CI/consumer fixtures must be isolated from any shared runner/test environment.
 3. For every verified, quiescent selection, preview using `m2t --worktree <checkout> down --scope integration --dry-run`, or `down --scope graphql --sandbox-id <exact-token> --dry-run` for a named GraphQL job (omit token only for a proven default job). Confirm the exact disposable target and use the same selection with confirmed `down` (or explicit scoped `reset` for recreation) under existing locks. Both may discard that selection's database. Never use unscoped sweeps or remove unrelated volumes, caches, shared DB infrastructure or Git checkouts.
 4. Record each result, preserve active/unknown/failed candidates for later verified retry, and continue the verified selections. Reconcile the final inventory and blockers rather than claiming total retirement while candidates remain. Recreate only as needed with Minimum, using the usual test/GraphQL entry points; a new worktree or GraphQL token is also valid.
 
 ## Risks and evidence limits
 
 - Plugin-free search requires strict dedicated isolation. ARM64 and arbitrary Magento extensions are outside the validated support.
-- #59 measured 456.7 vs 2369.3 MiB peak cgroup charge on its 10k two-worker workload against a growing baseline, 507.8 MiB upgrade peak, and concurrent p95 117.6 vs 97.1 ms. These are historical, workload-specific measurements. Collect one short comparable candidate/control smoke; no repeated soak or tuning matrix.

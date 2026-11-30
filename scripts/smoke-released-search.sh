@@ -7,7 +7,7 @@ fixture=$(realpath -- "${1:?fixture checkout required}")
 revision=${RELEASE_REVISION:?}
 runner=${RELEASE_RUNNER:?}
 search=${RELEASE_SEARCH:?}
-fixture_revision=58c7c64a286eebaeba04659d22f08fdb869414ca
+fixture_revision=4262823d4b9887d59a69fcae0de34fdaa92cf97c
 test_path=dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php
 sandbox="release-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
 
@@ -30,7 +30,17 @@ home=$(mktemp -d "${RUNNER_TEMP:?}/m2t-consumer.XXXXXXXX")
 trap 'rm -f -- "$home/.composer/auth.json" "$home/docker/config.json"' EXIT
 export HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" XDG_STATE_HOME="$home/state"
 export DOCKER_CONFIG="$home/docker" GH_CONFIG_DIR="$home/gh"
-mkdir -p "$home/.composer" "$DOCKER_CONFIG"
+mkdir -p "$home/.composer" "$DOCKER_CONFIG/cli-plugins"
+# Use the Compose version proven on this hosted fixture. Compose 2.38.2
+# misreports the explicitly disabled runner healthcheck during up --wait.
+compose="$DOCKER_CONFIG/cli-plugins/docker-compose"
+curl --fail --silent --show-error --location --proto '=https' \
+    https://github.com/docker/compose/releases/download/v5.0.2/docker-compose-linux-x86_64 \
+    -o "$compose"
+printf '%s  %s\n' 2d880f723d3da7c779c54fdaea91a842fca8af55d1397f1ed8d7cbab3dd7af67 "$compose" \
+    | sha256sum --check --status
+chmod 700 "$compose"
+[[ $(docker compose version --short) == 5.0.2 ]]
 printf '%s' "${COMPOSER_AUTH:?read-only fixture Composer access is required}" > "$home/.composer/auth.json"
 unset COMPOSER_AUTH M2T_RUNNER_IMAGE M2T_SEARCH_IMAGE M2T_SEARCH_PROFILE M2T_SEARCH_HEAP
 printf '%s' "${GH_TOKEN:?read-only GitHub/GHCR token is required}" \
