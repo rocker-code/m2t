@@ -3,9 +3,12 @@ declare(strict_types=1);
 $bufferLevel = ob_get_level();
 ob_start();
 try {
-    if ($argc !== 3 || !in_array($argv[1], ['all', 'invalid'], true)) {
+    $observation = $argv[1] ?? '';
+    if ($argc < 3 || !in_array($observation, ['all', 'invalid', 'scheduled'], true)
+        || ($observation === 'scheduled' ? $argc < 4 : $argc !== 3)) {
         throw new RuntimeException('invalid index observation');
     }
+    $policy = array_slice($argv, 3);
     $root = realpath($argv[2]) ?: throw new RuntimeException('application snapshot missing');
     require "$root/app/bootstrap.php";
     $bootstrap = \Magento\Framework\App\Bootstrap::create(BP, $_SERVER);
@@ -22,7 +25,18 @@ try {
         if (!is_string($id) || !preg_match('/^[A-Za-z0-9_]+$/D', $id)) {
             throw new RuntimeException('invalid index identity');
         }
-        if ($argv[1] === 'all' || !$indexer->isValid()) {
+        if ($observation === 'scheduled') {
+            if (!in_array($id, $policy, true)) {
+                continue;
+            }
+            $scheduled = $indexer->isScheduled();
+            if (!is_bool($scheduled)) {
+                throw new RuntimeException('unknown index mode');
+            }
+            if ($scheduled) {
+                $ids[] = $id;
+            }
+        } elseif ($observation === 'all' || !$indexer->isValid()) {
             $ids[] = $id;
         }
     }

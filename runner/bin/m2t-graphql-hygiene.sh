@@ -5,12 +5,13 @@ m2t_graphql_hygiene() {
   local status=$1 hygiene_status=0 search_clean=0
   local hygiene_state=${state:?GraphQL state path required}
   m2t_stage_start 'data hygiene'
-  if [[ -s $hygiene_state/baseline.sql ]] && dbdump >"$hygiene_state/after.tmp"; then
+  if ! m2t_graphql_mode_pending && baseline_valid && dbdump >"$hygiene_state/after.tmp"; then
     if m2t-search-digest >"$hygiene_state/search-after.tmp" &&
       cmp -s "$hygiene_state/search.sha256" "$hygiene_state/search-after.tmp"; then
       search_clean=1
     fi
-    if ((status == 0 && search_clean == 1)) && cmp -s "$hygiene_state/baseline.sql" "$hygiene_state/after.tmp"; then
+    if ((status == 0 && search_clean == 1)) &&
+      cmp -s "$hygiene_state/baseline.sql" "$hygiene_state/after.tmp" && (m2t_graphql_verify_application); then
       m2t_log 'database and functional search baselines match; flushing mutable cache'
       if flush; then
         mark READY

@@ -128,6 +128,11 @@ m2t_cmd_graphql() {
     m2t_stage_end "$status"
     if ((status != 0)); then failed_stage='snapshot sync'; stage_status=$status; fi
   fi
+  local reset_hint
+  printf -v reset_hint 'run m2t --worktree %q reset --scope graphql' "$M2T_WORKTREE"
+  if [[ -n $sandbox_id ]]; then
+    printf -v reset_hint '%s --sandbox-id %q' "$reset_hint" "$sandbox_id"
+  fi
   local run=(m2t-graphql prepare)
   if ((status == 0)); then
     m2t_run_update snapshot
@@ -138,7 +143,8 @@ m2t_cmd_graphql() {
     m2t_run_reports_eligible
     reports_ready=1
     m2t_stage_start preparation
-    m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" runner "${run[@]}" || status=$?
+    m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_GRAPHQL_RESET_HINT=$reset_hint" \
+      runner "${run[@]}" || status=$?
     m2t_stage_end "$status"
     m2t_timing_record preparation "$status"
     if ((status != 0)); then failed_stage=preparation; stage_status=$status; fi
@@ -162,7 +168,7 @@ m2t_cmd_graphql() {
       trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
       m2t_run_update running
        m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_PROGRESS_TOKEN=$token" \
-         -e M2T_DEFER_HYGIENE=1 runner "${run[@]}" || status=$?
+         -e M2T_DEFER_HYGIENE=1 -e "M2T_GRAPHQL_RESET_HINT=$reset_hint" runner "${run[@]}" || status=$?
        # Keep the scope lock and interruption trap across HTTP quiescence and
        # baseline recovery. Never restore underneath a live request process.
        local hygiene_status=0
@@ -173,7 +179,7 @@ m2t_cmd_graphql() {
          hygiene_status=$M2T_EX_SERVICE
        else
          m2t_compose exec -T -e M2T_HTTP_QUIESCED=1 -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_PROGRESS_TOKEN=$token" \
-           runner m2t-graphql hygiene "$status" || hygiene_status=$?
+           -e "M2T_GRAPHQL_RESET_HINT=$reset_hint" runner m2t-graphql hygiene "$status" || hygiene_status=$?
        fi
        if ((hygiene_status != 0)); then
          failed_stage='data hygiene'

@@ -5,6 +5,7 @@
 setup() {
   source /m2t/bin/m2t-lib.sh
   source /m2t/bin/m2t-phase-lib.sh
+  source /m2t/bin/m2t-graphql-baseline.sh
   source /m2t/bin/m2t-graphql-phases.sh
   state=$BATS_TEST_TMPDIR/functional-state
   src=/app/src
@@ -25,8 +26,15 @@ setup() {
   cp /app/src/app/code/M2tPhase/Probe/etc/module.xml /src/src/app/code/M2tPhase/Probe/etc/module.xml
   php() {
     if [[ ${1:-} == /m2t/bin/m2t-index-state.php ]]; then
-      if [[ $2 == all ]]; then printf 'catalog_a\ncatalog_b\ncatalogsearch_fulltext\n'
-      elif [[ -e $state/invalid ]]; then cat "$state/invalid"; fi
+      case $2 in
+        all) printf 'catalog_a\ncatalog_b\ncatalogsearch_fulltext\ncatalog_product_price\nsales_order_data_exporter\n' ;;
+        invalid) if [[ -e $state/invalid ]]; then cat "$state/invalid"; fi ;;
+        scheduled)
+          [[ -f $state/env-rendered && ! -e $state/fail-observation ]] || return 78
+          shift 3
+          [[ $* == 'cataloginventory_stock catalog_category_product catalog_product_category catalog_product_attribute inventory catalog_product_price catalogsearch_fulltext' ]] || return 78
+          if [[ -e $state/scheduled ]]; then cat "$state/scheduled"; fi ;;
+      esac
       return 0
     fi
     [[ ${1:-} != -r || ${2:-} != *'new Redis()'* ]] || return 0
@@ -37,13 +45,9 @@ setup() {
   installed() { [[ -s $state/database ]]; }
   m2t_phase_schema() { [[ -s $state/schema ]] && cat "$state/schema" || printf empty; }
   dbdump() { cat "$state/database"; }
-  baseline_valid() {
-    [[ -s $state/baseline.sql && -s $state/search.sha256 ]] &&
-      (cd "$state" && sha256sum -c baseline.sha256 >/dev/null 2>&1)
-  }
   clean_state() { cmp -s "$state/database" "$state/baseline.sql"; }
   mark() { printf '%s\n' "$1" >"$state/phase"; }
-  render_env() { :; }
+  render_env() { touch "$state/env-rendered"; }
   flush() { :; }
   reset_search() { printf 'reset-search\n' >>"$state/calls"; }
   m2t-clear-database() { printf 'source-import\n' >>"$state/calls"; rm -f "$state/database"; }
@@ -51,6 +55,7 @@ setup() {
   restore() {
     printf 'hygiene-restore\n' >>"$state/calls"
     cp "$state/baseline.sql" "$state/database"
+    rm -f "$state/scheduled"
     printf 'catalog_a\ncatalog_b\n' >"$state/invalid"
   }
   magento() {
@@ -63,7 +68,15 @@ setup() {
       setup:di:compile)
         [[ ! -e $state/fail-di ]] || return 1
         printf '<?php // generated %s\n' "$(grep -c '^setup:di:compile$' "$state/calls")" >/app/src/generated/probe.php ;;
-      indexer:reindex) rm -f "$state/invalid" ;;
+      indexer:set-mode)
+        [[ -s $state/mode.attempt && -s /app/src/generated/probe.php ]] || return 1
+        [[ ! -e $state/fail-mode ]] || return 1
+        printf schema3 >"$state/schema" # Unsubscribe drops a changelog.
+        [[ ! -e $state/interrupt-mode ]] || kill -KILL "$BASHPID"
+        rm -f "$state/scheduled" ;;
+      indexer:reindex)
+        [[ ! -e $state/fail-reindex ]] || return 1
+        rm -f "$state/invalid" ;;
     esac
   }
 }
@@ -87,6 +100,7 @@ prepare_phases() {
   [ "$(grep -c '^setup:di:compile$' "$state/calls")" = 1 ]
   [ "$(grep -c '^indexer:reindex ' "$state/calls")" = 1 ]
   cp "$state/calls" "$state/cold-calls"
+  rm "$state/env-rendered"  # Sync removed the rendered configuration.
   prepare_phases  # New subshell, same durable state; no container-ID identity.
   cmp "$state/calls" "$state/cold-calls"
   sed -i 's/return "body"/return "edited ordinary body"/' /app/src/app/code/M2tPhase/Probe/Model/Probe.php
@@ -185,4 +199,113 @@ prepare_phases() {
   [ "$(grep -c '^setup:upgrade ' "$state/calls")" = 1 ]
   [ "$(grep -c '^setup:di:compile$' "$state/calls")" = 2 ]
   [ "$(grep -c '^indexer:reindex ' "$state/calls")" = 1 ]
+}
+
+@test "scheduled registered GraphQL targets switch after DI, then reindex while already realtime and unsupported modes stay untouched" {
+  printf 'catalogsearch_fulltext\n' >"$state/scheduled"
+  prepare_phases
+  grep -E '^setup:di:compile$|^indexer:' "$state/calls" >"$state/operations"
+  diff -u <(printf '%s\n' 'setup:di:compile' 'indexer:set-mode realtime catalogsearch_fulltext' \
+    'indexer:reindex catalog_a catalog_b catalog_product_price catalogsearch_fulltext sales_order_data_exporter') "$state/operations"
+  [ ! -e "$state/mode.attempt" ]
+  [ "$(cat "$state/schema")" = schema3 ]
+  baseline_valid
+  prepare_phases
+  [ "$(grep -c '^indexer:' "$state/calls")" = 2 ]
+  [ "$(grep -c '^setup:upgrade ' "$state/calls")" = 1 ]
+}
+
+@test "interrupted mode change after schema mutation is durable with unchanged saved mode and no setup attempt" {
+  printf 'catalogsearch_fulltext\n' >"$state/scheduled"
+  touch "$state/interrupt-mode"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 137 ]
+  [ -s "$state/mode.attempt" ]
+  [ ! -e "$state/setup.attempt" ]
+  [ "$(cat "$state/schema")" = schema3 ]
+  [ "$(cat "$state/scheduled")" = catalogsearch_fulltext ]
+  [ "$(cat "$state/phase")" = PREPARING ]
+  [ ! -e /m2t/state/phases-v2/application.json ]
+  [ ! -e "$state/baseline.attestation" ]
+  cp "$state/calls" "$state/interrupted-calls"
+  export M2T_GRAPHQL_RESET_HINT='run m2t --worktree /private/checkout reset --scope graphql --sandbox-id owned'
+  run m2t_graphql_prepare_phases
+  [ "$status" = 78 ]
+  [[ $output == *'previous GraphQL index mode attempt did not complete'*"$M2T_GRAPHQL_RESET_HINT"* ]]
+  cmp "$state/calls" "$state/interrupted-calls"
+  run m2t_graphql_verify_application
+  [ "$status" = 78 ]
+}
+
+@test "failed mode observation or reindex does not publish a clean baseline or admit tests" {
+  touch "$state/fail-observation"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 78 ]
+  [[ $output == *'cannot verify scoped GraphQL index modes'* ]]
+  [ ! -e "$state/mode.attempt" ]
+  rm "$state/fail-observation"
+  printf 'catalogsearch_fulltext\n' >"$state/scheduled"
+  touch "$state/fail-reindex"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 69 ]
+  [ "$(cat "$state/phase")" = PREPARING ]
+  [ -s "$state/mode.attempt" ]
+  [ ! -e "$state/baseline.attestation" ]
+  [ ! -e /m2t/state/phases-v2/index.json ]
+  run m2t_graphql_verify_application
+  [ "$status" = 78 ]
+}
+
+@test "missing, incompatible or mixed baseline proof cannot drive import, restore or readiness" {
+  prepare_phases
+  cp "$state/calls" "$state/ready-calls"
+  mv "$state/baseline.attestation" "$state/previous-attestation"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 78 ]
+  [[ $output == *'clean GraphQL baseline policy or backing incompatible'* ]]
+  [ "$(cat "$state/phase")" = DIRTY ]
+  cp "$state/previous-attestation" "$state/baseline.attestation"
+  sed -i 's/realtime-v1/realtime-v0/' "$state/baseline.attestation"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 78 ]
+  [[ $output == *'clean GraphQL baseline policy or backing incompatible'* ]]
+  cp "$state/previous-attestation" "$state/baseline.attestation"
+  printf '%064d\n' 8 >"$state/search.sha256"
+  mark PREPARING
+  run m2t_graphql_prepare_phases
+  [ "$status" = 78 ]
+  [[ $output == *'clean GraphQL baseline policy or backing incompatible'* ]]
+  touch "$state/setup.attempt"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 78 ]
+  [[ $output == *'previous config/upgrade attempt did not complete'* ]]
+  cmp "$state/calls" "$state/ready-calls"
+  [ ! -e /m2t/state/phases-v2/application.json ]
+}
+
+@test "compatible baseline restores scoped live mode or search drift before reuse" {
+  prepare_phases
+  printf 'catalogsearch_fulltext\n' >"$state/scheduled"
+  run m2t_graphql_verify_application
+  [ "$status" = 78 ]
+  prepare_phases
+  grep -Fx hygiene-restore "$state/calls"
+  [ "$(grep -c '^source-import$' "$state/calls")" = 1 ]
+  run grep -q '^indexer:set-mode' "$state/calls"
+  [ "$status" = 1 ]
+  run m2t_graphql_verify_application
+  [ "$status" = 0 ]
+}
+
+@test "native index mode command failure keeps a pending attempt and blocks test admission" {
+  printf 'catalogsearch_fulltext\n' >"$state/scheduled"
+  touch "$state/fail-mode"
+  run m2t_graphql_prepare_phases
+  [ "$status" = 69 ]
+  [[ $output == *'GraphQL index mode transition failed'* ]]
+  [ -s "$state/mode.attempt" ]
+  [ ! -e "$state/baseline.attestation" ]
+  [ ! -e /m2t/state/phases-v2/application.json ]
+  run m2t_graphql_verify_application
+  [ "$status" = 78 ]
 }

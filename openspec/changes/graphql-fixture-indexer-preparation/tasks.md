@@ -2,13 +2,13 @@
 
 ## 1. Scoped index preparation
 
-- [ ] 1.1 Extend runner index observation for the supported GraphQL allowlist; apply native realtime mode only to scheduled registered members after usable setup/DI and include them in materialization. Extend `tests/runner/graphql-phases.bats` for exact targets, ordering, missing optional indexers, already-realtime reuse, and mode/observation/reindex failure before readiness.
-- [ ] 1.2 Record a distinct durable pending mode attempt before any mode mutation. In `tests/runner/graphql-phases.bats`, simulate interruption after unsubscribe removes a changelog/schema object but before mode save/final setup receipt; leave `setup.attempt` absent and the old mode visible. Rerun preparation and assert scoped reset guidance, no source dump import, no config import or setup upgrade, no implicit retry and no READY/admission without verified recovery. Preserve the existing interrupted-upgrade/DI cases.
-- [ ] 1.3 Bind policy, SQL hash and search digest to one verified baseline publication and keep other scope inputs stable. Extend phase tests and `tests/live/graphql-state.sh` for policy-less/mismatched markers and mixed or partial publications; document the exact scoped reset recovery in existing GraphQL documentation.
+- [x] 1.1 Extend runner index observation for the supported GraphQL allowlist; apply native realtime mode only to scheduled registered members after usable setup/DI and include them in materialization. Extend `tests/runner/graphql-phases.bats` for exact targets, ordering, missing optional indexers, already-realtime reuse, and mode/observation/reindex failure before readiness.
+- [x] 1.2 Record a distinct durable pending mode attempt before any mode mutation. In `tests/runner/graphql-phases.bats`, simulate interruption after unsubscribe removes a changelog/schema object but before mode save/final setup receipt; leave `setup.attempt` absent and the old mode visible. Rerun preparation and assert scoped reset guidance, no source dump import, no config import or setup upgrade, no implicit retry and no READY/admission without verified recovery. Preserve the existing interrupted-upgrade/DI cases.
+- [x] 1.3 Bind policy, SQL hash and search digest to one verified baseline publication and keep other scope inputs stable. Extend phase tests and `tests/live/graphql-state.sh` for policy-less/mismatched markers and mixed or partial publications; document the exact scoped reset recovery in existing GraphQL documentation.
 
 ## 2. Lifecycle gates
 
-- [ ] 2.1 Verify modes with database/search evidence at warm prepare, test admission, fast-path hygiene and immediate/deferred restore; preserve quarantine and PHPUnit exit status. Extend `tests/runner/graphql-hygiene.bats` and phase coverage for compatible drift/restoration, verification failure and unchanged fast path; run the existing search digest and GraphQL command cases.
+- [x] 2.1 Verify modes with database/search evidence at warm prepare, test admission, fast-path hygiene and immediate/deferred restore; preserve quarantine and PHPUnit exit status. Extend `tests/runner/graphql-hygiene.bats` and phase coverage for compatible drift/restoration, verification failure and unchanged fast path; run the existing search digest and GraphQL command cases.
 
 ## 3. Candidate proof
 

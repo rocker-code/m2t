@@ -10,6 +10,9 @@ setup() {
   printf 'search digest\n' >"$state/search.sha256"
   dbdump() { cat "$state/database"; }
   m2t-search-digest() { cat "$state/search.sha256"; }
+  m2t_graphql_mode_pending() { [[ -e $state/mode.attempt ]]; }
+  baseline_valid() { [[ -s $state/baseline.sql && ! -e $state/fail-policy ]]; }
+  m2t_graphql_verify_application() { [[ ! -e $state/fail-modes ]]; }
   flush() { [[ ! -e $state/fail-flush ]]; }
   mark() { printf '%s\n' "$1" >"$state/phase"; }
   progress_failure() { printf '%s:%s\n' "$1" "$2" >"$state/failure"; }
@@ -17,6 +20,7 @@ setup() {
     printf 'restore\n' >>"$state/calls"
     [[ ! -e $state/fail-restore ]] || return 69
     cp "$state/baseline.sql" "$state/database"
+    rm -f "$state/fail-modes"
     mark READY
   }
 }
@@ -64,4 +68,28 @@ setup() {
   run m2t_graphql_hygiene 0
   [ "$status" = 69 ]
   [ "$(cat "$state/phase")" = DIRTY ]
+}
+
+@test "unchanged database, search and modes use the no-restore hygiene fast path" {
+  mark DIRTY
+  run m2t_graphql_hygiene 0
+  [ "$status" = 0 ]
+  [ "$(cat "$state/phase")" = READY ]
+  [ ! -e "$state/calls" ]
+}
+
+@test "matching database and search without verified live modes do not permit fast READY" {
+  touch "$state/fail-modes"
+  run m2t_graphql_hygiene 0
+  [ "$status" = 0 ]
+  grep -Fx restore "$state/calls"
+  [ "$(cat "$state/phase")" = READY ]
+}
+
+@test "incompatible baseline cannot bless current database and search or attempt restore" {
+  touch "$state/fail-policy"
+  run m2t_graphql_hygiene 0
+  [ "$status" = 69 ]
+  [ "$(cat "$state/phase")" = DIRTY ]
+  [ ! -e "$state/calls" ]
 }

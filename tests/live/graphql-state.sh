@@ -10,20 +10,41 @@ printf 'test baseline\n' >"$tmp/baseline.sql"
 printf '%064d\n' 0 >"$tmp/search.sha256"
 
 valid() {
-  docker run --rm --network none -v "$tmp:/m2t/state:ro" "$image" bash -c '
+  docker run --rm --network none -v "$tmp:/m2t/state:ro" "$image" bash -euc '
+    source /m2t/bin/m2t-graphql-baseline.sh
     state=/m2t/state
-    eval "$(sed -n "/^baseline_valid() {$/,/^}$/p" /m2t/bin/m2t-graphql)"
     baseline_valid
   '
 }
+reject() {
+  if valid; then echo "$1 accepted" >&2; exit 1; fi
+}
+reject 'legacy baseline without policy'
+(
+  cd "$tmp"
+  docker run --rm --network none "$image" bash -ec '
+    source /m2t/bin/m2t-graphql-baseline.sh
+    m2t_graphql_baseline_manifest "$1" <(printf "%064d\n" 0)
+  ' bash "$(sha256sum baseline.sql | cut -d' ' -f1)" >baseline.attestation
+)
 valid || { echo 'valid baseline rejected' >&2; exit 1; }
+cp "$tmp/baseline.attestation" "$tmp/original.attestation"
+sed -i 's/realtime-v1/realtime-v0/' "$tmp/baseline.attestation"
+reject 'incompatible policy'
+cp "$tmp/original.attestation" "$tmp/baseline.attestation"
 printf 'corrupted\n' >>"$tmp/baseline.sql"
-if valid; then echo 'corrupt baseline accepted' >&2; exit 1; fi
+reject 'corrupt SQL baseline'
+(cd "$tmp" && sha256sum baseline.sql >baseline.sha256)
+reject 'SQL/checksum from a different publication'
 printf 'test baseline\n' >"$tmp/baseline.sql"
+(cd "$tmp" && sha256sum baseline.sql >baseline.sha256)
+printf '%064d\n' 1 >"$tmp/search.sha256"
+reject 'well-formed digest from a different publication'
 printf 'invalid\n' >"$tmp/search.sha256"
-if valid; then echo 'invalid search digest accepted' >&2; exit 1; fi
+reject 'invalid search digest'
+printf '%064d\n' 0 >"$tmp/search.sha256"
 rm -- "$tmp/baseline.sha256"
-if valid; then echo 'partial marker accepted' >&2; exit 1; fi
+reject 'partial marker'
 # A valid marker does not attest to the current database or search contents.
 chmod 0777 "$tmp"
 printf 'test baseline\n' >"$tmp/baseline.sql"

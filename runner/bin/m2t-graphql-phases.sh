@@ -4,11 +4,15 @@
 m2t_graphql_prepare_phases() {
   : "${state:?GraphQL state root required}" "${src:?GraphQL source root required}"
   local changed=0 baseline_new=0 schema final_schema backing match_status old_phase all invalid configured id remaining di_backing
-  local -a targets=()
+  local scheduled has_baseline=0
+  local -a targets=() mode_targets=()
   local -A known=()
   m2t_stage_start 'application phase inputs'
   m2t_phase_init graphql
   m2t_phase_begin application
+  if m2t_graphql_mode_pending; then
+    m2t_die "$M2T_EX_CONFIG" "previous GraphQL index mode attempt did not complete; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
+  fi
   m2t_phase_recheck || m2t_die "$M2T_EX_CONFIG" 'snapshot/application input mismatch'
   m2t_stage_end
   m2t_timing_record fingerprint
@@ -20,11 +24,23 @@ m2t_graphql_prepare_phases() {
   if ((match_status == 0)) && [[ -e $state/setup.attempt ]]; then
     m2t_die "$M2T_EX_CONFIG" 'previous config/upgrade attempt did not complete; explicit reset --scope graphql required'
   fi
+  if [[ -e $state/baseline.sql || -e $state/baseline.sha256 || -e $state/search.sha256 ||
+    -e $state/baseline.attestation || ( -n $old_phase && $old_phase != PREPARING ) ]]; then
+    if ! baseline_valid; then
+      mark DIRTY
+      m2t_die "$M2T_EX_CONFIG" "clean GraphQL baseline policy or backing incompatible; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
+    fi
+    has_baseline=1
+  fi
+  # Snapshot sync removes env.php. Mode observation must bootstrap only against
+  # this regenerated, isolated configuration.
+  render_env
   if ((match_status == 1)) || ! installed; then
     m2t_log 'baseline invalidated: selected dump/template changed, missing receipt or missing installed schema'
     mark PREPARING
     for id in baseline setup di index; do m2t_phase_begin "$id"; done
-    rm -f "$state/inputs" "$state/baseline.sql" "$state/baseline.sha256" "$state/search.sha256" "$state/setup.attempt"
+    rm -f "$state/inputs" "$state/baseline.sql" "$state/baseline.sha256" "$state/search.sha256" \
+      "$state/baseline.attestation" "$state/setup.attempt"
     php -r '$r=new Redis(); $r->connect("valkey",6379); $r->flushAll();' \
       || m2t_die "$M2T_EX_SERVICE" 'Valkey reset before baseline preparation failed'
     reset_search || m2t_die "$M2T_EX_SERVICE" 'functional search reset failed'
@@ -41,8 +57,9 @@ m2t_graphql_prepare_phases() {
     # PREPARING may contain a verified successful upgrade followed by an
     # interrupted DI/index phase. Do not roll that upgrade back to an old dump.
     if [[ $old_phase != PREPARING ]]; then
-      baseline_valid || m2t_die "$M2T_EX_CONFIG" 'clean baseline evidence lost; explicit reset --scope graphql required'
-      if [[ $old_phase != READY ]] || ! clean_state; then
+      ((has_baseline)) || m2t_die "$M2T_EX_CONFIG" \
+        "clean GraphQL baseline evidence missing; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
+      if [[ $old_phase != READY ]] || ! m2t_graphql_modes_valid || ! clean_state; then
         m2t_log 'hygiene recovery: interrupted/dirty live state, not a new installation'
         mark DIRTY
         M2T_DEFER_RESTORE_INDEX=1 restore || m2t_die "$M2T_EX_SERVICE" 'baseline hygiene recovery failed; reset --scope graphql'
@@ -51,7 +68,7 @@ m2t_graphql_prepare_phases() {
       fi
     fi
   fi
-  render_env
+  mark PREPARING
   schema=$(m2t_phase_schema) || m2t_die "$M2T_EX_SERVICE" 'cannot verify scoped schema state'
   match_status=0
   m2t_phase_receipt matches setup "$schema" || match_status=$?
@@ -62,7 +79,6 @@ m2t_graphql_prepare_phases() {
     php /m2t/bin/m2t-phase-state.php patch-check "$M2T_PHASE_STATE" "$M2T_PHASE_INPUTS" \
       || m2t_die "$M2T_EX_CONFIG" 'changed already-applied patch or unverifiable patch state; reset --scope graphql'
     m2t_log 'setup invalidated: dependency/module/schema/config/patch inputs or backing schema changed'
-    mark PREPARING
     m2t_phase_begin setup
     m2t_phase_begin di
     (umask 077; printf '%s\n' "$(m2t_phase_input setup)" >"$state/setup.attempt.tmp")
@@ -92,7 +108,6 @@ m2t_graphql_prepare_phases() {
   ((match_status <= 1)) || m2t_die "$M2T_EX_CONFIG" 'DI receipt unverifiable'
   if [[ $backing == unavailable ]] || ((match_status == 1)); then
     m2t_log 'DI invalidated: class/method/constructor signatures, DI/module/dependency inputs or generated files changed'
-    mark PREPARING
     m2t_phase_begin di
     find "$src/generated" -mindepth 1 -delete
     m2t_stage_start 'DI compile'
@@ -112,26 +127,51 @@ m2t_graphql_prepare_phases() {
     || m2t_die "$M2T_EX_CONFIG" 'cannot observe scoped index inventory'
   invalid=$(php /m2t/bin/m2t-index-state.php invalid "$src") \
     || m2t_die "$M2T_EX_CONFIG" 'cannot verify scoped index validity'
-  configured=$(php /m2t/bin/m2t-phase-state.php changed-indexes "$M2T_PHASE_STATE" "$M2T_PHASE_INPUTS") \
-    || m2t_die "$M2T_EX_CONFIG" 'cannot verify changed index configuration'
   while IFS= read -r id; do
     [[ -n $id ]] || continue
     [[ $id =~ ^[A-Za-z0-9_]+$ ]] || m2t_die "$M2T_EX_CONFIG" 'index observation has non-protocol output'
     known[$id]=1
   done <<<"$all"
-  ((baseline_new == 0)) || invalid=$all
+  configured=$(php /m2t/bin/m2t-phase-state.php changed-indexes "$M2T_PHASE_STATE" "$M2T_PHASE_INPUTS") \
+    || m2t_die "$M2T_EX_CONFIG" 'cannot verify changed index configuration'
+  scheduled=$(m2t_graphql_scheduled_indexes) \
+    || m2t_die "$M2T_EX_CONFIG" 'cannot verify scoped GraphQL index modes'
+  if [[ -n $scheduled ]]; then
+    mapfile -t mode_targets <<<"$scheduled"
+    for id in "${mode_targets[@]}"; do
+      [[ $id =~ ^[A-Za-z0-9_]+$ && -v known[$id] ]] &&
+        [[ " ${M2T_GRAPHQL_REALTIME_INDEXERS[*]} " == *" $id "* ]] \
+        || m2t_die "$M2T_EX_CONFIG" 'GraphQL mode observation has non-protocol output'
+    done
+    m2t_phase_begin index
+    # Native unsubscribe may remove a changelog before saving the new mode.
+    # Never route an interrupted transition through setup/schema recovery.
+    if ! ((umask 077; printf '%s\n' "$scheduled" >"$state/mode.attempt.tmp") &&
+      mv -f "$state/mode.attempt.tmp" "$state/mode.attempt"); then
+      m2t_die "$M2T_EX_CONFIG" 'cannot record pending GraphQL index mode attempt'
+    fi
+    m2t_stage_start 'GraphQL realtime index modes'
+    magento indexer:set-mode realtime "${mode_targets[@]}" \
+      || m2t_die "$M2T_EX_SERVICE" "GraphQL index mode transition failed; ${M2T_GRAPHQL_RESET_HINT:-explicit reset --scope graphql required}"
+    m2t_graphql_modes_valid || m2t_die "$M2T_EX_CONFIG" 'cannot verify realtime GraphQL modes after transition'
+    m2t_stage_end
+  fi
+  backing=$(m2t_graphql_index_backing "$all") || m2t_die "$M2T_EX_CONFIG" 'cannot hash GraphQL index policy'
+  match_status=0
+  m2t_phase_receipt matches index "$backing" || match_status=$?
+  ((match_status <= 1)) || m2t_die "$M2T_EX_CONFIG" 'index receipt unverifiable'
+  # A resumed cold preparation may not have an index receipt yet; valid status
+  # imported from a dump is not evidence that it materialized this search scope.
+  if ((baseline_new)) || { [[ $old_phase == PREPARING ]] && ((match_status == 1 && has_baseline == 0)); }; then
+    invalid=$all
+  fi
   while IFS= read -r id; do
     [[ $id =~ ^[A-Za-z0-9_]+$ ]] || continue
     [[ -v known[$id] ]] || continue
     targets+=("$id")
-  done < <(printf '%s\n%s\n' "$invalid" "$configured" | LC_ALL=C sort -u)
-  backing=$(printf '%s' "$all" | sha256sum | cut -d' ' -f1)
-  match_status=0
-  m2t_phase_receipt matches index "$backing" || match_status=$?
-  ((match_status <= 1)) || m2t_die "$M2T_EX_CONFIG" 'index receipt unverifiable'
+  done < <(printf '%s\n' "$invalid" "$configured" "${mode_targets[@]}" | LC_ALL=C sort -u)
   if ((${#targets[@]} > 0 || match_status == 1)); then
     m2t_phase_begin index
-    mark PREPARING
     m2t_stage_start 'targeted index recovery'
     if ((${#targets[@]})); then
       m2t_log "indexes invalid/configuration-changed: ${targets[*]}"
@@ -142,6 +182,7 @@ m2t_graphql_prepare_phases() {
     remaining=$(php /m2t/bin/m2t-index-state.php invalid "$src") \
       || m2t_die "$M2T_EX_CONFIG" 'index recovery could not be verified'
     [[ -z $remaining ]] || m2t_die "$M2T_EX_SERVICE" 'Magento indexes remain invalid after targeted recovery'
+    m2t_graphql_modes_valid || m2t_die "$M2T_EX_CONFIG" 'cannot verify GraphQL modes after index recovery'
     m2t_phase_receipt publish index "$backing" || m2t_die "$M2T_EX_CONFIG" 'index receipt publication failed'
     m2t_stage_end
     m2t_timing_record targeted_index
@@ -162,23 +203,20 @@ m2t_graphql_prepare_phases() {
   flush || m2t_die "$M2T_EX_SERVICE" 'Magento cache flush failed during phase preparation'
   if ((changed)) || [[ $old_phase == PREPARING ]]; then
     m2t_stage_start 'baseline capture'
-    (dbdump >"$state/baseline.tmp" && test -s "$state/baseline.tmp" && mv "$state/baseline.tmp" "$state/baseline.sql") \
-      || m2t_die "$M2T_EX_SERVICE" 'cannot capture clean installed baseline'
-    (cd "$state" && sha256sum baseline.sql >baseline.sha256.tmp && mv baseline.sha256.tmp baseline.sha256)
-    if ! (m2t-search-digest >"$state/search.tmp" && mv "$state/search.tmp" "$state/search.sha256"); then
-      m2t_die "$M2T_EX_SERVICE" 'cannot capture functional search baseline'
-    fi
     m2t_phase_recheck || m2t_die "$M2T_EX_CONFIG" 'application inputs moved before readiness'
     printf '%s\n' "$(m2t_phase_input setup)" >"$state/inputs.tmp"
     mv "$state/inputs.tmp" "$state/inputs"
-    if ! (baseline_valid && installed); then
-      m2t_die "$M2T_EX_SERVICE" 'prepared baseline backing state invalid'
+    if ! (installed && m2t_graphql_capture_baseline); then
+      m2t_die "$M2T_EX_SERVICE" 'cannot capture verified GraphQL database/search baseline'
     fi
     m2t_stage_end
     m2t_timing_record baseline_capture
   fi
   m2t_phase_recheck || m2t_die "$M2T_EX_CONFIG" 'application inputs moved before readiness'
   backing=$(printf '%s\0%s\0%s' "$schema" "$di_backing" "$backing" | sha256sum | cut -d' ' -f1)
+  if ((${#mode_targets[@]})); then
+    rm -- "$state/mode.attempt" || m2t_die "$M2T_EX_CONFIG" 'cannot complete GraphQL index mode attempt'
+  fi
   m2t_phase_receipt publish application "$backing" readiness \
     || m2t_die "$M2T_EX_CONFIG" 'application readiness receipt publication failed'
   mark READY
@@ -186,6 +224,7 @@ m2t_graphql_prepare_phases() {
 
 m2t_graphql_verify_application() {
   local schema di all invalid backing
+  ! m2t_graphql_mode_pending || return "$M2T_EX_CONFIG"
   m2t_phase_init graphql
   m2t_phase_recheck || return "$M2T_EX_CONFIG"
   schema=$(m2t_phase_schema) || return "$M2T_EX_SERVICE"
@@ -194,7 +233,8 @@ m2t_graphql_verify_application() {
   all=$(php /m2t/bin/m2t-index-state.php all /app/src) || return "$M2T_EX_CONFIG"
   invalid=$(php /m2t/bin/m2t-index-state.php invalid /app/src) || return "$M2T_EX_CONFIG"
   [[ -z $invalid ]] || return "$M2T_EX_CONFIG"
-  backing=$(printf '%s' "$all" | sha256sum | cut -d' ' -f1)
+  m2t_graphql_modes_valid || return "$M2T_EX_CONFIG"
+  backing=$(m2t_graphql_index_backing "$all") || return "$M2T_EX_CONFIG"
   backing=$(printf '%s\0%s\0%s' "$schema" "$di" "$backing" | sha256sum | cut -d' ' -f1)
   m2t_phase_receipt matches application "$backing" readiness || return "$M2T_EX_CONFIG"
 }

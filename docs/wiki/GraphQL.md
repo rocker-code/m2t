@@ -51,7 +51,20 @@ bounded digest of the functional search indexes (documents, mappings and
 settings); cache and sessions are flushed. On mismatch restoration and
 reindexing are measured costs, not free reuse. Oversized indexes fail closed
 rather than silently claiming hygiene. If recovery fails, reset the selected
-functional sandbox.
+functional sandbox. GraphQL sets supported catalog, stock and search fixture
+indexers to Update on Save (realtime) before materializing the baseline. It
+leaves scheduled-only exporters, including `sales_order_data_exporter`, alone.
+Reuse and recovery verify the mode policy along with the database and search.
+A baseline from before this policy, incompatible evidence or an interrupted
+index mode transition requires an explicit reset of the selected sandbox:
+
+```bash
+m2t --worktree /path/to/pinned-rancho reset --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
+```
+
+Use the same checkout and token as the failed run (omit `--sandbox-id` only if
+the run omitted it), then rerun the original selection. This leaves integration
+and other GraphQL tokens alone.
 
 Start with a focused test, then broaden. Separate vendor/service, snapshot,
 Magento preparation, readiness and PHPUnit failures; a failing test preserves
