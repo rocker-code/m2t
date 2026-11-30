@@ -21,9 +21,9 @@ import shared_database
 
 APPLICATION = {
     "integration": (("runner", "search", "amqp"),
-                    ("app", "generated", "testmodules", "sandbox", "var", "state")),
+                    ("app", "generated", "testmodules", "sandbox", "var", "state", "search")),
     "graphql": (("runner", "http", "search", "amqp", "valkey"),
-                ("app", "generated", "var", "state")),
+                ("app", "generated", "var", "state", "search")),
 }
 
 
