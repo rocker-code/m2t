@@ -15,10 +15,10 @@ def verify(expected):
     scope = expected["identity"]["scope"]
     if scope == "integration":
         services = ("runner", "search", "amqp")
-        volumes = ("app", "generated", "testmodules", "sandbox", "var", "state")
+        volumes = ("app", "generated", "testmodules", "sandbox", "var", "state", "search")
     elif scope == "graphql":
         services = ("runner", "http", "search", "amqp", "valkey")
-        volumes = ("app", "generated", "var", "state")
+        volumes = ("app", "generated", "var", "state", "search")
     else:
         raise ValueError("unsupported application runtime")
     wanted = {

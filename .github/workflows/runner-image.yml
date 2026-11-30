@@ -1,4 +1,4 @@
-# Lints and tests m2t; publishes the runner image to GHCR only on version-tag pushes.
+# Lints and tests m2t; publishes the runner image to GHCR only on version-tag pushes, with read-only consumer proof before alias promotion.
 name: runner-image
 
 on:
@@ -11,9 +11,6 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/m2t-runner
 
 jobs:
   test:
@@ -30,7 +27,8 @@ jobs:
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x -s bash \
             -e SC2034,SC1091,SC2016 \
             skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh \
-            "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/compose-config.sh tests/live/*.sh
+            "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/search-image-smoke.sh tests/compose-config.sh \
+            scripts/smoke-released-search.sh tests/live/*.sh
 
       - name: Distribution shell checks
         run: |
@@ -52,6 +50,12 @@ jobs:
       - name: Runner image smoke test
         run: tests/image-smoke.sh m2t-runner:dev
 
+      - name: Build and test the Linux amd64 search image locally
+        run: |
+          docker build --platform linux/amd64 -t m2t-opensearch:ci skills/m2t-integration-tests/search
+          tests/search-image-smoke.sh m2t-opensearch:ci
+          tests/search-image-smoke.sh --checksum-failure
+
       - name: Benchmark scenario PHP syntax
         run: docker run --rm -v "$PWD/tests/benchmark:/benchmark:ro" m2t-runner:dev php -l /benchmark/EnvironmentTest.php
 
@@ -60,41 +64,112 @@ jobs:
 
   publish:
     needs: test
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    concurrency:
+      group: m2t-immutable-image-publication
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
+    outputs:
+      revision: ${{ steps.pair.outputs.revision }}
+      runner: ${{ steps.pair.outputs.runner }}
+      search: ${{ steps.pair.outputs.search }}
+      search_index: ${{ steps.pair.outputs.search_index }}
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          # Existing write-once search recipes can come from an earlier release.
+          fetch-depth: 0
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v3
-
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - id: meta
-        uses: docker/metadata-action@v5
+          password: ${{ github.token }}
+      - name: Publish only immutable runner and search coordinates
+        id: pair
+        run: python3 scripts/release-images.py publish
+      - uses: actions/upload-artifact@v4
         with:
-          images: ${{ env.IMAGE }}
-          flavor: |
-            latest=true
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,format=short
-          labels: |
-            m2t.kind=runner
+          name: release-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-evidence/
+          if-no-files-found: error
 
-      - uses: docker/build-push-action@v6
+  prove-consumer:
+    needs: publish
+    if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    env:
+      RELEASE_REVISION: ${{ needs.publish.outputs.revision }}
+      RELEASE_RUNNER: ${{ needs.publish.outputs.runner }}
+      RELEASE_SEARCH: ${{ needs.publish.outputs.search }}
+    outputs:
+      receipt: ${{ steps.consumer.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@v4
         with:
-          context: .
-          file: runner/Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rocker-code/rancho-das-figueiras-magento2
+          ref: 4262823d4b9887d59a69fcae0de34fdaa92cf97c
+          path: release-fixture
+          token: ${{ secrets.M2T_BENCHMARK_TOKEN }}
+          persist-credentials: false
+      - name: Prove installed CLI search on the exact release digest
+        id: consumer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+        run: scripts/smoke-released-search.sh release-fixture
+      - name: Collect exact image license and vulnerability scan
+        run: |
+          set -euo pipefail
+          scan_archive="$RUNNER_TEMP/m2t-search-scan.tar"
+          trap 'rm -f -- "$scan_archive"' EXIT
+          image_id=$(docker image inspect "$RELEASE_SEARCH" --format '{{.Id}}')
+          docker image save -o "$scan_archive" "$image_id"
+          docker run --rm --network bridge \
+            --mount "type=bind,src=$scan_archive,dst=/scan.tar,readonly" \
+            docker.io/aquasec/trivy:0.70.0@sha256:85e87be1a96459c38a4eea47dc64eb2d342bb14cd4b4cef96adcf6ff03378b7c \
+            image --input /scan.tar --scanners vuln,license --format json \
+            > consumer-evidence/search-scan.json
+          jq -e '.Results | length > 0' consumer-evidence/search-scan.json >/dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-consumer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: consumer-evidence/
+          if-no-files-found: error
+
+  promote:
+    needs: [publish, prove-consumer]
+    if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    concurrency:
+      group: m2t-runner-alias-promotion
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    env:
+      RELEASE_RUNNER: ${{ needs.publish.outputs.runner }}
+      RELEASE_SEARCH: ${{ needs.publish.outputs.search }}
+      CONSUMER_RECEIPT: ${{ needs.prove-consumer.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Promote only the verified runner aliases
+        run: python3 scripts/release-images.py promote "$RELEASE_RUNNER" "$RELEASE_SEARCH" "$CONSUMER_RECEIPT"

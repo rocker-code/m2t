@@ -17,11 +17,19 @@ m2t_shared_database_prepare() {
 # Called under scope admission, before dependencies/infrastructure locks. Never
 # reinterpret a legacy tmpfs environment as durable v2 application state.
 m2t_select_persistent_environment() {
-  local scope=$1 job=$2 no_wait=$3 legacy=$M2T_INSTANCE
-  if m2t_instance_exists "$legacy"; then
-    m2t_die "$M2T_EX_CONFIG" \
-      "legacy environment $legacy remains; preserve diagnostics, preview its resources and explicitly clean that scope before v2 migration"
-  fi
+  local scope=$1 job=$2 no_wait=$3 legacy=$M2T_INSTANCE status=0
+  m2t_instance_exists "$legacy" || status=$?
+  case $status in
+    0)
+      local preview args=(m2t --worktree "$M2T_WORKTREE" down --scope "$scope")
+      [[ -z $job ]] || args+=(--sandbox-id "$job")
+      printf -v preview '%q ' "${args[@]}"
+      m2t_die "$M2T_EX_CONFIG" \
+        "legacy environment $legacy remains; use a fresh selection or preview with ${preview}--dry-run before recreating the owned disposable sandbox"
+      ;;
+    1) ;;
+    *) m2t_die "$M2T_EX_CONFIG" "cannot verify legacy environment $legacy; preserve the selection" ;;
+  esac
   if ((${#M2T_ENVIRONMENT_LOCK_FDS[@]})); then
     # A grouped supervisor retains admission/scope descriptors across children.
     # Reuse only the exact inherited open files, never an ambient bypass flag.
@@ -83,9 +91,13 @@ m2t_integration_operation() {
 
 # Caller holds admission/scope locks. Never stop an unknown process or allow
 # Compose to replace an old runner before its all-process liveness is checked.
-m2t_graphql_idle() {
+m2t_application_idle() {
   python3 "$M2T_HOME/lib/runtime_environment.py" --idle \
-    --worktree "$M2T_WORKTREE" --scope graphql --job "${M2T_SANDBOX_ID:-}"
+    --worktree "$M2T_WORKTREE" --scope "$1" --job "$2"
+}
+
+m2t_graphql_idle() {
+  m2t_application_idle graphql "${M2T_SANDBOX_ID:-}"
 }
 
 # Runs docker compose for the current instance. Stdin is closed so that no Compose prompt can
@@ -93,6 +105,21 @@ m2t_graphql_idle() {
 # M2T_VENDOR_KEY, M2T_VENDOR_VOLUME and M2T_RUNNER_IMAGE.
 m2t_compose() {
   docker compose -p "$M2T_INSTANCE" -f "$M2T_HOME/compose/${M2T_COMPOSE_FILE:-instance.yaml}" "$@" </dev/null
+}
+
+# Only persistent application commands resolve search, including batch resume.
+m2t_search_service() {
+  local source=()
+  [[ -z $M2T_SOURCE ]] || source=(--source "$M2T_SOURCE")
+  (umask 077; python3 "$M2T_HOME/lib/search_service.py" "$1" --state "$(m2t_state_dir)" \
+    --directory "$M2T_TMP" --skill "$M2T_HOME/.." "${source[@]}" <<< "${M2T_ENVIRONMENT:-}")
+}
+
+m2t_search_prepare() {
+  local settings
+  settings=$(m2t_search_service prepare) || return "$?"
+  IFS=$'\t' read -r M2T_MINIMUM_IMAGE M2T_MINIMUM_HEAP <<<"$settings"
+  export M2T_MINIMUM_IMAGE M2T_MINIMUM_HEAP
 }
 
 m2t_startup_timeout() {
@@ -197,19 +224,44 @@ m2t_services_ready() {
       fi
       m2t_error "services phase failed after $duration; cause: $cause; recovery attempted: $actions"
     fi
-  elif [[ $actions != none ]]; then
-    m2t_log "services ready after recovery in $duration"
+  else
+    if [[ -n ${M2T_MINIMUM_IMAGE:-} ]]; then
+      M2T_SEARCH_EVIDENCE=$(m2t_search_service check) || return "$?"
+      m2t_run_update search
+    fi
+    if [[ $actions != none ]]; then
+      m2t_log "services ready after recovery in $duration"
+    fi
   fi
   return "$status"
 }
 
-# Creates the instance or reuses it (Compose leaves unchanged running services alone), and
-# waits until every service is healthy. Exits 69 naming the services that are not.
+# Creates or reuses the instance and waits for its healthchecked services.
+# The callers explicitly probe the runner's PHP/helpers and quiescence.
 m2t_instance_up() {
-  local timeout states failed starting
+  local timeout states failed starting started=$SECONDS
   timeout=$(m2t_startup_timeout) || exit
-  if m2t_compose up -d --wait --wait-timeout "$timeout" --quiet-pull >/dev/null 2>"$M2T_TMP/up.log"; then
-    return 0
+  local services=(amqp)
+  [[ ${M2T_SCOPE:-} != graphql ]] || services+=(valkey)
+  if [[ -n ${M2T_MINIMUM_IMAGE:-} ]]; then
+    m2t_search_service start || return "$?"
+    # Never let Compose recreate an existing search container. The other
+    # services retain their normal Compose refresh and AMQP recovery.
+    if ! m2t_compose up -d --no-recreate --wait --wait-timeout "$timeout" search >/dev/null; then
+      return "$M2T_EX_SERVICE"
+    fi
+  fi
+  # Compose v2 can reject --wait when the selected runner has healthchecks disabled.
+  # Start it before waiting for AMQP so recovery still sees the runner in the inventory.
+  if m2t_compose up -d --quiet-pull runner >/dev/null 2>"$M2T_TMP/up.log"; then
+    local remaining=$((timeout - (SECONDS - started)))
+    if ((remaining < 1)); then
+      m2t_error "instance $M2T_INSTANCE exhausted its startup timeout before service readiness"
+      return "$M2T_EX_SERVICE"
+    fi
+    if m2t_compose up -d --wait --wait-timeout "$remaining" --quiet-pull "${services[@]}" >/dev/null 2>>"$M2T_TMP/up.log"; then
+      return 0
+    fi
   fi
   states=$(m2t_service_states || true)
   failed=$(awk -F'\t' '$2 != "running" || $3 == "unhealthy" { printf "%s%s (%s%s)", sep, $1, $2, ($3 == "" ? "" : ", " $3); sep = ", " }' <<<"$states")
@@ -244,9 +296,13 @@ m2t_list_instances() {
 }
 
 m2t_instance_exists() {
-  [[ -n $(docker ps -aq --filter "label=m2t.instance=$1") ||
-    -n $(docker volume ls -q --filter "label=m2t.instance=$1") ||
-    -n $(docker network ls -q --filter "label=m2t.instance=$1") ]]
+  local resources
+  resources=$(
+    docker ps -aq --filter "label=m2t.instance=$1" &&
+      docker volume ls -q --filter "label=m2t.instance=$1" &&
+      docker network ls -q --filter "label=m2t.instance=$1"
+  ) || return 2
+  [[ -n $resources ]]
 }
 
 # m2t_instance_state <instance>: running when every container runs, stopped otherwise.

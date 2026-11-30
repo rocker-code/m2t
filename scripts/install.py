@@ -16,6 +16,8 @@ import tempfile
 REPO = 'rocker-code/m2t'
 PREFIX = 'skills/m2t-integration-tests/'
 IMAGE = 'ghcr.io/rocker-code/m2t-runner'
+SEARCH_IMAGE = 'ghcr.io/rocker-code/m2t-opensearch'
+SEARCH_RECIPE = 'search/recipe-version'
 REQUIRED = {'SKILL.md', 'scripts/m2t', 'scripts/compose/instance.yaml',
             'scripts/compose/graphql.yaml'} | {
     'scripts/lib/' + name + '.sh' for name in
@@ -72,7 +74,8 @@ def runner(revision=None):
     if subprocess.run(['docker', 'pull', tag]).returncode:
         raise RuntimeError('docker pull failed; check GHCR access/publication and retry')
     details = json.loads(run('docker', 'image', 'inspect', tag))[0]
-    image_revision = (details.get('Config', {}).get('Labels') or {}).get('org.opencontainers.image.revision')
+    labels = details.get('Config', {}).get('Labels') or {}
+    image_revision = labels.get('org.opencontainers.image.revision')
     if not isinstance(image_revision, str) or not re.fullmatch(r'[0-9a-f]{40}', image_revision):
         raise RuntimeError('runner has no valid package revision')
     if revision is not None and image_revision != revision:
@@ -81,7 +84,24 @@ def runner(revision=None):
                      if re.fullmatch(re.escape(IMAGE) + r'@sha256:[0-9a-f]{64}', d))
     if not digests:
         raise RuntimeError('runner has no immutable GHCR digest')
-    return image_revision, digests[0]
+    return image_revision, digests[0], labels
+
+
+def paired_search(stage, files, labels):
+    image = labels.get('m2t.search.image')
+    recipe = labels.get('m2t.search.recipe')
+    if SEARCH_RECIPE not in files:
+        if image is not None or recipe is not None:
+            raise RuntimeError('runner search metadata has no matching package recipe')
+        return None
+    expected = (stage / PREFIX / SEARCH_RECIPE).read_text(encoding='ascii')
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+-m2t\.[0-9]+\n', expected):
+        raise RuntimeError('invalid search recipe in package')
+    if recipe != expected.rstrip('\n'):
+        raise RuntimeError('runner search recipe does not match package')
+    if not isinstance(image, str) or not re.fullmatch(re.escape(SEARCH_IMAGE) + r'@sha256:[0-9a-f]{64}', image):
+        raise RuntimeError('runner has no valid immutable search image')
+    return {'recipe': recipe, 'image': image}
 
 
 def check_link(path, target):
@@ -95,6 +115,8 @@ def validate_version(version, manifest):
     if (version / 'manifest.json').is_symlink() or json.loads((version / 'manifest.json').read_text()) != manifest:
         raise RuntimeError('conflicting version manifest: ' + str(version))
     expected = set(manifest['files']) | {'manifest.json', 'runner-image'}
+    if 'search' in manifest:
+        expected.add('search-image')
     official_dirs = {parent for name in expected for parent in PurePosixPath(name).parents}
     actual = set()
     for path in version.rglob('*'):
@@ -128,6 +150,8 @@ def validate_version(version, manifest):
             raise RuntimeError('immutable version content changed: ' + name)
     if (version / 'runner-image').read_text() != manifest['image'] + '\n':
         raise RuntimeError('immutable runner metadata changed')
+    if 'search' in manifest and (version / 'search-image').read_text() != manifest['search']['image'] + '\n':
+        raise RuntimeError('immutable search metadata changed')
 
 
 def install(revision, mode):
@@ -172,7 +196,7 @@ def install(revision, mode):
         }
         for path, target in links.items():
             check_link(path, target)
-        revision, digest = runner(revision)
+        revision, digest, labels = runner(revision)
         print('m2t: verifying complete package ' + revision, flush=True)
         files = payload(revision)
         manifest = {'revision': revision, 'image': digest, 'files': {
@@ -192,6 +216,10 @@ def install(revision, mode):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(content)
                 path.chmod(manifest['files'][PREFIX + name]['mode'])
+            search = paired_search(stage, files, labels)
+            if search is not None:
+                manifest['search'] = search
+                (stage / 'search-image').write_text(search['image'] + '\n')
             (stage / 'manifest.json').write_text(json.dumps(manifest, sort_keys=True) + '\n')
             (stage / 'runner-image').write_text(digest + '\n')
             validate_version(stage, manifest)
@@ -226,6 +254,8 @@ def install(revision, mode):
                     path.unlink()
             raise
         print(f'm2t: {mode} complete; package {revision}\nm2t: runner {digest}')
+        if 'search' in manifest:
+            print('m2t: search ' + manifest['search']['image'])
         print('m2t: command ' + str(home / '.local/bin/m2t'))
         if str(home / '.local/bin') not in os.environ.get('PATH', '').split(os.pathsep):
             print('m2t: add to your shell: export PATH="$HOME/.local/bin:$PATH"')

@@ -5,6 +5,7 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_search_coordinator
   source "$M2T_SCRIPTS/lib/batch_manifest.sh"
   source "$M2T_SCRIPTS/lib/cmd_batch.sh"
   M2T_WORKTREE=$BATS_TEST_TMPDIR/project
@@ -493,6 +494,14 @@ supervisor_setup() {
   stable=$B_IDENTITY_DIGEST
   m2t_batch_identity
   [ "$B_IDENTITY_DIGEST" = "$stable" ]
+  export M2T_SEARCH_HEAP=192m
+  m2t_batch_identity
+  [ "$B_IDENTITY_DIGEST" != "$stable" ]
+  unset M2T_SEARCH_HEAP
+  export FAKE_SEARCH_IMAGE_ID=sha256:7777777777777777777777777777777777777777777777777777777777777777
+  m2t_batch_identity
+  [ "$B_IDENTITY_DIGEST" != "$stable" ]
+  unset FAKE_SEARCH_IMAGE_ID
   original_home=$M2T_HOME
   M2T_HOME=$BATS_TEST_TMPDIR/copied-cli
   mkdir -p "$M2T_HOME/compose"

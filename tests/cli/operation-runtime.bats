@@ -68,6 +68,33 @@ runner.subprocess.run = quiet_timeout
 try: runner.runtime(expected, container, image)
 except BlockingIOError: pass
 else: raise AssertionError("unverifiable quiet probe accepted")
+
+# Pre-start uses the actual old image; post-up requires the candidate.
+visible = ""
+probes = []
+def docker(*args):
+    return visible if args[0] == "ps" else json.dumps([found])
+def probe(argv, **kwargs):
+    probes.append(argv)
+    return SimpleNamespace(returncode=0)
+runner.shared.docker = docker
+runner.subprocess.run = probe
+assert runner.selected_runtime(expected, allow_missing=True) is None
+visible = container
+found["State"].update(Running=False, Status="exited")
+assert runner.selected_runtime(expected, allow_missing=True) == container and not probes
+found["State"].update(Running=True, Status="running")
+assert runner.selected_runtime(expected, allow_missing=True) == container and len(probes) == 2
+candidate = "sha256:" + "5"*64
+try: runner.selected_runtime(expected, candidate)
+except ValueError: pass
+else: raise AssertionError("old image passed post-up candidate gate")
+found["Image"] = candidate
+assert runner.selected_runtime(expected, candidate) == container
+found["State"].update(Running=False, Status="removing")
+try: runner.selected_runtime(expected, allow_missing=True)
+except ValueError: pass
+else: raise AssertionError("a removing container was treated as stopped")
 PY
 }
 

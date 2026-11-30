@@ -117,3 +117,19 @@ clock_sequence() {
     esac
   }
 }
+
+# Existing output, timing and phase-order fixtures isolate service admission.
+# Docker search image and backing inspection are covered by their own tests.
+stub_search_coordinator() {
+  m2t_application_idle() { :; }
+  m2t_search_service() {
+    case $1 in
+      preflight|start) : ;;
+      prepare) printf 'fixture-search:dev\t%s\n' "${M2T_SEARCH_HEAP:-128m}" ;;
+      identity|check)
+        printf '{"heap":"%s","cpus":2,"image_id":"%s"}\n' \
+          "${M2T_SEARCH_HEAP:-128m}" "${FAKE_SEARCH_IMAGE_ID:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" ;;
+      *) return 64 ;;
+    esac
+  }
+}

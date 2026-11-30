@@ -99,9 +99,7 @@ unchanged. If the per-test tracer cannot activate (including PHPUnit older
 than 10), its warning remains in the log and tests still run. Upgrading the
 runner image changes its ID, so compatible dependency/application phases are
 rechecked. It does not force a source-dump import solely for a new container ID.
-Inspect `m2t status`, `docker compose -p <instance> -f
-skills/m2t-integration-tests/scripts/compose/graphql.yaml logs http db search`
-for readiness errors; use `reset --scope graphql` for an invalid installation
+Inspect `m2t status` and `docker logs <verified-container-id>` for readiness errors; use `reset --scope graphql` for an invalid installation
 and `down --scope graphql` for a full teardown. Neither removes vendor caches.
 Both functional and integration AMQP initialize a private test-only Erlang cookie
 before dropping privileges (GraphQL on tmpfs, integration on its existing data

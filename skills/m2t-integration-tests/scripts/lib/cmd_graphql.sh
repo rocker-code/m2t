@@ -69,6 +69,7 @@ m2t_cmd_graphql() {
   prerequisites_started=$(m2t_clock_ms) || prerequisites_started=''
   m2t_log "GraphQL tests (adapter $adapter, config ${config:-phpunit-rancho-graphql.xml.dist}) | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker
+  m2t_search_service preflight || return "$?"
   lock_started=$(m2t_clock_ms) || lock_started=''
   prerequisites_ms=$(m2t_clock_seconds "$prerequisites_started" "$lock_started")
   # Acquire the job's lock before expensive vendor work as well as snapshot/HTTP work:
@@ -96,6 +97,7 @@ m2t_cmd_graphql() {
   m2t_stage_end
   m2t_timing_record image
   m2t_select_persistent_environment graphql "$sandbox_id" "$no_wait" || return "$?"
+  m2t_search_prepare || return "$?"
   m2t_graphql_idle || return "$?"
   m2t_stage_start 'vendor cache'
   m2t_ensure_vendor "$M2T_WORKTREE"

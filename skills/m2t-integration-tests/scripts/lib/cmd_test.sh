@@ -100,6 +100,7 @@ print(d["name"])
   m2t_timing_start
   m2t_log "integration tests | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker
+  m2t_search_service preflight || return "$?"
   m2t_timing_record prerequisites
   m2t_stage_start 'runner image'
   m2t_ensure_runner_image
@@ -113,6 +114,8 @@ print(d["name"])
   m2t_select_persistent_environment integration '' "$no_wait" || return "$?"
   m2t_stage_end
   m2t_timing_record lock_wait
+  m2t_search_prepare || return "$?"
+  m2t_application_idle integration '' || return "$?"
   m2t_stage_start 'vendor cache'
   m2t_ensure_vendor "$M2T_WORKTREE"
   m2t_stage_end

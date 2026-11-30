@@ -6,6 +6,7 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_search_coordinator
   export PYTHONDONTWRITEBYTECODE=1
   make_worktree "$BATS_TEST_TMPDIR/wt"
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
@@ -17,7 +18,15 @@ setup() {
   m2t_instance_exists() { return 0; }
   run m2t_select_persistent_environment integration '' 1
   [ "$status" = 78 ]
-  [[ $output == *'legacy environment'* ]]
+  [[ $output == *'legacy environment'*'down --scope integration --dry-run'* ]]
+  [ ! -e "$XDG_STATE_HOME/m2t/environments-v2" ]
+}
+
+@test "inconclusive legacy Docker inventory cannot authorize an empty environment" {
+  stub_docker 'case $1 in ps) exit 0 ;; volume) exit 42 ;; *) exit 0 ;; esac'
+  run m2t_select_persistent_environment integration '' 1
+  [ "$status" = 78 ]
+  [[ $output == *'cannot verify legacy environment'* ]]
   [ ! -e "$XDG_STATE_HOME/m2t/environments-v2" ]
 }
 
@@ -116,4 +125,22 @@ PY
   ! grep -E '^image |^run |compose .*up' "$DOCKER_LOG"
   m2t_unlock_instance
   m2t_unlock_environment
+}
+
+@test "search refusal precedes integration database preparation and service startup" {
+  local events="$BATS_TEST_TMPDIR/legacy"
+  m2t_select_worktree() { :; }
+  m2t_require_docker() { :; }
+  m2t_vendor_preflight() { :; }
+  m2t_ensure_runner_image() { :; }
+  m2t_select_persistent_environment() { printf 'selection\n' >>"$events"; }
+  m2t_search_prepare() { printf 'guard\n' >>"$events"; return 78; }
+  m2t_ensure_vendor() { touch "$events.mutated"; }
+  m2t_prepare_persistent_database() { touch "$events.mutated"; }
+  m2t_services_ready() { touch "$events.mutated"; }
+
+  run m2t_cmd_test dev/tests/integration/testsuite/ExampleTest.php
+  [ "$status" -eq 78 ]
+  [ "$(cat "$events")" = $'selection\nguard' ]
+  [ ! -e "$events.mutated" ]
 }

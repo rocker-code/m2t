@@ -17,10 +17,9 @@ definida tem prioridade em todos esses modos. A tabela preservada abaixo usa
 | `M2T_PHP_MEMORY_LIMIT` | `4G` | `memory_limit` do PHPUnit na execução (`-1` = ilimitado, como no CI). |
 | `M2T_STARTUP_TIMEOUT` | `180` | Segundos de espera até os serviços ficarem saudáveis. |
 | `M2T_DB_IMAGE` | `mariadb:11.4` | Imagem do banco. |
-| `M2T_SEARCH_IMAGE` | `opensearchproject/opensearch:3` | Imagem do motor de busca. |
 | `M2T_AMQP_IMAGE` | `rabbitmq:3.13-alpine` | Imagem do broker de mensagens. |
 | `M2T_DB_TMPFS_SIZE` | `2g` | Tamanho do tmpfs com os dados do MariaDB. |
-| `M2T_SEARCH_HEAP` | `512m` | Heap da JVM do OpenSearch. |
+| `M2T_SEARCH_HEAP` | `128m` | Heap inicial e máximo do OpenSearch Minimum em uma seleção nova. |
 | `XDG_STATE_HOME` | `~/.local/state` | O estado do m2t (locks, horários) fica em `$XDG_STATE_HOME/m2t`. |
 
 Mudanças de imagem e de tamanho dos serviços valem quando a instância é recriada (depois de

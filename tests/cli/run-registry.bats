@@ -4,6 +4,7 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_search_coordinator
   export M2T_WORKTREE=$BATS_TEST_TMPDIR/project
   make_worktree "$M2T_WORKTREE"
   git -C "$M2T_WORKTREE" init -q

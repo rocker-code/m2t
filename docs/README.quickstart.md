@@ -39,6 +39,22 @@ O instalador baixa o runner correspondente à revisão instalada; a atualizaçã
 prepara a nova versão antes de ativá-la. Veja detalhes e recuperação em
 [Instalação](https://github.com/rocker-code/m2t/wiki/Instalacao).
 
+## OpenSearch no sandbox
+
+Os comandos habituais `m2t test` e `m2t graphql` baixam e iniciam o
+OpenSearch Minimum 3.10.0 quando necessário. Cada seleção tem seu próprio nó,
+sem portas publicadas. O servidor Docker precisa ser Linux amd64. O padrão
+é 128 MiB de heap e dois CPUs; use `M2T_SEARCH_HEAP` para ajustar o heap inicial
+e máximo de uma seleção nova. Remova valores antigos de `M2T_SEARCH_IMAGE`
+ou `M2T_SEARCH_PROFILE` do ambiente.
+
+O Minimum não inclui o plugin Security nem outros plugins da distribuição
+Full. Extensões que exigem esses plugins não são suportadas. Em caso de
+falha, verifique a plataforma, a imagem fornecida pelo M2T e o log do
+serviço. Um sandbox Full existente é preservado; use uma seleção nova ou
+[recrie a seleção descartável](installation-global.md#aposentar-sandboxes-full)
+pelo ciclo de vida existente.
+
 ## Primeiro teste
 
 Configure `$HOME/.composer/auth.json` como JSON legível e Python 3 no host antes

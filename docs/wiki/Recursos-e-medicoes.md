@@ -1,7 +1,7 @@
 ## Recursos e medições
 
-Valores observados no repositório do Rancho (Magento 2.4.8-p4), numa máquina Linux com 4 núcleos
-e 16 GB:
+Medições históricas no Rancho (Magento 2.4.8-p4) com OpenSearch Full, antes
+do padrão Minimum, numa máquina Linux com 4 núcleos e 16 GB:
 
 | Item | Observado |
 | --- | --- |
@@ -14,6 +14,11 @@ e 16 GB:
 | Segunda execução focada (2 testes) | cerca de 1 min 45 s (mesmos containers, sem build nem subida) |
 | Atualização da cópia da worktree | cerca de 2 s na primeira vez, menos de 1 s depois |
 
-Duas suítes inteiras **simultâneas** numa máquina de 16 GB chegam perto do limite de memória.
-Para economizar: `M2T_SEARCH_HEAP=384m`, menos instâncias ociosas (`m2t gc --idle`), ou rodar a
-suíte por partes.
+No ensaio [#59](https://github.com/rocker-code/m2t/issues/59), com 10 mil
+produtos e duas execuções concorrentes, o pico de memória contabilizada
+pelo cgroup foi 456,7 MiB no Minimum contra 2369,3 MiB no Full.
+O p95 concorrente foi 117,6 ms no Minimum e 97,1 ms no Full.
+São resultados desse ensaio, medidos contra uma linha de base que crescia
+durante a execução; não certificam outras cargas, suítes ou plataformas.
+O padrão do Minimum é 128 MiB de heap e dois CPUs. Ajuste
+`M2T_SEARCH_HEAP` somente ao preparar uma seleção nova.

@@ -18,6 +18,8 @@ trap cleanup EXIT
 docker volume create "$vendor" >/dev/null
 export M2T_INSTANCE=$instance M2T_WORKTREE=$root M2T_SANDBOX_ID=smoke
 export M2T_VENDOR_VOLUME=$vendor M2T_VENDOR_KEY=smoke M2T_RUNNER_IMAGE=$image
+export M2T_MINIMUM_IMAGE=m2t-opensearch:fixture-unused M2T_MINIMUM_HEAP=128m
+export M2T_ENVIRONMENT_DIGEST=smoke M2T_DB_ENV_FILE=/dev/null M2T_SHARED_DB_NETWORK="$instance-unused-db"
 M2T_RUNNER_IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$image")
 export M2T_RUNNER_IMAGE_ID
 for file in graphql.yaml instance.yaml; do

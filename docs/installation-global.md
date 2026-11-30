@@ -79,6 +79,66 @@ ou atualizar sempre valida a imagem padrão correspondente, sem salvar ou altera
 a variável do usuário. Um checkout de desenvolvimento continua construindo o
 runner local a partir das fontes; o pacote instalado não contém `runner/`.
 
+## Receita da imagem OpenSearch Minimum
+
+A receita versionada em `skills/m2t-integration-tests/search/` empacota
+OpenSearch Minimum 3.10.0 Linux amd64 para a variante `3.10.0-m2t.1`.
+O download vem de [artifacts.opensearch.org][opensearch-archive]. O SHA-512
+esperado, comparável ao [checksum upstream][opensearch-checksum], fica em
+`archive.sha512`. A base Ubuntu 24.04 é fixada pelo digest do manifesto amd64
+no Dockerfile. O estágio de extração não faz parte da imagem final, que
+leva apenas o runtime Minimum, o JDK incluído e os arquivos de licença e aviso.
+Atualizações da receita devem ser versionadas independentemente da tag upstream.
+
+Para desenvolver e testar a receita localmente, sem publicar:
+
+```sh
+docker build --platform linux/amd64 -t m2t-opensearch:dev skills/m2t-integration-tests/search
+tests/search-image-smoke.sh m2t-opensearch:dev
+tests/search-image-smoke.sh --checksum-failure
+```
+
+O smoke usa uma rede sem interfaces externas e um volume novo exclusivo. A
+imagem é própria para ambientes de teste, sem o plugin Security e sem exposição
+de portas no host; não é um serviço compartilhado.
+
+[opensearch-archive]: https://artifacts.opensearch.org/releases/core/opensearch/3.10.0/opensearch-min-3.10.0-linux-x64.tar.gz
+[opensearch-checksum]: https://artifacts.opensearch.org/releases/core/opensearch/3.10.0/opensearch-min-3.10.0-linux-x64.tar.gz.sha512
+
+Uma publicação com suporte a Minimum associa a revisão do pacote aos digests do
+runner e de `ghcr.io/rocker-code/m2t-opensearch`. Se faltar o digest emparelhado
+ou a receita não corresponder, o instalador mantém a versão ativa. O pacote e a
+imagem de busca são validados sem iniciar um nó durante a instalação.
+
+Em uma release com esse suporte, o workflow publica primeiro as coordenadas
+imutáveis. Um consumidor isolado e somente leitura instala a revisão exata
+pelo instalador oficial, executa o teste de busca com o CLI instalado e
+confere o digest da imagem em execução. Só então o workflow atualiza os aliases
+do runner. Se o smoke falhar, os aliases anteriores permanecem disponíveis
+e a mesma versão pode ser revalidada sem sobrescrever as coordenadas
+imutáveis conflitantes. A imagem de busca não tem alias `latest`.
+
+### Aposentar sandboxes Full
+
+Depois de validar a release com Minimum, inventarie os sandboxes Full
+gerenciados por contexto Docker, worktree, escopo e, no GraphQL, token.
+Confirme propriedade e ausência de trabalho ativo em cada seleção.
+Confira a prévia exata do sandbox descartável:
+
+```sh
+m2t --worktree "$worktree" down --scope integration --dry-run
+m2t --worktree "$worktree" down --scope graphql --sandbox-id "$token" --dry-run
+```
+
+Omita `--sandbox-id` apenas para a seleção GraphQL padrão confirmada. Para
+aposentar a seleção, repita o comando correspondente sem `--dry-run` e
+confirme a remoção; isso descarta os dados exclusivos, inclusive o banco.
+Registre cada resultado e mantenha seleções ativas ou de propriedade
+incerta para verificação posterior. Os comandos de teste não removem
+sandboxes automaticamente. Quando precisar novamente, execute `m2t test`
+ou `m2t graphql` como de costume: o M2T prepara o Minimum com dados novos.
+Também é possível começar em outra worktree ou em um novo token GraphQL.
+
 ## Falhas, migração e recuperação
 
 Se houver arquivo, diretório ou link de outra instalação em um destino, o processo

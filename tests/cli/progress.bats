@@ -5,6 +5,7 @@ load helpers
 setup() {
   common_setup
   load_libs
+  stub_search_coordinator
   stub_integration_ownership
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
@@ -124,6 +125,15 @@ M2T_SOURCE=/code
 for lib in common cli worktree lock image vendor instance run_registry cmd_runs cmd_test cmd_graphql cmd_down cmd_reset cmd_status cmd_gc; do source "$M2T_HOME/lib/$lib.sh"; done
 failure=$2
 m2t_require_docker() { :; }
+m2t_instance_exists() { return 1; }
+m2t_application_idle() { :; }
+m2t_search_service() {
+  case $1 in
+    preflight) : ;;
+    prepare) printf 'fixture-search:dev\t128m\n' ;;
+    *) return 64 ;;
+  esac
+}
 m2t_sql_activity() { :; }
 m2t_ensure_runner_image() { if [[ $failure == image ]]; then return 78; fi; }
 m2t_ensure_vendor() { return 70; }

@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 REVISION = 'a' * 40
 TREE = 'b' * 40
 DIGEST = 'ghcr.io/rocker-code/m2t-runner@sha256:' + 'c' * 64
+SEARCH_DIGEST = 'ghcr.io/rocker-code/m2t-opensearch@sha256:' + 'f' * 64
+RECIPE_PATH = 'skills/m2t-integration-tests/search/recipe-version'
+RECIPE = (ROOT / RECIPE_PATH).read_text().strip()
 
 
 def blob(content):
@@ -45,6 +48,8 @@ class DistributionTest(unittest.TestCase):
                      'blobs': blobs, 'installer': {'type': 'file', 'path': 'scripts/install.py',
                      'sha': blob(installer), 'encoding': 'base64', 'size': len(installer),
                      'content': base64.b64encode(installer).decode()}}
+        self.recipe_item = next(item for item in files if item['path'] == RECIPE_PATH)
+        files.remove(self.recipe_item)  # Legacy package fixture unless enabled explicitly.
         self.save()
         self.log = self.root / 'calls'
         stub = '''#!/usr/bin/env python3
@@ -67,7 +72,9 @@ else:
         if os.environ.get('FAIL_PULL'): sys.exit(1)
         time.sleep(float(os.environ.get('PULL_DELAY', '0')))
     elif args[:2] == ['image', 'inspect']:
-        print(json.dumps([{'Id': 'sha256:test', 'Config': {'Labels': {'org.opencontainers.image.revision': os.environ.get('LABEL', 'a'*40)}}, 'RepoDigests': [os.environ.get('DIGEST', 'ghcr.io/rocker-code/m2t-runner@sha256:'+'c'*64)]}]))
+        labels = {'org.opencontainers.image.revision': os.environ.get('LABEL', 'a'*40)}
+        labels.update(json.loads(os.environ.get('SEARCH_LABELS', '{}')))
+        print(json.dumps([{'Id': 'sha256:test', 'Config': {'Labels': labels}, 'RepoDigests': [os.environ.get('DIGEST', 'ghcr.io/rocker-code/m2t-runner@sha256:'+'c'*64)]}]))
 '''
         for tool in ('gh', 'docker'):
             path = self.bin / tool
@@ -126,6 +133,54 @@ else:
                                     env=environment, capture_output=True)
             self.success(result)
             self.assertEqual(result.stdout.decode(), override or DIGEST)
+
+    def test_new_package_pins_search_atomically_without_pulling_it(self):
+        self.success(self.invoke())
+        old = self.active.resolve()
+        self.assertFalse((old / 'search-image').exists())
+        self.data['tree']['tree'].append(self.recipe_item)
+        self.save()
+        runner = 'ghcr.io/rocker-code/m2t-runner@sha256:' + 'e' * 64
+        labels = {'m2t.search.image': SEARCH_DIGEST, 'm2t.search.recipe': RECIPE}
+        result = self.invoke('update', DIGEST=runner, SEARCH_LABELS=json.dumps(labels),
+                             M2T_RUNNER_IMAGE='other:runtime')
+        self.success(result)
+        self.assertNotEqual(self.active.resolve(), old)
+        self.assertEqual((self.active / 'runner-image').read_text(), runner + '\n')
+        self.assertEqual((self.active / 'search-image').read_text(), SEARCH_DIGEST + '\n')
+        manifest = json.loads((self.active / 'manifest.json').read_text())
+        self.assertEqual(manifest['search'], {'image': SEARCH_DIGEST, 'recipe': RECIPE})
+        self.assertNotIn('docker pull ' + SEARCH_DIGEST, self.log.read_text())
+        self.assertNotIn('docker pull other:runtime', self.log.read_text())
+
+        (self.active / 'search-image').write_text('tampered')
+        result = self.invoke('update', DIGEST=runner, SEARCH_LABELS=json.dumps(labels))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'immutable search metadata changed', result.stderr)
+
+    def test_missing_bad_and_mismatched_search_metadata_leave_legacy_active(self):
+        self.success(self.invoke())
+        old = self.active.resolve()
+        self.data['tree']['tree'].append(self.recipe_item)
+        self.save()
+        cases = (
+            ({}, b'runner search recipe does not match package'),
+            ({'m2t.search.recipe': '99.0.0-m2t.1', 'm2t.search.image': SEARCH_DIGEST},
+             b'runner search recipe does not match package'),
+            ({'m2t.search.recipe': RECIPE}, b'no valid immutable search image'),
+            ({'m2t.search.recipe': RECIPE, 'm2t.search.image': 'ghcr.io/rocker-code/m2t-opensearch:latest'},
+             b'no valid immutable search image'),
+            ({'m2t.search.recipe': RECIPE, 'm2t.search.image': DIGEST},
+             b'no valid immutable search image'),
+        )
+        for labels, diagnostic in cases:
+            with self.subTest(labels=labels):
+                result = self.invoke('update', SEARCH_LABELS=json.dumps(labels))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(diagnostic, result.stderr)
+                self.assertEqual(self.active.resolve(), old)
+                self.assertEqual((old / 'runner-image').read_text().strip(), DIGEST)
+                self.assertFalse((old / 'search-image').exists())
 
     def test_foreign_destinations_preserved(self):
         for kind in ('file', 'directory', 'symlink'):
