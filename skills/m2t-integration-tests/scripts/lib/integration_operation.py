@@ -56,6 +56,7 @@ def readiness(container):
 def runtime(expected, container, image, allow_stopped=False):
     found = json.loads(shared.docker("inspect", "--type", "container", container))[0]
     labels = found["Config"].get("Labels", {})
+    state = found["State"]
     wanted = {
         "m2t.environment": expected["digest"], "m2t.instance": expected["name"],
         "m2t.worktree": expected["identity"]["worktree"],
@@ -64,7 +65,9 @@ def runtime(expected, container, image, allow_stopped=False):
     }
     if (
         found["Id"] != container or found["Image"] != image
-        or not found["State"]["Running"] and not allow_stopped
+        or state.get("Paused") or state.get("Restarting") or state.get("Dead")
+        or (not state["Running"] and (not allow_stopped or state["Status"] not in ("created", "exited")))
+        or (state["Running"] and state.get("Status", "running") != "running")
         or not all(labels.get(key) == value for key, value in wanted.items())
     ):
         raise ValueError("integration operation immutable runtime conflicts")
@@ -100,14 +103,23 @@ def selected_runtime(expected, image=None, allow_missing=False):
     ids = shared.docker("ps", "-aq", "--no-trunc", "--filter",
                         "label=m2t.environment=" + expected["digest"],
                         "--filter", "label=com.docker.compose.service=runner").splitlines()
+    # A same-name or project-owned runner with conflicting labels is not absent.
+    project = expected["name"]
+    ids = set(ids)
+    ids.update(shared.docker("ps", "-aq", "--no-trunc", "--filter",
+                             "name=^/" + project + "-runner-1$").splitlines())
+    ids.update(shared.docker("ps", "-aq", "--no-trunc", "--filter",
+                             "label=com.docker.compose.project=" + project,
+                             "--filter", "label=com.docker.compose.service=runner").splitlines())
     if not ids and allow_missing:
         return None
     if len(ids) != 1:
         raise BlockingIOError("integration operation runtime selection ambiguous")
+    container, = ids
     if image is None:
-        image = json.loads(shared.docker("inspect", "--type", "container", ids[0]))[0]["Image"]
-    runtime(expected, ids[0], image, allow_stopped=allow_missing)
-    return ids[0]
+        image = json.loads(shared.docker("inspect", "--type", "container", container))[0]["Image"]
+    runtime(expected, container, image, allow_stopped=allow_missing)
+    return container
 
 
 def completion(expected, value):
@@ -171,7 +183,7 @@ def finish(state, expected, infrastructure, value, observed_status=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("begin", "finish", "recover", "idle"))
+    parser.add_argument("action", choices=("begin", "finish", "recover", "idle", "pre-start"))
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--infrastructure", type=Path, required=True)
@@ -184,11 +196,15 @@ def main():
         path = args.state / "environments-v2" / expected["name"]
         infrastructure = json.loads(db.read_private(args.infrastructure))
         journal = path / "database-operation.json"
-        if args.action == "recover":
+        if args.action in ("recover", "pre-start"):
             # Check existing liveness before Compose may replace or refresh any
             # runtime. A completed prior journal does not authorize killing it.
             selected_runtime(expected, allow_missing=True)
+            if args.action == "pre-start":
+                return 0
         if args.action in ("begin", "idle"):
+            if not args.image:
+                raise ValueError("candidate runner image is required")
             container = selected_runtime(expected, args.image)
             if args.action == "idle":
                 return 0
