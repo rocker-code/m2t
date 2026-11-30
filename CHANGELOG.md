@@ -2,11 +2,17 @@
 
 ## Não lançado
 
+## 0.2.1 — 2026-11-30
+
+Primeira distribuição do OpenSearch Minimum para o M2T instalado. Inclui as alterações da v0.2.0 abaixo.
+
 ### Corrigido
 
 - A publicação do OpenSearch Minimum reconhece SBOM e proveniência retornados pelo Buildx tanto no formato de plataforma única quanto no formato por plataforma, preservando a validação do manifesto Linux amd64 ([#61](https://github.com/rocker-code/m2t/issues/61)).
 
 ## 0.2.0 — 2026-11-30
+
+A tag foi criada, mas a publicação das imagens não foi concluída. A v0.2.1 inclui essas alterações.
 
 ### Alterado
 
