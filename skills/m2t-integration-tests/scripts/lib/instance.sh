@@ -17,11 +17,19 @@ m2t_shared_database_prepare() {
 # Called under scope admission, before dependencies/infrastructure locks. Never
 # reinterpret a legacy tmpfs environment as durable v2 application state.
 m2t_select_persistent_environment() {
-  local scope=$1 job=$2 no_wait=$3 legacy=$M2T_INSTANCE
-  if m2t_instance_exists "$legacy"; then
-    m2t_die "$M2T_EX_CONFIG" \
-      "legacy environment $legacy remains; preserve diagnostics, preview its resources and explicitly clean that scope before v2 migration"
-  fi
+  local scope=$1 job=$2 no_wait=$3 legacy=$M2T_INSTANCE status=0
+  m2t_instance_exists "$legacy" || status=$?
+  case $status in
+    0)
+      local preview args=(m2t --worktree "$M2T_WORKTREE" down --scope "$scope")
+      [[ -z $job ]] || args+=(--sandbox-id "$job")
+      printf -v preview '%q ' "${args[@]}"
+      m2t_die "$M2T_EX_CONFIG" \
+        "legacy environment $legacy remains; use a fresh selection or preview with ${preview}--dry-run before recreating the owned disposable sandbox"
+      ;;
+    1) ;;
+    *) m2t_die "$M2T_EX_CONFIG" "cannot verify legacy environment $legacy; preserve the selection" ;;
+  esac
   if ((${#M2T_ENVIRONMENT_LOCK_FDS[@]})); then
     # A grouped supervisor retains admission/scope descriptors across children.
     # Reuse only the exact inherited open files, never an ambient bypass flag.
@@ -231,14 +239,20 @@ m2t_services_ready() {
 # Creates the instance or reuses it (Compose leaves unchanged running services alone), and
 # waits until every service is healthy. Exits 69 naming the services that are not.
 m2t_instance_up() {
-  local timeout states failed starting
+  local timeout states failed starting search_started
   timeout=$(m2t_startup_timeout) || exit
   local services=()
   if [[ -n ${M2T_MINIMUM_IMAGE:-} ]]; then
     m2t_search_service start || return "$?"
     # Never let Compose recreate an existing search container. The other
     # services retain their normal Compose refresh and AMQP recovery.
+    search_started=$SECONDS
     if ! m2t_compose up -d --no-recreate --wait --wait-timeout "$timeout" search >/dev/null; then
+      return "$M2T_EX_SERVICE"
+    fi
+    timeout=$((timeout - (SECONDS - search_started)))
+    if ((timeout < 1)); then
+      m2t_error "instance $M2T_INSTANCE exhausted its startup timeout waiting for search"
       return "$M2T_EX_SERVICE"
     fi
     services=(runner amqp)
@@ -280,9 +294,13 @@ m2t_list_instances() {
 }
 
 m2t_instance_exists() {
-  [[ -n $(docker ps -aq --filter "label=m2t.instance=$1") ||
-    -n $(docker volume ls -q --filter "label=m2t.instance=$1") ||
-    -n $(docker network ls -q --filter "label=m2t.instance=$1") ]]
+  local resources
+  resources=$(
+    docker ps -aq --filter "label=m2t.instance=$1" &&
+      docker volume ls -q --filter "label=m2t.instance=$1" &&
+      docker network ls -q --filter "label=m2t.instance=$1"
+  ) || return 2
+  [[ -n $resources ]]
 }
 
 # m2t_instance_state <instance>: running when every container runs, stopped otherwise.

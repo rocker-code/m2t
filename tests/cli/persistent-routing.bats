@@ -18,7 +18,15 @@ setup() {
   m2t_instance_exists() { return 0; }
   run m2t_select_persistent_environment integration '' 1
   [ "$status" = 78 ]
-  [[ $output == *'legacy environment'* ]]
+  [[ $output == *'legacy environment'*'down --scope integration --dry-run'* ]]
+  [ ! -e "$XDG_STATE_HOME/m2t/environments-v2" ]
+}
+
+@test "inconclusive legacy Docker inventory cannot authorize an empty environment" {
+  stub_docker 'case $1 in ps) exit 0 ;; volume) exit 42 ;; *) exit 0 ;; esac'
+  run m2t_select_persistent_environment integration '' 1
+  [ "$status" = 78 ]
+  [[ $output == *'cannot verify legacy environment'* ]]
   [ ! -e "$XDG_STATE_HOME/m2t/environments-v2" ]
 }
 

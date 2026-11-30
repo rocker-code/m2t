@@ -2,18 +2,18 @@
 
 ## 1. Keep verified packaging and distribution
 
-- [ ] 1.1 Retain the Minimum recipe, installer pairing and tag release gates; remove stale Full/profile directions and stale transitional CI inputs. Revalidate image smoke and bad checksum, installer and publication tests. Confirm the authorization, exact-revision read-only installed-consumer proof, license/security and provenance checks, and no alias promotion without proof; the actual publication is a separate release step.
+- [x] 1.1 Retain the Minimum recipe, installer pairing and tag release gates; remove stale Full/profile directions and stale transitional CI inputs. Revalidate image smoke and bad checksum, installer and publication tests. Confirm the authorization, exact-revision read-only installed-consumer proof, license/security and provenance checks, and no alias promotion without proof; the actual publication is a separate release step.
 
 ## 2. Reduce runtime to one Minimum path
 
-- [ ] 2.1 Simplify the resolver, Compose paths and grouped-test evidence to Minimum only. Reject unsupported Docker server platform and nonempty legacy image/profile settings early with actionable diagnostics; keep heap validation/override. Verify both rendered scopes, bad inputs, effective batch identity and search-free unit/exec using existing tests.
-- [ ] 2.2 Remove in-place profile/adoption logic, transition records and runner/SQL/reindex helpers/tests listed in the design. Keep only the read-only selected-scope guard and existing startup/readiness/lifecycle wiring. Test that wrong image/backing, absent search with unproven legacy state, activity and foreign ownership stop before service or DB mutation. Verify #60 phase/hygiene and preexisting SQL/integration guards remain intact.
-- [ ] 2.3 Update `docs/README.quickstart.md`, global installation and existing skill/CLI guidance: one distribution, heap, architecture/plugin limitations, exact scoped preview/retirement/recreation and non-automatic cleanup. Verify documented commands and that the startup guard does not gate `down`/`reset`.
+- [x] 2.1 Simplify the resolver, Compose paths and grouped-test evidence to Minimum only. Reject unsupported Docker server platform and nonempty legacy image/profile settings early with actionable diagnostics; keep heap validation/override. Verify both rendered scopes, bad inputs, effective batch identity and search-free unit/exec using existing tests.
+- [x] 2.2 Remove in-place profile/adoption logic, transition records and runner/SQL/reindex helpers/tests listed in the design. Keep only the read-only selected-scope guard and existing startup/readiness/lifecycle wiring. Test that wrong image/backing, absent search with unproven legacy state, activity and foreign ownership stop before service or DB mutation. Verify #60 phase/hygiene and preexisting SQL/integration guards remain intact.
+- [x] 2.3 Update `docs/README.quickstart.md`, global installation and existing skill/CLI guidance: one distribution, heap, architecture/plugin limitations, exact scoped preview/retirement/recreation and non-automatic cleanup. Verify documented commands and that the startup guard does not gate `down`/`reset`.
 
 ## 3. Validate one real fresh path and one explicit retirement path
 
 - [ ] 3.1 Run the fresh, warm, legacy and comparable memory proofs below on the narrowed candidate. Check exact artifact/result provenance; do not use historical evidence of profile switching to close the new legacy-protection acceptance.
-- [ ] 3.2 Rerun repository CI checks on the final candidate: ShellCheck, installer and benchmark Python suites, Bats, runner and Minimum image smoke, benchmark PHP syntax and Compose render; also run GraphQL baseline/search-digest helpers and scoped lifecycle regressions.
+- [x] 3.2 Rerun repository CI checks on the final candidate: ShellCheck, installer and benchmark Python suites, Bats, runner and Minimum image smoke, benchmark PHP syntax and Compose render; also run GraphQL baseline/search-digest helpers and scoped lifecycle regressions.
 
 ## Pre-flight
 
