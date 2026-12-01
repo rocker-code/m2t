@@ -2,6 +2,10 @@
 
 ## Não lançado
 
+### Alterado
+
+- As integrações locais de agentes em `.agents/`, `.claude/` e `.opencode/` deixam de ser distribuídas pelo repositório; em novos clones, instale as skills e os comandos OpenSpec separadamente. Arquivos locais existentes são preservados.
+
 ## 0.2.2 — 2026-11-30
 
 Inclui as alterações das versões v0.2.0 e v0.2.1 para a distribuição do OpenSearch Minimum pelo instalador oficial.

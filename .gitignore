@@ -5,18 +5,47 @@
 .idea/
 .vscode/
 
+# Local agent integrations (project skills remain in skills/)
+/.agents/
+/.claude/
+/.opencode/
+
 # Local environment and secrets (m2t reads credentials from the environment, never from the repo)
 .env
 .env.*
+!.env.example
 auth.json
+*.pem
+*.key
+*.pfx
+*credentials*.json
+*serviceaccount*.json
+.aws/
+.gcloud/
+.ssh/
+secrets/
+*.tfstate
+*.tfstate.*
+
+# Local dependencies, caches and generated data
+vendor/
+node_modules/
+.cache/
+.code-review-graph/
+__pycache__/
+*.py[cod]
+*.log
+logs/
+*.dump
+*.sqlite
+*.sqlite3
 
 # Artifacts of local test runs
 *.junit.xml
 junit*.xml
 /reports/
 /tmp/
-
-
+/coverage/
+/test-results/
 benchmark-fixture/
 benchmark-results/
-__pycache__/
