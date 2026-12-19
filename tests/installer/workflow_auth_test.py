@@ -12,6 +12,7 @@ class WorkflowAuthTest(unittest.TestCase):
     def test_secret_is_only_exposed_to_private_setup_and_cleaned_last(self):
         for name, run_names in (
             ("benchmark.yml", ("Measure first and repeated execution",)),
+            ("e2e-consumer-example.yml", ("Run independent client",)),
             ("graphql-consumer-example.yml", ("Run real GraphQL test", "Repeat the identical test")),
         ):
             with self.subTest(workflow=name):

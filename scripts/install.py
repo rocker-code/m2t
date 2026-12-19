@@ -19,7 +19,8 @@ IMAGE = 'ghcr.io/rocker-code/m2t-runner'
 SEARCH_IMAGE = 'ghcr.io/rocker-code/m2t-opensearch'
 SEARCH_RECIPE = 'search/recipe-version'
 REQUIRED = {'SKILL.md', 'scripts/m2t', 'scripts/compose/instance.yaml',
-            'scripts/compose/graphql.yaml'} | {
+            'scripts/compose/graphql.yaml', 'scripts/compose/e2e.yaml',
+            'scripts/lib/e2e.py', 'scripts/lib/e2e_inputs.py', 'scripts/lib/e2e_runtime.py'} | {
     'scripts/lib/' + name + '.sh' for name in
     'common cli worktree lock image vendor instance run_registry cmd_runs batch_manifest cmd_batch cmd_test cmd_unit cmd_exec cmd_hooks cmd_graphql cmd_down cmd_reset cmd_status cmd_gc'.split()
 }

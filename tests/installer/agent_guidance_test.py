@@ -22,6 +22,14 @@ class AgentGuidanceTest(unittest.TestCase):
         self.assertNotIn('bash <this skill', self.skill)
         self.assertIn('diagnose PATH', self.skill)
 
+    def test_e2e_handoff(self):
+        section = self.skill.split('## E2E Magento API')[1].split('## Running tests')[0]
+        for required in ('e2e up', 'e2e status', 'e2e seed', 'e2e reset', 'e2e down',
+                         '--dry-run', '--yes', 'adapter.json', 'state:ready', 'result:ok',
+                         'graphql_url', 'base_url', 'error_code', 'Never poll', 'withhold'):
+            self.assertIn(required, section)
+        self.assertIn('wiki/E2E', self.readme)
+
     def test_prerequisites_and_access(self):
         for phrase in ('$HOME/.composer/auth.json', 'even on cache hits',
                         'Never search other checkouts', 'needs neither Composer authentication',

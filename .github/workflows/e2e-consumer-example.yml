@@ -1,0 +1,63 @@
+name: E2E Magento consumer example
+on:
+  workflow_dispatch:
+    inputs:
+      fail_client:
+        type: boolean
+        default: false
+jobs:
+  api:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      SANDBOX: ${{ github.run_id }}-api-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: m2t
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: rocker-code/rancho-das-figueiras-magento2
+          ref: 4262823d4b9887d59a69fcae0de34fdaa92cf97c
+          path: project
+          token: ${{ secrets.M2T_BENCHMARK_TOKEN }}
+          persist-credentials: false
+      - name: Assemble reviewed disposable project
+        run: |
+          mkdir -p project/.m2t/e2e
+          cp -r m2t/tests/fixtures/e2e/rancho project/.m2t/e2e/
+          git -C project add -f -- .m2t/e2e/rancho
+          git -C project -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture
+          echo "$PWD/m2t/bin" >> "$GITHUB_PATH"
+      - name: Prepare private Composer credentials
+        env:
+          COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
+        run: |
+          command -v python3
+          umask 077
+          mkdir -p "$HOME/.composer"
+          [[ -n "$COMPOSER_AUTH" && ! -e "$HOME/.composer/auth.json" && ! -L "$HOME/.composer/auth.json" ]]
+          touch "$RUNNER_TEMP/e2e-auth-owned"
+          printf '%s' "$COMPOSER_AUTH" > "$HOME/.composer/auth.json"
+      - name: Run independent client
+        env:
+          FAIL_CLIENT: ${{ inputs.fail_client }}
+        run: |
+          touch "$RUNNER_TEMP/e2e-job"
+          m2t/tests/live/e2e-client.sh "$PWD/project" "$SANDBOX" rancho
+      - name: Retire exact job even after a failed client
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/e2e-job" ]]; then
+            m2t --worktree "$PWD/project" e2e down --sandbox-id "$SANDBOX" --yes --json
+          fi
+      - name: Remove job-owned Composer credentials
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/e2e-auth-owned" ]]; then
+            rm -f -- "$HOME/.composer/auth.json" "$RUNNER_TEMP/e2e-auth-owned"
+          fi

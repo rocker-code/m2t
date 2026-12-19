@@ -1,6 +1,6 @@
 ---
 name: m2t-integration-tests
-description: Run Magento integration/unit tests or generic PHP tools with m2t. Tool/unit PHP environments persist with refreshed isolated invocation scratch; explicit --write/--git use authority-specific helpers. Integration and GraphQL retain separate mutable state.
+description: Run Magento integration/unit tests, generic PHP tools or an agent-managed E2E Magento API with m2t. Tool/unit PHP environments persist with refreshed isolated invocation scratch; explicit --write/--git use authority-specific helpers. Integration, GraphQL and E2E retain separate mutable state.
 license: MIT
 compatibility: Linux host with Docker Engine and Docker Compose v2; m2t on PATH; Python 3 and fixed Composer credentials for vendor-dependent commands, including warm reuse.
 metadata:
@@ -63,6 +63,41 @@ authorization.
    that fixed path. Never search other checkouts, inspect, print, copy or export
    credentials per invocation. Doctor presence is not validity. Exact unselected
    `m2t exec -- php -v` needs neither Composer authentication nor a project.
+
+## E2E Magento API for an independent client
+
+Use the public `m2t` on PATH, the same absolute Git worktree, executor state
+and local host throughout. E2E needs a committed Magento `src/` installation
+and a reviewed `.m2t/e2e/NAME/adapter.json`; it requires no PHPUnit suite.
+Read the project’s adapter names and scenario keys. Use only approved synthetic
+data. Never invent missing inputs, edit files to recover, inspect Docker, read
+successful logs, expose the endpoint outside loopback or use global cleanup.
+`up` requires configured Composer credentials even for compatible reuse.
+
+```sh
+m2t --worktree "$project" e2e up --adapter demo --sandbox-id "$id" --timeout 900 --json
+m2t --worktree "$project" e2e seed --scenario catalog --sandbox-id "$id" --json
+m2t --worktree "$project" e2e status --sandbox-id "$id" --json
+m2t --worktree "$project" e2e reset --sandbox-id "$id" --json
+m2t --worktree "$project" e2e down --sandbox-id "$id" --dry-run --json
+m2t --worktree "$project" e2e down --sandbox-id "$id" --yes --json
+```
+
+These are individual actions. Choose a unique ID for a new run. `up` waits
+for the host probe. Check process exit 0, `version:1`, `exit_code:0`, correct
+action, adapter and sandbox_id, `result:ok`, `state:ready` and both URLs before
+passing `graphql_url` or `base_url` as data to the consumer's executor.
+Report its outcome separately. Seed once when required. Hand off the exact
+worktree and ID. On resume use **one** `e2e status` by ID: reuse ready data
+without reseeding, leave preparing to the owner, and treat stopped as absent.
+Compatible up retains mutations. Reset only with discard authorization, then
+seed again if needed. Preview and confirm down only for a finished, owned ID.
+
+On timeout, failed state, missing URLs or any error withhold the endpoint,
+report `error_code`, exit and `guidance`. Never poll or retry blindly. Failed
+seed/reset needs authorized reset or exact retirement. Preserve busy or
+ambiguous resources and escalate; incompatible inputs or damaged baseline
+require a fresh ID or approved recreation. See the [adapter contract](https://github.com/rocker-code/m2t/wiki/E2E).
 
 ## Running tests
 
