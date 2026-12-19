@@ -156,6 +156,7 @@ class Sandbox:
         db.atomic_json(self.journal, self.record)
 
     def begin(self):
+        self.record.pop("interrupted_writer", None)
         self.record.update(generation=secrets.token_hex(16), pid=os.getpid())
         self.pending = True
         self.publish("preparing")
@@ -258,14 +259,19 @@ class Sandbox:
 
     def mutate(self):
         case = self.options.get("scenario")
+        if self.read() != self.record:
+            raise Failure("ownership")
         self.begin()
         self.close()
         runtime.verify(self.state, self.path, self.expected, self.record)
         self.writing = True
         if case:
             path = ".m2t/e2e/" + self.record["adapter"] + "/" + self.adapter["scenarios"][case]
-            actual = shared.docker("exec", self.services["runner"], "sha256sum", "/app/" + path).split()[0]
-            if actual != checksum(self.root / path):
+            script = "/app/" + path
+            if shared.docker("exec", self.services["runner"], "realpath", "-e", script) != script:
+                raise Failure("incompatible")
+            actual = shared.docker("exec", self.services["runner"], "sha256sum", script).split()[0]
+            if actual != checksum(self.root / path) or self.inputs()[1] != self.record["inputs"]:
                 raise Failure("incompatible")
             try:
                 self.runner("seed", path)
@@ -297,6 +303,10 @@ class Sandbox:
                 self.ready()
             return
         if "http" in self.services:
+            # Validate the server-side owner before disrupting a live client.
+            # Partial deletion retries use the lifecycle's deletion receipt.
+            if lifecycle.inspected("container", self.services["http"])["State"]["Running"]:
+                runtime.database(self.state, self.path, self.expected, self.record)
             self.close()
         lifecycle.remove(self.state, plan)
         self.result["state"] = "stopped"
@@ -369,7 +379,6 @@ class Sandbox:
             if lifecycle.inspected("container", self.services["http"])["State"]["Running"]:
                 raise Failure("ownership")
             shared.docker("start", self.services["runner"])
-            self.record.pop("interrupted_writer")
         runtime.verify(self.state, self.path, self.expected, self.record)
         if self.action != "reset":
             self.runner("check")

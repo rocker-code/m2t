@@ -443,6 +443,9 @@ def remove(state, snapshot):
         private_directory(archive)
     for entry, path, journal, value in intents:
         checked_record(path / "ownership.json", entry["environment"])
+        if entry["environment"]["identity"]["scope"] == "e2e":
+            # Keep receipts, not the installed application and test database.
+            (path / "installed.tar").unlink(missing_ok=True)
         db.atomic_json(journal, {**value, "state": "complete"})
         destination = archive / (entry["environment"]["name"] + "-" + value["token"])
         if destination.exists() or destination.is_symlink():

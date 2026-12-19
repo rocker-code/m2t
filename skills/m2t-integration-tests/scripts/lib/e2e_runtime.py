@@ -80,6 +80,9 @@ def topology(expected, record, items, *, started):
     if (set(roles) != set(lifecycle.APPLICATION["e2e"][0]) or len(items) != 10
             or record.get("resources", items) != items):
         raise ValueError("incomplete or changed topology")
+    internal = lifecycle.inspected("network", private)
+    if internal["Driver"] != "bridge" or not internal["Internal"] or internal.get("Options"):
+        raise ValueError("unsafe application network")
     publication = lifecycle.inspected("network", public)
     if (publication["Driver"] != "bridge" or publication["Internal"] or publication.get("Options")
             or set(publication.get("Containers", {})) - {roles["relay"]}
@@ -100,6 +103,8 @@ def topology(expected, record, items, *, started):
                     or env.get("M2T_DB_HOST") != "m2t-database" or config["User"] != "m2t"
                     or config["Cmd"] != (["m2t-e2e", "serve"] if role == "http" else ["sleep", "infinity"])):
                 raise ValueError("invalid application authority")
+            if role == "http" and "e2e-http" not in settings["Networks"][private]["Aliases"]:
+                raise ValueError("unexpected HTTP target")
         if role == "relay":
             networks.add(public)
             bindings = host["PortBindings"]

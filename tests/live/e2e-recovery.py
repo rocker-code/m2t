@@ -80,6 +80,38 @@ def timeout(seconds):
     assert elapsed < seconds + 4
 
 
+def transient(action):
+    runtime.docker("exec", "-w", "/app/src", ids["runner"], "php", "-r", r'''
+        require "vendor/autoload.php";
+        $redis = new Redis();
+        $redis->connect("valkey", 6379);
+        $bus = new PhpAmqpLib\Connection\AMQPStreamConnection("amqp",5672,"guest","guest");
+        $channel = $bus->channel();
+        $file = "var/dirty-e2e";
+        if ($argv[1] === "write") {
+            if (!file_put_contents($file, "dirty")) exit(1);
+            foreach ([0,1,2] as $db) {
+                $redis->select($db);
+                if (!$redis->set("dirty-e2e", "dirty")) exit(1);
+            }
+            $channel->queue_declare("dirty-e2e",false,true,false,false);
+            $channel->basic_publish(new PhpAmqpLib\Message\AMQPMessage("dirty"),"","dirty-e2e");
+        }
+        $dirty = $argv[1] !== "clean";
+        if (file_exists($file) !== $dirty) exit(2);
+        foreach ([0,1,2] as $db) {
+            $redis->select($db);
+            if (($redis->get("dirty-e2e") === "dirty") !== $dirty) exit(3);
+        }
+        [, $count] = $channel->queue_declare("dirty-e2e",false,true,false,false);
+        if ($count !== (int)$dirty) exit(4);
+        if (!$dirty) $channel->queue_delete("dirty-e2e");
+        $channel->close();
+        $bus->close();
+    ''', action)
+    print("file, cache, session, queue:", action, flush=True)
+
+
 project = Path(sys.argv[1]).resolve(strict=True)
 job = sys.argv[2]
 assert len(sys.argv) == 4 and sys.argv[3] == "--disposable"
@@ -91,6 +123,11 @@ record = json.loads(db.read_private(path / "e2e.json"))
 assert record["adapter"] == "demo" and record["environment"] == expected["digest"]
 assert result(launch("status"))["state"] == "ready"
 ids = runtime.ids(record["resources"])
+transient("write")
+assert result(launch("up", "--adapter", "demo"))["state"] == "ready"
+transient("retained")
+assert result(launch("reset"))["state"] == "ready"
+transient("clean")
 with (state / "locks" / (expected["name"] + ".lock")).open("rb") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     timeout(1)
