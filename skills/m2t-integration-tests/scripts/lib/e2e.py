@@ -232,7 +232,8 @@ class Sandbox:
 
     def ready(self):
         http = lifecycle.inspected("container", self.services["http"])
-        if not http["State"]["Running"] or not runtime.probe(self.record["port"], 12 if self.opening else 1):
+        attempts = 12 if self.opening or self.action == "up" else 1
+        if not http["State"]["Running"] or not runtime.probe(self.record["port"], attempts):
             raise Failure("readiness")
         if self.read() != self.record:
             raise Failure("ownership")
@@ -257,8 +258,6 @@ class Sandbox:
 
     def mutate(self):
         case = self.options.get("scenario")
-        if case and case not in self.adapter["scenarios"]:
-            raise Failure("unknown_scenario")
         self.begin()
         self.close()
         runtime.verify(self.state, self.path, self.expected, self.record)
@@ -353,7 +352,8 @@ class Sandbox:
             raise Failure("recovery_required")
         if self.action == "up":
             if (self.options["adapter"] != self.record["adapter"] or runtime.image(self.source) != self.record["runner"]
-                    or search_runtime.resolve(runtime.HOME.parent, self.source) != self.record["search"]["desired"]):
+                    or search_runtime.resolve(runtime.HOME.parent, self.source) != self.record["search"]["desired"]
+                    or not runtime.verify_vendor(self.state, self.expected, self.record, current=True)):
                 raise Failure("incompatible")
         self.options["adapter"] = self.record["adapter"]
         self.adapter, fingerprint = self.inputs()
@@ -362,6 +362,14 @@ class Sandbox:
         if self.action == "seed" and self.options["scenario"] not in self.adapter["scenarios"]:
             raise Failure("unknown_scenario")
         self.services = runtime.ids(self.record["resources"])
+        if self.action == "reset" and self.record["phase"] == "failed" and self.record.get("interrupted_writer"):
+            items = runtime.resources(self.expected)
+            runtime.topology(self.expected, self.record, items, started=False)
+            runtime.database(self.state, self.path, self.expected, self.record)
+            if lifecycle.inspected("container", self.services["http"])["State"]["Running"]:
+                raise Failure("ownership")
+            shared.docker("start", self.services["runner"])
+            self.record.pop("interrupted_writer")
         runtime.verify(self.state, self.path, self.expected, self.record)
         if self.action != "reset":
             self.runner("check")
@@ -372,6 +380,8 @@ class Sandbox:
 
     def abort(self, interrupted):
         if self.pending:
+            if self.writing and interrupted:
+                self.record["interrupted_writer"] = True
             for role, stop in (("http", self.opening), ("runner", self.writing and interrupted)):
                 if stop:
                     with contextlib.suppress(Exception):
@@ -427,7 +437,8 @@ def main():
     if not structured or result["exit_code"]:
         detail = result["guidance"] or result["graphql_url"] or result["state"]
         safe_log = log if len(log) <= 512 and log.isprintable() else "unavailable"
-        os.write(err, f'm2t: e2e {result["action"]} status {result["exit_code"]}: {detail} (log: {safe_log})\n'.encode())
+        stage = result["error_code"] or result["state"]
+        os.write(err, f'm2t: e2e {result["action"]} {stage} status {result["exit_code"]}: {detail} (log: {safe_log})\n'.encode())
     return result["exit_code"]
 
 

@@ -9,6 +9,8 @@ import time
 
 import database_lifecycle
 import database_provision as db
+import dependency_store
+from environment import digest
 import environment_lifecycle as lifecycle
 from integration_operation import QUIET
 import search_service
@@ -80,7 +82,8 @@ def topology(expected, record, items, *, started):
         raise ValueError("incomplete or changed topology")
     publication = lifecycle.inspected("network", public)
     if (publication["Driver"] != "bridge" or publication["Internal"] or publication.get("Options")
-            or set(publication.get("Containers", {})) - {roles["relay"]}):
+            or set(publication.get("Containers", {})) - {roles["relay"]}
+            or started and roles["relay"] not in publication.get("Containers", {})):
         raise ValueError("unexpected publisher network")
     port = None
     for role, identifier in roles.items():
@@ -165,6 +168,32 @@ def verify(state, path, expected, record):
         raise ValueError("search backing changed")
     database(state, path, expected, record)
     quiet(ids(items)["runner"])
+    verify_vendor(state, expected, record)
+
+
+def verify_vendor(state, expected, record, *, current=False):
+    # Existing-only path: status must not construct a Store or start a helper.
+    namespace = digest({"version": 2, "state": str(state), "daemon": record["daemon"]})
+    base = state / "dependencies-v2" / namespace
+    key = record["vendor"]
+    if not re.fullmatch("[a-f0-9]{64}", key):
+        raise ValueError("invalid vendor key")
+    revision = json.loads(db.read_private(base / "revisions" / (key + ".json")))
+    volume = lifecycle.inspected("volume", record["volume"])
+    labels = volume.get("Labels") or {}
+    marker = json.loads(docker("exec", ids(record["resources"])["runner"], "cat",
+                               "/app/src/vendor/" + dependency_store.MARKER))
+    if (revision["volume"] != record["volume"] or revision["image"] != record["runner"]
+            or marker != {"format": 2, "namespace": namespace, "image": record["runner"],
+                          "digest": key, "token": revision["token"]}
+            or labels.get("m2t.namespace") != namespace or labels.get("m2t.revision") != key
+            or labels.get("m2t.build") != revision["token"]):
+        raise ValueError("unverified vendor")
+    if current:
+        association = json.loads(db.read_private(base / "worktrees" / (expected["worktree_id"] + ".json")))
+        return association["references"].get(expected["digest"]) == {
+            "volume": record["volume"], "digest": key, "token": revision["token"]}
+    return True
 
 
 def probe(port, attempts=1):

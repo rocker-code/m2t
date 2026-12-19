@@ -63,6 +63,7 @@ case $action in
           --opensearch-index-prefix=m2t_functional --amqp-host=amqp --amqp-user=guest --amqp-password=guest \
           --use-rewrites=1 --session-save=redis --session-save-redis-host=valkey --session-save-redis-db=2
         configure configure
+        magento app:config:import
         ;;
       *) exit 78 ;;
     esac
@@ -83,6 +84,7 @@ case $action in
     baseline_valid
     # Stream to the private host. Neither HTTP nor scenarios mount that archive.
     tar --exclude=app/src/vendor -C / -cf - app m2t/state
+    rm -f "$state"/baseline.{sql,sha256,attestation} "$state/search.sha256"
     ;;
   reset)
     staging=$(mktemp -d)
@@ -93,6 +95,7 @@ case $action in
     baseline_valid
     m2t-clear-database
     m2t_phase_sql <"$state/baseline.sql"
+    rm -f "$state"/baseline.{sql,sha256,attestation} "$state/search.sha256"
     curl -fsS -X DELETE 'http://search:9200/m2t_functional_*' >/dev/null
     reindex
     check
