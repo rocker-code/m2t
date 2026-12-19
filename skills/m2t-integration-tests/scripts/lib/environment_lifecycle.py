@@ -24,6 +24,7 @@ APPLICATION = {
                     ("app", "generated", "testmodules", "sandbox", "var", "state", "search")),
     "graphql": (("runner", "http", "search", "amqp", "valkey"),
                 ("app", "generated", "var", "state", "search")),
+    "e2e": (("runner", "http", "relay", "search", "amqp", "valkey"), ("app", "search")),
 }
 
 
@@ -37,6 +38,8 @@ def legacy_name(worktree, scope, job=""):
 
 
 def legacy_resources(worktree, known, scope=None, job=""):
+    if scope == "e2e":
+        return []
     groups = {}
     for kind, command in (
         ("container", ("ps", "-aq", "--no-trunc")),
@@ -128,7 +131,7 @@ def verify_snapshot(item):
     return current
 
 
-def application(expected):
+def application(expected, *, e2e_owner=False):
     project = expected["name"]
     services, roles = APPLICATION[expected["identity"]["scope"]]
     wanted = {
@@ -137,6 +140,9 @@ def application(expected):
         "com.docker.compose.project": project,
     }
     values = []
+    e2e = expected["identity"]["scope"] == "e2e"
+    if e2e:
+        wanted.update({"m2t.scope": "e2e", "m2t.sandbox-id": expected["identity"]["job"]})
     containers = set(docker("ps", "-aq", "--no-trunc", "--filter",
                             "label=com.docker.compose.project=" + project).splitlines())
     for service in services:
@@ -151,11 +157,13 @@ def application(expected):
             or service not in services or found["Name"] != "/" + project + "-" + service + "-1"
         ):
             raise ValueError("application lifecycle container ownership conflicts")
-        if service == "runner" and found["State"]["Running"]:
+        if e2e and found["State"]["Running"] and not e2e_owner:
+            raise BlockingIOError("active E2E service requires exact confirmed retirement")
+        if not e2e and service == "runner" and found["State"]["Running"]:
             # Verifies immutable runtime, scoped configuration, source authority
             # and absence of unclassified/attributed active processes.
             integration_operation.runtime(expected, found["Id"], found["Image"])
-        if service == "http" and found["State"]["Running"]:
+        if not e2e and service == "http" and found["State"]["Running"]:
             # Do not guess whether a PHP server currently has an in-flight
             # request. New coordinator runs leave HTTP quiesced after hygiene.
             raise BlockingIOError("HTTP liveness must be quiesced before deletion")
@@ -164,7 +172,7 @@ def application(expected):
     existing_networks = set(docker("network", "ls", "--format", "{{.Name}}").splitlines())
     for kind, names, existing in (
         ("volume", (project + "_" + role for role in roles), existing_volumes),
-        ("network", (project + "_default",), existing_networks),
+        ("network", (project + "_default", project + "_publication") if e2e else (project + "_default",), existing_networks),
     ):
         for name in names:
             if name not in existing:
@@ -303,8 +311,11 @@ def plan_catalog(state, catalog, scope=None, job=""):
                 "pending_deletion": (path / "database-deletion.json").exists(),
                 "server_validation": "required-before-delete",
             }
-        selected_resources = (application(expected) if identity["scope"] in APPLICATION
+        selected_resources = (application(expected, e2e_owner=scope == "e2e") if identity["scope"] in APPLICATION
                               else php_generations(path, expected))
+        if identity["scope"] == "e2e":
+            from e2e_runtime import check_retirement
+            check_retirement(path, expected, selected_resources)
         known = {item["id"] for item in selected_resources}
         for kind, command in (
             ("container", ("ps", "-aq", "--no-trunc")),

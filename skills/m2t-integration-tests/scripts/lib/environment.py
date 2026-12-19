@@ -27,10 +27,6 @@ def identity(worktree, scope, job, composer_dir=None):
     root = Path(worktree).resolve(strict=True)
     if not root.is_dir():
         raise ValueError("environment root must be a directory")
-    if scope not in ("tool", "unit", "integration", "graphql"):
-        raise ValueError("invalid environment scope")
-    if job and (scope != "graphql" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", job)):
-        raise ValueError("job identity requires GraphQL and a valid sandbox token")
     # Selection may use a custom Composer directory without a root/src manifest.
     # The project root remains the owner; directory identity belongs to vendor
     # revisions, not to this environment's mutable workspace identity.
@@ -75,14 +71,15 @@ def record_for(value):
         or not isinstance(project["path"], str) or not os.path.isabs(project["path"])
     ):
         raise ValueError("invalid stored project identity")
-    if type(value["version"]) is not int or value["version"] != 2 or scope not in ("tool", "unit", "integration", "graphql"):
+    if type(value["version"]) is not int or value["version"] != 2 or scope not in ("tool", "unit", "integration", "graphql", "e2e"):
         raise ValueError("invalid stored environment identity")
-    if not isinstance(job, str) or job and (scope != "graphql" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", job)):
+    if (not isinstance(job, str) or (scope == "e2e" and not job)
+            or job and (scope not in ("graphql", "e2e") or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", job))):
         raise ValueError("invalid stored job identity")
     full = digest(value)
     project_id = digest(project)
     worktree_id = digest({"project": project, "worktree": str(root), "version": 2})
-    suffix = {"tool": "tool", "unit": "unit", "integration": "it", "graphql": "gql"}[scope]
+    suffix = {"tool": "tool", "unit": "unit", "integration": "it", "graphql": "gql", "e2e": "e2e"}[scope]
     # These identifiers fit both MariaDB's database and account length limits.
     database = f"m2t_{project_id[:8]}_{worktree_id[:12]}_{suffix}"
     if job:

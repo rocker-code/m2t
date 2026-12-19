@@ -20,6 +20,15 @@ EXPECTED = {
 
 
 class SearchOwnershipTest(unittest.TestCase):
+    def test_e2e_publisher_is_local_to_its_scope_and_job(self):
+        expected = dict(EXPECTED, identity=dict(EXPECTED['identity'], scope='e2e'))
+        labels = ownership.labels_for(expected)
+        self.assertEqual(labels['m2t.scope'], 'e2e')
+        self.assertEqual(labels['m2t.sandbox-id'], 'selected')
+        self.assertIn('relay', ownership.SERVICES['e2e'])
+        with self.assertRaises(ValueError):
+            ownership.verify_labels(ownership.labels_for(EXPECTED), labels)
+
     def setUp(self):
         self.labels = ownership.labels_for(EXPECTED)
         self.name = PROJECT + '_search'

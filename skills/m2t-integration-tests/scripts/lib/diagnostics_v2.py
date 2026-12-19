@@ -56,13 +56,17 @@ def runtime_state(expected):
               "m2t.worktree": expected["identity"]["worktree"],
               "com.docker.compose.project": expected["name"],
               "com.docker.compose.service": "runner"}
-    mounts = [mount for mount in found.get("Mounts", []) if mount["Destination"] == "/m2t/state"]
+    e2e = expected["identity"]["scope"] == "e2e"
+    target, suffix = ("/app", "_app") if e2e else ("/m2t/state", "_state")
+    mounts = [mount for mount in found.get("Mounts", []) if mount["Destination"] == target]
     if (found["Id"] != ids[0] or found["Name"] != "/" + expected["name"] + "-runner-1"
             or not all(labels.get(key) == value for key, value in wanted.items())
             or len(mounts) != 1 or mounts[0]["Type"] != "volume"
-            or mounts[0]["Name"] != expected["name"] + "_state"):
+            or mounts[0]["Name"] != expected["name"] + suffix):
         return {"runtime": "conflict", "application": "unknown"}
     result = {"runtime": found["State"]["Status"], "application": "unknown"}
+    if e2e:
+        return {**result, "upgrade_readiness": "verify-with-e2e-status"}
     if expected["identity"]["scope"] == "graphql":
         value = state_file(ids[0], "phase", 128)
         result["application"] = value.strip() if value and value.strip() in (
@@ -142,7 +146,7 @@ def collect(state, worktree=None):
         try:
             entry["pending_deletion"] = any((path / name).exists() or (path / name).is_symlink()
                                             for name in ("lifecycle-deletion.json", "database-deletion.json"))
-            if expected["identity"]["scope"] in ("integration", "graphql"):
+            if expected["identity"]["scope"] in ("integration", "graphql", "e2e"):
                 receipt = path / "database.json"
                 entry["logical_database"] = expected["database"]
                 if receipt.exists() or receipt.is_symlink():
@@ -171,7 +175,7 @@ def collect(state, worktree=None):
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
             entry["host_ownership"] = "conflict-or-unavailable"
             entry["application"] = "unknown"
-        if expected["identity"]["scope"] in ("integration", "graphql"):
+        if expected["identity"]["scope"] in ("integration", "graphql", "e2e"):
             entry["preparation_readiness"] = preparation(entry)
         result["environments"].append(entry)
     return result

@@ -9,6 +9,24 @@ setup() {
   export PYTHONDONTWRITEBYTECODE=1
 }
 
+@test "E2E stored identity never aliases a default job or another database scope" {
+  python3 - "$M2T_HOME/lib" "$BATS_TEST_TMPDIR" <<'PY'
+import sys
+sys.path.insert(0,sys.argv[1])
+import environment as e
+identity=dict(e.selection(sys.argv[2])["identity"],scope="e2e",job="one")
+expected=e.record_for(identity)
+assert "_e2e_" in expected["database"]
+for job in (None, "", ".", "other/job", "a"*129):
+    try: e.record_for(dict(identity, job=job))
+    except ValueError: continue
+    raise AssertionError("invalid stored selection")
+for scope,job in (("integration",""), ("graphql","one"), ("e2e","two")):
+    other=e.record_for(dict(identity, scope=scope, job=job))
+    assert all(other[k]!=expected[k] for k in ("account","database","name","digest"))
+PY
+}
+
 @test "database grant validation rejects global wildcard role and grant-option authority" {
   python3 - "$M2T_HOME/lib" <<'PY'
 import sys

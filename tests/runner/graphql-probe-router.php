@@ -10,7 +10,12 @@ if (!str_contains($request['query'] ?? '', 'storeConfig')) {
     http_response_code(400);
     exit;
 }
-if (getenv('PROBE_RESPONSE') === 'invalid') {
+if (getenv('PROBE_RESPONSE') === 'redirect') {
+    header('Location: /graphql');
+} elseif (getenv('PROBE_RESPONSE') === 'missing') {
+    echo '{"data":{"storeConfig":{}}}';
+    exit;
+} elseif (getenv('PROBE_RESPONSE') === 'invalid') {
     echo '{"data":null,"errors":[{"message":"not ready"}]}';
     exit;
 }

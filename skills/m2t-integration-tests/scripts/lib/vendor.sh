@@ -155,7 +155,7 @@ m2t_ensure_dependencies() {
 
 m2t_ensure_vendor() {
   local scope=${M2T_SCOPE:-integration} job=''
-  [[ $scope != graphql ]] || job=${M2T_SANDBOX_ID:-}
+  [[ $scope != graphql && $scope != e2e ]] || job=${M2T_SANDBOX_ID:-}
   m2t_ensure_dependencies "$1" src "$scope" "$job"
 }
 

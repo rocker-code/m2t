@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "install": {"mode": "dump", "dump": "docker/db/dump.sql", "template": "src/app/etc/env.php.template"},
+  "config": {"locale": "pt_BR", "currency": "BRL", "timezone": "America/Sao_Paulo"},
+  "scenarios": {"catalog": "scenarios/catalog.php"}
+}
