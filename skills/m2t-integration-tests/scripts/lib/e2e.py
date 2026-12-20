@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -51,12 +52,6 @@ class Failure(BaseException):
     def __init__(self, reason, code=None):
         self.reason = reason
         self.code = code or ERRORS[reason][0]
-
-
-def interrupt(number, frame):
-    if number == signal.SIGALRM:
-        raise Failure("timeout")
-    raise Failure("interrupted", 128 + number)
 
 
 def parse(args, result):
@@ -168,7 +163,9 @@ class Sandbox:
             raise Failure("adapter")
 
     def prepare(self, daemon):
-        directory = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        scratch = self.stack.enter_context(contextlib.ExitStack())
+        directory = Path(tempfile.mkdtemp(prefix="m2t-e2e-"))
+        scratch.callback(self.discard_snapshot, directory)
         self.adapter, fingerprint = self.inputs(directory)
         runner = runtime.image(self.source)
         desired = search_runtime.resolve(runtime.HOME.parent, self.source)
@@ -210,6 +207,9 @@ class Sandbox:
         self.writing = True
         with tempfile.TemporaryFile() as archive:
             subprocess.run(["tar", "-C", directory, "-cf", "-", "."], stdout=archive, check=True)
+            # Include normal cleanup in the budget, before publishing a URL.
+            shutil.rmtree(directory)
+            scratch.pop_all()
             archive.seek(0)
             subprocess.run(["docker", "exec", "-i", self.services["runner"], "tar", "--no-same-owner",
                             "-C", "/app", "-xf", "-"], stdin=archive, check=True)
@@ -221,6 +221,17 @@ class Sandbox:
         if self.inputs()[1] != fingerprint:
             raise Failure("incompatible")
         self.open()
+
+    @staticmethod
+    def discard_snapshot(directory):
+        # Unlinking an interrupted copy can take seconds under load. Pass only
+        # the private mkdtemp path, with no inherited locks or client streams.
+        try:
+            subprocess.Popen(["/bin/rm", "-rf", "--", directory], env={},
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            traceback.print_exc()
 
     def runner(self, operation, *args, **kwargs):
         config = self.adapter["config"]
@@ -412,6 +423,17 @@ def main():
     for key in list(os.environ):
         if key.startswith(("GIT_", "COMPOSE_")) or key in ("BASH_ENV", "COMPOSER_AUTH", "TAR_OPTIONS"):
             del os.environ[key]
+    cancellation = None
+
+    def interrupt(number, frame):
+        nonlocal cancellation
+        if cancellation is None:
+            cancellation = (Failure("timeout") if number == signal.SIGALRM
+                            else Failure("interrupted", 128 + number))
+            # Bound unwinding of blocking helper finalizers as well.
+            signal.setitimer(signal.ITIMER_REAL, 1)
+        raise cancellation
+
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGALRM):
         signal.signal(number, interrupt)
     log = "unavailable"
@@ -429,8 +451,14 @@ def main():
                 os.dup2(fd, 2)
                 os.close(fd)
             sandbox.execute()
+            if cancellation:
+                raise cancellation
         except (Failure, Exception) as error:
             signal.setitimer(signal.ITIMER_REAL, 0)
+            # A Docker --rm helper can disappear during its own cleanup,
+            # replacing the interrupt exception with an unrelated error.
+            if cancellation:
+                error = cancellation
             if not isinstance(error, Failure):
                 traceback.print_exc()
                 error = Failure("busy" if isinstance(error, BlockingIOError) else

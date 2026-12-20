@@ -98,6 +98,24 @@ PY
   [ ! -e "$XDG_STATE_HOME/m2t/environments-v2" ]
 }
 
+@test "E2E helper cleanup cannot replace the first timeout with an ownership failure" {
+  run --separate-stderr python3 -IB - "$M2T_SCRIPTS/lib" "$wt" <<'PY'
+import signal,sys
+sys.path.insert(0,sys.argv[1])
+import e2e
+def interrupted(self):
+    try:
+        signal.raise_signal(signal.SIGALRM)
+    finally:
+        raise RuntimeError("sensitive helper already gone")
+e2e.Sandbox.execute=interrupted
+sys.argv=["m2t", "", "--worktree",sys.argv[2],"e2e","up","--adapter","demo","--sandbox-id","deadline","--json"]
+sys.exit(e2e.main())
+PY
+  [[ $status == 69 && $output$stderr != *sensitive* ]]
+  python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["error_code"]=="timeout" and v["graphql_url"] is None' <<<"$output"
+}
+
 @test "host POST ignores proxies, refuses redirect, errors and missing store" {
   python3 -B - "$M2T_SCRIPTS/lib" <<'PY'
 import os,socket,subprocess,sys,time
