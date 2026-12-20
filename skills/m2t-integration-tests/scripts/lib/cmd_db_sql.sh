@@ -52,9 +52,9 @@ m2t_cmd_db_sql() {
     || m2t_die "$M2T_EX_USAGE" "db:sql: SQL argument conflicts with stdin"
   [[ -s $input ]] || m2t_die "$M2T_EX_USAGE" "db:sql: SQL input is empty"
   if [[ $scope == graphql ]]; then
-    m2t_select_graphql_instance "$sandbox_id"
+    m2t_select_graphql_instance "$sandbox_id" roots
   else
-    m2t_select_worktree
+    m2t_select_worktree roots
   fi
   # Identity is read-only; unlike m2t_lock_environment, this must never ensure
   # missing ownership. Keep both descriptors open through adapter accounting.

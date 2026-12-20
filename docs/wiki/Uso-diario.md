@@ -1,5 +1,11 @@
 ## Uso no dia a dia
 
+Edite o código na própria worktree e repita o comando de teste. O m2t inclui
+as alterações locais na próxima execução, sem exigir commit ou novo `init`.
+Use o mesmo caminho, como `m2t unit app/code/Vendor/Module/Test/Unit`, se o
+Magento estiver na raiz, em `src/` ou em outro diretório configurado. O runner
+trabalha em uma cópia isolada para que as escritas do Magento fiquem fora da worktree.
+
 ### Testes unitários Magento (sem serviços)
 
 ```sh

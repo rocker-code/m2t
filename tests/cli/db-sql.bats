@@ -41,6 +41,9 @@ SH
 @test "nested initialized SQL selection keeps the configured project and job without suite files" {
   git init -q "$WT"
   make_application "$WT/site/backend/magento"
+  # A nested checkout with a name that cannot be encoded in snapshot filters
+  # must not prevent querying an existing database.
+  mkdir -p "$WT/site/backend/magento/unrelated:checkout/.git"
   mkdir -p "$WT/site/.m2t"
   echo '{"version":1,"magento_root":"backend/magento"}' >"$WT/site/.m2t/config.json"
   cd "$WT/site/backend/magento/app"
@@ -48,6 +51,8 @@ SH
   grep -Fx "$WT/site" "$BATS_TEST_TMPDIR/adapter-args"
   grep -Fx backend/magento "$BATS_TEST_TMPDIR/adapter-args"
   grep -Fx review "$BATS_TEST_TMPDIR/adapter-args"
+  run -0 --separate-stderr "$M2T_BIN" db:sql 'SELECT 1'
+  grep -Fx backend/magento "$BATS_TEST_TMPDIR/adapter-args"
 }
 
 @test "literal argument and multiline stdin preserve bytes and do not evaluate shell" {

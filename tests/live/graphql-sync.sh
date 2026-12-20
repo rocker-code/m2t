@@ -71,6 +71,12 @@ run_sync integration
 assert_snapshot
 [[ -e $tmp/app/src/app/code/Magento/TestModuleGraphQlQuery/registration.php ]] \
   || { echo 'integration test-module exclusion changed' >&2; exit 1; }
+# An edit in the checkout must reach the next run even with the same size and mtime.
+source_file=$tmp/src/src/app/code/Sample/Source.php
+touch -r "$source_file" "$tmp/original-time"
+printf '<?php // edited\n' >"$source_file"
+touch -r "$tmp/original-time" "$source_file"
+before=$(source_state)
 seed_stale
 run_sync graphql
 assert_snapshot

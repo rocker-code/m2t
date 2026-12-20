@@ -150,6 +150,25 @@ assert json.load(sys.stdin) == {
   [ ! -e .m2t ]
 }
 
+@test "snapshot selection follows local changes and prunes only nested boundaries" {
+  make_initialized_worktree "$wt"
+  cd "$wt"
+  mkdir -p src/app/code/Module src/app/code/Linked src/app/code/Repo/.git
+  echo '{}' >src/app/code/Module/composer.json
+  touch src/app/code/Linked/.git
+  make_application src/store
+  make_application src/store/another
+  make_application src/vendor/ignored
+  ln -s store src/link
+  m2t_select_worktree required unit ''
+  [ "$M2T_SNAPSHOT_SKIP" = 'app/code/Linked:app/code/Repo:store' ]
+
+  rm src/app/code/Linked/.git src/store/bin/magento
+  make_application src/app/code/Module
+  m2t_select_worktree required unit ''
+  [ "$M2T_SNAPSHOT_SKIP" = 'app/code/Module:app/code/Repo:store/another' ]
+}
+
 @test "same worktree from different subdirectories resolves to the same instance" {
   make_worktree "$BATS_TEST_TMPDIR/feature"
   mkdir -p "$BATS_TEST_TMPDIR/feature/src/app/code/Rancho/Club"
