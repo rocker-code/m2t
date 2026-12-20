@@ -59,7 +59,9 @@ def compose(path, expected, record):
                M2T_MINIMUM_HEAP=desired["heap"])
     base = ["docker", "compose", "--env-file", "/dev/null", "-f", HOME / "compose/e2e.yaml",
             "-p", expected["name"]]
-    subprocess.run([*base, "create"], env=env, cwd=HOME, check=True)
+    # Both application containers mount /app. Docker copies the image tree
+    # into a new volume on create; concurrent initial copies race on mkdir.
+    subprocess.run([*base, "--parallel", "1", "create"], env=env, cwd=HOME, check=True)
     return base, env
 
 
