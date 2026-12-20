@@ -226,7 +226,7 @@ def provision_locked(admin, private, environment_path, expected, infrastructure,
         raise ValueError("environment deletion pending; finish teardown before database preparation")
     if (environment_path / "database-deletion.json").exists() or (environment_path / "database-deletion.json").is_symlink():
         raise ValueError("database deletion is pending; finish scoped teardown before preparing again")
-    if expected["identity"]["scope"] not in ("integration", "graphql"):
+    if expected["identity"]["scope"] not in ("integration", "graphql", "e2e"):
         raise ValueError("tool/unit environments do not have databases")
     from database_sql import assert_clients_quiet, assert_sessions_quiet
     assert_clients_quiet(environment_path, expected)

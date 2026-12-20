@@ -7,6 +7,28 @@ setup() {
   load_libs
 }
 
+@test "live E2E relay blocks generic removal between requests, including orphan GC" {
+  python3 -B - "$M2T_SCRIPTS/lib" "$BATS_TEST_TMPDIR" <<'PY'
+import sys
+sys.path.insert(0,sys.argv[1])
+import environment as e,environment_lifecycle as life
+from search_ownership import labels_for
+record=e.record_for(dict(e.selection(sys.argv[2])["identity"],scope="e2e",job="one"))
+item={"Name":"/"+record["name"]+"-relay-1","Id":"a"*64,"State":{"Running":True},
+      "Config":{"Labels":dict(labels_for(record),**{"com.docker.compose.service":"relay"})}}
+life.inspected=lambda *args:item
+life.docker=lambda *args:item["Id"] if args[0]=="ps" else ""
+try: life.application(record)
+except BlockingIOError: pass
+else: raise AssertionError("active publisher was eligible for cleanup")
+assert life.application(record,e2e_owner=True)[0]["role"]=="relay"
+item["Config"]["Labels"]["m2t.sandbox-id"]="neighbor"
+try: life.application(record,e2e_owner=True)
+except ValueError: pass
+else: raise AssertionError("changed ownership was accepted")
+PY
+}
+
 @test "noninteractive down requires consent before Docker state discovery or deletion" {
   stub_docker 'exit 99'
   run --separate-stderr m2t_cmd_down

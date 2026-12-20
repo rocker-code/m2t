@@ -14,7 +14,7 @@ def intent(environment_path, expected, infrastructure):
     checked_record(environment_path / "ownership.json", expected)
     host = json.loads(db.read_private(environment_path / "database.json"))
     if (
-        expected["identity"]["scope"] not in ("integration", "graphql")
+        expected["identity"]["scope"] not in ("integration", "graphql", "e2e")
         or host.get("version") != 2 or host.get("environment") != expected
         or host.get("infrastructure") != infrastructure["namespace"]
         or host.get("state") not in ("pending", "ready")

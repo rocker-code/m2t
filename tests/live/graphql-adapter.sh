@@ -10,7 +10,9 @@ template="$worktree/src/app/etc/env.php.template"
 [[ -s $template ]] || { echo 'missing Rancho template' >&2; exit 1; }
 
 render() {
-  docker run --rm --network none --user root -v "$tmp:/app" "$image" bash -c '
+  docker run --rm --network none --user root -v "$tmp:/app" \
+    -e M2T_DB_HOST=m2t-database -e M2T_DB_NAME=test -e M2T_DB_USER=test -e M2T_DB_PASSWORD=test \
+    "$image" bash -c '
     source /m2t/bin/m2t-lib.sh
     src=/app/src
     eval "$(sed -n "/^render_env() {$/,/^}$/p" /m2t/bin/m2t-graphql)"

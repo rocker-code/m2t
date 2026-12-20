@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "install": {"mode": "fresh"},
+  "config": {"locale": "en_US", "currency": "USD", "timezone": "UTC"},
+  "scenarios": {"catalog": "scenarios/catalog.php", "partial": "scenarios/partial.php"}
+}

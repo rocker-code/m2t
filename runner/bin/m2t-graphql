@@ -187,6 +187,11 @@ render_env() {
   ' "$src/app/etc/env.php.tmp" || m2t_die "$M2T_EX_CONFIG" 'unsafe sandbox service endpoint in Rancho env template'
   mv -f "$src/app/etc/env.php.tmp" "$src/app/etc/env.php"
 }
+# Shared dump adapter validator. This entry never starts functional setup or PHPUnit.
+if [[ $phase == render-test-env ]]; then
+  render_env
+  exit 0
+fi
 render_functional_config() {
   php /m2t/bin/m2t-functional-config.php \
     "$src/dev/tests/api-functional/config/install-config-mysql.php.dist" \

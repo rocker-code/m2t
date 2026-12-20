@@ -44,6 +44,11 @@ Commands:
             unchanged managed hook. Coverage preflight needs a capable runner image.
   batches show <batch-id> [--json]
             Verify private batch evidence and observe current completion/liveness.
+  e2e up --adapter NAME [--timeout SECONDS] --sandbox-id ID [--json]
+  e2e status|reset --sandbox-id ID [--json]
+  e2e seed --scenario NAME --sandbox-id ID [--json]
+  e2e down (--dry-run|--yes) --sandbox-id ID [--json]
+            Manage one loopback Magento API for an external client. No PHPUnit.
   graphql [--sandbox-id <token>] [--adapter rancho] [--no-wait] [--config <file>]
           [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run real HTTP GraphQL tests in a separate functional sandbox.
@@ -136,6 +141,8 @@ m2t_require_docker() {
 }
 
 m2t_main() {
+  # E2E owns even selector failures, before normal project resolution/capture.
+  local -a original=("$@")
   M2T_WORKTREE_ARG=
   M2T_WORKTREE_GIVEN=0
   while [[ $# -gt 0 ]]; do
@@ -154,6 +161,9 @@ m2t_main() {
         M2T_WORKTREE_ARG=${1#--worktree=}
         M2T_WORKTREE_GIVEN=1
         shift
+        ;;
+      e2e)
+        exec python3 -IB "$M2T_HOME/lib/e2e.py" "$M2T_SOURCE" "${original[@]}" </dev/null
         ;;
       -*)
         m2t_die "$M2T_EX_USAGE" "unknown option '$1' (see m2t --help)"

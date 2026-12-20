@@ -47,7 +47,9 @@ echo "== killed build leaves no marker"
 docker volume rm "$volume" >/dev/null
 ensure "$a" "$work/kill.log" & pk=$!
 for _ in $(seq 120); do
-  docker ps -q --filter "name=m2t-vendor-build-${key_a#key=}" | grep -q . && break
+  if running=$(docker ps -q --filter "name=m2t-vendor-build-${key_a#key=}") && [[ -n $running ]]; then
+    break
+  fi
   sleep 1
 done
 sleep 20

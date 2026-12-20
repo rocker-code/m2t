@@ -12,6 +12,20 @@ setup() {
 
 field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
+@test "E2E requires an ID and separates account, database and resources across scopes and jobs" {
+  run m2t_environment identity e2e "$wt"
+  [ "$status" -eq 78 ]
+  make_worktree "$BATS_TEST_TMPDIR/other"
+  for key in digest account database; do
+    selected=$(m2t_environment identity e2e "$wt" one | field "$key")
+    [ "$selected" != "$(m2t_environment identity e2e "$wt" two | field "$key")" ]
+    [ "$selected" != "$(m2t_environment identity graphql "$wt" one | field "$key")" ]
+    [ "$selected" != "$(m2t_environment identity e2e "$BATS_TEST_TMPDIR/other" one | field "$key")" ]
+  done
+  run "$M2T_BIN" --worktree "$wt" db:sql --scope e2e --sandbox-id one 'SELECT 1'
+  [ "$status" -eq 64 ]
+}
+
 @test "v2 identity is deterministic canonical bounded and read-only" {
   ln -s "$wt" "$BATS_TEST_TMPDIR/link"
   a=$(m2t_environment identity integration "$wt")

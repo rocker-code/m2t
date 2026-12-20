@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Executed only in the selected, non-root application container.
+set -euo pipefail
+cd /app/src
+if [[ $1 == serve ]]; then
+  address=$(php -r 'echo gethostbyname("e2e-http");')
+  [[ $address =~ ^[0-9.]+$ && $address != 0.0.0.0 ]]
+  exec php -d opcache.enable_cli=0 -S "$address:8080" -t pub pub/index.php
+fi
+source /m2t/bin/m2t-lib.sh
+source /m2t/bin/m2t-phase-lib.sh
+source /m2t/bin/m2t-graphql-baseline.sh
+readonly src=/app/src state=/m2t/state
+action=$1 url=$2 locale=$3 currency=$4 timezone=$5
+shift 5
+umask 077
+magento() { php -d memory_limit=4G bin/magento --no-interaction "$@"; }
+configure() { php /m2t/bin/m2t-e2e-config.php "$1" "$url" "$locale" "$currency" "$timezone"; }
+dbdump() {
+  MYSQL_PWD=$M2T_DB_PASSWORD mariadb-dump --skip-ssl -h "$M2T_DB_HOST" -u"$M2T_DB_USER" \
+    --single-transaction --skip-dump-date --triggers --routines "$M2T_DB_NAME"
+}
+check() {
+  configure verify
+  # Declarative installs can legitimately have an empty legacy setup_module.
+  [[ $(m2t_phase_sql -e 'SELECT COUNT(*) FROM patch_list') -gt 0 ]]
+  magento setup:db:status
+  m2t_graphql_modes_valid
+  local invalid
+  invalid=$(php /m2t/bin/m2t-index-state.php invalid "$src")
+  [[ -z $invalid ]]
+  curl -fsS 'http://search:9200/_cat/indices/m2t_functional_*?h=index' | grep 'm2t_functional_' >/dev/null
+  [[ $(m2t_phase_schema) == "$(cat "$state/schema")" ]]
+  php /m2t/bin/m2t-generated-state.php verify generated "$state/generated.json" >/dev/null
+  sha256sum --check --status "$state/installation.sha256"
+}
+reindex() {
+  php -r '$r=new Redis(); $r->connect("valkey",6379); if (!$r->flushAll()) exit(69);'
+  magento cache:flush
+  magento indexer:reindex
+  curl -fsS -X POST 'http://search:9200/m2t_functional_*/_refresh' >/dev/null
+}
+case $action in
+  prepare)
+    chmod 700 "$state"
+    mkdir -p generated var pub/media pub/static app/etc
+    case $1 in
+      dump)
+        if [[ $3 != src/app/etc/env.php.template ]]; then cp "/app/$3" app/etc/env.php.template; fi
+        m2t-graphql render-test-env
+        configure configure
+        m2t_phase_sql <"/app/$2"
+        magento app:config:import
+        magento setup:upgrade --keep-generated
+        ;;
+      fresh)
+        # setup:install accepts only HTTPS for --base-url-secure. Override both
+        # origins in the generated deployment configuration before serving.
+        magento setup:install --base-url="$url" \
+          --db-host="$M2T_DB_HOST" --db-name="$M2T_DB_NAME" --db-user="$M2T_DB_USER" \
+          --db-password="$M2T_DB_PASSWORD" --language="$locale" --currency="$currency" --timezone="$timezone" \
+          --search-engine=opensearch --opensearch-host=search --opensearch-port=9200 \
+          --opensearch-index-prefix=m2t_functional --amqp-host=amqp --amqp-user=guest --amqp-password=guest \
+          --use-rewrites=1 --session-save=redis --session-save-redis-host=valkey --session-save-redis-db=2
+        configure configure
+        magento app:config:import
+        ;;
+      *) exit 78 ;;
+    esac
+    # Only select indexers that exist (a source distribution can omit MSI).
+    scheduled=$(m2t_graphql_scheduled_indexes)
+    if [[ -n $scheduled ]]; then
+      mapfile -t indexes <<<"$scheduled"
+      magento indexer:set-mode realtime "${indexes[@]}"
+    fi
+    reindex
+    m2t_phase_schema >"$state/schema"
+    php /m2t/bin/m2t-generated-state.php capture-empty generated "$state/generated.json" >/dev/null
+    sha256sum app/etc/{config,env}.php "$state"/{schema,generated.json} >"$state/installation.sha256"
+    check
+    m2t_graphql_capture_baseline
+    ;;
+  capture)
+    baseline_valid
+    # Stream to the private host. Neither HTTP nor scenarios mount that archive.
+    tar --exclude=app/src/vendor -C / -cf - app m2t/state
+    rm -f "$state"/baseline.{sql,sha256,attestation} "$state/search.sha256"
+    ;;
+  reset)
+    staging=$(mktemp -d)
+    trap 'rm -rf -- "$staging"' EXIT
+    tar -C "$staging" -xf -
+    # A client can change bytes without changing file size or mtime.
+    rsync -a --ignore-times --delete --exclude=/src/vendor "$staging/app/" /app/
+    rsync -a --ignore-times --delete "$staging/m2t/state/" "$state/"
+    baseline_valid
+    m2t-clear-database
+    m2t_phase_sql <"$state/baseline.sql"
+    rm -f "$state"/baseline.{sql,sha256,attestation} "$state/search.sha256"
+    curl -fsS -X DELETE 'http://search:9200/m2t_functional_*' >/dev/null
+    reindex
+    check
+    ;;
+  seed)
+    php "/app/$1"
+    reindex
+    check
+    ;;
+  check) check ;;
+  *) exit 64 ;;
+esac

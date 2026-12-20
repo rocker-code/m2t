@@ -120,6 +120,9 @@ else:
                             self.home / 'config/opencode/skills/m2t-integration-tests/SKILL.md'):
             self.assertEqual(destination.read_bytes(), expected_skill)
             self.assertIn(b'm2t exec -- php -v', destination.read_bytes())
+            self.assertIn(b'e2e status', destination.read_bytes())
+            for payload in ('lib/e2e.py', 'lib/e2e_inputs.py', 'lib/e2e_runtime.py', 'compose/e2e.yaml'):
+                self.assertTrue((destination.parent / 'scripts' / payload).is_file())
         # Filesystem delivery does not prove that a fresh agent discovers or invokes the skill.
         self.assertEqual(self.log.read_text().count('docker pull '), 4)
         self.assertEqual(self.log.read_text().count('docker pull ghcr.io/rocker-code/m2t-runner:latest'), 4)

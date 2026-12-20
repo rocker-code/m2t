@@ -1,0 +1,104 @@
+name: ${M2T_INSTANCE:?}
+x-labels: &labels
+  m2t.instance: ${M2T_INSTANCE:?}
+  m2t.worktree: ${M2T_WORKTREE:?}
+  m2t.scope: e2e
+  m2t.sandbox-id: ${M2T_SANDBOX_ID:?}
+  m2t.environment: ${M2T_ENVIRONMENT_DIGEST:?}
+x-app: &app
+  image: ${M2T_RUNNER_IMAGE_ID:?}
+  pull_policy: never
+  labels:
+    <<: *labels
+    m2t.vendor-key: ${M2T_VENDOR_KEY:?}
+  env_file: ${M2T_DB_ENV_FILE:?}
+  environment:
+    M2T_VENDOR_KEY: ${M2T_VENDOR_KEY:?}
+    M2T_SCOPE: e2e
+    M2T_ENVIRONMENT_DIGEST: ${M2T_ENVIRONMENT_DIGEST:?}
+    M2T_SEARCH_HOST: search
+  volumes:
+    - app:/app
+    - vendor:/app/src/vendor:ro
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: {driver: none}
+services:
+  runner:
+    <<: *app
+    networks: [default, database]
+  http:
+    <<: *app
+    working_dir: /app/src
+    networks:
+      default: {aliases: [e2e-http]}
+      database: {}
+    command: [m2t-e2e, serve]
+  relay:
+    image: ${M2T_RUNNER_IMAGE_ID:?}
+    pull_policy: never
+    labels: *labels
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    sysctls: {net.ipv4.ip_forward: "0"}
+    networks: [default, publication]
+    command: [php, /m2t/bin/m2t-relay.php]
+    ports: ["127.0.0.1::8080"]
+  search:
+    image: ${M2T_MINIMUM_IMAGE:?}
+    pull_policy: never
+    cpus: 2
+    labels: *labels
+    environment:
+      OPENSEARCH_JAVA_OPTS: -Xms${M2T_MINIMUM_HEAP:?} -Xmx${M2T_MINIMUM_HEAP:?} -XX:ActiveProcessorCount=2
+    volumes: [search:/usr/share/opensearch/data]
+    healthcheck:
+      test: [CMD-SHELL, "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s' >/dev/null"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+  amqp:
+    image: rabbitmq:3.13-alpine
+    labels: *labels
+    tmpfs: ["/var/lib/rabbitmq:uid=100,gid=101,mode=0700"]
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        head -c 32 /dev/urandom | base64 > /var/lib/rabbitmq/.erlang.cookie
+        chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie
+        chmod 0400 /var/lib/rabbitmq/.erlang.cookie
+        exec docker-entrypoint.sh rabbitmq-server
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    labels: *labels
+    tmpfs: [/data]
+    healthcheck:
+      test: [CMD, valkey-cli, ping]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+networks:
+  database:
+    external: true
+    name: ${M2T_SHARED_DB_NETWORK:?}
+  default:
+    internal: true
+    labels: *labels
+  publication:
+    labels: *labels
+volumes:
+  app:
+    labels: *labels
+  search:
+    labels:
+      <<: *labels
+      m2t.search.storage: minimum-v1
+  vendor:
+    external: true
+    name: ${M2T_VENDOR_VOLUME:?}

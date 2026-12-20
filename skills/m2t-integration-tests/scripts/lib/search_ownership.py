@@ -8,6 +8,7 @@ DATA = '/usr/share/opensearch/data'
 SERVICES = {
     'integration': {'runner', 'search', 'amqp'},
     'graphql': {'runner', 'http', 'search', 'amqp', 'valkey'},
+    'e2e': {'runner', 'http', 'relay', 'search', 'amqp', 'valkey'},
 }
 
 
@@ -25,8 +26,8 @@ def labels_for(expected):
         'm2t.instance': project, 'm2t.environment': expected['digest'],
         'm2t.worktree': identity['worktree'], 'com.docker.compose.project': project,
     }
-    if identity['scope'] == 'graphql':
-        wanted.update({'m2t.scope': 'graphql', 'm2t.sandbox-id': identity['job'] or 'local'})
+    if identity['scope'] in ('graphql', 'e2e'):
+        wanted.update({'m2t.scope': identity['scope'], 'm2t.sandbox-id': identity['job'] or 'local'})
     return wanted
 
 
@@ -61,7 +62,7 @@ def private_network(expected, search_id=None):
     verify_labels(network.get('Labels') or {}, {**wanted, 'com.docker.compose.network': 'default'})
     if (listed_name != name or network.get('Name') != name or network.get('Id') != identifier
             or network.get('Driver') != 'bridge' or network.get('Scope') != 'local'
-            or network.get('Internal') is not (expected['identity']['scope'] == 'graphql')
+            or network.get('Internal') is not (expected['identity']['scope'] in ('graphql', 'e2e'))
             or network.get('Ingress') or network.get('Options')):
         raise ValueError('search network identity or driver is incompatible')
     for peer, endpoint in (network.get('Containers') or {}).items():
