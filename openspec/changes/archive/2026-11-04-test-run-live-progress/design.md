@@ -37,7 +37,7 @@ integrated without rewriting the already published #11 commits:
 - `/m2t/etc` and `/m2t/out` are tmpfs mounts in both Compose projects, so any
   file baked into the image there is hidden at runtime; `/m2t/bin` and
   `/m2t/lib` are image paths.
-- The consumer (Rancho, Magento 2.4.8) runs PHPUnit 10.5. PHPUnit's
+- The consumer (Magento 2.4.8) runs PHPUnit 10.5. PHPUnit's
   `--debug` replaces the default progress and result printers, TeamCity
   output inlines failure messages, and `--log-events-text` prints assertion
   values, telemetry and full event payloads; none satisfies the spec.
@@ -272,7 +272,7 @@ integration runner's `/m2t/out/phase` marker.
 | Integration preparation versus PHPUnit failure, stale runner marker | Granular runner lines coexist with #14 `preparation`/`phpunit` summary and pre-run output invalidation; status/TSV unchanged | CLI (Bats) | Extend `tests/cli/timings.bats` and `tests/runner/args.bats` |
 | GraphQL probe failure | Readiness named, exit 69, no PHPUnit call | CLI (Bats) | Extend `tests/cli/graphql-command.bats` |
 | GraphQL preparation failure; failing PHPUnit with reports | Stage named; reports and status preserved | CLI (Bats) | Extend the two existing report tests in `graphql-command.bats` |
-| PHPUnit fails but GraphQL restore succeeds | Hygiene says done, marker remains PHPUnit; earlier status 1 and JUnit/TSV retained | Runner live + CLI (Bats) | `tests/live/live-progress.sh` for test behavior; extend report test in `graphql-command.bats` and verify hygiene in Rancho run |
+| PHPUnit fails but GraphQL restore succeeds | Hygiene says done, marker remains PHPUnit; earlier status 1 and JUnit/TSV retained | Runner live + CLI (Bats) | `tests/live/live-progress.sh` for test behavior; extend report test in `graphql-command.bats` and verify hygiene in the live test run |
 | PHPUnit passes but empty JUnit discovery guard rejects selection | PHPUnit stage ends after guard as failed 64, never done; hygiene and reports preserved | Runner (controlled JUnit fixture) + CLI (Bats) | Extend `tests/live/graphql-state.sh` or a focused runner fixture and `tests/cli/graphql-command.bats` to assert marker/summary, exact status 64 and no false success line |
 | Baseline restore fails after PHPUnit, with and without an earlier PHPUnit failure | Restore and hygiene failure lines with actual stage status, original restore diagnostic, DIRTY quarantine, JUnit and partial TSV retained; final 69 without earlier failure or original PHPUnit status when earlier failure exists; host names hygiene, not PHPUnit | Runner live (controlled restore fault) + CLI (Bats) | Extend `tests/live/graphql-state.sh` fault-injection fixture and `tests/cli/graphql-command.bats` for valid/missing marker, differing stage/run statuses, unchanged export and status |
 | AMQP one-retry succeeds | Exactly one `services` result line (subshell risk) | CLI (Bats) | Extend existing AMQP test in `graphql-command.bats` |
@@ -280,18 +280,18 @@ integration runner's `/m2t/out/phase` marker.
 | Image ships the loader at `/m2t/lib` and it lints | Payload present, not shadowed by tmpfs | Image smoke | Extend `tests/image-smoke.sh` |
 | Real PHPUnit 10.5: pass, assertion failure with diff, data set, skip, error, risky, separate process, sleeping test proves lines arrive before exit, secret sentinel absent from stderr; JUnit written; exit 1 | Live per-test lines; native summary; isolation; leaks | Live (Docker, network for Composer) | New `tests/live/live-progress.sh <image>` with pinned `tests/fixtures/phpunit10/composer.{json,lock}` |
 | Payload removed from a derived image | Fail-open end to end | Live | Same script, second phase |
-| Real Rancho GraphQL (cold and warm) and integration runs piped through `cat` (no TTY) | End-to-end live output, Magento bootstrap coexistence, restore/hygiene lines | Live (manual, Docker + Rancho worktree) | Recorded in the PR; the opt-in `graphql-consumer-example.yml` greps `run.log` for selection, stage and `Test Started (` lines |
+| Real consumer GraphQL (cold and warm) and integration runs piped through `cat` (no TTY) | End-to-end live output, Magento bootstrap coexistence, restore/hygiene lines | Live (manual, Docker + consumer worktree) | Recorded in the PR; the opt-in `graphql-consumer-example.yml` greps `run.log` for selection, stage and `Test Started (` lines |
 
 Runner stage placement inside `m2t-graphql` and `m2t-run` is not fully
 unit-testable without a database; cover the empty-discovery and restore
 failure transitions with existing controlled live GraphQL fixtures, then
-verify the full path in Rancho. No existing test is removed or weakened.
+verify the full path in the test project. No existing test is removed or weakened.
 
 ## Risks / Trade-offs
 
 - [Early autoload in Magento bootstrap] Loading Composer's autoloader before
   PHPUnit could interact with Magento's `app/autoload.php` or its PHPUnit
-  subscribers -> loader is idempotent; real Rancho integration and GraphQL runs
+  subscribers -> loader is idempotent; real consumer integration and GraphQL runs
   are mandatory before merge; fail-open keeps tests running if activation throws.
 - [Isolated children] Child stderr output becomes a test error -> argv-based
   activation makes children silent; the live script runs a separate-process test.

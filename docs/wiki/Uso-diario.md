@@ -3,7 +3,7 @@
 ### Testes unitários Magento (sem serviços)
 
 ```sh
-m2t unit app/code/Rancho/PagBankPayment/Test/Unit/Model/Gateway/Command/PagBankOrderCommandTest.php
+m2t unit app/code/Vendor/Module/Test/Unit/Model/Gateway/Command/OrderCommandTest.php
 m2t unit app/code/Vendor/Module/Test/Unit --filter 'testMethod'
 m2t --worktree /caminho/worktree unit --config phpunit.xml.dist \
   --junit /tmp/unit.xml app/code/Vendor/Module/Test/Unit
@@ -55,44 +55,44 @@ exige PHP ou Composer instalados no host.
 
 ```sh
 # Um módulo inteiro
-m2t test app/code/Rancho/Club/Test/Integration
+m2t test app/code/Vendor/Module/Test/Integration
 
 # Uma classe ou um método específico
-m2t test app/code/Rancho/Club/Test/Integration --filter FavoriteFlowTest
-m2t test app/code/Rancho/Club/Test/Integration --filter 'FavoriteFlowTest::testAddsFavorite'
+m2t test app/code/Vendor/Module/Test/Integration --filter ExampleTest
+m2t test app/code/Vendor/Module/Test/Integration --filter 'ExampleTest::testSavesItem'
 
 # Um arquivo
-m2t test app/code/Rancho/Club/Test/Integration/Model/FavoriteFlowTest.php
+m2t test app/code/Vendor/Module/Test/Integration/Model/ExampleTest.php
 
 # Vários módulos com glob (use aspas; a expansão sai em ordem alfabética)
-m2t test 'app/code/Rancho/*/Test/Integration'
+m2t test 'app/code/Vendor/*/Test/Integration'
 
 # Vários caminhos de uma vez
-m2t test app/code/Rancho/Club/Test/Integration app/code/Rancho/Artist/Test/Integration
+m2t test app/code/Vendor/Module/Test/Integration app/code/Vendor/OtherModule/Test/Integration
 
 # Qualquer opção do PHPUnit é repassada sem mudança
-m2t test app/code/Rancho/Club/Test/Integration --stop-on-failure --group slow
+m2t test app/code/Vendor/Module/Test/Integration --stop-on-failure --group slow
 
 # Relatório JUnit no host (o único arquivo que o m2t escreve, e só onde você pedir)
-m2t test --junit /tmp/club.xml app/code/Rancho/Club/Test/Integration
+m2t test --junit /tmp/module.xml app/code/Vendor/Module/Test/Integration
 
 # Outra configuração do PHPUnit (relativa a src/dev/tests/integration)
-m2t test --config phpunit.xml.dist app/code/Rancho/Club/Test/Integration
+m2t test --config phpunit.xml.dist app/code/Vendor/Module/Test/Integration
 
 # Rodar numa worktree sem entrar nela
-m2t --worktree ~/worktrees/outra-feature test app/code/Rancho/Club/Test/Integration
+m2t --worktree ~/worktrees/outra-feature test app/code/Vendor/Module/Test/Integration
 
 # Falhar na hora, em vez de esperar, se já houver uma execução nesta worktree
-m2t test --no-wait app/code/Rancho/Club/Test/Integration
+m2t test --no-wait app/code/Vendor/Module/Test/Integration
 
 # Suíte inteira num só processo: o PHP pode precisar de mais memória que os 4G padrão
-M2T_PHP_MEMORY_LIMIT=6G m2t test 'app/code/Rancho/*/Test/Integration'
+M2T_PHP_MEMORY_LIMIT=6G m2t test 'app/code/Vendor/*/Test/Integration'
 ```
 
 Dicas:
 
 - **Prefira execuções focadas.** Toda execução reinstala o sandbox (`TESTS_CLEANUP=enabled` na
-  configuração do Rancho), o que custa 1 a 2 minutos antes do primeiro teste.
+  configuração deste exemplo), o que custa 1 a 2 minutos antes do primeiro teste.
 - **Edite e rode de novo.** Cada execução testa uma cópia nova da worktree, então arquivos
   editados, criados e apagados sempre entram.
 - **Ctrl-C** interrompe também a execução dentro do container. A próxima começa limpa.

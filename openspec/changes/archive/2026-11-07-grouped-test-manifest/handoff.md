@@ -1,5 +1,7 @@
 # Implementation handoff — issue15
 
+> Project names, local paths and test identifiers are anonymized where applicable.
+
 ## Scope and approval
 
 Only https://github.com/rocker-code/m2t/issues/15, branch `issue-15-grouped-tests`, retained checkout `/home/beto/Projetos/m2t-worktrees/issue-15-grouped-tests`. Base/producer merge `b682105e13499c194fff724fcee1ffe209afc707`; approved proposal `6c7977d2e6e4c2ae442f5488aece3b7e1afd5fb6`, independent approval [comment6709888453](https://github.com/rocker-code/m2t/issues/15#issuecomment-6709888453), coordinator validation [comment6709899128](https://github.com/rocker-code/m2t/issues/15#issuecomment-6709899128). Fresh Apply verified these before implementation. D1–D9 were preserved, with no material contract deviation.
@@ -14,7 +16,7 @@ Explicit integration-only manifest; independently resolved exact ordered partiti
 
 The existing `design.md` matrix contains scenario→code→test results. Final immutable local gates passed: **209 Bats (177 retained +32 additive), 4 benchmark unittests**, Docker ShellCheck, image smoke, PHP lint and no-host-port Compose rendering. Controlled actual PHPUnit10.5.66 proved identical manual/grouped case/dataset identities: 3 cases/2 assertions/1 inherited skip, plus separate failure and filtered-file checks, preserving native streams.
 
-Real isolated integration proof passed: 2 files/cases, 5 assertions; cancellation130; one-time successful-group reuse; new unfinished child ID; immutable prior attempt; completed no-op; verification after own teardown and original-child pruning. Clean dedicated source `/tmp/opencode/issue15-rancho-review`, SHA `ef8cdede65028640094c534202baf8d237681074`, mounted `/src:ro`; final runner `sha256:2a78eaa3c5ccfbbf160e389b628d4c0be79e25806d8734c892bf2bae4875bac9`, PHP8.4.27, source PHPUnit10.5.63, vendor key `c98fd8d10004a210`. Source modes/config/dump hashes unchanged. Own containers/volumes/network removed; clean source, shared caches/images and private evidence retained. Original dirty Rancho/DDEV was not modified; no extra real GraphQL matrix or consumer/#1 work.
+Real isolated integration proof passed: 2 files/cases, 5 assertions; cancellation130; one-time successful-group reuse; new unfinished child ID; immutable prior attempt; completed no-op; verification after own teardown and original-child pruning. Clean dedicated source `/tmp/opencode/issue15-fixture-review`, SHA `ef8cdede65028640094c534202baf8d237681074`, mounted `/src:ro`; final runner `sha256:2a78eaa3c5ccfbbf160e389b628d4c0be79e25806d8734c892bf2bae4875bac9`, PHP8.4.27, source PHPUnit10.5.63, vendor key `c98fd8d10004a210`. Source modes/config/dump hashes unchanged. Own containers/volumes/network removed; clean source, shared caches/images and private evidence retained. Original dirty checkout/DDEV was not modified; no extra real GraphQL matrix or work on the consumer project or issue #1.
 
 Private evidence: `/tmp/opencode/issue15-review-evidence/`, including `local-gates.sh`, `final-real.sh`, native logs/reports/receipts, `overhead.json`, `iteration-history.md` and final input checksum vectors. `final-inputs-before.sha256` equals `final-inputs-after.sha256`; `runtime-inputs-before-real.sha256` equals `runtime-inputs-after-real.sha256`. Prepare-pr verifies committed blobs against these tested bytes.
 

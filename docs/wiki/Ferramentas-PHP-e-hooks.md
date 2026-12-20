@@ -143,4 +143,4 @@ ativado ou PCOV habilitado. A imagem padrão **não** traz esses drivers. Config
 `M2T_RUNNER_IMAGE` com uma imagem compatível (PHP, Composer, Git, dependências e
 driver habilitado), sem remover tarefas/limiares de cobertura. O preflight falha
 antes do gate se não houver driver; passar no preflight não prova que todas as
-regras de um projeto específico, inclusive o Rancho, rodarão nesta imagem.
+regras de um projeto específico rodarão nesta imagem.

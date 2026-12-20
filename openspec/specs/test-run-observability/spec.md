@@ -12,11 +12,11 @@ without changing the run's selection, lifecycle, reports or exit codes.
 After argument validation and before Docker, image, vendor, lock or service work, `m2t test` and `m2t graphql` SHALL record the validated scope, adapter, configuration and selection in their private host log. Bounded return messages SHALL not expose untrusted selection values. Usage errors retain their existing exit codes and concise diagnostics.
 
 #### Scenario: Filtered GraphQL run
-- **WHEN** an operator runs `m2t graphql --adapter rancho app/code/Rancho/Club/Test/ApiFunctional/GraphQl --filter RanchoClub`
+- **WHEN** an operator runs `m2t graphql --adapter rancho app/code/Vendor/Module/Test/ApiFunctional/GraphQl --filter AddToCartTest`
 - **THEN** the log names GraphQL, adapter `rancho`, configuration `phpunit-rancho-graphql.xml.dist` and the selected filter before the first stage; the caller sees only a bounded result
 
 #### Scenario: Unfiltered integration run
-- **WHEN** an operator runs `m2t test app/code/Rancho/Club/Test/Integration`
+- **WHEN** an operator runs `m2t test app/code/Vendor/Module/Test/Integration`
 - **THEN** the log names integration scope and selection before the first stage
 
 #### Scenario: Invalid arguments are rejected as today

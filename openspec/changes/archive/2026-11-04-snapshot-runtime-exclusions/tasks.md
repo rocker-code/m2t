@@ -18,9 +18,9 @@
 ## 4. Integration checks
 
 - [x] 4.1 Run ShellCheck as CI does (`runner/bin` shell scripts, `lib/*.sh`, `tests/live/*.sh`), `tests/run.sh`, `tests/image-smoke.sh <candidate>`, `tests/live/graphql-sync.sh <candidate>` and `openspec validate snapshot-runtime-exclusions --strict`; all pass.
-- [x] 4.2 Candidate-image smoke in the owner's Rancho checkout with `src/app/etc/env.php` and `src/nginx.conf` in mode 600 and no `safe-snapshot-433`: `M2T_RUNNER_IMAGE=<candidate> m2t test <focused Rancho integration test>` and `m2t graphql --adapter rancho <focused GraphQL test>` reach PHPUnit and pass; record `git status --porcelain --ignored` and `stat` of the protected files before and after (identical), exit codes, then `tests/live/no-credentials.sh <auth.json> <logs>`.
+- [x] 4.2 Candidate-image smoke in the owner's consumer checkout with `src/app/etc/env.php` and `src/nginx.conf` in mode 600 and no `safe-snapshot-433`: `M2T_RUNNER_IMAGE=<candidate> m2t test <focused consumer integration test>` and `m2t graphql --adapter rancho <focused GraphQL test>` reach PHPUnit and pass; record `git status --porcelain --ignored` and `stat` of the protected files before and after (identical), exit codes, then `tests/live/no-credentials.sh <auth.json> <logs>`.
 
 ## Workflow follow-up
 
-- After merge, repeat the 4.2 smoke with the image published by `runner-image.yml`, selected by immutable digest with no `M2T_RUNNER_IMAGE` local override, and record the merged SHA, digest, Rancho SHA, test counts and outcome on issue #13 (AC6).
+- After merge, repeat the 4.2 smoke with the image published by `runner-image.yml`, selected by immutable digest with no `M2T_RUNNER_IMAGE` local override, and record the merged SHA, digest, fixture SHA, test counts and outcome on issue #13 (AC6).
 - Archive the change on the feature branch after verification and strict validation, per the openspec-workflow contract.

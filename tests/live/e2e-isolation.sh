@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Only on an exclusive disposable executor. Start with one seeded demo, an
-# unseeded Rancho and private GraphQL (same token) and integration controls.
+# unseeded dump fixture and private GraphQL (same token) and integration controls.
 set -euo pipefail
 : "${XDG_STATE_HOME:?private test state}" "${M2T_RUNNER_IMAGE:?candidate}"
 demo=$(realpath -e "$1")

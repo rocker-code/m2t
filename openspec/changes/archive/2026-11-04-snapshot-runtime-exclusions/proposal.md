@@ -2,7 +2,7 @@
 
 ## Why
 
-Issue rocker-code/m2t#13. In Rancho PR #437 (milestone 31) the vendor build stopped before PHPUnit because the unprivileged builder (uid 10001) could not read `src/app/etc/env.php` and `src/nginx.conf`, both mode 600 in the developer checkout. Neither file is an input of any runner phase. The coordinator had to build a local `m2t-runner:safe-snapshot-433` image to continue. The three worktree copies (vendor build, integration sync, GraphQL sync) also disagree about which host runtime files they import. Integration currently copies the checkout's development `env.php`, `auth.json` and `.env` into the instance snapshot.
+Issue rocker-code/m2t#13. In a consumer pull request the vendor build stopped before PHPUnit because the unprivileged builder (uid 10001) could not read `src/app/etc/env.php` and `src/nginx.conf`, both mode 600 in the developer checkout. Neither file is an input of any runner phase. The coordinator had to build a local `m2t-runner:safe-snapshot-433` image to continue. The three worktree copies (vendor build, integration sync, GraphQL sync) also disagree about which host runtime files they import. Integration currently copies the checkout's development `env.php`, `auth.json` and `.env` into the instance snapshot.
 
 ## What Changes
 

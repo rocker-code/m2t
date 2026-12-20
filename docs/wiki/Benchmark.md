@@ -6,11 +6,11 @@ lentidão. O orçamento de desempenho será tratado na [issue #1](https://github
 
 Configure no repositório M2T os secrets:
 
-- `M2T_BENCHMARK_TOKEN`: token com leitura de conteúdo no repositório privado do Rancho,
+- `M2T_BENCHMARK_TOKEN`: token com leitura de conteúdo no repositório privado da aplicação de teste,
   usado somente no checkout da aplicação de teste, sem persistir credenciais.
 - `COMPOSER_AUTH` (secret do GitHub): preparado privadamente em `$HOME/.composer/auth.json` no job; o CLI lê somente o arquivo.
 
-O Rancho é usado apenas como aplicação de teste. Sua pipeline não é alterada. Escolha a ref
+O benchmark não altera a pipeline da aplicação de teste. Escolha a ref
 em `fixture_ref`; os SHAs do M2T e da aplicação são registrados para reproduzir a medição.
 Para comparar mudanças, use o mesmo SHA da aplicação e considere a variação do runner hospedado.
 
@@ -20,7 +20,7 @@ O workflow oferece a opção `opcache_cli`: **`0`** para referência e **`1`** p
 (padrão). A imagem e o uso local também têm OPcache ativo por padrão. Para desligar:
 
 ```sh
-M2T_OPCACHE_CLI=0 m2t test app/code/Rancho/Club/Test/Integration
+M2T_OPCACHE_CLI=0 m2t test app/code/Vendor/Module/Test/Integration
 ```
 
 O OPcache usa 256 MB, preserva comentários e mantém a validação de timestamps com
@@ -51,7 +51,7 @@ São feitas duas execuções na mesma instância:
 
 1. **Primeira:** build da imagem, cache de vendor, serviços, snapshot e PHPUnit.
 2. **Repetição:** mesmos containers e vendor, com novo snapshot. O `TESTS_CLEANUP` da aplicação
-   é preservado: no Rancho, `enabled` ainda implica reinstalação do sandbox.
+   é preservado: na aplicação de teste, `enabled` ainda implica reinstalação do sandbox.
 
 O resumo do GitHub compara o tempo total do comando e cada fase. Um wrapper usado apenas
 no benchmark mede o bootstrap original do PHPUnit, incluindo limpeza, instalação quando
@@ -67,7 +67,7 @@ estiverem ausentes. O timeout operacional do job não é um orçamento de desemp
 Também é possível registrar fases localmente, sem Python no host:
 
 ```sh
-m2t test --timings /tmp/m2t-phases.tsv --junit /tmp/m2t-tests.xml app/code/Rancho/Club/Test/Integration
+m2t test --timings /tmp/m2t-phases.tsv --junit /tmp/m2t-tests.xml app/code/Vendor/Module/Test/Integration
 ```
 
 O relógio shell é **civil, não monotônico**. Host e runner leem nanossegundos

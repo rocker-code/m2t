@@ -1,5 +1,7 @@
 # Implementation evidence — issue #47
 
+> Project names, local paths and test identifiers are anonymized where applicable.
+
 Proposal pinned at `f1f39d586f646a4ec6d1588ccc25890568d07e0c`; base
 `04f027277e127890beb4058817b6d0634ce67645`. This is manual
 requirement-to-code-to-test verification: the installed OpenSpec CLI has
@@ -10,7 +12,7 @@ requirement-to-code-to-test verification: the installed OpenSpec CLI has
 | Selection, literals, lock, absence and privilege drift | `cmd_db_sql.sh`, `cli.sh` | `tests/cli/db-sql.bats` (10 cases), `graphql-identity.bats`, `lock.bats`, `help.bats`; real two-worktree MariaDB fixture |
 | XML, NULL, UTF-8, escapes, control bytes, multiple statements, partial effects and cross-database denial | `cmd_db_sql.sh` | `bash tests/live/db-sql.sh` against independently owned MariaDB 11.4 containers, separate target databases plus a forbidden second schema |
 | No SQL/credential diagnostics or retained SQL logs | `cmd_db_sql.sh` | Stubbed and real sentinel-secret failures: stderr contains no sentinel, stdout preserves earlier result, no sentinel in M2T state; Docker SQL argv contains only fixed probes, input flows via stdin |
-| GraphQL DIRTY before SQL and normal recovery | `cmd_db_sql.sh` | Stub READY/failure/interrupt cases and real detached Rancho proof detailed below; baseline bytes never written by `db:sql` |
+| GraphQL DIRTY before SQL and normal recovery | `cmd_db_sql.sh` | Stub READY/failure/interrupt cases and real detached consumer proof detailed below; baseline bytes never written by `db:sql` |
 | Public interface and help | `cli.sh`, `README.md`, `SKILL.md` | Focused help and routing tests; `bin/m2t --help` options match examples |
 
 Preflight: `tests/run.sh` builds `m2t-runner:dev` and `m2t-test:dev`;
@@ -25,7 +27,7 @@ pre-execution refusal. The script checks exact `m2t.fixture` labels before
 removing its containers. SQL stdout uses the MariaDB XML `statement` attribute,
 which can include SQL text: stdin protects argv/history, not requested stdout.
 
-Functional proof used a **new detached, disposable** Rancho checkout at
+Functional proof used a **new detached, disposable** consumer checkout at
 `7ad60f81b5b5d1f3bf3162f83aa521f7e537c291`, not its modified primary
 checkout. Committed `docker/db/dump.sql`, `src/app/etc/env.php.template`,
 `src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist` and
@@ -40,7 +42,7 @@ the committed dump, template and lockfile. The unique token
 resulting containers and the runner's `/src` read-only mount matched the
 checkout. The normal `m2t graphql --adapter rancho --sandbox-id
 issue47-proof-20261117
-app/code/Rancho/ClubGraphQl/Test/ApiFunctional/GraphQl/ContractSchemaTest.php`
+app/code/Vendor/ModuleGraphQl/Test/ApiFunctional/GraphQl/SchemaTest.php`
 passed three times (10 tests each, run IDs
 `run-20261117T011833Z-46912fd5`,
 `run-20261117T012710Z-0b6d2ec3`,

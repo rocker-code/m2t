@@ -20,8 +20,8 @@ Each functional sandbox SHALL use its own Magento HTTP runtime, mutable filesyst
 ### Requirement: Automated safe installation
 The sandbox SHALL prepare Magento and required application services on its first run using an explicitly selected project test configuration; it SHALL generate credentials/configuration inside the sandbox and SHALL reject missing or unsafe preparation inputs rather than importing unknown data or connecting to external services.
 
-#### Scenario: Fresh Rancho installation
-- **WHEN** the selected Rancho worktree has the versioned test dump and environment template and no valid functional installation
+#### Scenario: Fresh consumer installation
+- **WHEN** the selected consumer worktree has the versioned test dump and environment template and no valid functional installation
 - **THEN** the sandbox prepares its own functional database, configuration, cache/search/queue services, Magento setup and HTTP runtime without host PHP/Composer or a manual hosts-file edit
 
 #### Scenario: Missing or unsafe project inputs

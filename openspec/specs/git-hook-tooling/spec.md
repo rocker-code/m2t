@@ -6,7 +6,7 @@ Allows consumer-owned PHP quality gates to run during ordinary Git commits throu
 ## Requirements
 
 ### Requirement: Consumer-owned GrumPHP execution
-The CLI SHALL offer a documented manual GrumPHP command through the generic container executor, using the selected project's Composer directory and its own installed dependencies and configuration. It SHALL NOT embed GrumPHP tasks, Rancho rules, or require Magento services.
+The CLI SHALL offer a documented manual GrumPHP command through the generic container executor, using the selected project's Composer directory and its own installed dependencies and configuration. It SHALL NOT embed GrumPHP tasks, consumer rules, or require Magento services.
 
 #### Scenario: Manual execution in two Composer layouts
 - **WHEN** an operator runs GrumPHP in a root-Composer project or a `src/` Composer project, including a non-Magento project

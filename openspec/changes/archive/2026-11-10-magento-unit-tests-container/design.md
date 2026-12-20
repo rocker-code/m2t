@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md for motivation and `specs/magento-unit-execution/spec.md` for the contract. At base `1a8155e1113c78e2e2e33148e764f339d6c580be`, `cli.sh` dispatches `test`/`graphql` but not `unit`; `worktree.sh` locates the existing `src/` Magento root; `image.sh` and `vendor.sh` already provide a PHP 8.4 image and lock+image-keyed read-only vendor volume. `m2t-sync` copies the read-only `/src` into a writable `/app` without host runtime secrets. The existing Compose files start database/search/broker services, which are unnecessary for unit tests. The Rancho unit XML at `src/dev/tests/unit/phpunit.xml.dist` uses `./framework/bootstrap.php` and PHPUnit 10; the real bootstrap loads `app/autoload.php`, not a Magento installation.
+See proposal.md for motivation and `specs/magento-unit-execution/spec.md` for the contract. At base `1a8155e1113c78e2e2e33148e764f339d6c580be`, `cli.sh` dispatches `test`/`graphql` but not `unit`; `worktree.sh` locates the existing `src/` Magento root; `image.sh` and `vendor.sh` already provide a PHP 8.4 image and lock+image-keyed read-only vendor volume. `m2t-sync` copies the read-only `/src` into a writable `/app` without host runtime secrets. The existing Compose files start database/search/broker services, which are unnecessary for unit tests. The consumer unit XML at `src/dev/tests/unit/phpunit.xml.dist` uses `./framework/bootstrap.php` and PHPUnit 10; the real bootstrap loads `app/autoload.php`, not a Magento installation.
 
 ## Goals / Non-Goals
 
@@ -32,12 +32,12 @@ Alternatives: infer success from PHPUnit exit zero (false positives with empty f
 
 ### 4. Evidence and performance boundary
 
-No base run of a unit command exists; existing CI runner-image success on base is not a unit benchmark. Reuse `tests/run.sh` Bats suites and `tests/image-smoke.sh` for final regressions, add focused unit CLI/runner tests, and run one actual Rancho unit class with pinned app SHA, image ID, positive test count and cold/warm cache observations when Docker and credentials are available. Cold Composer build previously cost ~3m12s in a different 2026-10-14 integration spike, not a comparable unit measurement. Record wall clock of preparation/snapshot/PHPUnit, cache state and whether requirements held; do not claim a speedup without comparable data. No CI tests, assertions, selection or quality gate are removed. #25 may share helpers later; reconcile on merge instead of implementing generic exec here.
+No base run of a unit command exists; existing CI runner-image success on base is not a unit benchmark. Reuse `tests/run.sh` Bats suites and `tests/image-smoke.sh` for final regressions, add focused unit CLI/runner tests, and run one actual consumer unit class with pinned app SHA, image ID, positive test count and cold/warm cache observations when Docker and credentials are available. Cold Composer build previously cost ~3m12s in a different 2026-10-14 integration spike, not a comparable unit measurement. Record wall clock of preparation/snapshot/PHPUnit, cache state and whether requirements held; do not claim a speedup without comparable data. No CI tests, assertions, selection or quality gate are removed. #25 may share helpers later; reconcile on merge instead of implementing generic exec here.
 
 ## Risks / Trade-offs
 
 - [Anonymous `/app` plus nested read-only vendor volume can fail on a fresh checkout] → prove a minimal run and fall back to an explicitly disposable uniquely named app volume with targeted cleanup, not a writable host bind.
-- [Some unit XML extensions or test code generate files] → writable isolated snapshot; distinguish test failures from environment limitations without altering consumer tests. The actual Rancho config registers Allure; verify behavior in a real run.
+- [Some unit XML extensions or test code generate files] → writable isolated snapshot; distinguish test failures from environment limitations without altering consumer tests. The actual consumer config registers Allure; verify behavior in a real run.
 - [PHPUnit option values interpreted as paths or alternate report config invalidates guard] → focused value/quoting and reserved-option tests; keep original argv and validate/report conflicts before starting the container.
 - [Concurrent worktree edits during snapshot are not atomic] → report exact selection and document that a stable checkout is required for reproducible evidence; never claim a clean/verified fingerprint absent a registry extension.
 - [Abrupt host SIGKILL prevents trap cleanup] → per-run ownership label/name and documented targeted orphan recovery; normal failures/signals clean up automatically.

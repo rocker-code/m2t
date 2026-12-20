@@ -8,18 +8,18 @@ logical durable database/account on the owned shared MariaDB, Valkey, search,
 HTTP process and mutable snapshot. The source
 checkout is bind-mounted read-only; PHP and Composer run in the image. The
 first supported adapter is explicit (`--adapter rancho`); other projects must
-provide a reviewed adapter rather than reuse Rancho's database or credentials.
+provide their own reviewed adapter, database and test credentials.
 
 ```bash
 docker build -f /path/to/m2t/runner/Dockerfile -t m2t-runner:issue9 /path/to/m2t
 export M2T_RUNNER_IMAGE=m2t-runner:issue9 # before publication, build from this checkout's runner/Dockerfile
 export M2T_SANDBOX_ID="${GITHUB_RUN_ID:-local}-${GITHUB_JOB:-graphql}-${GITHUB_RUN_ATTEMPT:-1}"
-bin/m2t --worktree /path/to/pinned-rancho graphql --adapter rancho \
+bin/m2t --worktree /path/to/pinned-project graphql --adapter rancho \
   --sandbox-id "$M2T_SANDBOX_ID" \
   --junit /tmp/graphql.xml --timings /tmp/graphql.tsv \
-  app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
-bin/m2t --worktree /path/to/pinned-rancho reset --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
-bin/m2t --worktree /path/to/pinned-rancho down --scope graphql --sandbox-id "$M2T_SANDBOX_ID" --yes
+  app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
+bin/m2t --worktree /path/to/pinned-project reset --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
+bin/m2t --worktree /path/to/pinned-project down --scope graphql --sandbox-id "$M2T_SANDBOX_ID" --yes
 ```
 
 Use the **same** token for the command and its cleanup; use distinct run/job/attempt
@@ -31,11 +31,11 @@ still resets integration only. `status` includes labeled functional resources;
 no host port or outbound route to external services. No `/etc/hosts`
 edit, host PHP or Composer is required. Docker Engine and Compose v2 are required.
 
-The Rancho adapter accepts only the committed test dump, env template,
+The adapter accepts only the committed test dump, env template,
 API-functional install-config `.dist` and `phpunit-rancho-graphql.xml.dist`.
 It renders a fixed test-only crypt key and service addresses inside the
 snapshot, never copying the checkout's `env.php` or generated install config.
-Its key matches Rancho's CI test dump; never use it for real credentials. A
+Its key matches the CI test dump; never use it for real credentials. A
 versioned phase model separates baseline, module/schema/patch upgrade, DI and
 index validity. Ordinary method/test edits resync and restart HTTP without
 install, source-dump import, setup upgrade, full DI compile or full reindex.
@@ -59,7 +59,7 @@ A baseline from before this policy, incompatible evidence or an interrupted
 index mode transition requires an explicit reset of the selected sandbox:
 
 ```bash
-m2t --worktree /path/to/pinned-rancho reset --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
+m2t --worktree /path/to/pinned-project reset --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
 ```
 
 Use the same checkout and token as the failed run (omit `--sandbox-id` only if
@@ -73,11 +73,11 @@ export reports to existing host directories even on failure where produced.
 Both commands retain selection and stage start/result lines with elapsed seconds
 in the private host log, including in non-TTY CI runs. For PHPUnit 10+, available
 per-test start/outcome lines (without assertion values) also remain in that log.
-For example, these log lines were captured from a cold, non-TTY Rancho GraphQL run
+These anonymized log lines illustrate a cold, non-TTY GraphQL run
 (elapsed times vary by machine):
 
 ```text
-m2t: GraphQL tests (adapter rancho, config phpunit-rancho-graphql.xml.dist) | selection: app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
+m2t: GraphQL tests (adapter rancho, config phpunit-rancho-graphql.xml.dist) | selection: app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
 m2t: services: started
 m2t: services: done in 107.6s
 m2t: preparation: started
@@ -85,8 +85,8 @@ m2t: source dump import: started
 m2t: source dump import: done in 1.4s
 m2t: preparation: done in 254.1s
 m2t: PHPUnit: started
-Test Started (Rancho\Club\Test\ApiFunctional\GraphQl\PointsExclusiveAddToCartTest::testAddProductsToCartRejectsPointsExclusiveProduct)
-Test Passed (Rancho\Club\Test\ApiFunctional\GraphQl\PointsExclusiveAddToCartTest::testAddProductsToCartRejectsPointsExclusiveProduct)
+Test Started (Vendor\Module\Test\ApiFunctional\GraphQl\AddToCartTest::testAddProductToCart)
+Test Passed (Vendor\Module\Test\ApiFunctional\GraphQl\AddToCartTest::testAddProductToCart)
 m2t: PHPUnit: done in 17.4s
 m2t: data hygiene: started
 m2t: data hygiene: done in 23.9s
@@ -129,8 +129,8 @@ installation. Both JUnits, phase TSVs and logs are uploaded before scoped
 cleanup. A persistent runner may reuse the image/vendor cache across jobs, but
 different job identities never share the installed database or HTTP state.
 For secret safety, the example only runs from reviewed `main`, checks out a
-fixed Rancho commit and accepts published image digests exclusively from
-`ghcr.io/rocker-code/m2t-runner`. Update the pinned Rancho commit through a
+fixed consumer commit and accepts published image digests exclusively from
+`ghcr.io/rocker-code/m2t-runner`. Update the pinned consumer commit through a
 reviewed change, not a dispatch input. Pre-merge candidate testing is local;
 dispatch the hosted consumer from `main` after merge and publication.
 An existing shared Composer download volume can speed up a new vendor build:

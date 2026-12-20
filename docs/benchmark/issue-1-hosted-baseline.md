@@ -32,7 +32,7 @@ unrecorded by the existing workflow. Do not pool the hardware cohorts or claim
   `9c20c01d18867b64617f2994551354af44c185a3` verified after fetching that commit.
   The portable-clock prerequisite is delivered; that does not certify old data.
 - Fixture input `ef8cdede65028640094c534202baf8d237681074`, not default `main`.
-  Fresh Actions checkout only; no original Rancho/DDEV, local runtime files,
+  Fresh Actions checkout only; no original checkout/DDEV, local runtime files,
   credentials or private environment copied. Composer uses the existing supported
   builder and repository secrets; secret values were never read by the collector.
 - `opcache_cli=1`, unchanged current default. Existing two-test/two-assertion
@@ -271,7 +271,7 @@ separate VMs (`m2t-benchmark-fixture-e066abad`), from source path
 `/home/runner/_work/m2t/m2t/benchmark-fixture`; this is not evidence of one shared
 running DB. Provider completion hooks also cleaned dangling volumes. No local
 heavy containers, benchmark services or source changes were created; original
-Rancho/DDEV, retained local evidence/clones and shared caches were untouched.
+The original checkout, DDEV, retained local evidence/clones and shared caches were untouched.
 
 Only this new documentation file is committed. Existing helper unit tests:
 **5 passed** (`python3 -B -m unittest discover -s tests/benchmark -p '*_test.py'`).

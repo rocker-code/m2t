@@ -61,7 +61,7 @@ OpenSpec **1.16.1**. `openspec list --json` returned a resolved nearest reposito
 - `sha256sum tests/benchmark/EnvironmentTest.php` confirmed configured scenario digest in D2.
 - Strict validation and diff-check results are pinned in the publishing issue comment for the exact proposal SHA; structural PASS alone is not semantic independent approval.
 
-No implementation, Apply, runtime/workflow patch, heavy tests, dispatch, billing/API/add-on change, archive, PR, merge of an implementation, issue closure or original Rancho/DDEV access occurred. Only origin/main's already-delivered content was incorporated in the feature branch by normal merge. Automated implementation verifier and candidate tests are **NOT RUN** (no candidate, CLI 1.16.1 has no implementation-verifier command). Manual requirement → plan → future test matrix is in design, not misrepresented as executed proof.
+No implementation, Apply, runtime/workflow patch, heavy tests, dispatch, billing/API/add-on change, archive, PR, merge of an implementation, issue closure or original checkout/DDEV access occurred. Only origin/main's already-delivered content was incorporated in the feature branch by normal merge. Automated implementation verifier and candidate tests are **NOT RUN** (no candidate, CLI 1.16.1 has no implementation-verifier command). Manual requirement → plan → future test matrix is in design, not misrepresented as executed proof.
 
 ## Review / handoff gate
 

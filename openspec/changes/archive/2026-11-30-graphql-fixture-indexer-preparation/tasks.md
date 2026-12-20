@@ -1,5 +1,7 @@
 # Tasks
 
+> Project names, local paths and test identifiers are anonymized where applicable.
+
 ## 1. Scoped index preparation
 
 - [x] 1.1 Extend runner index observation for the supported GraphQL allowlist; apply native realtime mode only to scheduled registered members after usable setup/DI and include them in materialization. Extend `tests/runner/graphql-phases.bats` for exact targets, ordering, missing optional indexers, already-realtime reuse, and mode/observation/reindex failure before readiness.
@@ -28,10 +30,10 @@
 
 ## Live pre-flight
 
-- Pinned consumer: `rocker-code/rancho-das-figueiras-magento2@58c7c64a286eebaeba04659d22f08fdb869414ca`, Magento base and product-community-edition both 2.4.8-p4. Git objects verified: `docker/db/dump.sql` blob `4691fba8a33658ccfdf6518495ffa29d516b1bc0`, `src/composer.lock` blob `fbd83202b8074a051cafb7e59395685101c86baa`. The scheduled modes are already in the dump; do not patch it.
+- Pinned consumer: `58c7c64a286eebaeba04659d22f08fdb869414ca`, Magento base and product-community-edition both 2.4.8-p4. Git objects verified: `docker/db/dump.sql` blob `4691fba8a33658ccfdf6518495ffa29d516b1bc0`, `src/composer.lock` blob `fbd83202b8074a051cafb7e59395685101c86baa`. The scheduled modes are already in the dump; do not patch it.
 - Source/discovery: `src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist` is tracked; the runner supplies its private effective config (native install disabled, cleanup enabled). The two regressions use `Magento/Catalog/_files/products_with_layered_navigation_custom_attribute.php` and `products_for_relevance_sorting.php`; the third selection uses `category.php` and `multiple_products.php`. Their rollback files and `Magento/Indexer/_files/reindex_all_invalid.php` exist under `src/dev/tests/integration/testsuite/`. Magento owns fixture install/rollback; M2T owns HTTP quiescence and database/search hygiene. Verify discovery of all three methods (actual JUnit is authoritative).
 - Local observations: Docker daemon and Compose v5.8.0 respond; ordinary OpenSearch image `opensearchproject/opensearch:3` is cached. Composer auth file exists (availability, not credential validity). Global read-only `m2t doctor` returned 78 for unrelated stopped-resource liveness uncertainty. At Apply, run candidate `doctor` against the new checkout and distinguish global UNKNOWN from selected-resource status. Preserve unrelated resources; block the live run if its own scope/prerequisites cannot be verified. Recheck RAM, disk and no conflicting workload before boot. /tmp is RAM-backed and was close to capacity; place the new consumer copy and private state on the home filesystem.
-- Use the existing dedicated clone `/home/beto/.m2t-issue60.YE64iyhK/rancho` (clean pinned HEAD rechecked; no sandbox allocated at planning handoff), with its own private state and unique scenario token. Do not clone again or select a regular Rancho worktree or a #58/#59 path. Record canonical checkout, checkout/runner ownership, exact token, SHA, and run/log references at handoff. Confirm the candidate runner's PHP 8.4, Composer 2, locked packages/platform and PHPUnit 10.5.63 (locked packages-dev) before full functional boot. Confirm M2T uses the selected checkout as read-only input and `/app` as sandbox snapshot; verify the source fingerprint against the run record. Regular preparation rebuilds or uses its own content-keyed vendor; no host `composer install` and no credentials moved into the test copy.
+- Use the existing dedicated clone `/path/to/issue60/fixture` (clean pinned HEAD rechecked; no sandbox allocated at planning handoff), with its own private state and unique scenario token. Do not clone again or select a regular consumer worktree or a #58/#59 path. Record canonical checkout, checkout/runner ownership, exact token, SHA, and run/log references at handoff. Confirm the candidate runner's PHP 8.4, Composer 2, locked packages/platform and PHPUnit 10.5.63 (locked packages-dev) before full functional boot. Confirm M2T uses the selected checkout as read-only input and `/app` as sandbox snapshot; verify the source fingerprint against the run record. Regular preparation rebuilds or uses its own content-keyed vendor; no host `composer install` and no credentials moved into the test copy.
 
 ### Proposed local commands (Apply)
 
@@ -44,8 +46,8 @@ candidate=$(git rev-parse HEAD)
 image="m2t-issue60:${candidate}"
 m2t="$PWD/bin/m2t"
 source_sha=58c7c64a286eebaeba04659d22f08fdb869414ca
-lab=/home/beto/.m2t-issue60.YE64iyhK
-magento="$lab/rancho"
+lab=/path/to/issue60
+magento="$lab/fixture"
 token="issue60-${lab##*.}"
 test -z "$(git status --porcelain --untracked-files=all)"
 test -r "$magento/src/composer.json"

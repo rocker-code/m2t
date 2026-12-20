@@ -84,7 +84,7 @@ readiness/recovery/redaction or #13's merged snapshot/vendor exclusions.
   run after upgrade rebuilds vendor and the GraphQL sandbox once.
 - Tests: Bats (`tests/cli/`, `tests/runner/`) with stubbed Docker; a live script
   under `tests/live/` exercising the prologue against a pinned real PHPUnit
-  10.5 in the candidate image; real Rancho runs for end-to-end no-TTY evidence;
+  10.5 in the candidate image; real consumer runs for end-to-end no-TTY evidence;
   the opt-in GraphQL consumer example asserts live lines in its log.
 - No new runtime dependency, service, credential or network access.
 - Implementation sequencing: merged #14 (PR #17, `238ec220`) and #13 are

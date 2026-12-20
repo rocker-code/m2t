@@ -72,7 +72,7 @@ unavailable attribution never become a performance verdict. Guard rollback or
 threshold changes require explicit versioned review, not automatic retry/tuning.
 This is implementer self-review, not an independent PR audit.
 
-No original Rancho/DDEV/source/credential read or lifecycle action, new clone,
+No original checkout/DDEV/source/credential read or lifecycle action, new clone,
 manual dispatch/retry, paid feature, billing/add-on or infrastructure change.
 Normal short required PR CI only remains permitted; stop/report any cost/quota
 signal. Billing itself is unknown, not certified zero. Worktree, private raw

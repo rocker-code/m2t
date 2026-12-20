@@ -12,7 +12,7 @@ Base runtime `3655d402a2221feca7d200e3186951f4c8855eb3` is delivered by PR #22 a
 
 **Goals:** implement the simplified issue's acceptance criteria with one versioned operational threshold, strict report validity and clear outcome/failure evidence.
 
-**Non-Goals:** capture enhancement, hardware certification/cohorts, exact CPU/service IDs, infrastructure change, new performance experiment, false-positive model, automatic recalibration, pool purchase, new jobs/dependencies/cache actions, source application modifications. Three prior dispatches exhausted the authorization; no new collection or billing/add-on change. Tests use synthetic reports/mocked CLI, not a Magento baseline. Original Rancho/DDEV remain untouched.
+**Non-Goals:** capture enhancement, hardware certification/cohorts, exact CPU/service IDs, infrastructure change, new performance experiment, false-positive model, automatic recalibration, pool purchase, new jobs/dependencies/cache actions, source application modifications. Three prior dispatches exhausted the authorization; no new collection or billing/add-on change. Tests use synthetic reports/mocked CLI, not a Magento baseline. The original checkout and DDEV remain untouched.
 
 ## Decisions
 
@@ -70,7 +70,7 @@ Move output/skeleton initialization and enclosing try/finally before prepare/met
 
 Keep the existing single `Measure first and repeated execution` step invoking run.py; its nonzero status fails the benchmark job naturally. No `continue-on-error`, `|| true`, separate pass-marked step or guard bypass. Upload measurements and logs and Remove benchmark instance retain `if: always()` and independence from policy/guard validity. Same manual trigger, input names, contents:read, runner, concurrency, 35-minute operational timeout, credential scopes, retention, cleanup command and isolation. Only pin/describe default fixed fixture/guard mode; no new action/job/cache/dependency/permission or secret access.
 
-Required CI obligations remain: full Python discovery, full `tests/run.sh` Bats (233 at delivered base), ShellCheck, runner image smoke, benchmark PHP syntax and Compose no-host-port render as in `.github/workflows/runner-image.yml`. Synthetic report integration plus static workflow invariants prove T2/T4/T5 without dispatching a real hosted job. A GitHub execution cannot be claimed tested here; report it NOT RUN and retain the owner cost constraint. Full applicable local gates are future Apply obligations, not authorization for a new manual benchmark. Original Rancho/DDEV resources/credentials are not touched. No billing APIs/add-ons or quota estimates are needed to implement arithmetic.
+Required CI obligations remain: full Python discovery, full `tests/run.sh` Bats (233 at delivered base), ShellCheck, runner image smoke, benchmark PHP syntax and Compose no-host-port render as in `.github/workflows/runner-image.yml`. Synthetic report integration plus static workflow invariants prove T2/T4/T5 without dispatching a real hosted job. A GitHub execution cannot be claimed tested here; report it NOT RUN and retain the owner cost constraint. Full applicable local gates are future Apply obligations, not authorization for a new manual benchmark. Original checkout/DDEV resources/credentials are not touched. No billing APIs/add-ons or quota estimates are needed to implement arithmetic.
 
 ### D7 — Rollout, documentation and rollback
 

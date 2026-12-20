@@ -428,7 +428,7 @@ m2t gc --idle 12h   # potentially removes idle instances; operator-approved hous
   state discard; otherwise report the difference without weakening the test.
 # Functional GraphQL tests
 
-When a Rancho API-functional GraphQL test is relevant, use `m2t graphql
+When an API-functional GraphQL test uses the supported adapter, use `m2t graphql
 --adapter rancho <path-relative-to-src>` with optional `--filter`, `--junit`,
 `--timings` and a unique CI `--sandbox-id`. Start with the narrowest test;
 do not treat service startup or zero discovered tests as a passing test.

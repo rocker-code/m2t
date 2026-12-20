@@ -27,5 +27,5 @@
 
 - Independent exact-plan review and coordination approval precede fresh Apply in this same reserved checkout; tasks above are not executed during planning.
 - Archive/synchronize with official OpenSpec only after implementation/test/strict gates; inspect archived artifacts/live spec, then prepare-pr and independent audits through the normal workflow.
-- Preserve original Rancho/DDEV, historical reports/raw evidence and primary checkout. Issue #1 stays OPEN until actual reviewed delivery of the simplified guard.
+- Preserve original checkout/DDEV, historical reports/raw evidence and primary checkout. Issue #1 stays OPEN until actual reviewed delivery of the simplified guard.
 - No fourth hosted dispatch, paid run, billing/add-on change or automatic recalibration is authorized. No new samples are required for this first implementation.

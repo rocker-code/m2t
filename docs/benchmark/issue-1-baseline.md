@@ -1,5 +1,7 @@
 # Issue #1: exploratory baseline (2026-11-08)
 
+> Project names, local paths and test identifiers are anonymized where applicable.
+
 This is measurement/discovery evidence, **not an approved OpenSpec proposal,
 performance limit or implementation**. No runtime, workflow, isolation, cleanup,
 OPcache or sandbox policy is changed by this report.
@@ -55,8 +57,8 @@ comparability):
 - Application: `ef8cdede65028640094c534202baf8d237681074`, selected because a
   clean standalone specimen already validated for local integration exists.
   This is a new baseline condition, **not** a before/after comparison with October.
-- Dedicated disposable clone: `/tmp/opencode/issue1-rancho-baseline`, cloned
-  without hardlinks from the retained clean `/tmp/opencode/issue15-rancho-review`.
+- Dedicated disposable clone: `/tmp/opencode/issue1-fixture-baseline`, cloned
+  without hardlinks from the retained clean `/tmp/opencode/issue15-fixture-review`.
   No untracked source files or credentials were copied.
 - Actual intended bind: only the dedicated clone at `/src:ro`; mutable application,
   generated code, test modules, sandbox and var use instance-specific volumes.
@@ -143,7 +145,7 @@ Composer lock selects Magento Open Source 2.4.8-p4 and PHPUnit 10.5.63.
 Host collection tools: Python 3.14.8, Bash 5.3.9, Git 2.55.0, Compose v5.7.0.
 Runner queries confirmed PHP 8.4.27 and Composer 2.11.1; actual service container
 IDs matched the preflight image IDs. Actual runner bind inspection confirmed
-`/tmp/opencode/issue1-rancho-baseline:/src:ro`, no other bind mounts.
+`/tmp/opencode/issue1-fixture-baseline:/src:ro`, no other bind mounts.
 Vendor entry: `m2t-vendor-ac137dcf07e82905`, derived by the unchanged CLI from
 the two Composer file hashes and concrete runner image ID. First preparation
 built this entry; subsequent measurements must reuse the same completed entry.
@@ -312,7 +314,7 @@ rejection. This is a planning contract, not an implemented fix or budget policy.
 All 11820 tracked regular-file inputs retained their recorded hashes, modes,
 owners and groups. The three instrumentation file hashes were unchanged after
 the second wrapper preparation. The retained source clone remained clean; the
-original dirty Rancho checkout's HEAD/status/diff hashes matched the preflight,
+original dirty consumer checkout's HEAD/status/diff hashes matched the preflight,
 and no original/DDEV mount or lifecycle operation was used.
 
 The native registry conservatively marked code identity `unavailable`, reason
@@ -335,7 +337,7 @@ SHA-256, all tracked regular files plus the three instrumentation files; full
 manifest retained privately). This is a content identity, not the unavailable
 native fingerprint or a claim about Git metadata/host runtime state.
 
-The existing `m2t --worktree /tmp/opencode/issue1-rancho-baseline down` completed
+The existing `m2t --worktree /tmp/opencode/issue1-fixture-baseline down` completed
 with exit 0 after all three native runs were terminal. Label-based verification
 found no own containers, volumes or networks afterwards. The host monitor stopped.
 DDEV containers were retained; shared image/vendor/Composer caches and both

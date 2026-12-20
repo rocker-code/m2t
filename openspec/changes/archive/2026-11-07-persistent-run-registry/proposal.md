@@ -2,7 +2,7 @@
 
 ## Why
 
-`m2t test` and `m2t graphql` leave no per-execution record: the only trace is `instances/<instance>.last-run` (an mtime plus a worktree path) that `down`, `reset --scope graphql` and `gc` delete, and JUnit/timings exist on the host only when `--junit`/`--timings` were passed. In the Rancho milestone 31 incidents (issue #12) coordinators announced a suite as running when no PHPUnit process or recoverable JUnit existed, and roughly 38 minutes went into recovering evidence. Workflow consumers (my-ai-skills #31 evidence handoff, #32 verified run state) and grouped runs (M2T #15) need a versioned, verifiable record of what ran, on which code, with which result.
+`m2t test` and `m2t graphql` leave no per-execution record: the only trace is `instances/<instance>.last-run` (an mtime plus a worktree path) that `down`, `reset --scope graphql` and `gc` delete, and JUnit/timings exist on the host only when `--junit`/`--timings` were passed. In the reported incidents (issue #12) coordinators announced a suite as running when no PHPUnit process or recoverable JUnit existed, and roughly 38 minutes went into recovering evidence. Workflow consumers (my-ai-skills #31 evidence handoff, #32 verified run state) and grouped runs (M2T #15) need a versioned, verifiable record of what ran, on which code, with which result.
 
 ## What Changes
 

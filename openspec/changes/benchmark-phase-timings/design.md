@@ -1,5 +1,5 @@
 ## Context
-The host orchestrates image/vendor preparation, lock acquisition, services and snapshot synchronization. The runner then checks the platform, provisions the database, writes install configuration and starts PHPUnit. Rancho currently requests TESTS_CLEANUP=enabled.
+The host orchestrates image/vendor preparation, lock acquisition, services and snapshot synchronization. The runner then checks the platform, provisions the database, writes install configuration and starts PHPUnit. The test project requests TESTS_CLEANUP=enabled.
 
 ## Decisions
 - Opt-in `--timings` produces TSV without adding host runtime dependencies. Instrument sequential boundaries without wrapping commands in conditionals, preserving Bash errexit and PHPUnit exit codes. Partial setup failures retain completed phases.

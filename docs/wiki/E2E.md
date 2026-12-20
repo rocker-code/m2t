@@ -54,7 +54,7 @@ o dump. O runner controla conexão e conta restrita, URLs, armazenamento,
 prefixo de busca, cache, filas e sessões. Não inclua dados reais, integrações
 externas, segredos nem overrides de lojas conflitantes. Valores aceitos:
 `en_US` ou `pt_BR`, `USD` ou `BRL`, `UTC`, `America/Sao_Paulo` ou
-`America/New_York`. Exemplos completos: [demo e Rancho](https://github.com/rocker-code/m2t/tree/main/tests/fixtures/e2e).
+`America/New_York`. Exemplos completos: [instalação limpa e importação de dump](https://github.com/rocker-code/m2t/tree/main/tests/fixtures/e2e).
 
 A raiz contém `src/composer.json`, `src/composer.lock`, `src/app/bootstrap.php`,
 `src/bin/magento` e `src/pub/index.php`. A cópia inclui entradas versionadas
@@ -119,7 +119,7 @@ limitados ficam em stderr; preserve o log privado indicado em falhas.
 ## CI
 
 O [exemplo opt-in](https://github.com/rocker-code/m2t/blob/main/.github/workflows/e2e-consumer-example.yml)
-usa a revisão revisada da execução em `main`, Rancho fixado, dados sintéticos
+usa o código revisado em `main`, uma revisão fixa da aplicação de teste, dados sintéticos
 e ID por run/job/tentativa. Configure `M2T_BENCHMARK_TOKEN` somente leitura e
 `COMPOSER_AUTH` em executor privado descartável. O cliente independente pode
 falhar; o finalizador sempre tenta a retirada daquele ID e relata sua própria

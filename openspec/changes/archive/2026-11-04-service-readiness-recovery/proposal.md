@@ -2,7 +2,7 @@
 
 ## Why
 
-Issue #14: in Rancho milestone 31 two `m2t test` runs (one on a brand-new instance) stopped before PHPUnit with `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`. The GraphQL path already prevents and recovers this failure, but the integration path has neither, and its failure output does not say whether readiness, m2t preparation or PHPUnit failed, nor why a service failed.
+Issue #14: in a consumer project, two `m2t test` runs (one on a brand-new instance) stopped before PHPUnit with `Error when reading /var/lib/rabbitmq/.erlang.cookie: eacces`. The GraphQL path already prevents and recovers this failure, but the integration path has neither, and its failure output does not say whether readiness, m2t preparation or PHPUnit failed, nor why a service failed.
 
 Root cause, established from the local `rabbitmq:3.13-alpine` image (3.13.7, `sha256:d7af1c87…`) metadata and history, not from a live reproduction:
 

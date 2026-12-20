@@ -2,13 +2,13 @@
 
 ## 1. Spikes that gate the layout (design.md Decisions 4, 5, 8)
 
-- [x] 1.1 Spike S1: on a fresh Rancho worktree with no `src/vendor`, `src/generated` or `src/app/code/Magento`, start a throwaway container with the worktree bind-mounted read-only at `/app` and named volumes at the four nested paths of Decision 4. Record whether it starts and whether `git status --porcelain --ignored` and `find -newer` in the worktree show any change. If it fails, prove the `fuse-overlayfs` fallback the same way. Record the chosen layout and the evidence in design.md Decision 4.
-- [x] 1.2 Spike S2: in a container with the Rancho lock's PHPUnit, run the integration bootstrap with `-d auto_prepend_file` defining `TESTS_INSTALL_CONFIG_FILE` as the climbing relative path. Verify that the framework loads the generated file (log the resolved path) and that PHPUnit does not redefine the constant. On failure, prove the derived-XML fallback. Record the result in design.md Decision 5.
-- [x] 1.3 Spike S3: build `vendor/` from a copy of `src/` at `/build` per Decision 8, mount it read-only under a different worktree's `/app/src/vendor`, and verify that `php -r` autoloads a Rancho module class and `Magento\TestFramework\Bootstrap`. Record the result in design.md Decision 8.
+- [x] 1.1 Spike S1: on a fresh consumer worktree with no `src/vendor`, `src/generated` or `src/app/code/Magento`, start a throwaway container with the worktree bind-mounted read-only at `/app` and named volumes at the four nested paths of Decision 4. Record whether it starts and whether `git status --porcelain --ignored` and `find -newer` in the worktree show any change. If it fails, prove the `fuse-overlayfs` fallback the same way. Record the chosen layout and the evidence in design.md Decision 4.
+- [x] 1.2 Spike S2: in a container with the consumer lock's PHPUnit, run the integration bootstrap with `-d auto_prepend_file` defining `TESTS_INSTALL_CONFIG_FILE` as the climbing relative path. Verify that the framework loads the generated file (log the resolved path) and that PHPUnit does not redefine the constant. On failure, prove the derived-XML fallback. Record the result in design.md Decision 5.
+- [x] 1.3 Spike S3: build `vendor/` from a copy of `src/` at `/build` per Decision 8, mount it read-only under a different worktree's `/app/src/vendor`, and verify that `php -r` autoloads a consumer module class and `Magento\TestFramework\Bootstrap`. Record the result in design.md Decision 8.
 
 ## 2. Runner image
 
-- [x] 2.1 Create `runner/Dockerfile` (PHP 8.4 CLI, the extensions listed in Rancho's `heavy-tests.yml`, Composer 2, the MariaDB client, `fuse-overlayfs` only if S1 chose it, and a fixed non-root user, `memory_limit=2G`). Verify with `docker build` and a smoke test that asserts `php -m` contains every required extension.
+- [x] 2.1 Create `runner/Dockerfile` (PHP 8.4 CLI, the extensions listed in the consumer's `heavy-tests.yml`, Composer 2, the MariaDB client, `fuse-overlayfs` only if S1 chose it, and a fixed non-root user, `memory_limit=2G`). Verify with `docker build` and a smoke test that asserts `php -m` contains every required extension.
 - [x] 2.2 Add the runner's in-container scripts directory (`/m2t/bin`) with a shared shell library for logging and CLI exit codes (design.md Decision 10). Verify with a bats test run inside the image.
 
 ## 3. Instance Compose template
@@ -46,17 +46,17 @@
 
 ## 8. Documentation
 
-- [x] 8.1 Write `README.md`: purpose, host requirements, install (`PATH`), configuration variables, credentials, every subcommand, the exit codes, resource sizing and troubleshooting. Verify by following the README from a clean shell on a fresh Rancho worktree to a green focused run.
+- [x] 8.1 Write `README.md`: purpose, host requirements, install (`PATH`), configuration variables, credentials, every subcommand, the exit codes, resource sizing and troubleshooting. Verify by following the README from a clean shell on a fresh consumer worktree to a green focused run.
 
-## 9. End-to-end verification on Rancho
+## 9. End-to-end verification with the test project
 
 > **Deferred by the user's decision (2026-10-15), still open.** Two concurrent whole-suite runs (A clean, B with a deliberate failure) reached 378/444 and 378/445 with no cross-instance errors. B listing 445 tests showed that each instance ran its own worktree's code. The host then ran low on memory and Claude Code stopped the runs, so neither finished. Both runs were stopped cleanly inside the runners. The user accepted the risk of releasing without 9.1–9.3 and will test in practice. The worktree-A "before" snapshot for 9.2 was taken, but the "after" comparison was not. The partial measurements are in README.md, Measurements.
 
-- [ ] 9.1 Run the Rancho integration suite concurrently from two worktrees on different branches, where one branch carries a deliberately failing test. Verify that each run reports its own branch's result (one green, one failing) and that neither shows connection or sandbox errors caused by the other.
+- [ ] 9.1 Run the consumer integration suite concurrently from two worktrees on different branches, where one branch carries a deliberately failing test. Verify that each run reports its own branch's result (one green, one failing) and that neither shows connection or sandbox errors caused by the other.
 - [ ] 9.2 Around a full run, `reset` and `down` in a worktree, capture `git status --porcelain --ignored` plus `find . -printf '%u %m %T@ %p\n'` before and after. Verify that they are identical.
 - [ ] 9.3 Measure and record in README.md the RAM per idle instance and per running instance and the wall time of a second focused run versus the first. Verify that the second run starts PHPUnit without a vendor build or service boot.
 
 ## Workflow follow-up
 
-- Follow-up change in the Rancho das Figueiras Magento 2 repository: point `AGENTS.md` (Integration Test Sandbox Recovery) at `m2t` and lift the "do not run integration suites concurrently" rule for `m2t` runs.
+- Follow-up change in the reference Magento 2 repository: point `AGENTS.md` (Integration Test Sandbox Recovery) at `m2t` and lift the "do not run integration suites concurrently" rule for `m2t` runs.
 - Archive this change after review and the end-to-end verification are complete.

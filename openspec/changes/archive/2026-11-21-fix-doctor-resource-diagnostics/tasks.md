@@ -12,7 +12,7 @@
 
 ## Baseline and planning handoff
 
-- Repository/issue: `rocker-code/m2t` [#52](https://github.com/rocker-code/m2t/issues/52), branch `issue-52-doctor-resources`, base `9b3f01de98b3c188d3f42c33a36302b8851ad926`. Issue and comments refreshed 2026-11-21; the workflow timing comment had no product decisions. Discovery verified #36/#37 closed and their changes in the base ancestry, with no linked candidate PR or blocking dependency. Rancho #471 is context only.
+- Repository/issue: `rocker-code/m2t` [#52](https://github.com/rocker-code/m2t/issues/52), branch `issue-52-doctor-resources`, base `9b3f01de98b3c188d3f42c33a36302b8851ad926`. Issue and comments refreshed 2026-11-21; the workflow timing comment had no product decisions. Discovery verified #36/#37 closed and their changes in the base ancestry, with no linked candidate PR or blocking dependency. The related consumer issue is context only.
 - Reproduced 2026-11-21T20:08:01Z at base: from an isolated `mktemp` root, invoke `<issue-worktree>/bin/m2t --worktree "$b" doctor` once per case with two minimal Magento layout fixtures `a`/`b`, `HOME` and `XDG_STATE_HOME` under the same scratch directory, `M2T_RUNNER_IMAGE=stub:fixture`, and Bash-exported `docker`/`flock` stubs. Docker answers Compose/version/image probes successfully, returns empty lists for other well-known probes and rejects unmatched commands without delegation. Use a precreated throwaway lock for the free/held cases and remove only that fixture for the missing case; mock `flock` success for free and nonblocking conflict for held. No real Docker commands or operator state used.
 
   | Isolated input (selection B) | Base global / selected / summary / exit | Base cause in `cmd_doctor.sh` |

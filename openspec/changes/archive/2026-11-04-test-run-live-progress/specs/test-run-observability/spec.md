@@ -13,12 +13,12 @@ without changing the run's selection, lifecycle, reports or exit codes.
 After argument validation and before any Docker, image, vendor, lock or service work, `m2t test` and `m2t graphql` SHALL print one English line on stderr naming the scope (integration or GraphQL), the adapter and configuration for GraphQL, and the selection as given by the user (test paths and PHPUnit options such as `--filter`, after m2t's `src/` prefix normalization). Usage errors keep their current diagnostics and exit codes.
 
 #### Scenario: Filtered GraphQL run
-- **WHEN** an operator runs `m2t graphql --adapter rancho app/code/Rancho/Club/Test/ApiFunctional/GraphQl --filter RanchoClub`
-- **THEN** stderr shows, before any stage line, a line naming GraphQL, adapter `rancho`, configuration `phpunit-rancho-graphql.xml.dist` and the selection `app/code/Rancho/Club/Test/ApiFunctional/GraphQl --filter RanchoClub`
+- **WHEN** an operator runs `m2t graphql --adapter rancho app/code/Vendor/Module/Test/ApiFunctional/GraphQl --filter AddToCartTest`
+- **THEN** stderr shows, before any stage line, a line naming GraphQL, adapter `rancho`, configuration `phpunit-rancho-graphql.xml.dist` and the selection `app/code/Vendor/Module/Test/ApiFunctional/GraphQl --filter AddToCartTest`
 
 #### Scenario: Unfiltered integration run
-- **WHEN** an operator runs `m2t test app/code/Rancho/Club/Test/Integration`
-- **THEN** stderr shows, before any stage line, a line naming the integration scope and the selection `app/code/Rancho/Club/Test/Integration`
+- **WHEN** an operator runs `m2t test app/code/Vendor/Module/Test/Integration`
+- **THEN** stderr shows, before any stage line, a line naming the integration scope and the selection `app/code/Vendor/Module/Test/Integration`
 
 #### Scenario: Invalid arguments are rejected as today
 - **WHEN** `m2t test` is run without any test path

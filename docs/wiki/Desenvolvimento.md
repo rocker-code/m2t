@@ -17,8 +17,8 @@ tests/run.sh                    # suítes bats dentro de uma imagem de testes; s
 tests/run.sh tests/cli/lock.bats
 tests/image-smoke.sh            # smoke test da imagem do runner
 tests/live/graphql-amqp.sh <imagem-candidata>         # AMQP GraphQL + integração: boot, reparo, isolamento
-tests/live/graphql-adapter.sh <imagem-candidata> <Rancho-pinned>  # template seguro
-tests/live/graphql-inputs.sh <imagem-candidata> <Rancho-pinned>   # classificação
+tests/live/graphql-adapter.sh <imagem-candidata> <checkout-de-teste>  # template seguro
+tests/live/graphql-inputs.sh <imagem-candidata> <checkout-de-teste>   # classificação
 tests/live/graphql-state.sh <imagem-candidata>         # marcador de baseline
 tests/live/graphql-sync.sh <imagem-candidata>          # exclusões runtime, cópias antigas, entradas ilegíveis e módulos transitórios
 tests/live/vendor-build.sh <worktree A> <worktree B>          # builds concorrentes e interrompidos

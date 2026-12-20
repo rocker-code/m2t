@@ -36,7 +36,7 @@ A tag foi criada, mas a publicação das imagens não foi concluída. A v0.2.1 i
 
 ### Corrigido
 
-- O sandbox GraphQL do Rancho prepara os indexadores de catálogo, estoque e busca em tempo real para que a busca encontre os produtos das fixtures nativas. Baselines antigos ou transições de modo interrompidas exigem reset do sandbox GraphQL selecionado ([#60](https://github.com/rocker-code/m2t/issues/60)).
+- O sandbox GraphQL prepara os indexadores de catálogo, estoque e busca em tempo real para que a busca encontre os produtos das fixtures nativas. Baselines antigos ou transições de modo interrompidas exigem reset do sandbox GraphQL selecionado ([#60](https://github.com/rocker-code/m2t/issues/60)).
 
 ## 0.1.0 — 2026-11-26
 

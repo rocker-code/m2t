@@ -56,7 +56,7 @@ jobs:
           : > "$RUNNER_TEMP/m2t-auth-owned"
           printf '%s' "$COMPOSER_AUTH" > "$HOME/.composer/auth.json"
 
-      # A test specimen only: this workflow never changes the Rancho pipeline or repository.
+      # Read-only checkout: the consumer's pipeline and repository stay unchanged.
       - uses: actions/checkout@v4
         with:
           repository: rocker-code/rancho-das-figueiras-magento2

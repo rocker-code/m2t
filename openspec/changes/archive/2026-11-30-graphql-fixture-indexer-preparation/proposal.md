@@ -2,7 +2,7 @@
 
 ## Why
 
-The Rancho GraphQL adapter imports a preinstalled dump and bypasses the native API-functional install step that sets indexers to realtime and reindexes. With the dump's scheduled modes, unchanged native product-search fixtures can persist products that are still invisible to stock/search indexes when the test queries them (rocker-code/m2t#60).
+The consumer GraphQL adapter imports a preinstalled dump and bypasses the native API-functional install step that sets indexers to realtime and reindexes. With the dump's scheduled modes, unchanged native product-search fixtures can persist products that are still invisible to stock/search indexes when the test queries them (rocker-code/m2t#60).
 
 ## What Changes
 
@@ -22,4 +22,4 @@ None.
 
 ## Impact
 
-GraphQL runner preparation, Magento index observation, phase/baseline validity and existing hygiene checks. Verification uses Magento 2.4.8-p4 in an isolated copy with the candidate runner; no Rancho changes or package dependencies are needed. #56, #58 and #59 are context, not delivery prerequisites; #61 consumes #60.
+GraphQL runner preparation, Magento index observation, phase/baseline validity and existing hygiene checks. Verification uses Magento 2.4.8-p4 in an isolated copy with the candidate runner; no consumer changes or package dependencies are needed. #56, #58 and #59 are context, not delivery prerequisites; #61 consumes #60.

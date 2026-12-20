@@ -4,8 +4,8 @@ Entre em qualquer pasta dentro da worktree e rode um teste focado. Os caminhos s
 `src/` da worktree**, não à pasta atual:
 
 ```sh
-cd ~/worktrees/minha-feature/src/app/code/Rancho/Club
-m2t test app/code/Rancho/MenuSampleData/Test/Integration
+cd ~/worktrees/minha-feature/src/app/code/Vendor/Module
+m2t test app/code/Vendor/SampleData/Test/Integration
 ```
 
 Na primeira execução, o terminal retorna somente o resultado resumido (exemplo ilustrativo):

@@ -54,7 +54,7 @@ The repository SHALL provide a GitHub Actions example that invokes the same `m2t
 
 #### Scenario: CI example followed on supported runner
 - **WHEN** an operator follows the documented example on a Docker/Compose-capable runner
-- **THEN** it shows preparation, a real GraphQL test, host-accessible JUnit/logs/timings and cleanup on applicable job outcomes without edits to the Rancho pipeline
+- **THEN** it shows preparation, a real GraphQL test, host-accessible JUnit/logs/timings and cleanup on applicable job outcomes without edits to the consumer pipeline
 
 ### Requirement: Published-image delivery gate
 The GraphQL sandbox SHALL NOT be declared delivered until the image from the merged implementation is published by the repository's existing image workflow and a CI consumer completes a real functional GraphQL test using that published image. The evidence SHALL identify the implementation SHA, immutable image digest, selected application SHA, test count and outcome.

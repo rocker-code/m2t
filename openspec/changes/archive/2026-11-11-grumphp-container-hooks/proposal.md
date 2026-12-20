@@ -11,7 +11,7 @@ Issue #26 requires a normal Git commit and a manual GrumPHP invocation to run in
 - Surface live project/image/vendor/access/tool/cleanup phases in hooks and pipes. Offer an explicit coverage-driver preflight for consumers whose gate requires coverage; diagnose a missing driver and document selecting/building a compatible image without relaxing the consumer's gate.
 - Cover root/src Composer layouts, a second non-Magento project, paths with spaces, staged/unstaged differences, hook conflicts/idempotence, failures and non-TTY live output. Update README and the existing agent skill.
 
-No GrumPHP task rules, Rancho paths/configuration, new CI executor, global tool installation or service startup. No breaking change to `test`, `unit`, `graphql` or the existing `exec` defaults.
+No GrumPHP task rules, consumer paths/configuration, new CI executor, global tool installation or service startup. No breaking change to `test`, `unit`, `graphql` or the existing `exec` defaults.
 
 ## Capabilities
 

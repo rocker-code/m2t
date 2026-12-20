@@ -25,7 +25,7 @@ Garantias:
 - **O `vendor/` é construído uma vez por `composer.lock`** e compartilhado, somente leitura,
   entre todas as worktrees com as mesmas dependências.
 
-Foi criado para o repositório Magento 2 do Rancho das Figueiras, em que a raiz Magento é `src/`.
+O m2t espera que a raiz do Magento esteja em `src/`.
 Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 
 ## Sumário

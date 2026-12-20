@@ -65,11 +65,11 @@ m2t status
 m2t down
 ```
 
-Para GraphQL, o adaptador disponível é específico do Rancho; outros projetos
-precisam de um adaptador revisado. Exemplo ilustrativo de seleção:
+O adaptador GraphQL exige uma configuração de teste específica. Para usá-lo em
+outro projeto, revise o adaptador e os arquivos exigidos. Exemplo de seleção:
 
 ```sh
-m2t graphql --adapter rancho app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
+m2t graphql --adapter rancho app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
 m2t down --scope graphql
 ```
 

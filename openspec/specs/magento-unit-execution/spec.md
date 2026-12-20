@@ -9,7 +9,7 @@ Enables isolated execution of Magento unit tests from a developer's selected wor
 `m2t unit` SHALL resolve the selected Magento worktree using the existing `src/` layout, accept one or more unit-test files or directories relative to `src/`, and run the selected tests with the worktree's `dev/tests/unit/phpunit.xml.dist` by default. It SHALL accept an explicitly requested configuration and pass supported PHPUnit options and their values as argv, without shell evaluation.
 
 #### Scenario: Run a real class from any subdirectory
-- **WHEN** the operator invokes `m2t unit app/code/Rancho/PagBankPayment/Test/Unit/Model/Gateway/Command/PagBankOrderCommandTest.php` from a subdirectory of that Magento worktree
+- **WHEN** the operator invokes `m2t unit app/code/Vendor/Module/Test/Unit/Model/Gateway/Command/OrderCommandTest.php` from a subdirectory of that Magento worktree
 - **THEN** the matching class runs under the Magento unit bootstrap with the default unit configuration, without requiring host PHP or manual mounts
 
 #### Scenario: Explicit worktree, configuration and filter

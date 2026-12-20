@@ -20,7 +20,7 @@ Let an AI agent prepare a private Magento backend, supply its host URL to an ind
 - **AND** bounded stderr diagnostics preserve the stage, status and accessible private log path or explicit unavailability; no raw subprocess output, response bodies or secrets reach the caller
 
 ### Requirement: Explicit project adapter
-`up --adapter <name>` SHALL require a documented, versioned project adapter declaring test installation inputs, configuration and named scenarios. The same interface SHALL support independent Magento projects without core edits, copying Rancho files or requiring PHPUnit configuration. Subsequent actions SHALL use the bound adapter and exact project, canonical worktree and ID.
+`up --adapter <name>` SHALL require a documented, versioned project adapter declaring test installation inputs, configuration and named scenarios. The same interface SHALL support independent Magento projects without core edits, copying files from the first project or requiring PHPUnit configuration. Subsequent actions SHALL use the bound adapter and exact project, canonical worktree and ID.
 
 #### Scenario: Independent projects
 - **WHEN** one project supplies a reviewed test dump and another supplies a clean installation and its own scenario

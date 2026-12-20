@@ -2,7 +2,7 @@
 
 ## Context
 
-At `2d42ff14a530ca3644bd3beaa52e3ba69ea7f2d5`, `cmd_graphql.sh` requires Rancho PHPUnit files, probes from the runner, stops HTTP and runs hygiene. `m2t-graphql-phases.sh` restores when live data differs from the clean baseline. That would erase intentional E2E changes. `compose/graphql.yaml` also mounts the whole read-only checkout and listens on all container interfaces, including the shared MariaDB network. See [proposal.md](proposal.md) for the new boundary.
+At `2d42ff14a530ca3644bd3beaa52e3ba69ea7f2d5`, `cmd_graphql.sh` requires consumer PHPUnit files, probes from the runner, stops HTTP and runs hygiene. `m2t-graphql-phases.sh` restores when live data differs from the clean baseline. That would erase intentional E2E changes. `compose/graphql.yaml` also mounts the whole read-only checkout and listens on all container interfaces, including the shared MariaDB network. See [proposal.md](proposal.md) for the new boundary.
 
 ## Goals / Non-Goals
 
@@ -36,7 +36,7 @@ Use a reviewed Git project with `.m2t/e2e/<name>/adapter.json`. V1 names and sce
 {"version":1,"install":{"mode":"fresh"},"config":{"locale":"en_US","currency":"USD","timezone":"UTC"},"scenarios":{"catalog":"scenarios/catalog.php"}}
 ```
 
-`fresh` uses Magento's native noninteractive installation. `dump` instead declares `dump` and `template` as project-relative paths to a committed synthetic SQL dump and test env template, followed by applicable config import/upgrade. Use reviewed test-only key material compatible with that dump, never production keys. For the Rancho example use `docker/db/dump.sql` and `src/app/etc/env.php.template` and extract applicable validation from `runner/bin/m2t-graphql`. Keep project-specific data in adapters. Validate config keys and values against supported locale, currency and timezone; the runner owns connectivity, test credentials, generated environment, storage, index prefix and both web base URLs. Validate effective store overrides and reject unsafe endpoints. No adapter command strings, Compose overrides or host hooks.
+`fresh` uses Magento's native noninteractive installation. `dump` instead declares `dump` and `template` as project-relative paths to a committed synthetic SQL dump and test env template, followed by applicable config import/upgrade. Use reviewed test-only key material compatible with that dump, never production keys. For the dump example use `docker/db/dump.sql` and `src/app/etc/env.php.template` and extract applicable validation from `runner/bin/m2t-graphql`. Keep project-specific data in adapters. Validate config keys and values against supported locale, currency and timezone; the runner owns connectivity, test credentials, generated environment, storage, index prefix and both web base URLs. Validate effective store overrides and reject unsafe endpoints. No adapter command strings, Compose overrides or host hooks.
 
 Reject duplicate/unknown fields, unsupported versions, ambient paths, traversal, links through any component, nonregular files, runtime secret paths and undeclared scenario entry points before mutation. Limit dump/template to reviewed tracked test inputs, not arbitrary configuration files. Scenario paths are relative to the adapter directory under `scenarios/`. Verify the bytes used match the selected revision before execution, including the copied files. Only a trusted, non-root sandbox PHP process invokes the fixed selected script with the Magento snapshot as working directory, its normal bootstrap and restricted database credentials. Exit zero denotes completion subject to application and endpoint checks. No command is built from the scenario name.
 
@@ -68,7 +68,7 @@ Give `up` a monotonic budget from entry (default 900 seconds; `--timeout` accept
 
 - Consumer code is trusted test code; schema validation cannot sanitize a production dump. Require reviewed synthetic fixtures and test-only templates, and reject unsafe effective configuration.
 - A relay and persistent HTTP extend the ownership checks beyond `compose/graphql.yaml`. Prove actual isolation and interrupted cleanup with Docker and separate clients; static template tests alone are insufficient.
-- The project contains no Magento application. Use opt-in disposable consumer copies assembled before invocation with example adapters in their tracked inputs. Verify both pinned Rancho and an independent compatible Magento project. Keep missing prerequisites visible in the evidence matrix.
+- The project contains no Magento application. Use opt-in disposable consumer copies assembled before invocation with example adapters in their tracked inputs. Verify both the pinned fixture and an independent compatible Magento project. Keep missing prerequisites visible in the evidence matrix.
 
 ## Migration Plan
 

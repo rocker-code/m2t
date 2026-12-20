@@ -1,5 +1,7 @@
 # Tasks
 
+> Project names, local paths and test identifiers are anonymized where applicable.
+
 ## 1. CLI selection and unit bootstrap
 
 - [x] 1.1 Add `unit` dispatch and argument validation (src-relative paths, `--worktree`, unit `--config`, `--junit`, PHPUnit argv and reserved option conflicts) without changing existing test/graphql dispatch; verify focused `tests/cli/unit.bats` cases for quoting, filters, missing/escaping paths and absent config, plus existing `tests/cli/help.bats`.
@@ -22,7 +24,7 @@
 ## 4. Cross-boundary verification
 
 - [x] 4.1 Run focused suites (`tests/run.sh tests/cli/unit.bats tests/runner/unit.bats`) then full repository-required Bats (`tests/run.sh`) and `tests/image-smoke.sh`; record actual outputs and do not claim skipped checks passed.
-- [x] 4.2 On an isolated Docker sandbox with Composer auth, execute the pinned Rancho `PagBankOrderCommandTest.php` and filtered repeat on two worktrees, recording app SHA/dirty state, image ID, vendor key cold/hit, positive test count, no service startup, original worktree/index/mode before/after and native stdout/status; if prerequisites are unavailable, report the exact missing proof rather than claim live validation.
+- [x] 4.2 On an isolated Docker sandbox with Composer auth, execute the pinned fixture `OrderCommandTest.php` and filtered repeat on two worktrees, recording app SHA/dirty state, image ID, vendor key cold/hit, positive test count, no service startup, original worktree/index/mode before/after and native stdout/status; if prerequisites are unavailable, report the exact missing proof rather than claim live validation.
 - [x] 4.3 Run official implementation verification where supported and `openspec validate magento-unit-tests-container --strict`, compare each scenario against code/tests and reconcile merge conflicts with #25 only after its actual changes are available; document any changed contract in a newly reviewed and validated revision before continuing.
 
 ## Workflow follow-up

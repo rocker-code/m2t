@@ -1,4 +1,4 @@
-# Opt-in consumer example; does not replace Rancho's heavy-tests workflow.
+# Opt-in example, independent of the consumer's own CI.
 name: GraphQL sandbox consumer example
 on:
   workflow_dispatch:

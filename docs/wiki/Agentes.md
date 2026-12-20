@@ -9,6 +9,6 @@ Com a skill instalada (opção A), o agente sabe:
 - as regras: não criar `install-config-mysql.php` nem `vendor/` na worktree, não alterar o lock
   ou os testes para contornar o ambiente, e nunca manipular credenciais ou tokens.
 
-Basta pedir naturalmente, por exemplo: *"rode os testes de integração do módulo Club"* ou
-*"rode o FavoriteFlowTest"*. Vários agentes, cada um na sua worktree, podem fazer isso ao mesmo
+Basta pedir naturalmente, por exemplo: *"rode os testes de integração do módulo de exemplo"* ou
+*"rode o ExampleTest"*. Vários agentes, cada um na sua worktree, podem fazer isso ao mesmo
 tempo.

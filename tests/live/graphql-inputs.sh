@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fingerprint classification using read-only overlays; never edits the pinned Rancho worktree.
+# Fingerprint classification using read-only overlays; never edits the pinned worktree.
 set -euo pipefail
 image=${1:?pass the candidate image}
 worktree=${2:?pass the pinned Rancho test worktree}

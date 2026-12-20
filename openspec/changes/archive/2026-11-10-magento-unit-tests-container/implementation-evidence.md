@@ -4,17 +4,17 @@
 
 Issue #24, approved planning commit `c659971e77198edea9c22ea026917eb6976236f1`, base
 `1a8155e1113c78e2e2e33148e764f339d6c580be`. No #25 implementation consumed.
-Rancho standalone disposable clones A (clean) and B (one deliberate uncommitted test
+Disposable project clones A (clean) and B (one deliberate uncommitted test
 marker) both at `7c19aee5d070b374263045498e09567ef59d380d`.
 
 ## Requirement → implementation → executable proof
 
 | Contract scenario | Code | Proof |
 | --- | --- | --- |
-| Default XML, explicit worktree/config, unchanged PHPUnit argv, invalid paths | `cmd_unit.sh`, `m2t-unit`, `cli.sh` | `tests/cli/unit.bats`, `tests/runner/unit.bats`; real Rancho PagBank class and filtered run |
+| Default XML, explicit worktree/config, unchanged PHPUnit argv, invalid paths | `cmd_unit.sh`, `m2t-unit`, `cli.sh` | `tests/cli/unit.bats`, `tests/runner/unit.bats`; real consumer unit test class and filtered run |
 | Disposable current code and no services/source writes | `cmd_unit.sh` one `--network none` container, `m2t-sync` unit scope | Real clones A/B, B's visible uncommitted marker, `tests/live/unit.sh` Git index/modes/inventory check; nested read-only volume write rejection |
 | Compatible vendor/cache/credential boundary | existing `vendor.sh` key/locks/builder, unit-only hit reporting | `tests/cli/vendor.bats`; final key `637b2d037f1a33b8` on pinned image, subsequent hit without auth; no auth path/env passed to final container |
-| Native output, failure status, JUnit opt-in, empty/skipped-only | `m2t-unit` private JUnit testcase receipt, `cmd_unit.sh` report export | `tests/runner/unit.bats`, `tests/cli/unit.bats`; Rancho empty filter exits 64, real optional JUnit 1 testcase; non-TTY delayed output before failure |
+| Native output, failure status, JUnit opt-in, empty/skipped-only | `m2t-unit` private JUnit testcase receipt, `cmd_unit.sh` report export | `tests/runner/unit.bats`, `tests/cli/unit.bats`; consumer empty filter exits 64, real optional JUnit 1 testcase; non-TTY delayed output before failure |
 | Existing integration/GraphQL behavior | new dispatch and unit-only snapshot scope, no Compose changes | Full `tests/run.sh`, image smoke, ShellCheck; no existing test or CI job removed |
 
 The final image `m2t-runner:issue24-final2` has ID
@@ -24,8 +24,8 @@ feature checkout's `runner/bin/` sources byte-for-byte.
 Final-image vendor Composer preparation was ~239.2s (shared Composer download cache may have
 been warm). First real class on an earlier candidate image executed 5 tests/17
 assertions, passing in PHPUnit ~0.5s after snapshot ~3.8s; this is not a comparable
-speedup measurement. The pinned-image B clone, filtered to
-`testHandlesSuccessfulResponseWithoutLoggingPayload`, printed its uncommitted marker
+speedup measurement. The pinned-image B clone, filtered to a single test
+method, printed its uncommitted marker
 and passed 1 test/2 assertions; JUnit exported. A clone on the same pinned image
 reused vendor and passed 1 test/5 assertions; source/index metadata and owned
 container inventory remained unchanged. Empty filter on B produced PHPUnit's
@@ -36,7 +36,7 @@ including B's marker), with separate invocation containers. A newly untracked
 `src/app/etc/env.php` containing a sentinel; no sentinel was copied or printed.
 The clones were not modified by m2t; deliberate B test/secret fixture edits
 remain confined to that disposable clone until cleanup.
-The complete PagBank class was repeated on the final pinned image after host changes:
+The complete unit test class was repeated on the final pinned image after host changes:
 5 tests/17 assertions passed; the warm vendor key was `637b2d037f1a33b8`.
 `tests/live/unit.sh` independently confirmed unchanged Git status, index and
 test-file ownership/mode/size/mtime around that exact run and no leftover unit

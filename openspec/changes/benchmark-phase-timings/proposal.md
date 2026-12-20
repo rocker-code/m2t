@@ -9,4 +9,4 @@ Add optional CLI phase reports and a manual M2T benchmark workflow. Execute a fi
 - `execution-measurements`: phase reports and a repeatable pipeline baseline.
 
 ## Impact
-M2T scripts, runner, tests, documentation and its own workflows only. Rancho is checked out as a test specimen; no changes to its repository or pipeline. No performance threshold, OPcache change, sandbox reuse policy change or new cache service. Future performance budgets are tracked in issue #1.
+M2T scripts, runner, tests, documentation and its own workflows only. The application is checked out as a test specimen; no changes to its repository or pipeline. No performance threshold, OPcache change, sandbox reuse policy change or new cache service. Future performance budgets are tracked in issue #1.

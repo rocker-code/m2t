@@ -16,7 +16,7 @@
   carregam `m2t.instance`, `m2t.worktree` e `m2t.environment`; o runner também
   `m2t.vendor-key`. O template está em
   `skills/m2t-integration-tests/scripts/compose/instance.yaml`.
-- **Runner:** `runner/Dockerfile` (PHP 8.4 CLI com as extensões do CI do Rancho, Composer 2,
+- **Runner:** `runner/Dockerfile` (PHP 8.4 CLI com as extensões usadas na integração contínua, Composer 2,
   cliente MariaDB e rsync), rodando como o usuário `m2t` (UID 10001).
 - **Cópia da worktree:** antes de cada execução, `rsync -a --delete` de `/src` para `/app`,
   excluindo os caminhos que são volumes e os arquivos runtime listados em Requisitos; cópias

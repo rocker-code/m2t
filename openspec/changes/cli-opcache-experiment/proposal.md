@@ -9,4 +9,4 @@ Expose an opt-in CLI OPcache mode, make it selectable in the manual benchmark an
 - `cli-opcache`: controlled CLI OPcache experiment and runtime verification.
 
 ## Impact
-Runner PHP/image/Compose, benchmark workflow/report, CLI validation, documentation and tests. No Rancho code/pipeline changes, sandbox reuse, JIT, full-suite benchmark or performance budget.
+Runner PHP/image/Compose, benchmark workflow/report, CLI validation, documentation and tests. No consumer code/pipeline changes, sandbox reuse, JIT, full-suite benchmark or performance budget.

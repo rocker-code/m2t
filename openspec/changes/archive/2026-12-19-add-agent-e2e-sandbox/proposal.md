@@ -2,7 +2,7 @@
 
 ## Why
 
-An AI agent running an external client needs a Magento API that survives CLI exit and retains scenario data across requests. The existing `graphql` command deliberately keeps HTTP private and cleans up after PHPUnit, so it cannot provide that endpoint for Rancho or other Magento projects ([#70](https://github.com/rocker-code/m2t/issues/70)).
+An AI agent running an external client needs a Magento API that survives CLI exit and retains scenario data across requests. The existing `graphql` command deliberately keeps HTTP private and cleans up after PHPUnit, so it cannot provide that endpoint for Magento projects ([#70](https://github.com/rocker-code/m2t/issues/70)).
 
 ## What Changes
 
@@ -25,4 +25,4 @@ An AI agent running an external client needs a Magento API that survives CLI exi
 
 ## Impact
 
-Touches the distributed CLI and skill, V2 ownership, dependencies, service topology, runner preparation and restoration, package tests, documentation and live HTTP proofs. Real verification needs isolated, authorized Magento inputs and the matching candidate images. Maestro execution, device forwarding, app builds, Rancho business fixtures, payment simulation and changes to consumer repositories are outside this change.
+Touches the distributed CLI and skill, V2 ownership, dependencies, service topology, runner preparation and restoration, package tests, documentation and live HTTP proofs. Real verification needs isolated, authorized Magento inputs and the matching candidate images. Maestro execution, device forwarding, app builds, consumer business fixtures, payment simulation and changes to consumer repositories are outside this change.

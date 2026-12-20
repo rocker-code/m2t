@@ -17,7 +17,7 @@
 
 ## Minimum evidence
 
-Both hosted runs used Linux amd64, Docker 28.0.4, Compose 5.0.2 and the published Rancho Magento 2.4.8-p4 fixture at `4262823d4b9887d59a69fcae0de34fdaa92cf97c`. The fixture source fingerprint was `sha256:6b27e16f6a18cfb8bb3b857fb9a8ed41e5d50e321ad9742349d91dc86b23b23d`. Each run logged successful selected-run verification and non-skipped JUnit with zero errors or failures: fresh integration `QuickSearchTest::testQuickSearchWithMinimumTermsToMatch` and warm `SearchAdapter/AdapterTest::testMatchQuery` (1 test / 2 assertions each); cold and warm GraphQL `ProductSearchTest.php --filter testSearch` (3 tests / 54 assertions each): `testSearchAndFilterByCustomAttribute`, `testSearchAndSortByRelevance`, and `testSearchWithFilterWithPageSizeEqualTotalCount`.
+Both hosted runs used Linux amd64, Docker 28.0.4, Compose 5.0.2 and the published consumer Magento 2.4.8-p4 fixture at `4262823d4b9887d59a69fcae0de34fdaa92cf97c`. The fixture source fingerprint was `sha256:6b27e16f6a18cfb8bb3b857fb9a8ed41e5d50e321ad9742349d91dc86b23b23d`. Each run logged successful selected-run verification and non-skipped JUnit with zero errors or failures: fresh integration `QuickSearchTest::testQuickSearchWithMinimumTermsToMatch` and warm `SearchAdapter/AdapterTest::testMatchQuery` (1 test / 2 assertions each); cold and warm GraphQL `ProductSearchTest.php --filter testSearch` (3 tests / 54 assertions each): `testSearchAndFilterByCustomAttribute`, `testSearchAndSortByRelevance`, and `testSearchWithFilterWithPageSizeEqualTotalCount`.
 
 | Hosted run | Exact M2T commit | Minimum run IDs (integration fresh/warm; GraphQL cold/warm) |
 | --- | --- | --- |

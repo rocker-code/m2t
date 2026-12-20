@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Authorized local Rancho input only; never use a valuable/dirty checkout.
+# Authorized local test fixture only; never use a valuable/dirty checkout.
 # Requires Docker, Python 3 (signal-safe CLI launch), and an already built image.
 set -euo pipefail
 image=${1:?usage: tests/live/run-registry.sh <candidate-image> <clean-Magento-worktree>}

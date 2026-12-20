@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise the image's actual Rancho template renderer without starting Magento/services.
+# Exercise the image's template renderer without starting Magento/services.
 set -euo pipefail
 image=${1:?pass the candidate image tag or digest}
 worktree=${2:?pass the pinned Rancho test worktree}

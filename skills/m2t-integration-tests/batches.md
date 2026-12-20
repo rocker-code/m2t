@@ -119,7 +119,7 @@ The project owns the intended selection; m2t validates its exact ordered file
 partition, not risk or full-suite sufficiency. Use the commands and JSON above.
 This opt-in interface is integration-only. Required fields: `schema`, integer
 `schema_version: 1`, nonempty `selection` and `groups`. Optional `config` is
-relative to `src/dev/tests/integration/` (default precedence: Rancho XML, then
+relative to `src/dev/tests/integration/` (default precedence: the project XML, then
 `phpunit.xml.dist`). Optional `phpunit` supports only a nonempty `filter` string
 and ordered `group`/`exclude_group` string arrays. Group IDs are unique and match
 `[a-z][a-z0-9-]{0,63}`; no per-group overrides.

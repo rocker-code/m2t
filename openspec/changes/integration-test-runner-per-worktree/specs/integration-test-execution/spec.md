@@ -9,8 +9,8 @@ Define how a Magento 2 integration test run executes inside a per-worktree insta
 ### Requirement: Supported Runtime
 The runner SHALL provide PHP 8.4 CLI with the PHP extensions Magento 2.4.8+ integration tests require. Its integration services SHALL be MariaDB 11.4, OpenSearch 3 and RabbitMQ. Service images SHALL be overridable by configuration without rebuilding the runner.
 
-#### Scenario: Rancho suite runs on the default runtime
-- **WHEN** the Rancho Magento 2 integration suite runs in an instance with default configuration
+#### Scenario: Consumer suite runs on the default runtime
+- **WHEN** the consumer Magento 2 integration suite runs in an instance with default configuration
 - **THEN** it installs the sandbox and runs on PHP 8.4 against MariaDB 11.4, OpenSearch 3 and RabbitMQ
 
 ### Requirement: Platform Compatibility Is Checked Before Running
@@ -46,22 +46,22 @@ Before PHPUnit starts, the run SHALL ensure the instance's integration database 
 - **THEN** PHPUnit runs with that configuration
 
 #### Scenario: Explicit configuration
-- **WHEN** the agent runs `m2t test --config phpunit.xml.dist app/code/Rancho/Club/Test/Integration`
+- **WHEN** the agent runs `m2t test --config phpunit.xml.dist app/code/Vendor/Module/Test/Integration`
 - **THEN** PHPUnit runs with `phpunit.xml.dist`
 
 ### Requirement: Test Path And Option Arguments
 Test path arguments SHALL be relative to the worktree's `src/` directory and MAY contain glob patterns, which the run expands in sorted order. Arguments starting with `-` SHALL pass to PHPUnit unchanged. A path matching nothing SHALL fail with a CLI error code before installation.
 
 #### Scenario: Module test directory
-- **WHEN** the agent runs `m2t test app/code/Rancho/Club/Test/Integration --filter FavoriteFlowTest`
-- **THEN** PHPUnit runs the tests in that directory with `--filter FavoriteFlowTest`
+- **WHEN** the agent runs `m2t test app/code/Vendor/Module/Test/Integration --filter ExampleTest`
+- **THEN** PHPUnit runs the tests in that directory with `--filter ExampleTest`
 
 #### Scenario: Glob pattern
-- **WHEN** the agent runs `m2t test 'app/code/Rancho/*/Test/Integration'`
+- **WHEN** the agent runs `m2t test 'app/code/Vendor/*/Test/Integration'`
 - **THEN** PHPUnit receives every matching directory in sorted order
 
 #### Scenario: Path with no match
-- **WHEN** the agent runs `m2t test app/code/Rancho/Missing/Test/Integration`
+- **WHEN** the agent runs `m2t test app/code/Vendor/Missing/Test/Integration`
 - **THEN** the run exits with the invalid-arguments CLI error code and no sandbox installation starts
 
 ### Requirement: Exit Status Reflects The Test Result
@@ -79,7 +79,7 @@ The CLI SHALL exit with PHPUnit's exit code when PHPUnit ran. When the run faile
 The CLI SHALL stream PHPUnit's output to its own stdout and stderr while the run is in progress. With `--junit <host path>` it SHALL write a JUnit XML report to that path, which MAY be outside or inside the worktree because the caller asked for it.
 
 #### Scenario: JUnit report requested
-- **WHEN** the agent runs `m2t test --junit /tmp/report.xml app/code/Rancho/Club/Test/Integration`
+- **WHEN** the agent runs `m2t test --junit /tmp/report.xml app/code/Vendor/Module/Test/Integration`
 - **THEN** `/tmp/report.xml` contains a JUnit report of that run after the CLI exits
 
 #### Scenario: No report requested
