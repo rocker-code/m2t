@@ -90,8 +90,10 @@ m2t_environment() {
 
 # Sets M2T_WORKTREE and M2T_INSTANCE for the target worktree (--worktree or $PWD).
 m2t_select_worktree() {
-  local selection
-  selection=$(m2t_project select "${@:2}") || exit
+  local selection action=select
+  # Database access and reset need project identity only, never snapshot filters.
+  [[ ${1:-} != roots ]] || action=roots
+  selection=$(m2t_project "$action" "${@:2}") || exit
   if [[ -n $selection ]]; then
     IFS=$'\t' read -r M2T_WORKTREE M2T_MAGENTO_ROOT M2T_UNIT_XML M2T_INTEGRATION_XML \
       M2T_INTEGRATION_INSTALL M2T_GRAPHQL_XML M2T_GRAPHQL_INSTALL M2T_GRAPHQL_DUMP \

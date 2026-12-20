@@ -207,16 +207,21 @@ def snapshot_exclusions(project, config):
     def fail(error):
         raise error
 
-    for path, children, _ in os.walk(app, onerror=fail):
-        for child in children.copy():
-            directory = Path(path) / child
-            name = str(directory.relative_to(app))
-            if name in excluded or name in ("vendor", "generated", "var", "dev/tests/integration/tmp", ".git"):
-                children.remove(child)
-            elif not directory.is_symlink() and (metadata(directory / ".git") or application(directory)):
+    # Use the directory listing we already have. Only a composer.json candidate
+    # needs Magento marker checks. A linked worktree has a .git file.
+    skip = {str(app / name) for name in (
+        ".git", "vendor", "generated", "var", "dev/tests/integration/tmp", *excluded
+    )}
+    for path, children, files in os.walk(app, onerror=fail):
+        if path != str(app):
+            checkout = ".git" in children or ".git" in files
+            if checkout or ("composer.json" in files and application(Path(path))):
+                name = str(Path(path).relative_to(app))
                 relative(name, root=True)
                 excluded.add(name)
-                children.remove(child)
+                children.clear()
+                continue
+        children[:] = [child for child in children if os.path.join(path, child) not in skip]
     return sorted(excluded)
 
 
@@ -569,20 +574,22 @@ def main(action, start, *args):
             resolve(project, initialized)
             print(project)
         return
-    if action == "select":
-        if initialized:
-            digest = hashlib.sha256(read_input(project, CONFIG, 65536)).hexdigest()
-            config = resolve(project, initialized)
+    if action in ("select", "roots"):
+        if not initialized:
+            return
+        digest = hashlib.sha256(read_input(project, CONFIG, 65536)).hexdigest()
+        config = resolve(project, initialized)
+        if not str(project).isprintable():
+            raise Problem("invalid_worktree", "Select a printable project path.", 65)
+        fields = [str(project), config["magento_root"]]
+        if action == "select":
             inputs = suite_inputs(project, config, *args) if args else "-"
-            if not str(project).isprintable():
-                raise Problem("invalid_worktree", "Select a printable project path.", 65)
-            fields = [str(project), config["magento_root"]]
             for suite in SUITES:
                 fields.extend(config[suite].values())
             fields.extend([digest, inputs, ":".join(snapshot_exclusions(project, config))])
-            if hashlib.sha256(read_input(project, CONFIG, 65536)).hexdigest() != digest:
-                raise Problem("configuration_conflict", "Configuration changed during selection.")
-            print("\t".join(fields))
+        if hashlib.sha256(read_input(project, CONFIG, 65536)).hexdigest() != digest:
+            raise Problem("configuration_conflict", "Configuration changed during selection.")
+        print("\t".join(fields))
         return
     result = {"project": str(project), "initialized": initialized}
     if action != "locate":

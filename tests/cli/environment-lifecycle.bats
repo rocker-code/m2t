@@ -11,6 +11,8 @@ setup() {
   wt=$BATS_TEST_TMPDIR/repo
   git init -q "$wt"
   make_application "$wt/site/backend/magento"
+  # Reset needs only the selected roots, even when a snapshot would fail.
+  mkdir -p "$wt/site/backend/magento/unrelated:checkout/.git"
   mkdir -p "$wt/site/.m2t"
   echo '{"version":1,"magento_root":"backend/magento"}' >"$wt/site/.m2t/config.json"
   stub_docker 'exit 0'

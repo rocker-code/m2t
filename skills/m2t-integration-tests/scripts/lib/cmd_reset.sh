@@ -29,7 +29,7 @@ m2t_cmd_reset() {
     m2t_reset_vendor
     return "$?"
   fi
-  m2t_select_worktree
+  m2t_select_worktree roots
   local M2T_WORKTREE_ARG=$M2T_WORKTREE reset_args=(--yes --scope "$scope")
   [[ -z $sandbox_id ]] || reset_args+=(--sandbox-id "$sandbox_id")
   ((no_wait == 0)) || reset_args+=(--no-wait)
