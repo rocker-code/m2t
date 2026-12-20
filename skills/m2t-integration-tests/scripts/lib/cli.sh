@@ -6,20 +6,26 @@ m2t_usage() {
 Usage: m2t [--worktree <path>] <command> [options]
 
 Runs Magento 2 integration tests in an isolated Docker instance per git worktree.
-The worktree is never written to. Docker and Compose v2 are required; vendor-dependent
+init writes project files with your authorization. Test execution uses isolated copies.
+Docker and Compose v2 are required for execution; vendor-dependent
 commands also require host Python 3 and $HOME/.composer/auth.json (valid JSON object).
 
 Commands:
+  init [--magento-root <directory>] [--unit-config <xml>] [--integration-config <xml>]
+       [--graphql-config <xml>] [--json]
+            Initialize test files without prompts, Docker or PHP. Select an application
+            relative to the project and reviewed XML filenames in each suite.
+            Review and version the generated test files. No dump or test run is created.
   test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] <path>... [phpunit options]
-            Run integration tests. Paths are relative to the worktree's src/ and may be
-            glob patterns. Arguments starting with "-" are passed to PHPUnit unchanged.
+            Run integration tests. Quote globs and use paths relative to magento_root
+            in .m2t/config.json. Supported PHPUnit options retain their values.
   test --manifest <json> [--resume <batch-id>] [--no-wait] [--tag key=value]
             Run an explicit integration file partition sequentially with durable evidence.
             Reported/skipped files do not prove all methods or the consumer's full suite.
-  unit [--config <file>] [--junit <host-path>] <src-relative-path>... [PHPUnit options]
+  unit [--config <file>] [--junit <host-path>] <Magento-relative-path>... [PHPUnit options]
             Run Magento unit tests in a persistent service-free PHP environment. The default
-            config is src/dev/tests/unit/phpunit.xml.dist; --config is relative to
-            src/dev/tests/unit. --filter and other PHPUnit options retain their values.
+            config is dev/tests/unit/phpunit-m2t.xml.dist; --config is relative to
+            dev/tests/unit. --filter and other PHPUnit options retain their values.
             Empty/skipped-only selections exit 64. Private execution logs and receipts
             live under $XDG_STATE_HOME/m2t/executions (not in m2t runs history).
   exec [--composer-dir <relative-dir>] [--write] [--git] [--require-coverage-driver] -- <program> [args...]
@@ -49,7 +55,7 @@ Commands:
   e2e seed --scenario NAME --sandbox-id ID [--json]
   e2e down (--dry-run|--yes) --sandbox-id ID [--json]
             Manage one loopback Magento API for an external client. No PHPUnit.
-  graphql [--sandbox-id <token>] [--adapter rancho] [--no-wait] [--config <file>]
+  graphql [--sandbox-id <token>] [--no-wait] [--config <file>]
           [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run real HTTP GraphQL tests in a separate functional sandbox.
   db:sql [--scope integration|graphql] [--sandbox-id <token>] [--no-wait] [--] [<SQL>]
@@ -97,11 +103,17 @@ Global options:
 
 Test options:
   --no-wait           Exit with 73 instead of waiting when the instance is busy.
-  --config <file>     PHPUnit configuration, relative to src/dev/tests/integration
-                      (default: phpunit-rancho.xml.dist, then phpunit.xml.dist).
+  --config <file>     Integration XML relative to dev/tests/integration
+                      (project default: phpunit-m2t.xml.dist). The manifest's
+                      optional config uses the same base and precedence.
   --junit <path>      Write a JUnit XML report to <path> on the host.
   --timings <path>    Write phase timings (TSV) to <path> on the host.
   --tag key=value    Correlate runs: workflow_run, issue, stage (repeatable).
+
+Examples for an initialized project:
+  m2t unit app/code/Vendor/Module/Test/Unit --filter testMethod
+  m2t test app/code/Vendor/Module/Test/Integration
+  m2t test --manifest manifest.json
 
 Output:  test and graphql retain stages, PHPUnit output and per-test diagnostics
          in private m2t runs output.log. unit and exec retain preparation and
@@ -178,6 +190,14 @@ m2t_main() {
   }
   local command=$1
   shift
+  if [[ $command == init ]]; then
+    if [[ $# == 1 && ( $1 == -h || $1 == --help ) ]]; then
+      m2t_usage
+      return
+    fi
+    m2t_project init "$@" </dev/null
+    return
+  fi
   if [[ $command == doctor ]]; then
     m2t_cmd_doctor "$@"
     return

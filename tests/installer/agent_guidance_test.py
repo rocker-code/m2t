@@ -22,6 +22,25 @@ class AgentGuidanceTest(unittest.TestCase):
         self.assertNotIn('bash <this skill', self.skill)
         self.assertIn('diagnose PATH', self.skill)
 
+    def test_init_guidance(self):
+        for text in (self.skill, self.readme):
+            for phrase in ('project_not_initialized', 'm2t init --json', 'ambiguous_magento_root',
+                           '--unit-config', '--integration-config', '--graphql-config',
+                           'capabilities', 'missing', 'error_code', 'created', 'preserved',
+                           '.m2t/templates/env.php.template'):
+                self.assertIn(phrase, text)
+        self.assertIn('explicit permission to create project files', self.skill)
+
+    def test_graphql_migration(self):
+        guide = (ROOT / 'docs/wiki/GraphQL.md').read_text()
+        for text in (guide, self.skill):
+            for phrase in ('capabilities.graphql.configured', 'tracked', 'synthetic',
+                           'fixed test key', 'positive executable', 'M2T_GRAPHQL_ADAPTER',
+                           'http://m2t.test:8080/', 'e2e up --adapter NAME'):
+                self.assertIn(phrase, text)
+            self.assertNotIn('graphql --adapter', text)
+        self.assertIn('m2t graphql app/code/Vendor/Module/', self.readme)
+
     def test_e2e_handoff(self):
         section = self.skill.split('## E2E Magento API')[1].split('## Running tests')[0]
         for required in ('e2e up', 'e2e status', 'e2e seed', 'e2e reset', 'e2e down',

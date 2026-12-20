@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 35
     env:
       M2T_OPCACHE_CLI: ${{ inputs.opcache_cli }}
+      M2T_BENCHMARK_REPOSITORY: ${{ vars.M2T_BENCHMARK_REPOSITORY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -44,9 +45,10 @@ jobs:
           set -euo pipefail
           command -v python3 >/dev/null || { echo 'Python 3 is required.' >&2; exit 1; }
           if [[ -z "$FIXTURE_TOKEN" || -z "$COMPOSER_AUTH" ]]; then
-            echo 'Configure M2T_BENCHMARK_TOKEN (read access to the Rancho fixture repository) and COMPOSER_AUTH in this repository.' >&2
+            echo 'Configure M2T_BENCHMARK_TOKEN (read access to the benchmark fixture) and COMPOSER_AUTH in this repository.' >&2
             exit 1
           fi
+          [[ "$M2T_BENCHMARK_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]]
           umask 077
           mkdir -p "$HOME/.composer"
           if [[ -e "$HOME/.composer/auth.json" || -L "$HOME/.composer/auth.json" ]]; then
@@ -59,7 +61,7 @@ jobs:
       # Read-only checkout: the consumer's pipeline and repository stay unchanged.
       - uses: actions/checkout@v4
         with:
-          repository: rocker-code/rancho-das-figueiras-magento2
+          repository: ${{ env.M2T_BENCHMARK_REPOSITORY }}
           ref: ${{ inputs.fixture_ref }}
           token: ${{ secrets.M2T_BENCHMARK_TOKEN }}
           persist-credentials: false
@@ -76,13 +78,6 @@ jobs:
           path: benchmark-results/
           if-no-files-found: warn
           retention-days: 30
-
-      - name: Remove benchmark instance
-        if: always()
-        run: |
-          if [[ -f benchmark-fixture/src/composer.json ]]; then
-            bin/m2t --worktree benchmark-fixture down --yes
-          fi
 
       - name: Remove job-owned Composer credentials
         if: always()

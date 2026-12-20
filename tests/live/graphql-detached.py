@@ -39,20 +39,22 @@ def main():
     base = Path(tempfile.mkdtemp(prefix="m2t-graphql-detached-", dir="/tmp/opencode"))
     root = base / "project"
     for name in ("src/dev/tests/integration", "src/app/etc", "src/dev/tests/api-functional/config",
-                 "docker/db"):
+                 "src/bin", "db"):
         (root / name).mkdir(parents=True, exist_ok=True)
     files = {
         "src/composer.json": '{"name":"fixture/graphql","require":{}}',
         "src/composer.lock": '{"packages":[],"packages-dev":[]}',
-        "docker/db/dump.sql": "fixture baseline",
-        "src/app/etc/env.php.template": "<?php return [];",
-        "src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist": "<phpunit/>",
+        "db/dump.sql": "fixture baseline",
+        "src/app/bootstrap.php": "<?php",
+        "src/bin/magento": "<?php",
+        "src/dev/tests/api-functional/phpunit_graphql.xml.dist": "<phpunit/>",
         "src/dev/tests/api-functional/config/install-config-mysql.php.dist": "<?php return [];",
     }
     for name, value in files.items():
         (root / name).write_text(value)
     subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "--", *files], check=True)
+    subprocess.run([ROOT / "bin/m2t", "--worktree", root, "init", "--json"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
     home = base / "home"
     (home / ".composer").mkdir(parents=True)
     (home / ".composer/auth.json").write_text("{}")
@@ -63,7 +65,7 @@ def main():
     infra = shared.prepare(state, SCRIPTS / "compose/shared-database.yaml", "mariadb:11.4", 180)
     db.provision(state, expected, infra)
     image = shared.docker("image", "inspect", "--format", "{{.Id}}",
-                          os.environ.get("M2T_TEST_RUNNER_IMAGE", "m2t-runner:issue45-hygiene-fix"))
+                          os.environ.get("M2T_TEST_RUNNER_IMAGE", "m2t-runner:dev"))
     labels = {"m2t.instance": expected["name"], "m2t.environment": expected["digest"],
               "m2t.worktree": str(root), "com.docker.compose.project": expected["name"]}
     volume = expected["name"] + "_app"
@@ -100,7 +102,7 @@ def main():
             if changed:
                 (root / "src/composer.lock").write_text('{"packages":[],"packages-dev":[],"fixture-revision":2}')
             result = subprocess.run(
-                [str(ROOT / "bin/m2t"), "--worktree", str(root), "graphql", "--adapter", "rancho",
+                [str(ROOT / "bin/m2t"), "--worktree", str(root), "graphql",
                  "--sandbox-id", "detached", "--no-wait", "--", "Test.php"],
                 env=env, capture_output=True, text=True, check=False, timeout=30,
             )

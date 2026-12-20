@@ -1,25 +1,36 @@
-# GraphQL functional sandbox (experimental, issue #9)
+# GraphQL functional sandbox
 
-> V2 transition (#45): use a matching candidate/version; published-image delivery
-> and lifecycle migration are separate verification gates.
+Use a matching CLI and runner. Remove GraphQL `--adapter` (exit 64) and unset
+`M2T_GRAPHQL_ADAPTER` (exit 78). E2E keeps `e2e up --adapter NAME`, its own
+manifest, scenario and loopback URL. See [E2E](E2E.md).
 
 `m2t graphql` is separate from `m2t test`: it has a separate Compose project,
 logical durable database/account on the owned shared MariaDB, Valkey, search,
 HTTP process and mutable snapshot. The source
-checkout is bind-mounted read-only; PHP and Composer run in the image. The
-first supported adapter is explicit (`--adapter rancho`); other projects must
-provide their own reviewed adapter, database and test credentials.
+checkout is bind-mounted read-only; PHP and Composer run in the image.
+
+1. With permission to create files, run `m2t init --json`. The field
+   `capabilities.graphql.configured` reports static availability. Check `missing`.
+   Initialization never generates a database dump.
+2. Review and commit `.m2t/config.json`, `.m2t/templates/env.php.template`,
+   a synthetic `db/dump.sql` and the derivatives `phpunit-m2t-graphql.xml.dist`
+   and `config/install-config-m2t-mysql.php.dist` under `dev/tests/api-functional`.
+   The dump and template paths start at the project root; the suite starts at
+   `magento_root`. All selected inputs must be tracked. `--config` must match
+   `graphql.phpunit`. For a custom dump, set `graphql.dump` to its relative path.
+3. Share the fixed test key through the versioned template. Encrypted fixture
+   data requires a compatible synthetic key. Restore the reviewed template if
+   lost. Never substitute a production key, customer dump or development `env.php`.
+4. Run a focused selection. Only a successful execution with positive executable
+   test counts and successful hygiene proves the selected tests passed.
 
 ```bash
-docker build -f /path/to/m2t/runner/Dockerfile -t m2t-runner:issue9 /path/to/m2t
-export M2T_RUNNER_IMAGE=m2t-runner:issue9 # before publication, build from this checkout's runner/Dockerfile
 export M2T_SANDBOX_ID="${GITHUB_RUN_ID:-local}-${GITHUB_JOB:-graphql}-${GITHUB_RUN_ATTEMPT:-1}"
-bin/m2t --worktree /path/to/pinned-project graphql --adapter rancho \
+m2t --worktree /path/to/pinned-project graphql \
   --sandbox-id "$M2T_SANDBOX_ID" \
   --junit /tmp/graphql.xml --timings /tmp/graphql.tsv \
   app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
-bin/m2t --worktree /path/to/pinned-project reset --scope graphql --sandbox-id "$M2T_SANDBOX_ID"
-bin/m2t --worktree /path/to/pinned-project down --scope graphql --sandbox-id "$M2T_SANDBOX_ID" --yes
+m2t --worktree /path/to/pinned-project down --scope graphql --sandbox-id "$M2T_SANDBOX_ID" --dry-run
 ```
 
 Use the **same** token for the command and its cleanup; use distinct run/job/attempt
@@ -27,15 +38,12 @@ tokens on persistent runners even when the checkout path is identical. Omit
 `--sandbox-id` for one local sandbox per worktree. `reset` without `--scope`
 still resets integration only. `status` includes labeled functional resources;
 `gc` skips locked instances. The functional HTTP server has an internal
-`magento.test:8080` DNS alias on an internal-only Docker network and publishes
+`http://m2t.test:8080/` origin on an internal-only Docker network and publishes
 no host port or outbound route to external services. No `/etc/hosts`
 edit, host PHP or Composer is required. Docker Engine and Compose v2 are required.
 
-The adapter accepts only the committed test dump, env template,
-API-functional install-config `.dist` and `phpunit-rancho-graphql.xml.dist`.
-It renders a fixed test-only crypt key and service addresses inside the
-snapshot, never copying the checkout's `env.php` or generated install config.
-Its key matches the CI test dump; never use it for real credentials. A
+The runner preserves the template key and renders scoped service addresses
+inside the snapshot. It excludes the checkout's `env.php` and generated install config. A
 versioned phase model separates baseline, module/schema/patch upgrade, DI and
 index validity. Ordinary method/test edits resync and restart HTTP without
 install, source-dump import, setup upgrade, full DI compile or full reindex.
@@ -77,7 +85,7 @@ These anonymized log lines illustrate a cold, non-TTY GraphQL run
 (elapsed times vary by machine):
 
 ```text
-m2t: GraphQL tests (adapter rancho, config phpunit-rancho-graphql.xml.dist) | selection: app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
+m2t: GraphQL tests (config phpunit-m2t-graphql.xml.dist) | selection: app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
 m2t: services: started
 m2t: services: done in 107.6s
 m2t: preparation: started
@@ -137,3 +145,20 @@ An existing shared Composer download volume can speed up a new vendor build:
 a fresh sandbox and vendor volume are not proof of an uncached network run.
 Report that cache separately. Hosted cancellation finalizers are best effort;
 an abruptly lost persistent runner needs the documented status/gc recovery.
+
+### Fixture approval and rollback
+
+The example and release smoke require repository variables `M2T_FIXTURE_REPOSITORY`
+(`owner/repository`) and `M2T_FIXTURE_REVISION` (a reviewed 40-character commit SHA).
+Use an authorized, clean, initialized checkout with tracked GraphQL inputs,
+`composer.lock` and Magento's `ProductSearchTest.php` with a passing `testSearch`
+selection. The release check never initializes or repairs the fixture. It checks
+the revision and cleanliness before and after execution, then verifies the
+recorded XML, null adapter, JUnit and image identities. Missing approval or
+failed proof blocks promotion. The benchmark uses `M2T_BENCHMARK_REPOSITORY`
+and the separate SHA in `tests/benchmark/budget.json`; only its disposable
+clone receives initialization and instrumentation.
+
+For rollback, restore the previous consumer revision and matching CLI and
+runner together. Keep project files and run history. Check the affected scope
+and sandbox ID before any reset; avoid reusing an incompatible installation.

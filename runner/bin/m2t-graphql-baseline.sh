@@ -9,7 +9,11 @@ readonly -a M2T_GRAPHQL_REALTIME_INDEXERS=(
 )
 
 m2t_graphql_policy() {
-  printf '%s\n' realtime-v1 "${M2T_GRAPHQL_REALTIME_INDEXERS[@]}" | sha256sum | cut -d' ' -f1
+  local policy=(realtime-v1 "${M2T_GRAPHQL_REALTIME_INDEXERS[@]}")
+  if [[ ${M2T_SCOPE:-} == graphql ]]; then
+    policy+=(http://m2t.test:8080/)
+  fi
+  printf '%s\n' "${policy[@]}" | sha256sum | cut -d' ' -f1
 }
 
 m2t_graphql_scheduled_indexes() {

@@ -23,11 +23,14 @@ m2t_test_single() {
       --tag=*) m2t_run_tag "${1#*=}" ;;
       --no-wait) no_wait=1 ;;
       --config)
-        [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--config needs a file"
+        [[ $# -ge 2 && -n $2 && $2 != -* ]] || m2t_die "$M2T_EX_USAGE" "--config needs a file"
         config=$2
         shift
         ;;
+      --config=) m2t_die "$M2T_EX_USAGE" "--config needs a file" ;;
       --config=*) config=${1#--config=} ;;
+      -c|-c?*|--configuration|--configuration=*|--no-configuration|--bootstrap|--bootstrap=*)
+        m2t_die "$M2T_EX_USAGE" 'use --config for a suite-relative PHPUnit file' ;;
       --junit)
         [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--junit needs a host path"
         junit=$2
@@ -46,15 +49,17 @@ m2t_test_single() {
     shift
   done
 
-  m2t_select_worktree
+  [[ ${#args[@]} -gt 0 ]] || m2t_die "$M2T_EX_USAGE" "m2t test needs at least one test path (see m2t --help)"
+  local parent_digest=${M2T_CONFIG_DIGEST:-} parent_worktree=${M2T_WORKTREE:-}
+  m2t_select_worktree required integration "$config"
+  if [[ -n $control ]]; then
+    [[ $M2T_CONFIG_DIGEST == "$parent_digest" && $M2T_WORKTREE == "$parent_worktree" &&
+       $M2T_SUITE_DIGEST == "$B_CONFIG_DIGEST:$B_INSTALL_DIGEST" ]] \
+      || m2t_die "$M2T_EX_CONFIG" 'batch project or suite changed before child execution'
+  fi
+  config=$M2T_INTEGRATION_XML
   M2T_SCOPE=integration
   export M2T_SCOPE
-  # Absolute host paths inside the worktree's src/ become relative to src/.
-  local i prefix="$M2T_WORKTREE/src/"
-  for i in "${!args[@]}"; do
-    [[ ${args[i]} != "$prefix"* ]] || args[i]=${args[i]#"$prefix"}
-  done
-  [[ ${#args[@]} -gt 0 ]] || m2t_die "$M2T_EX_USAGE" "m2t test needs at least one test path (see m2t --help)"
   if [[ -n $junit ]]; then
     junit=$(realpath -m -- "$junit")
     [[ -d $(dirname -- "$junit") ]] || m2t_die "$M2T_EX_USAGE" "--junit: directory $(dirname -- "$junit") does not exist"
@@ -88,6 +93,7 @@ print(d["name"])
 ' "$M2T_WORKTREE" <<<"$M2T_ENVIRONMENT") || return "$M2T_EX_CONFIG"
   fi
   m2t_run_begin integration "$config" '' "$junit" "$timings" "${args[@]}"
+  m2t_log "integration tests (config $config) | selection: $(m2t_selection "${args[@]}")"
   M2T_INSTANCE=$legacy_selection
   m2t_vendor_preflight
   if [[ -n $control && -n ${M2T_RUN_ID:-} ]]; then
@@ -98,7 +104,6 @@ print(d["name"])
     m2t_run_update exported timings
   fi
   m2t_timing_start
-  m2t_log "integration tests | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker
   m2t_search_service preflight || return "$?"
   m2t_timing_record prerequisites
@@ -133,7 +138,8 @@ print(d["name"])
   m2t_integration_operation idle || return "$?"
 
   m2t_stage_start 'snapshot sync'
-  m2t_compose exec -T -u root runner m2t-sync || status=$?
+  m2t_compose exec -T -u root -e M2T_MAGENTO_ROOT -e M2T_CONFIG_DIGEST -e M2T_SNAPSHOT_SKIP \
+    -e M2T_SUITE_DIGEST -e M2T_INTEGRATION_XML -e M2T_INTEGRATION_INSTALL runner m2t-sync || status=$?
   m2t_stage_end "$status"
   m2t_timing_record snapshot "$status"
   if ((status != 0)); then
@@ -165,7 +171,7 @@ print(d["name"])
   # Read the already authorized immutable producer, never authorize twice.
   operation_runtime=$(m2t_compose ps -q runner) || return "$M2T_EX_CONFIG"
   m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_DB_OPERATION=$operation_nonce" \
-    -e "M2T_OPERATION_RUNTIME=$operation_runtime" \
+    -e "M2T_OPERATION_RUNTIME=$operation_runtime" -e M2T_INTEGRATION_INSTALL \
     -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" runner "${run[@]}" || status=$?
   m2t_stage_start 'ownership attestation'
   m2t_integration_operation finish --status "$status" || operation_status=$?

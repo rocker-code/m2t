@@ -2,7 +2,8 @@
 
 | Sintoma | Causa e solução |
 | --- | --- |
-| `not inside a Magento worktree` (65) | Rode dentro da worktree ou use `--worktree`. Ela precisa ter `src/composer.json` e `src/dev/tests/integration`. |
+| `invalid_worktree` (65) | Confira se `--worktree` aponta para um diretório existente. |
+| `project_not_initialized` (78) | Confira a worktree. Com autorização para criar arquivos, rode `m2t init --json` e revise o resultado. |
 | `Composer credentials` (70) | Configure `$HOME/.composer/auth.json` como JSON legível e instale Python 3 no host; overrides não são aceitos. |
 | `vendor cache build failed` (70) | Consulte o log privado indicado (preflight ou Composer), corrija a causa e rode de novo. Builds falhos ou interrompidos nunca são usados. |
 | `cannot pull runner image ... docker login ghcr.io` (78) | Faça o login do passo 4 da [opção A](https://github.com/rocker-code/m2t/wiki/Instalacao#opção-a-pela-skill-skillssh), ou confira se a tag existe. |

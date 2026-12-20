@@ -19,6 +19,7 @@ IMAGE = 'ghcr.io/rocker-code/m2t-runner'
 SEARCH_IMAGE = 'ghcr.io/rocker-code/m2t-opensearch'
 SEARCH_RECIPE = 'search/recipe-version'
 REQUIRED = {'SKILL.md', 'scripts/m2t', 'scripts/compose/instance.yaml',
+            'scripts/lib/project.py', 'scripts/templates/env.php.template',
             'scripts/compose/graphql.yaml', 'scripts/compose/e2e.yaml',
             'scripts/lib/e2e.py', 'scripts/lib/e2e_inputs.py', 'scripts/lib/e2e_runtime.py'} | {
     'scripts/lib/' + name + '.sh' for name in

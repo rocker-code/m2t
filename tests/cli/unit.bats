@@ -5,7 +5,7 @@ load helpers
 setup() {
   common_setup
   stub_installed_dependency
-  make_worktree "$BATS_TEST_TMPDIR/wt"
+  make_initialized_worktree "$BATS_TEST_TMPDIR/wt"
   cd "$BATS_TEST_TMPDIR/wt"
 }
 
@@ -27,11 +27,12 @@ setup() {
   run "$M2T_BIN" help
   [ "$status" -eq 0 ]
   [[ $output == *'unit [--config'* ]]
-  [[ $output == *'src/dev/tests/unit/phpunit.xml.dist'* ]]
+  [[ $output == *'dev/tests/unit/phpunit-m2t.xml.dist'* ]]
   [[ $output == *'Empty/skipped-only selections exit 64'* ]]
 }
 
 @test "unit value options remain argv and no service stack is invoked" {
+  echo '<phpunit/>' >'src/dev/tests/unit/custom suite.xml.dist'
   stub_docker '
 case $1 in
   compose|version|volume) exit 0 ;;
@@ -42,7 +43,7 @@ case $1 in
 esac
 exit 0'
   # The installed-revision API reports a hit; keep this test on argv/mount wiring.
-  run --separate-stderr "$M2T_BIN" unit --config 'custom xml.dist' \
+  run --separate-stderr "$M2T_BIN" unit --config 'custom suite.xml.dist' \
     'app/code/Module/Test/Unit Test.php' --filter 'method with spaces'
   [ "$status" -eq 0 ]
   [[ $stderr == *'M2T: passed | execution unit-'* ]]
@@ -60,8 +61,27 @@ exit 0'
   grep -F -- ':/src:ro' "$DOCKER_LOG"
   grep -Fx '<m2t-vendor-v2-fixture>' "$BATS_TEST_TMPDIR/php-runtime-args"
   grep -F 'PHP environment reused/prepared:' "$log"
-  grep -F -- 'm2t-unit --config custom xml.dist -- app/code/Module/Test/Unit Test.php --filter method with spaces' "$DOCKER_LOG"
+  grep -F -- 'm2t-unit --config custom suite.xml.dist -- app/code/Module/Test/Unit Test.php --filter method with spaces' "$DOCKER_LOG"
   ! grep -E 'services|compose .*up|COMPOSER_AUTH' "$DOCKER_LOG"
+}
+
+@test "unit-only nested application selects its own configured XML before Docker" {
+  git init -q
+  make_application site/magento
+  echo '{}' >site/magento/composer.lock
+  echo '{"version":1,"magento_root":"site/magento","unit":{"phpunit":"review.xml"}}' >.m2t/config.json
+  stub_docker 'if [[ $1 == image ]]; then echo image-id; fi'
+  cd site/magento/app/code
+  run -78 "$M2T_BIN" unit app/code
+  [[ $output == *site/magento/dev/tests/unit/review.xml* ]]
+  echo '<phpunit/>' >../../dev/tests/unit/review.xml
+  ln -s review.xml ../../dev/tests/unit/link.xml
+  run -78 "$M2T_BIN" unit --config link.xml app/code
+  run -78 "$M2T_BIN" unit --config ../review.xml app/code
+  [ ! -e "$DOCKER_LOG" ]
+  run -0 "$M2T_BIN" unit app/code --filter 'a .* method'
+  grep -F 'm2t-unit --config review.xml -- app/code --filter a .* method' "$DOCKER_LOG"
+  ! grep -E 'compose .*up|services|db:|search:' "$DOCKER_LOG"
 }
 
 @test "a failing PHPUnit retains its status while exporting only the requested report" {

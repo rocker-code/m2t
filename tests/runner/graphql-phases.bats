@@ -9,13 +9,22 @@ setup() {
   source /m2t/bin/m2t-graphql-phases.sh
   state=$BATS_TEST_TMPDIR/functional-state
   src=/app/src
-  mkdir -p "$state" /m2t/state/phases-v2 /m2t/etc /app/src/generated /app/docker/db \
-    /src/docker/db /app/src/app/code/M2tPhase/Probe/Model /src/src/app/code/M2tPhase/Probe/Model
+  mkdir -p "$state" /m2t/state/phases-v2 /m2t/etc /app/src/generated /app/.m2t-project \
+    /src/{fixtures,.m2t/templates} /app/src/app/code/M2tPhase/Probe/Model /src/src/app/code/M2tPhase/Probe/Model
   chmod 700 /m2t/state/phases-v2 /m2t/etc
   export M2T_DB_ID=$(printf '%064d' 1) M2T_VENDOR_KEY=$(printf '%064d' 2)
   export M2T_TIMING_FILE=''
-  printf 'source fixture\n' >/app/docker/db/dump.sql
-  cp /app/docker/db/dump.sql /src/docker/db/dump.sql
+  export M2T_SCOPE=graphql
+  echo '{"version":1,"graphql":{"dump":"fixtures/store.sql","install_config":"config/demo.php.dist"}}' >/src/.m2t/config.json
+  cp /src/.m2t/config.json /app/.m2t-project/config.json
+  echo 'source fixture' >/src/fixtures/store.sql
+  cp /src/fixtures/store.sql /app/.m2t-project/dump.sql
+  echo 'template fixture' >/src/.m2t/templates/env.php.template
+  cp /src/.m2t/templates/env.php.template /app/.m2t-project/env.php.template
+  for base in /app/src /src/src; do
+    mkdir -p "$base/dev/tests/api-functional/config"
+    echo '<?php return [];' >"$base/dev/tests/api-functional/config/demo.php.dist"
+  done
   printf '<?php namespace M2tPhase\\Probe\\Model; class Probe { public function __construct(string $x = "first") {} public function run() { return "body"; }}' \
     >/app/src/app/code/M2tPhase/Probe/Model/Probe.php
   cp /app/src/app/code/M2tPhase/Probe/Model/Probe.php /src/src/app/code/M2tPhase/Probe/Model/Probe.php
@@ -101,7 +110,9 @@ setup() {
 
 teardown() {
   rm -rf /app/src/app/code/M2tPhase /src/src/app/code/M2tPhase /m2t/state/phases-v2
-  rm -f /app/docker/db/dump.sql /src/docker/db/dump.sql /app/src/generated/probe.php \
+  rm -f /app/.m2t-project/{config.json,dump.sql,env.php.template} /src/fixtures/store.sql \
+    /src/.m2t/{config.json,templates/env.php.template} /{app,src}/src/dev/tests/api-functional/config/demo.php.dist \
+    /app/src/generated/probe.php \
     /m2t/etc/phase-inputs.json /m2t/etc/phase-inputs.json.tmp /m2t/etc/phase-inputs.json.check
 }
 
@@ -109,6 +120,36 @@ prepare_phases() {
   run m2t_graphql_prepare_phases
   [ "$status" = 0 ] || { printf '%s\n' "$output"; false; }
   [ "$(cat "$state/phase")" = READY ]
+}
+
+@test "GraphQL project settings bind baseline to dump, template, install, root and endpoint, independently of selection" {
+  prepare_phases
+  sed -i 's/"graphql":{/"graphql":{"phpunit":"other.xml",/' /src/.m2t/config.json
+  cp /src/.m2t/config.json /app/.m2t-project/config.json
+  prepare_phases
+  [ "$(grep -c '^source-import$' "$state/calls")" = 1 ]
+  echo changed >>/src/fixtures/store.sql
+  run m2t_graphql_prepare_phases
+  [ "$status" = 78 ]
+  [ ! -e /m2t/state/phases-v2/application.json ]
+  cp /src/fixtures/store.sql /app/.m2t-project/dump.sql
+  prepare_phases
+  echo changed >>/src/.m2t/templates/env.php.template
+  cp /src/.m2t/templates/env.php.template /app/.m2t-project/env.php.template
+  prepare_phases
+  for base in /app/src /src/src; do
+    echo changed >>"$base/dev/tests/api-functional/config/demo.php.dist"
+  done
+  prepare_phases
+  [ "$(grep -c '^source-import$' "$state/calls")" = 4 ]
+  sed -i 's/"version":1/"version":1,"magento_root":"nested"/' /src/.m2t/config.json
+  cp /src/.m2t/config.json /app/.m2t-project/config.json
+  cp -r /src/src /src/nested
+  prepare_phases
+  rm -rf /src/nested
+  [ "$(grep -c '^source-import$' "$state/calls")" = 5 ]
+  M2T_SCOPE=e2e run baseline_valid
+  [ "$status" != 0 ]
 }
 
 @test "GraphQL phase warm reuse body edit restart and constructor change do not reinstall or upgrade unnecessarily" {

@@ -63,10 +63,12 @@ credenciais ao projeto nem exporte overrides:
 
 ```sh
 cd /caminho/da/worktree
+# Apenas na adoção inicial, com autorização para criar os arquivos:
+m2t init --json
 m2t test app/code/Vendor/Module/Test/Integration --filter NomeDoTeste
 ```
 
-Os caminhos de teste são relativos a `src/`. A primeira execução prepara a
+Os caminhos de teste são relativos a `magento_root` em `.m2t/config.json`. A primeira execução prepara a
 imagem, vendor e serviços; aguarde a preparação. A limpeza/reinstalação segue a
 configuração da suíte do projeto, preservando o resultado nativo do PHPUnit.
 O terminal retorna um resumo; estágios, progresso e diagnósticos ficam no log
@@ -80,12 +82,12 @@ m2t status
 m2t down
 ```
 
-O adaptador GraphQL exige uma configuração de teste específica. Para usá-lo em
-outro projeto, revise o adaptador e os arquivos exigidos. Exemplo de seleção:
+Para GraphQL, versione os derivados, a configuração, o dump sintético e o
+template com chave de teste compatível. Remova `M2T_GRAPHQL_ADAPTER`.
 
 ```sh
-m2t graphql --adapter rancho app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
-m2t down --scope graphql
+m2t graphql app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
+m2t down --scope graphql --dry-run
 ```
 
 `down` remove a instância de integração da worktree atual e conserva o cache compartilhado de

@@ -114,6 +114,7 @@ PY
 }
 
 @test "adapter rejects drift, links and unknown fields; never copies protected files" {
+  echo 'invalid suite settings' >"$wt/.m2t/config.json"
   python3 -B - "$M2T_SCRIPTS/lib" "$wt" <<'PY'
 import sys,json,os,tempfile
 from pathlib import Path

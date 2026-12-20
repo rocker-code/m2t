@@ -8,8 +8,6 @@ m2t_phase_init() {
   M2T_PHASE_INPUTS=/m2t/etc/phase-inputs.json
   M2T_PHASE_SCOPE=$scope
   M2T_PHASE_ROOT=/app
-  # Integration's deployed test modules are runtime outputs, not host inputs.
-  [[ $scope != integration ]] || M2T_PHASE_ROOT=/src
   (umask 077; mkdir -p "$M2T_PHASE_STATE")
   # Computing the whole inventory also validates private storage before reuse.
   php /m2t/bin/m2t-phase-state.php inventory "$M2T_PHASE_ROOT" "$scope" "$M2T_VENDOR_KEY" "$M2T_DB_ID" \

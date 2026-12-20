@@ -18,5 +18,5 @@ O m2t **não lê nem copia** os arquivos runtime do host `src/app/etc/env.php`, 
 protegidos (0600). Os templates versionados (`*.dist`, `*.sample`, `*.template`) continuam sendo
 copiados; a configuração dos testes é gerada no sandbox isolado.
 
-O projeto testado precisa ter o layout com `src/composer.json`, `src/composer.lock` e
-`src/dev/tests/integration`.
+O projeto inicializado precisa de `composer.json` e `composer.lock` na raiz
+Magento configurada, além dos arquivos da suíte solicitada. Consulte [Configuração](Configuracao.md).

@@ -58,7 +58,7 @@ m2t_cmd_db_sql() {
   fi
   # Identity is read-only; unlike m2t_lock_environment, this must never ensure
   # missing ownership. Keep both descriptors open through adapter accounting.
-  identity=$(m2t_environment identity "$scope" "$M2T_WORKTREE" "$sandbox_id" src) || return "$?"
+  identity=$(m2t_environment identity "$scope" "$M2T_WORKTREE" "$sandbox_id" "$M2T_MAGENTO_ROOT") || return "$?"
   IFS=$'\t' read -r worktree_id name environment_digest < <(
     python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["worktree_id"]+"\t"+d["name"]+"\t"+d["digest"])' <<<"$identity"
   )
@@ -68,7 +68,7 @@ m2t_cmd_db_sql() {
   m2t_log "db:sql: $scope database in $name ($M2T_WORKTREE); no SQL log retained"
   python3 -I "$M2T_HOME/lib/database_sql.py" --state "$(m2t_state_dir)" \
     --worktree "$M2T_WORKTREE" --scope "$scope" --job "$sandbox_id" \
-    --environment "$environment_digest" <"$input" || status=$?
+    --composer-dir "$M2T_MAGENTO_ROOT" --environment "$environment_digest" <"$input" || status=$?
   if ((status)); then
     m2t_error "db:sql: client failed (status $status) in $M2T_INSTANCE; prior DML/DDL effects may persist; no SQL log retained"
   else

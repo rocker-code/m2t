@@ -7,7 +7,7 @@ Git, curl, GitHub CLI autenticado e Python 3; a garantia abaixo sobre Docker se
 refere à execução do PHP/Composer e dos serviços Magento em containers.
 
 O `m2t` roda a suíte de testes de integração de um projeto Magento 2
-(`src/dev/tests/integration`) dentro do Docker. Cada git worktree ganha **sua própria
+(`dev/tests/integration` na raiz Magento configurada) dentro do Docker. Cada git worktree ganha **sua própria
 instância**: um runner com PHP 8.4, MariaDB 11.4, OpenSearch 3 e RabbitMQ, numa rede privada.
 Assim, vários agentes (ou pessoas) trabalhando em worktrees diferentes podem rodar testes de
 integração **ao mesmo tempo**, sem disputar banco de dados, sandbox ou código gerado.

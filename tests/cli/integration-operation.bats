@@ -6,7 +6,7 @@ setup() {
   common_setup
   load_libs
   stub_search_coordinator
-  make_worktree "$BATS_TEST_TMPDIR/wt"
+  make_initialized_worktree "$BATS_TEST_TMPDIR/wt"
   M2T_WORKTREE_ARG=$BATS_TEST_TMPDIR/wt
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_RUNNER_IMAGE_ID=sha256:$(printf '%064d' 1)

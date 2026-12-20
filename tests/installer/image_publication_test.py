@@ -128,7 +128,7 @@ class ConsumerSearchTest(TestCase):
                      'fingerprint': 'same', 'fingerprint_after_snapshot': 'same'},
             'process': {'instance': 'expected', 'sandbox_id': self.sandbox},
             'tags': {'workflow_run': self.sandbox},
-            'selection': {'adapter': 'rancho', 'args': [self.test_path, '--filter', 'testSearch']},
+            'selection': {'adapter': None, 'config': 'selected.xml', 'args': [self.test_path, '--filter', 'testSearch']},
             'environment': {'runner_image': RUNNER, 'search': {
                 'reference': SEARCH, 'image_id': self.image, 'container_id': self.cid}},
             'artifacts': [{'name': 'junit.xml', 'status': 'present', 'partial': False,
@@ -149,7 +149,48 @@ class ConsumerSearchTest(TestCase):
     def verify(self):
         with mock.patch.object(consumer_search.subprocess, 'run', side_effect=self.command):
             return consumer_search.verify('m2t', self.junit, SHA, RUNNER, SEARCH, self.fixture, SHA,
-                                          self.sandbox, self.test_path)
+                                          self.sandbox, self.test_path, 'selected.xml')
+
+    def test_rejects_wrong_configuration_or_retired_adapter(self):
+        for key, value in [('config', 'other.xml'), ('adapter', 'legacy')]:
+            with mock.patch.dict(self.record['selection'], {key: value}):
+                with self.assertRaisesRegex(SystemExit, 'native search selection'):
+                    self.verify()
+
+    def test_fixture_gate_is_read_only_and_requires_clean_initialized_pin(self):
+        root = self.junit.parent / 'fixture'
+        app = root / 'shop/web'
+        for name, data in [('composer.json', '{}'), ('composer.lock', '{}'), ('app/bootstrap.php', '<?php'),
+                           ('bin/magento', '<?php'), (self.test_path, '<?php'),
+                           ('dev/tests/api-functional/phpunit_graphql.xml.dist', '<phpunit/>'),
+                           ('dev/tests/api-functional/config/install-config-mysql.php.dist', '<?php return [];')]:
+            path = app / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data)
+        def git(*args):
+            return subprocess.check_output(['git', '-C', root, '-c', 'user.name=test',
+                                            '-c', 'user.email=test@example.invalid', *args], text=True).strip()
+        git('init', '-q')
+        git('add', '.')
+        git('commit', '-qm', 'stock')
+        old = git('rev-parse', 'HEAD')
+        with self.assertRaisesRegex(SystemExit, 'initialization'):
+            consumer_search.fixture_config(root, old, self.test_path)
+        self.assertFalse((root / '.m2t').exists())
+        subprocess.run([ROOT / 'bin/m2t', '--worktree', root, 'init', '--json'], capture_output=True, check=True)
+        (root / 'db').mkdir()
+        (root / 'db/dump.sql').write_text('synthetic')
+        git('add', '.')
+        git('commit', '-qm', 'initialized')
+        revision = git('rev-parse', 'HEAD')
+        with self.assertRaisesRegex(SystemExit, 'revision mismatch'):
+            consumer_search.fixture_config(root, old, self.test_path)
+        self.assertEqual(consumer_search.fixture_config(root, revision, self.test_path),
+                         'phpunit-m2t-graphql.xml.dist')
+        self.assertFalse(git('status', '--porcelain'))
+        (root / 'dirty').touch()
+        with self.assertRaisesRegex(SystemExit, 'dirty'):
+            consumer_search.fixture_config(root, revision, self.test_path)
 
     def command(self, args, **_):
         responses = {

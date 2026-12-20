@@ -101,3 +101,20 @@ The documentation SHALL specify the versioned project adapter contract and demon
 - **WHEN** the example runs with a job-specific ID and the client fails
 - **THEN** finalization attempts cleanup only for that owned selection, retains the client failure and reports any cleanup failure separately
 - **AND** the example describes safe recovery if runner loss prevents finalization
+
+### Requirement: Agent initialization and migration
+The distributed skill and public guides SHALL teach agents to use the installed `m2t init --json` only with permission to create project files, interpret suite availability and use configured test commands. They SHALL explain the breaking migration, custom source selection, review and versioning of test-only inputs, and the distinction between initialization and execution.
+
+#### Scenario: Agent encounters an uninitialized project
+- **WHEN** a test reports `project_not_initialized`
+- **THEN** an authorized agent targets the intended checkout explicitly when necessary, runs init and checks the requested capability before retrying
+- **AND** an agent without write authority reports the prerequisite without modifying the checkout
+
+#### Scenario: Ambiguous application or missing fixture
+- **WHEN** the CLI reports multiple installations or a missing dump
+- **THEN** guidance directs agents to obtain the intended root or reviewed test input without guessing, reading runtime credentials or treating a successful init as a test result
+
+#### Scenario: Previously configured consumer
+- **WHEN** a project has custom suite files and old GraphQL invocations
+- **THEN** guidance shows explicit source selection, removing retired selectors, reviewing dump compatibility and using the same versioned files in CI and other worktrees
+- **AND** it preserves the explicit E2E adapter workflow and independent PHP preflight

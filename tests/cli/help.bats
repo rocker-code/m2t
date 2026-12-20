@@ -6,7 +6,7 @@ load helpers
 
 setup() {
   common_setup
-  make_worktree "$BATS_TEST_TMPDIR/wt"
+  make_initialized_worktree "$BATS_TEST_TMPDIR/wt"
   cd "$BATS_TEST_TMPDIR/wt"
 }
 

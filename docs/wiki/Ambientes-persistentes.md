@@ -152,7 +152,7 @@ por SQL/Docker manual.
 Por exemplo, depois de editar somente o corpo de uma regra de negócio:
 
 ```sh
-m2t --worktree "/caminho/worktrees/minha-feature" graphql --adapter rancho \
+m2t --worktree "/caminho/worktrees/minha-feature" graphql \
   app/code/Vendor/Module/Test/Api
 ```
 

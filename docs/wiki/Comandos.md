@@ -6,7 +6,9 @@ m2t [--worktree <caminho>] <comando> [opções]
 
 | Comando | O que faz |
 | --- | --- |
-| `test [--no-wait] [--config <arquivo>] [--junit <caminho>] [--timings <caminho>] <caminho>... [opções do phpunit]` | Roda o PHPUnit em `src/dev/tests/integration`. Os caminhos são relativos a `src/` e aceitam glob. Argumentos que começam com `-` (e os valores de opções como `--filter`) vão para o PHPUnit sem mudança. Usa `--config`; senão `phpunit-rancho.xml.dist`; senão `phpunit.xml.dist`. Retorna resumo limitado; detalhes ficam no log privado. |
+| `init --json` | Cria arquivos de teste com autorização explícita. Revise os arquivos antes de versioná-los. |
+| `test [--no-wait] [--config <arquivo>] [--junit <caminho>] [--timings <caminho>] <caminho>... [opções do phpunit]` | Roda integração com `integration.phpunit` (padrão `phpunit-m2t.xml.dist`). Os caminhos partem de `magento_root` e aceitam glob. |
+| `test --manifest manifest.json [--resume <id>]` | Executa grupos com a mesma configuração de integração ou o `config` do manifesto. |
 | `unit <caminho>... [opções do phpunit]` | Roda testes unitários sem serviços Magento, com resultado resumido e log privado. |
 | `exec [opções] -- <programa> [args...]` | Executa ferramenta PHP isolada; `--write` e `--git` concedem acessos explícitos. |
 | `db:sql [--scope graphql] [--sandbox-id <id>] [--no-wait] [--] [SQL]` | Executa SQL no banco do sandbox existente e devolve o resultado solicitado em XML. Veja [SQL no sandbox existente](https://github.com/rocker-code/m2t/wiki/SQL-no-sandbox). |
@@ -20,8 +22,7 @@ m2t [--worktree <caminho>] <comando> [opções]
 | --- | --- | --- |
 | `--worktree <caminho>` | todos (opção global, antes do comando) | Usa a worktree que contém `<caminho>` em vez da pasta atual. |
 | `--no-wait` | `test`, `down`, `reset`, `db:sql` | Sai com 73 se a instância estiver ocupada, em vez de esperar. |
-| `--config <arquivo>` | `test` | Configuração do PHPUnit, relativa a `src/dev/tests/integration`. |
+| `--config <arquivo>` | `test`, `unit` | XML relativo a `dev/tests/integration` ou `dev/tests/unit` na aplicação. |
 | `--junit <caminho>` | `test` | Grava um relatório JUnit XML nesse caminho do host (pode ser dentro ou fora da worktree). |
 
-A worktree é a pasta ancestral mais próxima que contém `src/composer.json` e
-`src/dev/tests/integration`.
+O m2t usa o `.m2t/config.json` mais próximo dentro da worktree Git.

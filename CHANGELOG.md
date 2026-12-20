@@ -4,10 +4,12 @@
 
 ### Adicionado
 
+- `m2t init --json` detecta o Magento em `src/`, na raiz ou em um subdiretório, cria a configuração de teste sem sobrescrever arquivos e informa quais suítes têm os arquivos necessários. Se houver várias instalações, selecione uma com `--magento-root`.
 - `m2t e2e` prepara uma API Magento em `127.0.0.1` para clientes externos, sem exigir PHPUnit. Com um adaptador versionado e `--sandbox-id`, agentes podem retomar a API, aplicar cenários, restaurar os dados iniciais e encerrar apenas o ambiente selecionado. As cinco ações aceitam `--json` ([#70](https://github.com/rocker-code/m2t/issues/70)).
 
 ### Alterado
 
+- **Mudança incompatível:** `unit`, `test` e `graphql` exigem um projeto inicializado. Execute `m2t init --json`, revise e versione os [arquivos gerados](docs/wiki/Configuracao.md). Os caminhos de teste passam a ser relativos à raiz configurada do Magento. Para GraphQL, remova `--adapter` e `M2T_GRAPHQL_ADAPTER` e forneça um dump sintético compatível com a chave de teste do projeto. O E2E mantém seu próprio adaptador.
 - As integrações locais de agentes em `.agents/`, `.claude/` e `.opencode/` deixam de ser distribuídas pelo repositório; em novos clones, instale as skills e os comandos OpenSpec separadamente. Arquivos locais existentes são preservados.
 
 ## 0.2.2 — 2026-11-30

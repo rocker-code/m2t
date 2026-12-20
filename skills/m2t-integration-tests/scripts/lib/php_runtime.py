@@ -51,7 +51,8 @@ def prepare(state, expected, image, vendor, directory, uid, gid):
     }
     key = digest(config)
     target = "/project" if expected["identity"]["scope"] == "tool" else "/app"
-    vendor_target = target + ("/" + directory.removeprefix("./").rstrip("/") if directory not in ("", ".") else "") + "/vendor"
+    mount_directory = "src" if expected["identity"]["scope"] == "unit" else directory
+    vendor_target = target + ("/" + mount_directory.removeprefix("./").rstrip("/") if mount_directory not in ("", ".") else "") + "/vendor"
     path = generations / (key + ".json")
     name = expected["name"] + "-php-" + key[:16]
     volume = name + "-workspace"

@@ -165,7 +165,7 @@ m2t_run_selection_json() {
   printf '{"args":['
   for arg in "$@"; do
     printf '%s' "$comma"
-    if m2t_run_excluded "$arg" || m2t_run_excluded "src/$arg"; then
+    if m2t_run_runtime_path "$arg" || m2t_run_runtime_path "${arg#"${M2T_MAGENTO_ROOT:-src}/"}"; then
       m2t_run_json_string '[redacted]'
     elif [[ $prev == --filter && $arg =~ ^[A-Za-z_][A-Za-z0-9_\\]{0,127}$ ]]; then
       m2t_run_json_string "$arg"
@@ -178,21 +178,35 @@ m2t_run_selection_json() {
     fi
     prev=$arg; comma=,
   done
-  printf '],"config":'; if [[ -n $config ]]; then m2t_run_json_string '[redacted]'; else printf null; fi
+  printf '],"config":'
+  local selected=${M2T_INTEGRATION_XML:-}
+  if [[ ${R[kind]} == graphql ]]; then selected=${M2T_GRAPHQL_XML:-}; fi
+  if [[ -z $config ]]; then
+    printf null
+  elif [[ $config == "$selected" && $config != /* && /$config/ != */../* && $config == *.xml* ]]; then
+    m2t_run_json_string "$config"
+  else
+    m2t_run_json_string '[redacted]'
+  fi
   printf ',"adapter":'; m2t_run_nullable "$adapter"; printf '}'
 }
 
-# This is the delivered m2t-sync/m2t-snapshot-lib.sh boundary, relative to
-# the worktree. Templates and docker/db/dump.sql intentionally remain inputs.
+# Application-relative exclusions shared by selection and Git capture.
+M2T_RUN_RUNTIME=(.git vendor generated var dev/tests/integration/tmp app/etc/env.php
+  auth.json .env nginx.conf dev/tests/integration/etc/install-config-mysql.php
+  dev/tests/api-functional/config/install-config-mysql.php)
+
+m2t_run_runtime_path() {
+  local path=$1 skip
+  for skip in "${M2T_RUN_RUNTIME[@]}"; do
+    [[ $path != "$skip" && $path != "$skip/"* ]] || return 0
+  done
+  [[ ${R[kind]:-integration} == integration && ( $path == app/code/Magento || $path == app/code/Magento/* ) ]]
+}
+
+# Git has already restricted the inventory to the two snapshot sources.
 m2t_run_excluded() {
   local path=$1 output
-  case $path in
-    .git|.git/*|.env|src/vendor|src/vendor/*|src/generated|src/generated/*|src/var|src/var/*|\
-    src/dev/tests/integration/tmp|src/dev/tests/integration/tmp/*|src/app/etc/env.php|src/auth.json|\
-    src/.env|src/nginx.conf|src/dev/tests/integration/etc/install-config-mysql.php|\
-    src/dev/tests/api-functional/config/install-config-mysql.php) return 0 ;;
-    src/app/code/Magento|src/app/code/Magento/*) [[ ${R[kind]:-integration} != integration ]] || return 0 ;;
-  esac
   for output in "${M2T_RUN_EXACT_OUTPUTS[@]}"; do [[ $path != "$output" ]] || return 0; done
   return 1
 }
@@ -226,6 +240,13 @@ m2t_run_remote() {
   esac
 }
 
+# Query project inputs separately: Git applies exclusions after inclusions,
+# so an application at "." would otherwise lose .m2t/config.json.
+m2t_run_git_snapshot() {
+  GIT_OPTIONAL_LOCKS=0 "${git[@]}" "$@" -- "${scope[@]}" &&
+    GIT_OPTIONAL_LOCKS=0 "${git[@]}" "$@" -- "${private_inputs[@]}"
+}
+
 # Fingerprint uses read-only Git and filesystem operations, NUL framing and
 # mode/stage-aware index entries. Scratch files are never in the checkout.
 m2t_run_fingerprint_capture() {
@@ -236,28 +257,37 @@ m2t_run_fingerprint_capture() {
   # Exclude runtime inputs in Git itself as well as the byte-hashing loop:
   # unrestricted `git status` can otherwise read a tracked runtime secret to
   # refresh its stat/content comparison, even when we later discard its path.
-  local -a scope=(. ':(top,exclude).git' ':(top,exclude).env'
-    ':(top,exclude)src/vendor' ':(top,exclude)src/generated' ':(top,exclude)src/var'
-    ':(top,exclude)src/dev/tests/integration/tmp' ':(top,exclude)src/app/etc/env.php'
-    ':(top,exclude)src/auth.json' ':(top,exclude)src/.env' ':(top,exclude)src/nginx.conf'
-    ':(top,exclude)src/dev/tests/integration/etc/install-config-mysql.php'
-    ':(top,exclude)src/dev/tests/api-functional/config/install-config-mysql.php')
-  [[ ${R[kind]:-integration} != integration ]] || scope+=(':(top,exclude)src/app/code/Magento')
+  local root=${M2T_MAGENTO_ROOT:-src} prefix skip
+  prefix=$root/
+  [[ $root != . ]] || prefix=''
+  local -a scope=("$root") private_inputs=(.m2t/config.json) extra=()
+  IFS=: read -ra extra <<<"${M2T_SNAPSHOT_SKIP:-}"
+  [[ ${R[kind]:-integration} != integration ]] || extra+=(app/code/Magento)
+  for skip in "${M2T_RUN_RUNTIME[@]}" "${extra[@]}"; do
+    scope+=(":(exclude,literal)$prefix$skip")
+  done
+  if [[ ${R[kind]:-integration} == graphql ]]; then
+    private_inputs+=("${M2T_GRAPHQL_DUMP:-db/dump.sql}" "${M2T_GRAPHQL_TEMPLATE:-.m2t/templates/env.php.template}")
+  fi
   F_IDENTITY=unavailable F_REASON=git-unavailable F_HEAD='' F_BRANCH='' F_REPOSITORY='' F_FINGERPRINT='' F_CHANGED=0 F_MS=0
   F_CLOCK_FAILED=false
   started=$(m2t_clock_ms) || { F_CLOCK_FAILED=true; return 1; }
   command -v git >/dev/null 2>&1 || return 0
+  # Porcelain paths are always relative to the repository root. Never open
+  # them against a nested project or a different ambient Git worktree.
+  [[ $(GIT_OPTIONAL_LOCKS=0 "${git[@]}" rev-parse --show-toplevel 2>/dev/null) == "$worktree" ]] \
+    || { F_REASON='git-root-mismatch'; return 0; }
   F_HEAD=$(GIT_OPTIONAL_LOCKS=0 "${git[@]}" rev-parse --verify HEAD 2>/dev/null) || { F_REASON=no-git-head; return 0; }
   [[ $F_HEAD =~ ^[a-f0-9]{40,64}$ ]] || { F_HEAD=''; F_REASON=no-git-head; return 0; }
   F_BRANCH=$(GIT_OPTIONAL_LOCKS=0 "${git[@]}" symbolic-ref --short -q HEAD 2>/dev/null) || F_BRANCH=
   F_REPOSITORY=$(GIT_OPTIONAL_LOCKS=0 "${git[@]}" remote get-url origin 2>/dev/null) || F_REPOSITORY=
   F_REPOSITORY=$(m2t_run_remote "$F_REPOSITORY")
   scratch=$(mktemp -d "${M2T_TMP:-${TMPDIR:-/tmp}}/identity.XXXXXX") || return 1
-  if ! GIT_OPTIONAL_LOCKS=0 "${git[@]}" ls-files --stage -z -- "${scope[@]}" >"$scratch/index" 2>/dev/null ||
-     ! GIT_OPTIONAL_LOCKS=0 "${git[@]}" status --porcelain=v1 -z --untracked-files=all -- "${scope[@]}" >"$scratch/status" 2>/dev/null ||
-     ! GIT_OPTIONAL_LOCKS=0 "${git[@]}" ls-files -v -z -- "${scope[@]}" >"$scratch/flags" 2>/dev/null ||
-     ! GIT_OPTIONAL_LOCKS=0 "${git[@]}" ls-files --others --exclude-standard -z -- "${scope[@]}" >"$scratch/untracked" 2>/dev/null ||
-     ! GIT_OPTIONAL_LOCKS=0 "${git[@]}" ls-files --others --ignored --exclude-standard -z -- "${scope[@]}" >"$scratch/ignored" 2>/dev/null; then
+  if ! m2t_run_git_snapshot ls-files --stage -z >"$scratch/index" 2>/dev/null ||
+     ! m2t_run_git_snapshot status --porcelain=v1 -z --untracked-files=all >"$scratch/status" 2>/dev/null ||
+     ! m2t_run_git_snapshot ls-files -v -z >"$scratch/flags" 2>/dev/null ||
+     ! m2t_run_git_snapshot ls-files --others --exclude-standard -z >"$scratch/untracked" 2>/dev/null ||
+     ! m2t_run_git_snapshot ls-files --others --ignored --exclude-standard -z >"$scratch/ignored" 2>/dev/null; then
     F_REASON='git-read-failed'; rm -rf -- "$scratch"; return 0
   fi
   index_before=$(sha256sum <"$scratch/index") || { rm -rf -- "$scratch"; return 1; }
@@ -318,7 +348,7 @@ m2t_run_fingerprint_capture() {
     fi
   fi
   head_after=$(GIT_OPTIONAL_LOCKS=0 "${git[@]}" rev-parse --verify HEAD 2>/dev/null) || head_after=
-  index_after=$(GIT_OPTIONAL_LOCKS=0 "${git[@]}" ls-files --stage -z -- "${scope[@]}" 2>/dev/null | sha256sum) || index_after=
+  index_after=$(m2t_run_git_snapshot ls-files --stage -z 2>/dev/null | sha256sum) || index_after=
   if [[ $head_after != "$F_HEAD" || $index_after != "$index_before" ]]; then F_IDENTITY=ambiguous; F_REASON='git-changed-during-capture'; fi
   local finished
   if ! finished=$(m2t_clock_ms) || ! F_MS=$(m2t_clock_elapsed "$started" "$finished"); then
@@ -382,7 +412,7 @@ m2t_run_environment_json() {
   printf ',"runner_image_id":'; m2t_run_nullable "$image_id"
   printf ',"vendor_key":'; m2t_run_nullable "$vendor"
   printf ',"settings":{'
-  for key in M2T_PHP_MEMORY_LIMIT M2T_OPCACHE_CLI M2T_STARTUP_TIMEOUT M2T_DB_IMAGE M2T_AMQP_IMAGE M2T_DB_TMPFS_SIZE M2T_RUNNER_IMAGE M2T_GRAPHQL_ADAPTER; do
+  for key in M2T_PHP_MEMORY_LIMIT M2T_OPCACHE_CLI M2T_STARTUP_TIMEOUT M2T_DB_IMAGE M2T_AMQP_IMAGE M2T_DB_TMPFS_SIZE M2T_RUNNER_IMAGE; do
     value=${!key:-}
     [[ -n $value && $value =~ ^[A-Za-z0-9._:/-]{1,200}$ && $value != *'@'* && $value != *'token'* && $value != *'secret'* ]] || continue
     printf '%s"%s":' "$comma" "$key"; m2t_run_json_string "$value"; comma=,

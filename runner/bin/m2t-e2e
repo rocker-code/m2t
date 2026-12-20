@@ -47,7 +47,7 @@ case $action in
     case $1 in
       dump)
         if [[ $3 != src/app/etc/env.php.template ]]; then cp "/app/$3" app/etc/env.php.template; fi
-        m2t-graphql render-test-env
+        php /m2t/bin/m2t-render-env.php e2e app/etc/env.php.template app/etc/env.php
         configure configure
         m2t_phase_sql <"/app/$2"
         magento app:config:import

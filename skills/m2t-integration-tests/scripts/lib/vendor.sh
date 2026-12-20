@@ -156,14 +156,14 @@ m2t_ensure_dependencies() {
 m2t_ensure_vendor() {
   local scope=${M2T_SCOPE:-integration} job=''
   [[ $scope != graphql && $scope != e2e ]] || job=${M2T_SANDBOX_ID:-}
-  m2t_ensure_dependencies "$1" src "$scope" "$job"
+  m2t_ensure_dependencies "$1" "$M2T_MAGENTO_ROOT" "$scope" "$job"
 }
 
 m2t_dependency_observed_identity() {
   local value
   value=$(python3 -I "$M2T_HOME/lib/dependency_store.py" verify \
     --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \
-    --root "$M2T_WORKTREE" --directory src --image "$M2T_RUNNER_IMAGE_ID" \
+    --root "$M2T_WORKTREE" --directory "$M2T_MAGENTO_ROOT" --image "$M2T_RUNNER_IMAGE_ID" \
     --scope integration --expected-key "$M2T_VENDOR_KEY") || return "$?"
   printf '%s' "$value" | sha256sum | cut -d' ' -f1
 }

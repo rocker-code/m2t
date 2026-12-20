@@ -77,22 +77,59 @@ setup() {
   [[ $F_IDENTITY == dirty && $F_FINGERPRINT != "$first" ]]
 }
 
+@test "root and nested layouts fingerprint only delivered inputs for each scope" {
+  for root in . shop/web; do
+    wt=$BATS_TEST_TMPDIR/layout-${root##*/}
+    app=$wt/$root
+    make_application "$app"
+    mkdir -p "$app/app/etc" "$app/app/code/Magento" "$wt/.m2t/templates" "$wt/fixtures"
+    printf '{"version":1,"magento_root":"%s","graphql":{"dump":"fixtures/demo.sql"}}' "$root" >"$wt/.m2t/config.json"
+    echo dump >"$wt/fixtures/demo.sql"
+    echo template >"$wt/.m2t/templates/env.php.template"
+    git init -q "$wt"
+    git -C "$wt" add .
+    git -C "$wt" -c user.name=Test -c user.email=test@example.invalid commit -qm layout
+    M2T_WORKTREE_ARG=$wt
+    m2t_select_worktree required
+    R[kind]=integration
+    m2t_run_fingerprint_capture "$wt"
+    first=$F_FINGERPRINT
+    echo change >>"$wt/fixtures/demo.sql"
+    echo change >>"$wt/.m2t/templates/env.php.template"
+    echo module >"$app/app/code/Magento/Test.php"
+    echo runtime >"$app/app/etc/env.php"
+    chmod 000 "$app/app/etc/env.php"
+    m2t_run_fingerprint_capture "$wt"
+    [[ $F_IDENTITY == clean && $F_FINGERPRINT == "$first" ]]
+    R[kind]=graphql
+    m2t_run_fingerprint_capture "$wt"
+    [[ $F_IDENTITY == dirty ]]
+    for input in "$app/app/code/Magento/Test.php" "$wt/.m2t/config.json" "$wt/fixtures/demo.sql" \
+        "$wt/.m2t/templates/env.php.template" "$app/app/etc/config.php"; do
+      first=$F_FINGERPRINT
+      echo ' ' >>"$input"
+      m2t_run_fingerprint_capture "$wt"
+      [[ $F_IDENTITY == dirty && $F_FINGERPRINT != "$first" ]]
+    done
+  done
+}
+
 @test "ignored copied input yields unavailable without revealing its name" {
   printf 'private-input\nsrc/auth.json\n' >"$M2T_WORKTREE/.git/info/exclude"
   printf runtime >"$M2T_WORKTREE/src/auth.json"
   m2t_run_fingerprint_capture "$M2T_WORKTREE"
   [[ $F_IDENTITY == clean ]]
-  printf sensitive >"$M2T_WORKTREE/private-input"
+  printf sensitive >"$M2T_WORKTREE/src/private-input"
   m2t_run_fingerprint_capture "$M2T_WORKTREE"
   [[ $F_IDENTITY == unavailable && $F_REASON == ignored-copied-input && -z $F_FINGERPRINT ]]
 }
 
 @test "only exact new declared output is excluded and existing inputs remain monitored" {
   R[worktree]=$M2T_WORKTREE
-  m2t_run_output_scope "$M2T_WORKTREE/report.tsv" "$M2T_WORKTREE/src/composer.json"
+  m2t_run_output_scope "$M2T_WORKTREE/src/report.tsv" "$M2T_WORKTREE/src/composer.json"
   m2t_run_identity_update before
   first=${R[fingerprint]}
-  printf result >"$M2T_WORKTREE/report.tsv"
+  printf result >"$M2T_WORKTREE/src/report.tsv"
   m2t_run_identity_update snapshot
   [[ ${R[identity]} == clean && ${R[fingerprint_after_snapshot]} == "$first" ]]
   printf changed >"$M2T_WORKTREE/src/composer.json"
@@ -244,24 +281,24 @@ SH
   git -C "$M2T_WORKTREE" mv src/composer.lock src/renamed.lock
   m2t_run_fingerprint_capture "$M2T_WORKTREE"
   [[ $F_IDENTITY == dirty && $F_FINGERPRINT != "$first" ]]
-  printf original >"$M2T_WORKTREE/existing.tsv"
+  printf original >"$M2T_WORKTREE/src/existing.tsv"
   R[worktree]=$M2T_WORKTREE
-  m2t_run_output_scope "$M2T_WORKTREE/existing.tsv"
+  m2t_run_output_scope "$M2T_WORKTREE/src/existing.tsv"
   [[ -z ${R[output_hex]} ]]
   m2t_run_identity_update before
-  printf modified >"$M2T_WORKTREE/existing.tsv"
+  printf modified >"$M2T_WORKTREE/src/existing.tsv"
   m2t_run_identity_update after
   [[ ${R[identity]} == ambiguous ]]
 }
 
 @test "existing ignored output remains unavailable and missing Git does not fail the command" {
   printf existing.tsv >"$M2T_WORKTREE/.git/info/exclude"
-  printf private >"$M2T_WORKTREE/existing.tsv"
+  printf private >"$M2T_WORKTREE/src/existing.tsv"
   R[worktree]=$M2T_WORKTREE
-  m2t_run_output_scope "$M2T_WORKTREE/existing.tsv"
+  m2t_run_output_scope "$M2T_WORKTREE/src/existing.tsv"
   [[ -z ${R[output_hex]} ]]
   m2t_run_identity_update before
-  printf modified >"$M2T_WORKTREE/existing.tsv"
+  printf modified >"$M2T_WORKTREE/src/existing.tsv"
   m2t_run_identity_update after
   [[ ${R[identity]} == unavailable && -z ${R[fingerprint]} ]]
   mkdir "$BATS_TEST_TMPDIR/not-git"
@@ -305,11 +342,11 @@ publication_race() {
   id=run-20261107T040000Z-1234abcd
   dir=$(m2t_run_root)/$id
   mkdir -p "$dir"
-  m2t_run_init_record "$id" integration '' '' '' "$M2T_WORKTREE/report.tsv" Test.php
+  m2t_run_init_record "$id" integration '' '' '' "$M2T_WORKTREE/src/report.tsv" Test.php
   expected=${R[fingerprint]}
   R[artifacts]=$(m2t_run_artifacts "$dir")
   m2t_run_publish "$dir"
-  printf report >"$M2T_WORKTREE/report.tsv"
+  printf report >"$M2T_WORKTREE/src/report.tsv"
   M2T_WORKTREE_ARG=$M2T_WORKTREE
   run m2t_cmd_runs fingerprint --run "$id"
   [[ $status == 0 && $output == "$expected" ]]

@@ -186,13 +186,14 @@ def main():
     parser.add_argument("action", choices=("begin", "finish", "recover", "idle"))
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--worktree", required=True)
+    parser.add_argument("--composer-dir")
     parser.add_argument("--infrastructure", type=Path, required=True)
     parser.add_argument("--invocation")
     parser.add_argument("--image")
     parser.add_argument("--status", type=int)
     args = parser.parse_args()
     try:
-        expected = identity(args.worktree, "integration", "", "src")
+        expected = identity(args.worktree, "integration", "", args.composer_dir)
         path = args.state / "environments-v2" / expected["name"]
         infrastructure = json.loads(db.read_private(args.infrastructure))
         journal = path / "database-operation.json"

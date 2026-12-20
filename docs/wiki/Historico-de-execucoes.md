@@ -26,6 +26,8 @@ declarar uma execução sem log completo como validada.
 m2t test --tag issue=12 --tag workflow_run=wf-example app/code/Vendor/Module/Test/Integration
 m2t runs --json --tag issue=12
 m2t runs show run-20261107T040000Z-1234abcd --json
+# Substitua o ID pelo anunciado. Em novos registros GraphQL, confira
+# selection.config (por padrão phpunit-m2t-graphql.xml.dist) e selection.adapter (null).
 m2t runs fingerprint --json
 m2t runs fingerprint --run run-20261107T040000Z-1234abcd
 m2t runs export run-20261107T040000Z-1234abcd /caminho/novo-bundle

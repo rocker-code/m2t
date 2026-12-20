@@ -61,12 +61,13 @@ def assert_quiet(expected):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--worktree", required=True)
+    parser.add_argument("--composer-dir")
     parser.add_argument("--scope", required=True)
     parser.add_argument("--job", default="")
     parser.add_argument("--idle", action="store_true")
     args = parser.parse_args()
     try:
-        expected = identity(args.worktree, args.scope, args.job)
+        expected = identity(args.worktree, args.scope, args.job, args.composer_dir)
         assert_quiet(expected) if args.idle else verify(expected)
     except ReadinessError:
         print("m2t: runner PHP/helper readiness failed or timed out; preserve runtime", file=sys.stderr)

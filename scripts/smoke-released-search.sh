@@ -7,7 +7,7 @@ fixture=$(realpath -- "${1:?fixture checkout required}")
 revision=${RELEASE_REVISION:?}
 runner=${RELEASE_RUNNER:?}
 search=${RELEASE_SEARCH:?}
-fixture_revision=4262823d4b9887d59a69fcae0de34fdaa92cf97c
+fixture_revision=${M2T_FIXTURE_REVISION:?authorized initialized fixture SHA required}
 test_path=dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php
 sandbox="release-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
 
@@ -17,13 +17,7 @@ fail() {
 }
 
 [[ $(git -C "$root" rev-parse HEAD 2>/dev/null) == "$revision" ]] || fail 'release checkout revision mismatch'
-[[ $(git -C "$fixture" rev-parse HEAD 2>/dev/null) == "$fixture_revision" ]] || fail 'fixture revision mismatch'
-fixture_status=$(git -C "$fixture" status --short --untracked-files=all 2>/dev/null) || fail 'cannot check fixture cleanliness'
-[[ -z $fixture_status ]] || fail 'fixture checkout is dirty'
-[[ -s $fixture/docker/db/dump.sql &&
-   -s $fixture/src/app/etc/env.php.template &&
-   -s $fixture/src/composer.lock &&
-   -s $fixture/src/$test_path ]] || fail 'required fixture inputs are missing'
+config=$(python3 -IB "$root/scripts/verify-consumer-search.py" fixture "$fixture" "$fixture_revision" "$test_path")
 [[ $(docker version --format '{{.Server.Os}}/{{.Server.Arch}}' 2>/dev/null) =~ ^linux/(amd64|x86_64)$ ]] \
     || fail 'Docker server is unavailable or is not Linux amd64'
 for ref in "$runner" "$search"; do
@@ -67,11 +61,13 @@ sys.exit((manifest["revision"], manifest["image"], manifest["search"]["image"]) 
 mkdir -p "$root/consumer-evidence"
 cd "$home"  # Keep the installed entrypoint independent of the release checkout.
 m2t="$home/.local/bin/m2t"
-"$m2t" --worktree "$fixture" graphql --adapter rancho --sandbox-id "$sandbox" --tag "workflow_run=$sandbox" \
+"$m2t" --worktree "$fixture" graphql --sandbox-id "$sandbox" --tag "workflow_run=$sandbox" \
     --junit "$home/native.xml" --timings "$home/phases.tsv" "$test_path" --filter testSearch \
     || fail 'installed CLI GraphQL search failed' "$?"
+[[ $(python3 -IB "$root/scripts/verify-consumer-search.py" fixture "$fixture" "$fixture_revision" "$test_path") == "$config" ]] \
+    || fail 'fixture changed during proof'
 proof=$(python3 "$root/scripts/verify-consumer-search.py" "$m2t" "$home/native.xml" \
-    "$revision" "$runner" "$search" "$fixture" "$fixture_revision" "$sandbox" "$test_path")
+    "$revision" "$runner" "$search" "$fixture" "$fixture_revision" "$sandbox" "$test_path" "$config")
 printf '%s\n' "$proof" >"$root/consumer-evidence/proof.json" || fail 'cannot write consumer proof'
 [[ -s $home/phases.tsv ]] || fail 'GraphQL timings were not exported'
 cp "$home/phases.tsv" "$root/consumer-evidence/phases.tsv" 2>/dev/null || fail 'cannot copy GraphQL timings'

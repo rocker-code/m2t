@@ -129,6 +129,7 @@ PY
 }
 
 @test "cached integration still records failed run before any image, cache or Docker preparation" {
+  make_initialized_worktree "$BATS_TEST_TMPDIR/a"
   rm "$HOME/.composer/auth.json"
   export COMPOSER_AUTH='SENTINEL_LEGACY'
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/a" test app/code/Fixture/Test.php

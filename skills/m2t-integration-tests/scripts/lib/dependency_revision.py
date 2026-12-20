@@ -15,6 +15,7 @@ import sys
 
 sys.dont_write_bytecode = True
 from environment import digest
+from project import application
 
 
 FORMAT = 2
@@ -69,8 +70,13 @@ def excluded(root, composer, path):
         return True
     if relative.as_posix() in (".env", "auth.json"):
         return True
-    if path.is_relative_to(composer) and path.relative_to(composer).as_posix() in RUNTIME_FILES:
-        return True
+    # Other Magento roots also have runtime files. Identically named files
+    # inside ordinary Composer packages remain versioned inputs.
+    for name in RUNTIME_FILES | {"dev/tests/integration/tmp"}:
+        if relative.name == name.rsplit("/", 1)[-1] and relative.match(name):
+            base = path.parents[len(Path(name).parts) - 1]
+            if base == composer or application(base):
+                return True
     return False
 
 

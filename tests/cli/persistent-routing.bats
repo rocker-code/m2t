@@ -8,9 +8,9 @@ setup() {
   load_libs
   stub_search_coordinator
   export PYTHONDONTWRITEBYTECODE=1
-  make_worktree "$BATS_TEST_TMPDIR/wt"
-  M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
-  M2T_INSTANCE=$(m2t_instance_name "$M2T_WORKTREE")
+  make_initialized_worktree "$BATS_TEST_TMPDIR/wt"
+  M2T_WORKTREE_ARG=$BATS_TEST_TMPDIR/wt
+  m2t_select_worktree
   M2T_TMP=$BATS_TEST_TMPDIR
 }
 

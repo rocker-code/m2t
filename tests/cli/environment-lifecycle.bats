@@ -7,6 +7,31 @@ setup() {
   load_libs
 }
 
+@test "scoped recovery selects only the nested project and job with missing test inputs" {
+  wt=$BATS_TEST_TMPDIR/repo
+  git init -q "$wt"
+  make_application "$wt/site/backend/magento"
+  mkdir -p "$wt/site/.m2t"
+  echo '{"version":1,"magento_root":"backend/magento"}' >"$wt/site/.m2t/config.json"
+  stub_docker 'exit 0'
+  cd "$wt/site/backend/magento/app/code"
+  [ "$(m2t_lifecycle_root)" = "$wt/site" ]
+  for job in review neighbor; do
+    m2t_lock_environment graphql "$wt/site" "$job" 1 backend/magento
+    m2t_unlock_environment
+  done
+  run -0 "$M2T_BIN" down --scope graphql --sandbox-id review --dry-run
+  [[ "$output" == *"worktree \"$wt/site\""*'scope=graphql job=review'* ]]
+  [[ "$output" != *neighbor* ]]
+  m2t_lock_environment graphql "$wt/site" review 1 backend/magento
+  run -73 "$M2T_BIN" reset --scope graphql --sandbox-id review
+  m2t_unlock_environment
+  run -0 "$M2T_BIN" --worktree "$wt/site" reset --scope graphql --sandbox-id review
+  m2t_environment verify graphql "$wt/site" neighbor backend/magento >/dev/null
+  run -0 "$M2T_BIN" down --scope graphql --sandbox-id review --dry-run
+  [[ "$output" != *'job=review'* ]]
+}
+
 @test "live E2E relay blocks generic removal between requests, including orphan GC" {
   python3 -B - "$M2T_SCRIPTS/lib" "$BATS_TEST_TMPDIR" <<'PY'
 import sys

@@ -1,41 +1,37 @@
 #!/usr/bin/env bash
-# Fingerprint classification using read-only overlays; never edits the pinned worktree.
+# Classify edits against the actual phase inventory, using only disposable files.
 set -euo pipefail
 image=${1:?pass the candidate image}
-worktree=${2:?pass the pinned Rancho test worktree}
 tmp=$(mktemp -d /tmp/opencode/m2t-graphql-inputs.XXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
-chmod 0755 "$tmp"
-
+module=$tmp/shop/app/code/Sample/Example
+mkdir -p "$module"/{etc,Test,Setup/Patch/Data} "$tmp/shop/bin" "$tmp/db" "$tmp/shop/dev/tests/api-functional/config"
+touch "$tmp/shop/bin/magento" "$tmp/shop/app/bootstrap.php"
+echo '{}' >"$tmp/shop/composer.json"
+echo '<?php return [];' >"$tmp/shop/dev/tests/api-functional/config/install-config-mysql.php.dist"
+echo '<phpunit/>' >"$tmp/shop/dev/tests/api-functional/phpunit_graphql.xml.dist"
+echo 'synthetic' >"$tmp/db/dump.sql"
+"$(dirname "$0")/../../bin/m2t" --worktree "$tmp" init --json >/dev/null
+echo '<?php class Business { public function run() {} }' >"$module/Business.php"
+echo '<?php class ExampleTest {}' >"$module/Test/ExampleTest.php"
+echo '<config/>' >"$module/etc/di.xml"
+echo '<?php class Patch {}' >"$module/Setup/Patch/Data/Patch.php"
 fingerprint() {
-  local overlay=${1:-} target=${2:-} args=()
-  if [[ -n $overlay ]]; then args+=(-v "$overlay:/app/$target:ro"); fi
-  docker run --rm --network none -v "$worktree:/app:ro" "${args[@]}" \
-    -e M2T_RUNNER_IMAGE_ID=representative-image -e M2T_VENDOR_KEY=representative-vendor \
-    "$image" bash -c '
-      src=/app/src
-      eval "$(sed -n "/^inputs() {$/,/^}$/p" /m2t/bin/m2t-graphql)"
-      inputs
-    '
+  docker run --rm --network none --user "$(id -u):$(id -g)" -v "$tmp:/fixture:ro" "$image" php -r '
+    require "/m2t/bin/m2t-phase-state.php";
+    echo M2tPhaseState::inventory("/fixture", "graphql", "vendor", "database")["readiness"];
+  '
 }
-
 baseline=$(fingerprint)
-[[ $baseline == "$(fingerprint)" ]] || { echo 'unchanged inputs differ' >&2; exit 1; }
-business=src/app/code/Rancho/Club/Ui/DataProvider/Product/Form/Modifier/GiftCosts.php
-cp -- "$worktree/$business" "$tmp/business.php"
-printf '\n// test-only edit\n' >>"$tmp/business.php"
-[[ $baseline == "$(fingerprint "$tmp/business.php" "$business")" ]] \
-  || { echo 'business PHP incorrectly invalidated installation' >&2; exit 1; }
-testpath=src/app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
-cp -- "$worktree/$testpath" "$tmp/test.php"
-printf '\n// test-only edit\n' >>"$tmp/test.php"
-[[ $baseline == "$(fingerprint "$tmp/test.php" "$testpath")" ]] \
-  || { echo 'test PHP incorrectly invalidated installation' >&2; exit 1; }
-for target in src/app/code/Rancho/Club/etc/di.xml \
-  src/app/code/Rancho/Club/Setup/Patch/Data/CreateGiftProductAttributes.php; do
-  cp -- "$worktree/$target" "$tmp/install-input"
-  printf '\n<!-- changed input -->\n' >>"$tmp/install-input"
-  [[ $baseline != "$(fingerprint "$tmp/install-input" "$target")" ]] \
-    || { echo "installation edit missed: $target" >&2; exit 1; }
+[[ $baseline =~ ^[a-f0-9]{64}$ && $baseline == "$(fingerprint)" ]]
+for file in Business.php Test/ExampleTest.php; do
+  echo '// body edit' >>"$module/$file"
+  [[ $baseline == "$(fingerprint)" ]]
+done
+for file in etc/di.xml Setup/Patch/Data/Patch.php; do
+  echo ' ' >>"$module/$file"
+  changed=$(fingerprint)
+  [[ $baseline != "$changed" ]]
+  baseline=$changed
 done
 echo 'GraphQL fingerprint classification passed (unchanged, business/test, DI, patch)'

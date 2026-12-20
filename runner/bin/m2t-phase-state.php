@@ -227,13 +227,37 @@ final class M2tPhaseState
         if (!in_array($scope, ['integration', 'graphql'], true)) {
             throw new RuntimeException('invalid application phase scope');
         }
+        $snapshot = $root === '/app';
+        $settings = $snapshot ? "$root/.m2t-project/config.json" : "$root/.m2t/config.json";
+        $config = [];
+        if ($snapshot || $root === '/src' || is_file($settings)) {
+            if (realpath($settings) !== $settings || !is_file($settings) || filesize($settings) > 65536) {
+                throw new RuntimeException('project phase settings unavailable');
+            }
+            $config = json_decode(file_get_contents($settings), true, flags: JSON_THROW_ON_ERROR);
+            if ($root === '/src' && hash_file('sha256', $settings) !== hash_file('sha256', '/app/.m2t-project/config.json')) {
+                throw new RuntimeException('project settings changed during preparation');
+            }
+        }
+        $selected = implode('/', array_filter(explode('/', $config['magento_root'] ?? 'src'),
+            static fn ($part) => $part !== '' && $part !== '.'));
+        if ($selected === '') {
+            $selected = '.';
+        }
+        $directory = $snapshot ? 'src' : $selected;
+        $application = $directory === '.' ? $root : "$root/$directory";
+        if (realpath($application) !== $application) {
+            throw new RuntimeException('unsafe application phase directory');
+        }
         $files = [];
-        $excluded = static fn (string $path): bool => (bool) preg_match(
+        $excluded = static fn (string $path): bool => ($scope === 'integration' && $path === 'src/app/code/Magento')
+            || (bool) preg_match(
             '~(?:^|/)(?:Test|tests|Fixtures?|vendor|generated|var|\.git)(?:/|$)~', $path
         ) || in_array(basename($path), ['env.php', 'auth.json', '.env'], true);
-        $visit = function (string $directory, string $logical, array $ancestors) use (&$visit, &$files, $root, $excluded): void {
+        $visit = function (string $directory, string $logical, array $ancestors) use (&$visit, &$files, $root, $application, $excluded): void {
             $real = realpath($directory);
-            if ($real === false || !str_starts_with($real, "$root/") || in_array($real, $ancestors, true)) {
+            $base = str_starts_with($logical, 'src/') ? $application : $root;
+            if ($real === false || !str_starts_with($real, "$base/") || in_array($real, $ancestors, true)) {
                 throw new RuntimeException("unsafe/cyclic phase input directory: $logical");
             }
             $ancestors[] = $real;
@@ -251,8 +275,8 @@ final class M2tPhaseState
                 }
                 $source = "$directory/$name";
                 $resolved = realpath($source);
-                if ($resolved === false || !str_starts_with($resolved, "$root/")
-                    || $excluded(substr($resolved, strlen($root) + 1))) {
+                if ($resolved === false || !str_starts_with($resolved, "$base/")
+                    || $excluded('src/' . substr($resolved, strlen($base) + 1))) {
                     throw new RuntimeException("phase input escapes/exposes excluded state: $path");
                 }
                 if (is_dir($source)) {
@@ -264,25 +288,39 @@ final class M2tPhaseState
                 }
             }
         };
-        foreach (['src/app/code', 'src/app/etc', 'src/setup', 'docker/db'] as $relative) {
-            $directory = "$root/$relative";
+        foreach (['src/app/code', 'src/app/etc', 'src/setup'] as $relative) {
+            $directory = $application . substr($relative, 3);
             if (!is_dir($directory)) {
                 continue;
             }
             $visit($directory, $relative, []);
         }
         $installTemplate = $scope === 'graphql'
-            ? 'src/dev/tests/api-functional/config/install-config-mysql.php.dist'
-            : 'src/dev/tests/integration/etc/install-config-mysql.php.dist';
-        if (file_exists("$root/$installTemplate") || is_link("$root/$installTemplate")) {
-            $resolved = realpath("$root/$installTemplate");
-            if ($resolved === false || !str_starts_with($resolved, "$root/") || !is_file($resolved)) {
+            ? 'src/dev/tests/api-functional/' . ($config['graphql']['install_config'] ?? 'config/install-config-m2t-mysql.php.dist')
+            : 'src/dev/tests/integration/' . ($config['integration']['install_config'] ?? 'etc/install-config-m2t-mysql.php.dist');
+        $source = $application . substr($installTemplate, 3);
+        if ($config || file_exists($source) || is_link($source)) {
+            $resolved = realpath($source);
+            if ($resolved !== $source || !is_file($resolved)) {
                 throw new RuntimeException("phase input escapes snapshot: $installTemplate");
             }
             $files[$installTemplate] = $resolved;
         }
         ksort($files, SORT_STRING);
         $setup = $di = $baseline = [];
+        if ($scope === 'graphql') {
+            $baseline['endpoint'] = 'http://m2t.test:8080/';
+            foreach (['dump' => ['db/dump.sql', 'dump.sql'],
+                      'env_template' => ['.m2t/templates/env.php.template', 'env.php.template']] as $field => [$default, $private]) {
+                $selectedPath = $config['graphql'][$field] ?? $default;
+                $file = $snapshot ? "$root/.m2t-project/$private" : "$root/$selectedPath";
+                if (realpath($file) !== $file || !is_file($file) || !filesize($file)
+                    || ($hash = hash_file('sha256', $file)) === false) {
+                    throw new RuntimeException("invalid GraphQL phase input: $field");
+                }
+                $baseline[$field] = [$selectedPath, $hash];
+            }
+        }
         $patches = $vendorInputs['patches'] ?? [];
         $indexers = $vendorInputs['indexers'] ?? [];
         $indexViews = $vendorInputs['index_views'] ?? [];
@@ -294,8 +332,7 @@ final class M2tPhaseState
             $isSetup = $isSetup || ($scope === 'integration' && $path === $installTemplate);
             $isDi = $name === 'di.xml';
             $isIndex = in_array($name, ['indexer.xml', 'mview.xml', 'config.xml', 'search_request.xml'], true);
-            $isBaseline = str_starts_with($path, 'docker/db/') || $name === 'env.php.template'
-                || ($scope === 'graphql' && $path === $installTemplate);
+            $isBaseline = $scope === 'graphql' && $path === $installTemplate;
             $isClass = str_starts_with($path, 'src/app/code/') && str_ends_with($path, '.php');
             if (!$isSetup && !$isDi && !$isIndex && !$isBaseline && !$isClass) {
                 continue;
@@ -354,7 +391,7 @@ final class M2tPhaseState
                 }
             }
         }
-        $identity = ['version' => 2, 'scope' => $scope, 'database' => $database];
+        $identity = ['version' => 2, 'scope' => $scope, 'database' => $database, 'application' => $selected];
         $result = [
             'version' => 2, 'scope' => $scope, 'vendor' => $vendor, 'database' => $database,
             'baseline' => self::hash([$identity, $baseline]),

@@ -9,7 +9,9 @@ setup() {
   source "$M2T_SCRIPTS/lib/batch_manifest.sh"
   source "$M2T_SCRIPTS/lib/cmd_batch.sh"
   M2T_WORKTREE=$BATS_TEST_TMPDIR/project
-  make_worktree "$M2T_WORKTREE"
+  make_initialized_worktree "$M2T_WORKTREE"
+  M2T_WORKTREE_ARG=$M2T_WORKTREE
+  m2t_select_worktree required
   touch "$M2T_WORKTREE/src/dev/tests/integration/phpunit.xml.dist"
   mkdir -p "$M2T_WORKTREE/src/tests"
   touch "$M2T_WORKTREE/src/tests/A Test.php" "$M2T_WORKTREE/src/tests/BTest.php"
@@ -41,7 +43,7 @@ teardown() {
   m2t_batch_manifest "$manifest"
   [ "${B_SELECTED[0]}" = 'tests/A Test.php' ]
   [ "${B_IDS[*]}" = 'first second' ]
-  [ "$B_CONFIG" = phpunit.xml.dist ]
+  [ "$B_CONFIG" = phpunit-m2t.xml.dist ]
   [ "${#B_SELECTION_DIGEST}" = 64 ]
   printf '%s\n' "$B_SELECTION" >"$BATS_TEST_TMPDIR/selection.json"
   m2t_json_read "$BATS_TEST_TMPDIR/selection.json"
@@ -102,7 +104,7 @@ teardown() {
   mkdir -p "${sentinel%/*}"
   printf 'synthetic runtime sentinel\n' >"$sentinel"
   sed 's@"groups":@"config":"etc/install-config-mysql.php","groups":@' "$manifest" >"$manifest.config"
-  m2t_run_excluded "src/dev/tests/integration/$config"
+  m2t_run_runtime_path "dev/tests/integration/$config"
   sha256sum() {
     if [[ /proc/self/fd/0 -ef $sentinel ]]; then
       touch "$hash_read"
@@ -131,6 +133,14 @@ teardown() {
   local expected
   expected=$(sha256sum <"$M2T_WORKTREE/src/dev/tests/integration/$config")
   [ "$B_CONFIG_DIGEST" = "${expected%% *}" ]
+}
+
+@test "manifest rejects credential paths even with XML extensions before Docker" {
+  touch "$M2T_WORKTREE/src/dev/tests/integration/.env.xml"
+  sed 's@"groups":@"config":".env.xml","groups":@' "$manifest" >"$manifest.unsafe"
+  run -64 "$M2T_BIN" --worktree "$M2T_WORKTREE" test --manifest "$manifest.unsafe"
+  [[ "$output" == *invalid_manifest* ]]
+  [ ! -e "$DOCKER_LOG" ]
 }
 
 @test "manifest options preserve exact regex and repeatable group order" {
@@ -222,6 +232,39 @@ supervisor_setup() {
   }
 }
 
+@test "help selections and documented manifest resolve the initialized application and suite derivatives" {
+  supervisor_setup
+  cd "$M2T_WORKTREE"
+  mv src shop
+  make_application src
+  echo '{"version":1,"magento_root":"shop"}' >.m2t/config.json
+  mkdir -p shop/app/code/Vendor/Module/Test/{Unit,Integration}
+  sed -n '/^```json$/,/^```$/p' /code/skills/m2t-integration-tests/batches.md | sed '1d;$d' >manifest.json
+  "$M2T_BIN" help >"$BATS_TEST_TMPDIR/help"
+  for example in 'unit app/code/Vendor/Module/Test/Unit --filter testMethod' \
+    'test app/code/Vendor/Module/Test/Integration' 'test --manifest manifest.json'; do
+    grep -Fx "  m2t $example" "$BATS_TEST_TMPDIR/help"
+  done
+  # Exercise the real command paths up to vendor admission without starting services.
+  m2t_vendor_preflight() {
+    [ "$M2T_MAGENTO_ROOT" = shop ] || exit 1
+    case $M2T_SCOPE in
+      unit) [ "$M2T_UNIT_XML" = phpunit-m2t.xml.dist ] && [ -d shop/app/code/Vendor/Module/Test/Unit ] || exit 1 ;;
+      integration) [ "$M2T_INTEGRATION_XML" = phpunit-m2t.xml.dist ] && [ -d shop/app/code/Vendor/Module/Test/Integration ] || exit 1 ;;
+    esac
+    exit 70
+  }
+  run -70 m2t_cmd_unit app/code/Vendor/Module/Test/Unit --filter testMethod
+  unset -f m2t_test_single
+  source "$M2T_SCRIPTS/lib/cmd_test.sh"
+  run -70 m2t_cmd_test app/code/Vendor/Module/Test/Integration
+  m2t_select_worktree required
+  m2t_batch_manifest manifest.json
+  [ "$B_APPLICATION" = "$M2T_WORKTREE/shop" ]
+  [ "$B_CONFIG" = phpunit-m2t.xml.dist ]
+  [ "${B_OPTIONS[*]}" = '--filter testA|testB' ]
+}
+
 @test "resume rejects changed identity before a child and preserves previous attempt bytes" {
   supervisor_setup
   FAKE_CHILD_EXIT=76
@@ -236,6 +279,31 @@ supervisor_setup() {
   [ "$status" = 78 ]
   [ "$(grep -c child- "$DOCKER_LOG")" = "$count" ]
   [ "$(sha256sum "$dir/batch.json" "$dir/attempts/1/batch.json" "$dir/SHA256SUMS")" = "$original" ]
+}
+
+@test "nested selection preserves filters and overrides; changed project cannot resume or replace evidence" {
+  supervisor_setup
+  mkdir "$M2T_WORKTREE/backend"
+  cp -r "$M2T_WORKTREE/src" "$M2T_WORKTREE/backend/shop"
+  suite=$M2T_WORKTREE/backend/shop/dev/tests/integration
+  echo '<phpunit/>' >"$suite/review.xml"
+  echo '<phpunit/>' >"$suite/override.xml"
+  echo '{"version":1,"magento_root":"backend/shop","integration":{"phpunit":"review.xml"}}' >"$M2T_WORKTREE/.m2t/config.json"
+  m2t_select_worktree required
+  m2t_batch_manifest "$manifest"
+  [ "$B_CONFIG" = review.xml ]
+  sed 's@"groups":@"config":"override.xml","phpunit":{"filter":"a .* method"},"groups":@' "$manifest" >"$manifest.override"
+  run -0 m2t_cmd_batch --manifest "$manifest.override"
+  [ "$(grep -c -- '--config override.xml .*--filter a .* method' "$DOCKER_LOG")" = 2 ]
+  dir=$(find "$(m2t_batch_root)" -mindepth 1 -maxdepth 1 -type d)
+  original=$(sha256sum "$dir/batch.json" "$dir/attempts/1/batch.json" "$dir/SHA256SUMS")
+  for root in src backend/shop; do
+    printf '{"version":1,"magento_root":"%s"}\n' "$root" >"$M2T_WORKTREE/.m2t/config.json"
+    run -78 m2t_cmd_batch --manifest "$manifest.override" --resume "${dir##*/}"
+    [[ $output == *'project settings changed'* ]]
+    [ "$(grep -c child- "$DOCKER_LOG")" = 2 ]
+    [ "$(sha256sum "$dir/batch.json" "$dir/attempts/1/batch.json" "$dir/SHA256SUMS")" = "$original" ]
+  done
 }
 
 @test "completed resume verifies and is a no-op without creating another attempt" {

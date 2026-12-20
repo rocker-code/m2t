@@ -49,7 +49,7 @@ def main():
         retained.mkdir(parents=True)
         (retained / "output.log").write_text("keep evidence\n")
         env = dict(os.environ, XDG_STATE_HOME=str(base / "state"),
-                   M2T_RUNNER_IMAGE=os.environ.get("M2T_TEST_RUNNER_IMAGE", "m2t-runner:issue45-hygiene-fix"))
+                   M2T_RUNNER_IMAGE=os.environ.get("M2T_TEST_RUNNER_IMAGE", "m2t-runner:dev"))
 
         def invoke(*args, wanted=0):
             result = subprocess.run(

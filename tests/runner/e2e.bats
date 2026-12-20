@@ -1,5 +1,17 @@
 #!/usr/bin/env bats
 
+@test "E2E dump rendering uses its independent placeholder and original domain" {
+  cd "$BATS_TEST_TMPDIR"
+  mkdir .m2t
+  echo invalid >.m2t/config.json
+  sed 's/@TEST_KEY@/${MAGENTO_CRYPT_KEY}/' /code/skills/m2t-integration-tests/scripts/templates/env.php.template >fixture.php
+  M2T_DB_HOST=db M2T_DB_NAME=owned M2T_DB_USER=fixture M2T_DB_PASSWORD=test \
+    php /m2t/bin/m2t-render-env.php e2e fixture.php rendered.php
+  php -r '$e=require "rendered.php"; exit((int)($e["downloadable_domains"]!==["magento.test"] ||
+    !str_starts_with($e["crypt"]["key"],"base64:") || $e["db"]["connection"]["default"]["dbname"]!=="owned"));'
+  [ "$(stat -c %a rendered.php)" = 600 ]
+}
+
 @test "E2E baseline attests SQL and search and rejects changed proof before restore" {
   state=$BATS_TEST_TMPDIR/state
   mkdir -m 700 "$state"
