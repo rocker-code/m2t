@@ -1,6 +1,5 @@
-# m2t runner: PHP 8.4 CLI with the extensions the Rancho integration suite uses in CI
-# (.github/workflows/heavy-tests.yml), Composer 2, the MariaDB client and rsync for the
-# per-run worktree snapshot (design.md Decision 4).
+# m2t runner: PHP 8.4 CLI with Magento extensions, Composer 2, the MariaDB
+# client and rsync for the per-run worktree snapshot.
 FROM php:8.4-cli-bookworm
 
 COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/

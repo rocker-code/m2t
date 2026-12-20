@@ -13,7 +13,7 @@ class WorkflowAuthTest(unittest.TestCase):
         for name, run_names in (
             ("benchmark.yml", ("Measure first and repeated execution",)),
             ("e2e-consumer-example.yml", ("Run independent client",)),
-            ("graphql-consumer-example.yml", ("Run real GraphQL test", "Repeat the identical test")),
+            ("graphql-consumer-example.yml", ("Verify cold and warm GraphQL runs",)),
         ):
             with self.subTest(workflow=name):
                 content = (ROOT / ".github/workflows" / name).read_text()
@@ -29,6 +29,11 @@ class WorkflowAuthTest(unittest.TestCase):
                 self.assertEqual(steps[-1], cleanup)
                 for run_name in run_names:
                     run = next(s for s in steps if s.startswith(run_name))
+                    if name == "graphql-consumer-example.yml":
+                        self.assertIn("for phase in cold warm; do", run)
+                        self.assertIn('graphql --sandbox-id "$M2T_SANDBOX_ID"', run)
+                        self.assertIn("adapter:null", run)
+                        self.assertIn("config:$config", run)
                     self.assertNotIn("COMPOSER_AUTH", run)
                     self.assertLess(content.index("Prepare private Composer credentials"), content.index(run_name))
 

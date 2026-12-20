@@ -21,7 +21,8 @@ run_fixture() {
     # Generate the real integration prepend, not a copy of its payload guard.
     printf "<?php\n" > app/autoload.php
     printf "<?php\n" > dev/tests/integration/framework/autoload.php
-    printf "<?php return [];\n" > dev/tests/integration/etc/install-config-mysql.php.dist
+    chmod 700 /m2t/etc
+    printf "<?php return [];\n" > dev/tests/integration/etc/install-config-m2t-mysql.php.dist
     m2t-install-config
     php -l /m2t/etc/prepend.php >/dev/null
     status=0
@@ -29,14 +30,18 @@ run_fixture() {
       php -d auto_prepend_file=/m2t/etc/prepend.php vendor/bin/phpunit --no-configuration \
         --log-junit /m2t/out/junit.xml ${FILTER:+--filter "$FILTER"} LiveProgressTest.php || status=$?
     else
-      # Only service boundaries are stubbed; the command, guard and PHPUnit are real.
+      # Stub application/service observations only in this isolated progress fixture.
       # Real Magento restore/guard coverage is a separate consumer sandbox gate.
       mkdir -p /tmp/services /app/src/bin /app/src/dev/tests/api-functional
-      printf "<phpunit/>\n" > dev/tests/api-functional/phpunit-rancho-graphql.xml.dist
+      export M2T_GRAPHQL_XML=phpunit-m2t-graphql.xml.dist M2T_SCOPE=graphql M2T_DEFER_HYGIENE=1
+      printf "<phpunit/>\n" > "dev/tests/api-functional/$M2T_GRAPHQL_XML"
+      php /m2t/bin/m2t-effective-phpunit.php "dev/tests/api-functional/$M2T_GRAPHQL_XML" /m2t/etc/phpunit-functional.xml graphql
       printf "<?php\n" > bin/magento
       printf "fixture baseline\n" > /m2t/state/baseline.sql
       (cd /m2t/state && sha256sum baseline.sql > baseline.sha256)
       printf "%064d\n" 0 > /m2t/state/search.sha256
+      source /m2t/bin/m2t-graphql-baseline.sh
+      m2t_graphql_baseline_manifest "$(cut -d" " -f1 /m2t/state/baseline.sha256)" /m2t/state/search.sha256 >/m2t/state/baseline.attestation
       echo fixture > /m2t/state/inputs
       echo READY > /m2t/state/phase
       printf "#!/bin/bash\ncase \"\$*\" in *information_schema.tables*) echo 101;; *setup_module*) echo 1;; esac\ncat >/dev/null\n" > /tmp/services/mariadb
@@ -45,8 +50,11 @@ run_fixture() {
       printf "#!/bin/bash\necho 200\n" > /tmp/services/curl
       printf "#!/bin/bash\nif [[ \$* == *flushAll* ]]; then exit 0; fi\nexec /usr/local/bin/php \"\$@\"\n" > /tmp/services/php
       chmod +x /tmp/services/*
-      PATH=/tmp/services:$PATH M2T_DB_ROOT_PASSWORD=fixture M2T_DB_PASSWORD=fixture M2T_DB_USER=fixture \
-        m2t-graphql test -- LiveProgressTest.php ${FILTER:+--filter "$FILTER"} || status=$?
+      sed "/^source .*m2t-graphql-phases.sh/a m2t_graphql_verify_application() { return 0; }" \
+        /m2t/bin/m2t-graphql >/tmp/services/progress-graphql
+      chmod +x /tmp/services/progress-graphql
+      PATH=/tmp/services:$PATH M2T_DB_HOST=fixture M2T_DB_NAME=fixture M2T_DB_PASSWORD=fixture M2T_DB_USER=fixture \
+        progress-graphql test -- LiveProgressTest.php ${FILTER:+--filter "$FILTER"} || status=$?
     fi
     cp /m2t/out/junit.xml "/results/'"$name"'-junit.xml"
     exit "$status"

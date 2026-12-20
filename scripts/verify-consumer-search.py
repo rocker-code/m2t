@@ -23,7 +23,34 @@ def read_command(message, *args, timeout=30, decode=str.strip):
         require(False, message)
 
 
-def verify(m2t, report, revision, runner, search, fixture, fixture_revision, sandbox, test_path):
+def fixture_config(fixture, revision, test_path):
+    """Read-only admission, including inputs Git would normally ignore."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/m2t-integration-tests/scripts/lib'))
+    import project
+    root = Path(fixture).resolve(strict=True)
+    git = ('git', '--no-optional-locks', '-C', str(root))
+    require(re.fullmatch('[a-f0-9]{40}', revision)
+            and read_command('cannot check fixture root', *git, 'rev-parse', '--show-toplevel') == str(root)
+            and read_command('cannot check fixture HEAD', *git, 'rev-parse', 'HEAD') == revision,
+            'fixture revision mismatch')
+    require(not read_command('cannot check fixture cleanliness', *git, 'status', '--porcelain',
+                             '--untracked-files=all', '--ignored=matching'), 'fixture checkout is dirty')
+    try:
+        require(project.locate(root) == (root, True), 'fixture requires committed initialization')
+        config = project.resolve(root, True)
+        project.suite_inputs(root, config, 'graphql', '')
+        app = Path(config['magento_root'])
+        inputs = [project.CONFIG, *project.input_paths(config, 'graphql').values(),
+                  str(app / 'composer.lock'), str(app / project.relative(test_path))]
+        require(all(project.present(root, name) for name in inputs), 'missing fixture input')
+        read_command('fixture inputs must be tracked', *git, '--literal-pathspecs',
+                     'ls-files', '--error-unmatch', '--', *inputs)
+        return config['graphql']['phpunit']
+    except (OSError, project.Problem):
+        require(False, 'invalid initialized fixture inputs')
+
+
+def verify(m2t, report, revision, runner, search, fixture, fixture_revision, sandbox, test_path, config):
     runs = read_command('cannot find the GraphQL run', m2t, 'runs', '--json', '--limit', '2',
                         '--tag', f'workflow_run={sandbox}', decode=json.loads)['runs']
     require(len(runs) == 1, 'expected exactly one GraphQL run for this proof')
@@ -41,7 +68,7 @@ def verify(m2t, report, revision, runner, search, fixture, fixture_revision, san
     instance = run['process']['instance']
     require(instance and run['process']['sandbox_id'] == sandbox and run['tags']['workflow_run'] == sandbox,
             'GraphQL run does not match the proof sandbox')
-    require(run['selection']['adapter'] == 'rancho'
+    require(run['selection']['adapter'] is None and run['selection']['config'] == config
             and run['selection']['args'] == [test_path, '--filter', 'testSearch'],
             'GraphQL run does not match the native search selection')
     environment = run['environment']
@@ -91,13 +118,16 @@ def verify(m2t, report, revision, runner, search, fixture, fixture_revision, san
     require(passing, 'native JUnit has no passing search case')
     return {
         'revision': revision, 'runner': runner, 'search': search, 'search_image': image,
-        'fixture': fixture_revision, 'passing_search_cases': passing,
+        'fixture': fixture_revision, 'config': config, 'passing_search_cases': passing,
         'run_id': run_id, 'search_container': cid,
     }
 
 
 if __name__ == '__main__':
     try:
-        print(json.dumps(verify(*sys.argv[1:]), indent=2))
+        if sys.argv[1] == 'fixture':
+            print(fixture_config(*sys.argv[2:]))
+        else:
+            print(json.dumps(verify(*sys.argv[1:]), indent=2))
     except (IndexError, KeyError, TypeError, ValueError):
         require(False, 'GraphQL or Docker evidence has an unexpected format')

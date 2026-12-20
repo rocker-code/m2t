@@ -1,6 +1,16 @@
 # shellcheck shell=bash
 # Worktree resolution, instance naming and host state (design.md Decisions 2 and 3).
 
+# Project discovery is independent of the legacy integration layout guard.
+m2t_project() {
+  local action=$1 start=$PWD
+  shift
+  if [[ ${M2T_WORKTREE_GIVEN:-0} == 1 || -n ${M2T_WORKTREE_ARG:-} ]]; then
+    start=$M2T_WORKTREE_ARG
+  fi
+  python3 -IB "$M2T_HOME/lib/project.py" "$action" "$start" "$@"
+}
+
 # m2t_resolve_worktree [start]: print the canonical path of the nearest ancestor of <start>
 # (default: $PWD) that contains src/composer.json and src/dev/tests/integration.
 m2t_resolve_worktree() {
@@ -51,7 +61,7 @@ m2t_select_graphql_instance() {
   if [[ -n $token && ( ${#token} -gt 128 || ! $token =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ) ]]; then
     m2t_die "$M2T_EX_USAGE" "--sandbox-id must be 1-128 ASCII letters, digits, dots, underscores or dashes (starting with a letter or digit)"
   fi
-  m2t_select_worktree
+  m2t_select_worktree "${@:2}"
   M2T_INSTANCE=$(m2t_graphql_instance_name "$M2T_WORKTREE" "$token")
   M2T_SANDBOX_ID=$token
   export M2T_INSTANCE M2T_SANDBOX_ID
@@ -80,7 +90,22 @@ m2t_environment() {
 
 # Sets M2T_WORKTREE and M2T_INSTANCE for the target worktree (--worktree or $PWD).
 m2t_select_worktree() {
-  M2T_WORKTREE=$(m2t_resolve_worktree "${M2T_WORKTREE_ARG:-$PWD}") || exit
+  local selection
+  selection=$(m2t_project select "${@:2}") || exit
+  if [[ -n $selection ]]; then
+    IFS=$'\t' read -r M2T_WORKTREE M2T_MAGENTO_ROOT M2T_UNIT_XML M2T_INTEGRATION_XML \
+      M2T_INTEGRATION_INSTALL M2T_GRAPHQL_XML M2T_GRAPHQL_INSTALL M2T_GRAPHQL_DUMP \
+      M2T_GRAPHQL_TEMPLATE M2T_CONFIG_DIGEST M2T_SUITE_DIGEST M2T_SNAPSHOT_SKIP <<<"$selection"
+  elif [[ ${1:-} == required ]]; then
+    m2t_die "$M2T_EX_CONFIG" 'project_not_initialized: with permission to create project files, run m2t init --json'
+  else
+    M2T_WORKTREE=$(m2t_resolve_worktree "${M2T_WORKTREE_ARG:-$PWD}") || exit
+    M2T_MAGENTO_ROOT=src
+    M2T_SNAPSHOT_SKIP=
+  fi
+  export M2T_MAGENTO_ROOT M2T_CONFIG_DIGEST M2T_SNAPSHOT_SKIP M2T_GRAPHQL_TEMPLATE M2T_GRAPHQL_DUMP
+  export M2T_UNIT_XML M2T_INTEGRATION_XML M2T_INTEGRATION_INSTALL M2T_SUITE_DIGEST
+  export M2T_GRAPHQL_XML M2T_GRAPHQL_INSTALL
   M2T_INSTANCE=$(m2t_instance_name "$M2T_WORKTREE")
   # Compose interpolates both into compose/instance.yaml.
   export M2T_WORKTREE M2T_INSTANCE
@@ -89,7 +114,14 @@ m2t_select_worktree() {
 # Shared lifecycle selector: follows execution's canonical ancestors and full
 # private custom-root ownership, without manufacturing state during discovery.
 m2t_lifecycle_root() {
-  local explicit=()
+  local explicit=() project
+  if [[ -d ${M2T_WORKTREE_ARG:-$PWD} ]]; then
+    project=$(m2t_project lifecycle) || return "$?"
+    if [[ -n $project ]]; then
+      printf '%s\n' "$project"
+      return
+    fi
+  fi
   [[ -z ${M2T_WORKTREE_ARG:-} ]] || explicit=(--explicit)
   python3 -I "$M2T_HOME/lib/environment.py" resolve \
     --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" \

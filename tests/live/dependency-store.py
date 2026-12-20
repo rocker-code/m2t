@@ -108,6 +108,10 @@ class Plugin implements PluginInterface, EventSubscriberInterface {
         (app / "dev/tests/integration").mkdir(parents=True)
         (app / "dev/tests/unit").mkdir(parents=True)
         (app / "dev/tests/unit/phpunit.xml.dist").write_text("<phpunit/>")
+        (app / "bin").mkdir(exist_ok=True)
+        (app / "bin/magento").touch()
+        (app / "app/bootstrap.php").touch()
+        subprocess.run([ROOT / "bin/m2t", "--worktree", root, "init", "--json"], check=True, capture_output=True)
         (app / "tests").mkdir()
         (app / "tests/Example.php").write_text("<?php // transport selection only")
         output = base / "lock-output"

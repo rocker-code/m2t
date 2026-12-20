@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from composer_credentials import read_fixed
 from database_provision import atomic_json, read_private
 import dependency_revision as dependency
+import project as magento
 from environment import checked_record, digest, identity, private_directory, selection
 import shared_database as shared
 
@@ -95,9 +96,13 @@ def locked(path, shared_lock=False):
         yield
 
 
-def snapshot(root, composer, destination):
+def snapshot(root, composer, destination, config=None):
     """Copy source without opening excluded secrets or following external links."""
     destination.mkdir(mode=0o700)
+    private = set()
+    if config:
+        private = {root / config["graphql"][field] for field in ("dump", "env_template")}
+        private.add(root / ".m2t/e2e")
 
     def copy(source, output):
         try:
@@ -105,7 +110,11 @@ def snapshot(root, composer, destination):
         except OSError as error:
             raise dependency.input_error(root, error) from None
         for child in children:
-            if dependency.excluded(root, composer, child):
+            if child in private or dependency.excluded(root, composer, child):
+                continue
+            if (config and not child.is_symlink() and child.is_dir()
+                    and child != composer and not composer.is_relative_to(child)
+                    and (magento.metadata(child / ".git") or magento.application(child))):
                 continue
             target = output / child.name
             if child.is_symlink():
@@ -297,7 +306,12 @@ class Store:
         try:
             canonical_root, composer = dependency.selected(root, directory)
             copied = staging / "source"
-            snapshot(canonical_root, composer, copied)
+            config = None
+            if expected["identity"]["scope"] in ("unit", "integration", "graphql") and magento.present(canonical_root, magento.CONFIG):
+                config = magento.settings(canonical_root)
+                if canonical_root / config["magento_root"] != composer:
+                    raise ValueError("selected application changed")
+            snapshot(canonical_root, composer, copied, config)
             copied_value = dependency.revision(copied, directory, image, expected["worktree_id"], description["generation"])
             if copied_value["digest"] != description["digest"]:
                 raise ValueError("dependency inputs changed during snapshot")
@@ -468,7 +482,7 @@ def main():
         return 70
     except PlatformError:
         return 76
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, magento.Problem, subprocess.SubprocessError):
         print("m2t: error: installed dependency preparation failed; incomplete/foreign generations preserved, no reuse success published", file=sys.stderr)
         return 70
     return 0

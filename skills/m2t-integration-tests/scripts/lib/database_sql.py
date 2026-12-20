@@ -265,12 +265,13 @@ def main():
     parser.add_argument("--job", default="")
     parser.add_argument("--environment", required=True)
     parser.add_argument("--check-idle", action="store_true")
+    parser.add_argument("--composer-dir")
     args = parser.parse_args()
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, lambda number, frame: (_ for _ in ()).throw(Interrupted(number)))
     started = False
     try:
-        expected = environment.identity(args.worktree, args.scope, args.job, "src")
+        expected = environment.identity(args.worktree, args.scope, args.job, args.composer_dir)
         if expected["digest"] != args.environment:
             raise ValueError("SQL identity moved after lock selection")
         if args.check_idle:

@@ -6,19 +6,25 @@ setup() {
   common_setup
   load_libs
   stub_search_coordinator
-  make_worktree "$BATS_TEST_TMPDIR/wt"
+  make_initialized_worktree "$BATS_TEST_TMPDIR/wt"
   M2T_WORKTREE_ARG=$BATS_TEST_TMPDIR/wt
 }
 
-fake_adapter() {
-  mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
-    "$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config"
-  for file in docker/db/dump.sql src/app/etc/env.php.template \
-    src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist \
-    src/dev/tests/api-functional/config/install-config-mysql.php.dist; do
-    echo x >"$M2T_WORKTREE_ARG/$file"
-  done
-  git() { return 0; }
+graphql_inputs() {
+  local suite=$M2T_WORKTREE_ARG/src/dev/tests/api-functional
+  mkdir -p "$M2T_WORKTREE_ARG/db" "$suite/config"
+  echo 'synthetic' >"$M2T_WORKTREE_ARG/db/dump.sql"
+  echo '<phpunit/>' >"$suite/phpunit_graphql.xml.dist"
+  echo '<?php return [];' >"$suite/config/install-config-mysql.php.dist"
+  rm "$M2T_WORKTREE_ARG/.m2t/config.json"
+  "$M2T_BIN" --worktree "$M2T_WORKTREE_ARG" init --json >/dev/null
+  git init -q "$M2T_WORKTREE_ARG"
+  git -C "$M2T_WORKTREE_ARG" add .
+  git -C "$M2T_WORKTREE_ARG" -c user.name=test -c user.email=test@example.invalid commit -qm fixture
+}
+
+fake_graphql() {
+  graphql_inputs
   docker() {
     case "$*" in
       'version --format '*) printf '27\n' ;;
@@ -39,36 +45,36 @@ fake_adapter() {
 }
 
 @test "unknown GraphQL runner activity refuses before vendor-dependent Compose replacement" {
-  fake_adapter
+  fake_graphql
   m2t_graphql_idle() { return 73; }
   m2t_ensure_vendor() { touch "$BATS_TEST_TMPDIR/vendor-or-replacement"; }
   m2t_compose() { touch "$BATS_TEST_TMPDIR/compose-mutation"; }
-  run m2t_cmd_graphql --adapter rancho Test.php
+  run m2t_cmd_graphql Test.php
   [ "$status" = 73 ]
   [ ! -e "$BATS_TEST_TMPDIR/vendor-or-replacement" ]
   [ ! -e "$BATS_TEST_TMPDIR/compose-mutation" ]
 }
 
 @test "GraphQL search refusal preserves HTTP and database before any service mutation" {
-  fake_adapter
+  fake_graphql
   m2t_search_prepare() { return 78; }
   m2t_prepare_persistent_database() { touch "$BATS_TEST_TMPDIR/database-mutation"; }
   m2t_compose() { touch "$BATS_TEST_TMPDIR/compose-mutation"; }
-  run m2t_cmd_graphql --adapter rancho --sandbox-id selected Test.php
+  run m2t_cmd_graphql --sandbox-id selected Test.php
   [ "$status" = 78 ]
   [ ! -e "$BATS_TEST_TMPDIR/database-mutation" ]
   [ ! -e "$BATS_TEST_TMPDIR/compose-mutation" ]
 }
 
 @test "GraphQL runner becoming nonquiet during service readiness refuses snapshot mutation" {
-  fake_adapter
+  fake_graphql
   m2t_graphql_idle() { [[ ! -e "$BATS_TEST_TMPDIR/detached" ]] || return 73; }
   m2t_services_ready() { touch "$BATS_TEST_TMPDIR/detached"; }
   m2t_compose() {
     [[ $* != *m2t-sync* ]] || touch "$BATS_TEST_TMPDIR/unsafe-sync"
     return 0
   }
-  run m2t_cmd_graphql --adapter rancho Test.php
+  run m2t_cmd_graphql Test.php
   [ "$status" = 73 ]
   [ ! -e "$BATS_TEST_TMPDIR/unsafe-sync" ]
 }
@@ -81,7 +87,16 @@ finalized_graphql() {
 }
 
 @test "GraphQL holds its instance lock before stopping HTTP and synchronizing source" {
-  fake_adapter
+  fake_graphql
+  M2T_ENVIRONMENT_DIGEST=$(printf '%064d' 1)
+  docker() {
+    case "$*" in
+      'ps -q --no-trunc '*)
+        [[ $* == *"label=m2t.environment=$M2T_ENVIRONMENT_DIGEST"* && $* == *'label=m2t.scope=graphql'* ]] || return 1
+        printf '%064d\n' 2 ;;
+      "stop $(printf '%064d' 2)") printf 'stop\n' >>"$BATS_TEST_TMPDIR/events" ;;
+    esac
+  }
   m2t_lock_instance() { printf 'lock\n' >>"$BATS_TEST_TMPDIR/events"; }
   m2t_graphql_idle() { printf 'quiet\n' >>"$BATS_TEST_TMPDIR/events"; }
   m2t_instance_up() { printf 'services\n' >>"$BATS_TEST_TMPDIR/events"; }
@@ -96,12 +111,27 @@ finalized_graphql() {
       *'m2t-graphql hygiene '*) printf 'hygiene\n' >>"$BATS_TEST_TMPDIR/events" ;;
     esac
   }
-  m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  m2t_cmd_graphql app/code/Rancho/Test.php
   [ "$(cat "$BATS_TEST_TMPDIR/events")" = $'lock\nquiet\nstop\nservices\nquiet\nsync\nprepare\nprobe\ntest\nstop\nhygiene' ]
 }
 
+@test "GraphQL recovery refuses ambiguous or unavailable HTTP ownership before sync" {
+  M2T_INSTANCE=selected M2T_WORKTREE=$M2T_WORKTREE_ARG
+  M2T_ENVIRONMENT_DIGEST=$(printf '%064d' 3)
+  docker() {
+    case $1 in
+      ps) [[ $mode != unavailable ]] || return 1; printf '%064d\n' 1 2 ;;
+      stop) touch "$BATS_TEST_TMPDIR/stopped" ;;
+    esac
+  }
+  for mode in unavailable ambiguous; do
+    run -69 m2t_graphql_quiesce_http
+    [[ ! -e $BATS_TEST_TMPDIR/stopped ]]
+  done
+}
+
 @test "GraphQL refuses baseline recovery if HTTP remains live and retains PHPUnit failure" {
-  fake_adapter
+  fake_graphql
   m2t_lock_instance() { :; }
   m2t_instance_up() { :; }
   m2t_compose() {
@@ -118,24 +148,24 @@ finalized_graphql() {
       printf 'still-live-http\n'
     fi
   }
-  run m2t_cmd_graphql --adapter rancho Test.php
+  run m2t_cmd_graphql Test.php
   [ "$status" = 69 ]
   [ ! -e "$BATS_TEST_TMPDIR/unsafe-recovery" ]
   rm "$BATS_TEST_TMPDIR/after-test"
   test_status=1
-  run m2t_cmd_graphql --adapter rancho Test.php
+  run m2t_cmd_graphql Test.php
   [ "$status" = 1 ]
   [ ! -e "$BATS_TEST_TMPDIR/unsafe-recovery" ]
 }
 
 @test "GraphQL inline clocks preserve leading zeros phase order and matching mirrors" {
-  fake_adapter
+  fake_graphql
   m2t_run_begin() { M2T_RUN_TIMING_FILE=$BATS_TEST_TMPDIR/mirror.tsv; printf 'phase\tseconds\texit_code\n' >"$M2T_RUN_TIMING_FILE"; }
   m2t_run_update() { :; }
   m2t_lock_instance() { :; }
   m2t_ensure_runner_image() { exit 78; }
   clock_sequence 1794168367070000000 1794168367426000000 1794168367426000000 1794168367426000000 1794168367427000000
-  run m2t_cmd_graphql --adapter rancho --timings "$BATS_TEST_TMPDIR/explicit.tsv" Test.php
+  run m2t_cmd_graphql --timings "$BATS_TEST_TMPDIR/explicit.tsv" Test.php
   [ "$status" = 78 ]
   printf 'phase\tseconds\texit_code\nprerequisites\t0.356\t0\nlock_wait\t0.001\t0\n' >"$BATS_TEST_TMPDIR/expected"
   cmp "$BATS_TEST_TMPDIR/explicit.tsv" "$BATS_TEST_TMPDIR/expected"
@@ -143,12 +173,12 @@ finalized_graphql() {
 }
 
 @test "GraphQL inline malformed clock evidence is invalid without changing preparation status" {
-  fake_adapter
+  fake_graphql
   m2t_run_begin() { :; }
   m2t_lock_instance() { :; }
   m2t_ensure_runner_image() { exit 78; }
   clock_sequence FAIL 1794168367426000000 1794168367426000000 1794168367426000000 secret-clock-output
-  run --separate-stderr m2t_cmd_graphql --adapter rancho --timings "$BATS_TEST_TMPDIR/invalid.tsv" Test.php
+  run --separate-stderr m2t_cmd_graphql --timings "$BATS_TEST_TMPDIR/invalid.tsv" Test.php
   [ "$status" = 78 ]
   grep -q $'^prerequisites\tinvalid\t0$' "$BATS_TEST_TMPDIR/invalid.tsv"
   grep -q $'^lock_wait\tinvalid\t0$' "$BATS_TEST_TMPDIR/invalid.tsv"
@@ -156,7 +186,7 @@ finalized_graphql() {
 }
 
 @test "GraphQL never starts HTTP or PHPUnit after a failed snapshot" {
-  fake_adapter
+  fake_graphql
   m2t_lock_instance() { :; }
   m2t_instance_up() { :; }
   m2t_compose() {
@@ -166,13 +196,13 @@ finalized_graphql() {
         printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe" ;;
     esac
   }
-  run m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run m2t_cmd_graphql app/code/Rancho/Test.php
   [ "$status" -eq 78 ]
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
 }
 
 @test "GraphQL refuses snapshot sync when previous runner liveness cannot be verified" {
-  fake_adapter
+  fake_graphql
   m2t_graphql_idle() { m2t_error 'runner liveness unverifiable'; return 73; }
   m2t_lock_instance() { :; }
   m2t_instance_up() { :; }
@@ -183,7 +213,7 @@ finalized_graphql() {
         printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe" ;;
     esac
   }
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr m2t_cmd_graphql app/code/Rancho/Test.php
   [ "$status" -eq 73 ]
   [[ $stderr != *'runner liveness unverifiable'* ]]
   grep -q 'runner liveness unverifiable' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
@@ -191,14 +221,14 @@ finalized_graphql() {
 }
 
 @test "a busy GraphQL job with --no-wait does not prepare vendor or start services" {
-  fake_adapter
+  fake_graphql
   printf 'active junit\n' >"$BATS_TEST_TMPDIR/junit.xml"
   printf 'active timings\n' >"$BATS_TEST_TMPDIR/phases.tsv"
   m2t_lock_instance() { return 73; }
   m2t_ensure_runner_image() { printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe"; }
   m2t_ensure_vendor() { printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe"; }
   m2t_instance_up() { printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe"; }
-  run m2t_cmd_graphql --adapter rancho --no-wait --junit "$BATS_TEST_TMPDIR/junit.xml" \
+  run m2t_cmd_graphql --no-wait --junit "$BATS_TEST_TMPDIR/junit.xml" \
     --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Rancho/Test.php
   [ "$status" -eq 73 ]
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
@@ -207,7 +237,7 @@ finalized_graphql() {
 }
 
 @test "a first-boot RabbitMQ cookie failure gets exactly one scoped service restart" {
-  fake_adapter
+  fake_graphql
   m2t_lock_instance() { :; }
   m2t_instance_up() {
     printf 'attempt\n' >>"$BATS_TEST_TMPDIR/up-attempts"
@@ -223,13 +253,13 @@ finalized_graphql() {
     esac
   }
   [ "$(m2t_service_states | cut -f1 | tr '\n' ' ')" = 'runner db search amqp ' ]
-  m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  m2t_cmd_graphql app/code/Rancho/Test.php
   [ "$(wc -l <"$BATS_TEST_TMPDIR/up-attempts")" -eq 2 ]
   [ "$(cat "$BATS_TEST_TMPDIR/restarts")" = restart ]
 }
 
 @test "an unrelated service failure never triggers a blind restart" {
-  fake_adapter
+  fake_graphql
   m2t_lock_instance() { :; }
   m2t_instance_up() { printf 'attempt\n' >>"$BATS_TEST_TMPDIR/up-attempts"; return 69; }
   m2t_compose() {
@@ -243,7 +273,7 @@ finalized_graphql() {
       'restart amqp') printf 'unexpected\n' >>"$BATS_TEST_TMPDIR/unsafe" ;;
     esac
   }
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr m2t_cmd_graphql app/code/Rancho/Test.php
   [ "$status" -eq 69 ]
   [ "$(wc -l <"$BATS_TEST_TMPDIR/up-attempts")" -eq 1 ]
   [[ $stderr != *'db: state=running health=unhealthy'* ]]
@@ -252,51 +282,54 @@ finalized_graphql() {
   [ ! -e "$BATS_TEST_TMPDIR/unsafe" ]
 }
 
-@test "GraphQL requires an explicit supported adapter before Docker" {
-  run --separate-stderr m2t_cmd_graphql app/code/Rancho/Test.php
-  [ "$status" -eq 78 ]
-  [[ $stderr == *"--adapter rancho"* ]]
+@test "GraphQL rejects retired selectors before Docker or registration" {
+  stub_docker 'exit 99'
+  run -64 m2t_cmd_graphql --adapter rancho Test.php
+  [[ $output == *'remove --adapter'* ]]
+  run -64 m2t_cmd_graphql --adapter=other Test.php
+  [[ $output == *'.m2t/config.json'* ]]
+  M2T_GRAPHQL_ADAPTER=rancho run -78 m2t_cmd_graphql Test.php
+  [[ $output == *'unset M2T_GRAPHQL_ADAPTER'* ]]
+  [ ! -e "$XDG_STATE_HOME/m2t" ]
   [ ! -e "$DOCKER_LOG" ]
 }
 
 @test "GraphQL refuses missing committed preparation inputs" {
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr m2t_cmd_graphql app/code/Rancho/Test.php
   [ "$status" -eq 78 ]
-  [[ $stderr == *"requires committed"* ]]
+  [[ $stderr == *missing_input* ]]
+  graphql_inputs
+  git -C "$M2T_WORKTREE_ARG" rm -q --cached db/dump.sql
+  run -78 m2t_cmd_graphql Test.php
+  [[ $output == *'must be tracked: db/dump.sql'* ]]
   [ ! -e "$DOCKER_LOG" ]
 }
 
-@test "GraphQL rejects a symlinked adapter dump before using Docker" {
-  fake_adapter
-  mv "$M2T_WORKTREE_ARG/docker/db/dump.sql" "$BATS_TEST_TMPDIR/outside.sql"
-  ln -s "$BATS_TEST_TMPDIR/outside.sql" "$M2T_WORKTREE_ARG/docker/db/dump.sql"
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php
+@test "GraphQL rejects a symlinked project dump before using Docker" {
+  graphql_inputs
+  mv "$M2T_WORKTREE_ARG/db/dump.sql" "$BATS_TEST_TMPDIR/outside.sql"
+  ln -s "$BATS_TEST_TMPDIR/outside.sql" "$M2T_WORKTREE_ARG/db/dump.sql"
+  run --separate-stderr m2t_cmd_graphql app/code/Rancho/Test.php
   [ "$status" -eq 78 ]
-  [[ $stderr == *'regular file inside the worktree'* ]]
+  [[ $stderr == *invalid_config* ]]
   [ ! -e "$DOCKER_LOG" ]
 }
 
 @test "GraphQL refuses an alternate PHPUnit XML that could bypass the sandbox endpoint" {
-  mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
-    "$M2T_WORKTREE_ARG/src/dev/tests/api-functional"
-  echo x >"$M2T_WORKTREE_ARG/docker/db/dump.sql"
-  echo x >"$M2T_WORKTREE_ARG/src/app/etc/env.php.template"
-  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist"
-  mkdir -p "$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config"
-  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config/install-config-mysql.php.dist"
-  run --separate-stderr m2t_cmd_graphql --adapter rancho --config other.xml app/code/Rancho/Test.php
+  graphql_inputs
+  run --separate-stderr m2t_cmd_graphql --config other.xml app/code/Rancho/Test.php
   [ "$status" -eq 64 ]
-  [[ $stderr == *"only phpunit-rancho-graphql.xml.dist"* ]]
+  [[ $stderr == *"must match graphql.phpunit"* ]]
   [ ! -e "$DOCKER_LOG" ]
 }
 
 @test "GraphQL rejects empty job identity and unsafe PHPUnit overrides" {
-  run --separate-stderr m2t_cmd_graphql --adapter rancho --sandbox-id= app/code/Rancho/Test.php
+  run --separate-stderr m2t_cmd_graphql --sandbox-id= app/code/Rancho/Test.php
   [ "$status" -eq 64 ]
   [[ $stderr == *"--sandbox-id needs a token"* ]]
-  run --separate-stderr m2t_cmd_graphql --adapter rancho --bootstrap=/tmp/other.php app/code/Rancho/Test.php
+  run --separate-stderr m2t_cmd_graphql --bootstrap=/tmp/other.php app/code/Rancho/Test.php
   [ "$status" -eq 64 ]
-  [[ $stderr == *"could bypass the adapter"* ]]
+  [[ $stderr == *"could bypass project settings"* ]]
   [ ! -e "$DOCKER_LOG" ]
 }
 
@@ -304,14 +337,7 @@ finalized_graphql() {
   m2t_graphql_idle() { :; }
   m2t_select_persistent_environment() { :; }
   m2t_prepare_persistent_database() { :; }
-  mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
-    "$M2T_WORKTREE_ARG/src/dev/tests/api-functional"
-  echo x >"$M2T_WORKTREE_ARG/docker/db/dump.sql"
-  echo x >"$M2T_WORKTREE_ARG/src/app/etc/env.php.template"
-  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist"
-  mkdir -p "$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config"
-  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config/install-config-mysql.php.dist"
-  git() { return 0; }
+  graphql_inputs
   docker() { :; }
   M2T_TMP=$BATS_TEST_TMPDIR
   m2t_require_docker() { :; }
@@ -327,7 +353,7 @@ finalized_graphql() {
       *'cat /m2t/out/graphql-timings.tsv') printf 'phpunit_process\t0.010\t1\n' ;;
     esac
   }
-  run m2t_cmd_graphql --adapter rancho --junit "$BATS_TEST_TMPDIR/junit.xml" \
+  run m2t_cmd_graphql --junit "$BATS_TEST_TMPDIR/junit.xml" \
     --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
   grep -q 'tests="1"' "$BATS_TEST_TMPDIR/junit.xml"
@@ -338,14 +364,7 @@ finalized_graphql() {
   m2t_graphql_idle() { :; }
   m2t_select_persistent_environment() { :; }
   m2t_prepare_persistent_database() { :; }
-  mkdir -p "$M2T_WORKTREE_ARG/docker/db" "$M2T_WORKTREE_ARG/src/app/etc" \
-    "$M2T_WORKTREE_ARG/src/dev/tests/api-functional"
-  echo x >"$M2T_WORKTREE_ARG/docker/db/dump.sql"
-  echo x >"$M2T_WORKTREE_ARG/src/app/etc/env.php.template"
-  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist"
-  mkdir -p "$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config"
-  echo x >"$M2T_WORKTREE_ARG/src/dev/tests/api-functional/config/install-config-mysql.php.dist"
-  git() { return 0; }
+  graphql_inputs
   docker() { :; }
   M2T_TMP=$BATS_TEST_TMPDIR
   m2t_require_docker() { :; }
@@ -360,7 +379,7 @@ finalized_graphql() {
       *'test -f /m2t/out/junit.xml'*) return 1 ;;
     esac
   }
-  run m2t_cmd_graphql --adapter rancho --junit "$BATS_TEST_TMPDIR/junit.xml" \
+  run m2t_cmd_graphql --junit "$BATS_TEST_TMPDIR/junit.xml" \
     --timings "$BATS_TEST_TMPDIR/phases.tsv" app/code/Rancho/Test.php
   [ "$status" -eq 69 ]
   [ ! -e "$BATS_TEST_TMPDIR/junit.xml" ]
@@ -369,17 +388,19 @@ finalized_graphql() {
 }
 
 @test "GraphQL selection and ordered stages stay in the private log without a TTY" {
-  fake_adapter
+  fake_graphql
   m2t_lock_instance() { :; }
   m2t_instance_up() { :; }
   m2t_compose() { :; }
-  run --separate-stderr m2t_cmd_graphql --adapter rancho app/code/Rancho/Test.php --filter MyCase
+  run --separate-stderr m2t_cmd_graphql app/code/Rancho/Test.php --filter MyCase
   [ "$status" -eq 0 ]
   [[ $stderr == m2t:\ run\ run-* ]]
   [[ $stderr != *'selection: app/code/Rancho/Test.php --filter MyCase'* ]]
   local log
   log=$(echo "$XDG_STATE_HOME"/m2t/runs/run-*/output.log)
-  grep -q 'adapter rancho, config phpunit-rancho-graphql.xml.dist' "$log"
+  grep -q 'GraphQL tests (config phpunit-m2t-graphql.xml.dist)' "$log"
+  awk '/GraphQL tests .*selection:/ {seen=1} /instance lock: started/ {exit !seen}' "$log"
+  [[ $stderr != *MyCase* && ${#stderr} -lt 1024 ]]
   grep -q 'selection: app/code/Rancho/Test.php --filter MyCase' "$log"
   for label in 'instance lock' 'runner image' 'vendor cache' services 'snapshot sync' preparation 'HTTP readiness'; do
     [[ $stderr != *"m2t: $label: started"* ]]
@@ -390,14 +411,28 @@ finalized_graphql() {
 
 graphql_registry_cli() {
   local result=0
-  m2t_main --worktree "$BATS_TEST_TMPDIR/wt" graphql --adapter rancho \
+  m2t_main --worktree "$BATS_TEST_TMPDIR/wt" graphql \
     --junit "$BATS_TEST_TMPDIR/current.xml" --timings "$BATS_TEST_TMPDIR/current.tsv" \
     app/code/Rancho/Test.php || result=$?
   exit "$result"
 }
 
+@test "GraphQL service failure cannot attribute a prior runner's JUnit or timings" {
+  fake_graphql
+  m2t_lock_instance() { :; }
+  m2t_services_ready() { return 69; }
+  m2t_run_runner_exec() { touch "$BATS_TEST_TMPDIR/stale-read"; echo stale; }
+  run -69 graphql_registry_cli
+  id=$(sed -n 's/^m2t: run //p' <<<"$output" | head -n1)
+  dir=$(m2t_run_root)/$id
+  m2t_run_record_read "$dir"
+  [[ ${R[counts]} == null && ${R[exit_code]} == 69 && ! -e $dir/junit.xml ]]
+  [[ ! -e $BATS_TEST_TMPDIR/stale-read && ! -e $BATS_TEST_TMPDIR/current.xml ]]
+  ! grep -q stale "$dir/timings.tsv"
+}
+
 @test "GraphQL registry keeps guard and restore verdicts independent of passing JUnit and combines current timings" {
-  fake_adapter
+  fake_graphql
   m2t_lock_instance() { :; }
   m2t_services_ready() { :; }
   m2t_compose() {
@@ -435,13 +470,21 @@ graphql_registry_cli() {
     grep -Fx 'native GraphQL stderr' "$dir/output.log"
     grep -q '^current-prepare' "$dir/timings.tsv"
     grep -q '^current-test' "$dir/timings.tsv"
+    cmp "$dir/junit.xml" "$BATS_TEST_TMPDIR/current.xml"
+    grep -q '^current-prepare' "$BATS_TEST_TMPDIR/current.tsv"
+    grep -q '^current-test' "$BATS_TEST_TMPDIR/current.tsv"
     ! grep -q old-timings "$dir/timings.tsv"
     m2t_runs_verify_dir "$dir"
+    run -0 m2t_cmd_runs show "$id" --json
+    [[ $output == *'"config":"phpunit-m2t-graphql.xml.dist","adapter":null'* && $output != *'base64:'* ]]
+    m2t_runs_export "$id" "$dir-export"
+    m2t_runs_verify_dir "$dir-export"
+    grep -q '"config":"phpunit-m2t-graphql.xml.dist","adapter":null' "$dir-export/run.json"
   done
 }
 
 @test "GraphQL host trusts only a fresh marker and distinguishes hygiene status from run status" {
-  fake_adapter
+  fake_graphql
   m2t_lock_instance() { :; }
   m2t_instance_up() { :; }
   m2t_compose() {
@@ -455,7 +498,7 @@ graphql_registry_cli() {
         printf 'v1\t%s\tdata hygiene\t69\n' "$(cat "$BATS_TEST_TMPDIR/token")" ;;
     esac
   }
-  run --separate-stderr finalized_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr finalized_graphql app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
   [[ $stderr != *'GraphQL data hygiene failed (stage status 69; run status 1)'* ]]
   [[ $stderr == *'| stage data hygiene (stage exit 69) | exit 1 |'* ]]
@@ -466,7 +509,7 @@ graphql_registry_cli() {
       *'head -c 256 /m2t/out/test-failure-stage') printf 'v1\tstale\tPHPUnit\t1\n' ;;
     esac
   }
-  run --separate-stderr finalized_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr finalized_graphql app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
   [[ $stderr != *'GraphQL test run failed (status 1)'* ]]
   [[ $stderr == *'| stage test run | exit 1 |'* ]]
@@ -482,7 +525,7 @@ graphql_registry_cli() {
         printf 'v1\t%s\tdata hygiene\t69\t\n' "$(cat "$BATS_TEST_TMPDIR/token")" ;;
     esac
   }
-  run --separate-stderr finalized_graphql --adapter rancho app/code/Rancho/Test.php
+  run --separate-stderr finalized_graphql app/code/Rancho/Test.php
   [ "$status" -eq 1 ]
   [[ $stderr != *'GraphQL test run failed (status 1)'* ]]
   grep -q 'GraphQL test run failed (status 1)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log

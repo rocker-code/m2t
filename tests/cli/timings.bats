@@ -86,7 +86,7 @@ setup() {
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
   M2T_INSTANCE=m2t-test
-  m2t_select_worktree() { :; }
+  m2t_select_worktree() { M2T_INTEGRATION_XML=phpunit-m2t.xml.dist; }
   m2t_require_docker() { :; }
   m2t_ensure_runner_image() { :; }
   m2t_ensure_vendor() { :; }
@@ -120,7 +120,7 @@ test_phase_setup() {
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
   M2T_INSTANCE=m2t-test
-  m2t_select_worktree() { :; }
+  m2t_select_worktree() { M2T_INTEGRATION_XML=phpunit-m2t.xml.dist; }
   m2t_require_docker() { :; }
   m2t_ensure_runner_image() { :; }
   m2t_ensure_vendor() { :; }
@@ -219,7 +219,7 @@ test_phase_setup() {
 
 @test "a failed preparation leaves a partial report and retains its exit code" {
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
-  m2t_select_worktree() { :; }
+  m2t_select_worktree() { M2T_INTEGRATION_XML=phpunit-m2t.xml.dist; }
   m2t_require_docker() { :; }
   m2t_ensure_runner_image() { exit 78; }
   run m2t_cmd_test --timings "$BATS_TEST_TMPDIR/partial.tsv" app/code/Test

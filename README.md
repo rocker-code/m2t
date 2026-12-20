@@ -1,7 +1,7 @@
 # m2t — testes Magento 2 por worktree
 
 Execute testes de integração, unitários e GraphQL em Docker, com banco e sandbox
-isolados por worktree. O Magento usa o layout `src/`; PHP e Composer no host são
+isolados por worktree. O Magento pode estar em `src/`, na raiz ou em um subdiretório; PHP e Composer no host são
 dispensáveis. Ferramentas PHP genéricas também funcionam com outros layouts.
 
 ## Instalar e atualizar
@@ -39,6 +39,34 @@ O instalador baixa o runner correspondente à revisão instalada; a atualizaçã
 prepara a nova versão antes de ativá-la. Veja detalhes e recuperação em
 [Instalação](https://github.com/rocker-code/m2t/wiki/Instalacao).
 
+## Inicializar o projeto
+
+Para `unit`, `test` e `graphql`, use um projeto inicializado. Se receber
+`project_not_initialized` (78), só execute `m2t init --json` com autorização
+para criar arquivos no checkout. O comando dispensa Docker e credenciais.
+Exemplos alternativos para um projeto novo:
+
+```sh
+m2t --worktree /caminho/da/worktree init --json
+m2t --worktree /caminho/da/worktree init --magento-root backend/magento --integration-config custom.xml --json
+```
+
+Em caso de `ambiguous_magento_root`, confirme a aplicação com o responsável.
+Para partir de XMLs revisados, use `--unit-config`, `--integration-config` ou
+`--graphql-config` com o nome do arquivo na suíte. Sem seleção, valem os
+arquivos de distribuição. Consulte [Configuração](docs/wiki/Configuracao.md).
+
+Confira `exit_code`, `result` e `capabilities` no JSON. `configured` indica
+presença dos arquivos; confira `missing` antes de executar a suíte. Em caso de
+falha, veja `error_code`, `guidance`, `created` e `preserved` antes de repetir.
+O comando preserva edições. Restaure do Git um modelo perdido após inicialização.
+
+Revise e versione `.m2t/config.json`, `.m2t/templates/env.php.template` e os
+derivados `*-m2t*.dist` aprovados para outros worktrees e CI. O modelo contém
+uma chave pública de teste fixa. Use apenas dados sintéticos compatíveis; o
+comando nunca cria `db/dump.sql`. Nunca importe credenciais de desenvolvimento.
+Após atualizar o Magento, revise manualmente as diferenças nos derivados.
+
 ## Primeiro teste
 
 Configure `$HOME/.composer/auth.json` como JSON legível e Python 3 no host antes
@@ -50,7 +78,7 @@ cd /caminho/da/worktree
 m2t test app/code/Vendor/Module/Test/Integration --filter NomeDoTeste
 ```
 
-Os caminhos de teste são relativos a `src/`. A primeira execução prepara a
+Os caminhos de teste são relativos a `magento_root`. A primeira execução prepara a
 imagem, vendor e serviços; aguarde a preparação. A limpeza/reinstalação segue a
 configuração da suíte do projeto, preservando o resultado nativo do PHPUnit.
 O terminal retorna um resumo; estágios, progresso e diagnósticos ficam no log
@@ -65,12 +93,14 @@ m2t status
 m2t down
 ```
 
-O adaptador GraphQL exige uma configuração de teste específica. Para usá-lo em
-outro projeto, revise o adaptador e os arquivos exigidos. Exemplo de seleção:
+Para GraphQL, remova `--adapter` e a variável `M2T_GRAPHQL_ADAPTER`. Versione a
+configuração, os derivados, o dump sintético e o template com a chave de teste
+compatível. `capabilities.graphql.configured` indica presença dos arquivos.
+Confirme o resultado da execução e a contagem de testes. O adaptador de E2E continua independente.
 
 ```sh
-m2t graphql --adapter rancho app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
-m2t down --scope graphql
+m2t graphql app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
+m2t down --scope graphql --dry-run
 ```
 
 `down` remove a instância de integração da worktree atual e conserva o cache compartilhado de

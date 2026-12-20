@@ -7,6 +7,147 @@ load helpers
 setup() {
   common_setup
   load_libs
+  wt=$BATS_TEST_TMPDIR/repo
+}
+
+@test "discover unit-only installations from a module or explicit --worktree" {
+  git init -q "$wt"
+  make_application "$wt/backend/magento"
+  cd "$wt/backend/magento/app/code"
+  run -0 m2t_project discover
+  [[ "$output" == *'"magento_root": "backend/magento"'* ]]
+  M2T_WORKTREE_ARG=$PWD
+  cd /
+  run -0 m2t_project discover
+  [[ "$output" == *"\"project\": \"$wt\""* ]]
+  M2T_WORKTREE_ARG=$wt/missing
+  run -65 m2t_project discover
+}
+
+@test "nearest config is authoritative even if invalid, within Git boundaries" {
+  git init -q "$wt"
+  mkdir -p "$wt/.m2t" "$wt/module/.m2t" "$wt/module/sub"
+  echo '{}' >"$wt/.m2t/config.json"
+  echo broken >"$wt/module/.m2t/config.json"
+  cd "$wt/module/sub"
+  run -0 m2t_project locate
+  [[ "$output" == *"\"project\": \"$wt/module\""* ]]
+  run -78 m2t_project discover
+  [[ "$output" == *invalid_config* ]]
+  git init -q
+  run -0 m2t_project locate
+  [[ "$output" == *'"initialized": false'* ]]
+  run -78 m2t_project discover
+}
+
+@test "sparse v1 and explicit settings resolve identically across layouts" {
+  for root in src . backend/magento; do
+    make_application "$wt/$root"
+    mkdir -p "$wt/.m2t"
+    cd "$wt"
+    printf '{"version":1,"magento_root":"%s","integration":{}}' "$root" >.m2t/config.json
+    if [[ $root == src ]]; then echo '{"version":1}' >.m2t/config.json; fi
+    sparse=$(m2t_project discover)
+    [[ "$sparse" == *"\"magento_root\": \"$root\""* ]]
+    python3 -c 'import json,sys
+d=json.load(sys.stdin)
+assert d["unit"]["phpunit"] == d["integration"]["phpunit"] == "phpunit-m2t.xml.dist"
+assert d["integration"]["install_config"] == "etc/install-config-m2t-mysql.php.dist"
+assert d["graphql"] == dict(phpunit="phpunit-m2t-graphql.xml.dist", dump="db/dump.sql",
+    env_template=".m2t/templates/env.php.template", install_config="config/install-config-m2t-mysql.php.dist")
+print(json.dumps({k:v for k,v in d.items() if k not in ("project","initialized")}))' <<<"$sparse" >.m2t/config.json
+    [ "$(m2t_project discover)" = "$sparse" ]
+  done
+}
+
+@test "v1 rejects oversized, duplicate, unknown and mistyped fields" {
+  make_application "$wt/src"
+  mkdir -p "$wt/.m2t"
+  cd "$wt"
+  for bad in '[]' '{}' '{"version":true}' '{"version":1.0}' '{"version":2}' \
+      '{"version":1,"unit":[]}' '{"version":1,"graphql":{"dump":true}}' \
+      '{"version":1,"unknown":1}' '{"version":1,"unit":{"extra":1}}' \
+      '{"version":1,"version":1}' '{"version":1,"unit":{"phpunit":"a","phpunit":"b"}}'; do
+    echo "$bad" >.m2t/config.json
+    run -78 m2t_project discover
+    [[ "$output" == *invalid_config* ]]
+  done
+  printf '{"version":1}%65536s' '' >.m2t/config.json
+  run -78 m2t_project discover
+}
+
+@test "unsafe suite and project paths fail before opening targets or trying defaults" {
+  make_application "$wt/src"
+  cd "$wt"
+  mkdir -p .m2t src/app/etc
+  git init -q other
+  unit=src/dev/tests/unit
+  touch "$unit/phpunit-m2t.xml.dist" other/fixture.sql
+  ln -s /dev/null "$unit/device.xml"
+  ln -s "$wt/other" "$unit/link"
+  mkfifo "$unit/pipe.xml" src/app/etc/env.php
+  for path in ../unit/x.xml /dev/null device.xml pipe.xml link/file.xml vendor/file.xml .; do
+    printf '{"version":1,"unit":{"phpunit":"%s"}}' "$path" >.m2t/config.json
+    run -78 timeout 3 python3 -IB "$M2T_HOME/lib/project.py" discover "$wt"
+    [[ "$output" == *invalid_config* ]]
+  done
+  for path in other/fixture.sql src/app/etc/env.php .env auth.json src/nginx.conf \
+      src/dev/tests/integration/etc/install-config-mysql.php \
+      src/dev/tests/api-functional/config/install-config-mysql.php; do
+    printf '{"version":1,"graphql":{"dump":"%s"}}' "$path" >.m2t/config.json
+    run -78 m2t_project discover
+  done
+  rm .m2t/config.json
+  ln -s /dev/zero .m2t/config.json
+  run -78 m2t_project discover
+  [ ! -e "$XDG_STATE_HOME" ]
+}
+
+@test "a symlinked settings directory blocks fallback to the parent checkout" {
+  git init -q "$wt"
+  make_application "$wt/src"
+  mkdir "$wt/.m2t"
+  echo '{"version":1}' >"$wt/.m2t/config.json"
+  ln -s "$wt/.m2t" "$wt/src/.m2t"
+  cd "$wt/src/app"
+  run -78 m2t_project discover
+}
+
+@test "configuration guide resolves project and suite bases from a module" {
+  git init -q "$wt"
+  make_application "$wt/src"
+  mkdir -p "$wt/.m2t" "$wt/src/app/code/Vendor/Module"
+  sed -n '/^```json$/,/^```$/{ /^```/!p; }' "$M2T_REPO/docs/wiki/Configuracao.md" >"$wt/.m2t/config.json"
+  cd "$wt/src/app/code/Vendor/Module"
+  m2t_project paths | python3 -c 'import json,sys
+assert json.load(sys.stdin) == {
+ "unit":{"phpunit":"src/dev/tests/unit/phpunit-m2t.xml.dist"},
+ "integration":{"phpunit":"src/dev/tests/integration/phpunit-m2t.xml.dist",
+ "install_config":"src/dev/tests/integration/etc/install-config-m2t-mysql.php.dist"},
+ "graphql":{"phpunit":"src/dev/tests/api-functional/phpunit-m2t-graphql.xml.dist",
+ "install_config":"src/dev/tests/api-functional/config/install-config-m2t-mysql.php.dist",
+ "dump":"db/dump.sql","env_template":".m2t/templates/env.php.template"}}'
+}
+
+@test "ambiguous src and root require --magento-root; excluded and nested trees are skipped" {
+  make_application "$wt"
+  make_application "$wt/vendor/other"
+  make_application "$wt/generated"
+  git init -q "$wt/sub"
+  make_application "$wt/sub"
+  ln -s "$wt/sub" "$wt/link"
+  cd "$wt"
+  run -0 m2t_project discover
+  [[ "$output" == *'"magento_root": "."'* ]]
+  make_application "$wt/src"
+  run -78 m2t_project discover
+  [[ "$output" == *ambiguous_magento_root*--magento-root* ]]
+  run -0 m2t_project discover ./src/
+  [[ "$output" == *'"magento_root": "src"'* ]]
+  for bad in "$wt" ../repo link sub vendor/other src/bin; do
+    run -78 m2t_project discover "$bad"
+  done
+  [ ! -e .m2t ]
 }
 
 @test "same worktree from different subdirectories resolves to the same instance" {
@@ -47,13 +188,29 @@ setup() {
   [[ "$(m2t_instance_name "/tmp/___")" =~ ^m2t-wt-[0-9a-f]{8}$ ]]
 }
 
-@test "a directory outside any worktree exits 65 naming the expected layout" {
-  mkdir -p "$BATS_TEST_TMPDIR/elsewhere"
-  cd "$BATS_TEST_TMPDIR/elsewhere"
-  run --separate-stderr "$M2T_BIN" test app/code
-  [ "$status" -eq 65 ]
-  [[ "$stderr" == *"src/composer.json and src/dev/tests/integration"* ]]
+@test "all suites require initialization before state, registration, Docker or project writes" {
+  make_worktree "$wt"
+  make_application "$wt/src"
+  git init -q "$wt"
+  cd "$wt/src/app/code"
+  stub_docker 'exit 99'
+  before=$(git status --porcelain -uall)
+  for command in unit test graphql manifest resume; do
+    args=("$command" app/code)
+    if [[ $command == manifest || $command == resume ]]; then
+      args=(test --manifest missing.json)
+      if [[ $command == resume ]]; then args+=(--resume batch-20261113T000000Z-12345678); fi
+    fi
+    run -78 --separate-stderr "$M2T_BIN" "${args[@]}"
+    [[ "$stderr" == *project_not_initialized*'m2t init --json'* ]]
+  done
+  [ ! -e "$wt/.m2t" ]
+  [ "$before" = "$(git status --porcelain -uall)" ]
+  [ ! -e "$XDG_STATE_HOME/m2t" ]
   [ ! -e "$DOCKER_LOG" ]
+  run -0 "$M2T_BIN" help
+  run -0 "$M2T_BIN" runs --json
+  run -65 "$M2T_BIN" --worktree "$wt/missing" unit app/code
 }
 
 @test "--worktree selects the worktree containing the given path" {

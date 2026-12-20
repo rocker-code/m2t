@@ -6,8 +6,9 @@ umask 077
 # shellcheck source=m2t-lib.sh
 source /m2t/bin/m2t-lib.sh
 
-dist=/app/src/dev/tests/integration/etc/install-config-mysql.php.dist
-[[ -f $dist ]] || m2t_die "$M2T_EX_NOWORKTREE" "src/dev/tests/integration/etc/install-config-mysql.php.dist is missing"
+dist=/app/src/dev/tests/integration/${M2T_INTEGRATION_INSTALL:-etc/install-config-m2t-mysql.php.dist}
+[[ -f $dist && $(realpath -e -- "$dist") == "$dist" ]] \
+  || m2t_die "$M2T_EX_CONFIG" 'missing or unsafe integration installation template'
 
 php -d auto_prepend_file= -r '
   try {

@@ -7,11 +7,13 @@ setup() {
   cat >/app/src/dev/tests/unit/phpunit.xml.dist <<'XML'
 <?xml version="1.0"?><phpunit bootstrap="bootstrap.php" />
 XML
+  cp /app/src/dev/tests/unit/phpunit.xml.dist /app/src/dev/tests/unit/phpunit-m2t.xml.dist
   touch /app/src/dev/tests/unit/bootstrap.php
   # Override only the platform check in this fixture: runner behavior uses
   # synthetic PHPUnit to isolate argv/status/JUnit receipt tests from Composer.
   cat >/app/src/vendor/bin/phpunit <<'SH'
 #!/usr/bin/env bash
+printf '%s\0' "$@" >"$BATS_TEST_TMPDIR/unit-argv"
 printf 'native output before exit\n'
 printf 'native stderr before exit\n' >&2
 if [[ $* == *DELAY* ]]; then sleep 2; exit 1; fi
@@ -60,6 +62,8 @@ teardown() {
 }
 
 @test "runner rejects absent config and path escapes" {
+  run -64 m2t-unit -- '../src/composer.json'
+  run -64 m2t-unit -- 'absent/*.php'
   run m2t-unit --config missing.xml -- app/code
   [ "$status" -eq 64 ]
   run m2t-unit --config ../../../../etc/passwd -- app/code
@@ -81,6 +85,9 @@ teardown() {
   touch /app/src/test.php
   run --separate-stderr m2t-unit -- test.php --filter 'a method'
   [ "$status" -eq 0 ]
+  [[ $stderr == *'phpunit-m2t.xml.dist'* ]]
+  mapfile -d '' -t argv <"$BATS_TEST_TMPDIR/unit-argv"
+  [ "${argv[-1]}" = 'a method' ]
   [[ $output == *'native output before exit'* ]]
   [[ $stderr == *'PHPUnit: done'* ]]
   run m2t-unit --config phpunit.xml.dist -- test.php --filter 'a method'

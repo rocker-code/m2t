@@ -10,7 +10,8 @@ setup() {
   M2T_TMP=$BATS_TEST_TMPDIR
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
   M2T_INSTANCE=m2t-test
-  m2t_select_worktree() { :; }
+  make_initialized_worktree "$M2T_WORKTREE"
+  M2T_WORKTREE_ARG=$M2T_WORKTREE
   m2t_require_docker() { printf 'docker checked\n' >&2; }
   m2t_ensure_runner_image() { :; }
   m2t_ensure_vendor() { :; }
@@ -24,6 +25,42 @@ setup() {
   m2t_compose() { :; }
 }
 
+@test "nested integration uses configured inputs and explicit override with correct reports" {
+  git init -q "$M2T_WORKTREE"
+  mkdir "$M2T_WORKTREE/backend"
+  mv "$M2T_WORKTREE/src" "$M2T_WORKTREE/backend/magento"
+  suite=$M2T_WORKTREE/backend/magento/dev/tests/integration
+  printf '%s\n' '{"version":1,"magento_root":"backend/magento","integration":{"phpunit":"project.xml","install_config":"etc/custom.php.dist"}}' >"$M2T_WORKTREE/.m2t/config.json"
+  unset M2T_WORKTREE_ARG
+  cd "$M2T_WORKTREE/backend/magento/app/code"
+  run -78 m2t_cmd_test app/code
+  [[ $output == *project.xml* ]]
+  echo '<phpunit/>' >"$suite/project.xml"
+  run -78 m2t_cmd_test app/code
+  [[ $output == *etc/custom.php.dist* ]]
+  mv "$suite/etc/install-config-m2t-mysql.php.dist" "$suite/etc/custom.php.dist"
+  run -78 m2t_cmd_test --config ../project.xml app/code
+  [ ! -e "$XDG_STATE_HOME/m2t/runs" ]
+  m2t_compose() {
+    case "$*" in
+      *'m2t-run '*)
+        printf '%s\n' "$M2T_MAGENTO_ROOT" "$M2T_INTEGRATION_INSTALL" "$@" >"$BATS_TEST_TMPDIR/args"
+        return 2 ;;
+      *'cat /m2t/out/timings.tsv') printf 'phpunit\t1\t2\n' ;;
+      *'cat /m2t/out/junit.xml') echo '<testsuite tests="1"/>' ;;
+    esac
+  }
+  run -2 m2t_cmd_test 'app/code/*/Test' --filter 'two words'
+  for arg in backend/magento etc/custom.php.dist project.xml 'app/code/*/Test' 'two words'; do
+    grep -Fx "$arg" "$BATS_TEST_TMPDIR/args"
+  done
+  run -2 m2t_cmd_test --config phpunit-m2t.xml.dist --junit "$BATS_TEST_TMPDIR/report.xml" \
+    --timings "$BATS_TEST_TMPDIR/report.tsv" app/code
+  grep -Fx phpunit-m2t.xml.dist "$BATS_TEST_TMPDIR/args"
+  grep 'tests="1"' "$BATS_TEST_TMPDIR/report.xml"
+  grep -F $'phpunit\t1\t2' "$BATS_TEST_TMPDIR/report.tsv"
+}
+
 @test "integration selection precedes Docker and stages are ordered" {
   run --separate-stderr m2t_cmd_test 'app/code/My Test' --filter Example
   [ "$status" -eq 0 ]
@@ -31,7 +68,9 @@ setup() {
   [[ $stderr != *'app/code/My\ Test --filter Example'* ]]
   local log
   log=$(echo "$XDG_STATE_HOME"/m2t/runs/run-*/output.log)
-  grep -q 'integration tests | selection:' "$log"
+  grep -q 'integration tests (config phpunit-m2t.xml.dist) | selection:' "$log"
+  awk '/integration tests .*selection:/ {seen=1} /docker checked/ {exit !seen}' "$log"
+  [[ $stderr != *phpunit-m2t* && ${#stderr} -lt 1024 ]]
   grep -Fq 'app/code/My\ Test --filter Example' "$log"
   grep -q 'docker checked' "$log"
   for label in 'runner image' 'environment lock' 'vendor cache' services 'snapshot sync' 'ownership attestation'; do
@@ -68,7 +107,7 @@ setup() {
 
 integration_registry_cli() {
   local result=0
-  m2t_main test Test.php || result=$?
+  m2t_main --worktree "$M2T_WORKTREE" test Test.php || result=$?
   exit "$result"
 }
 

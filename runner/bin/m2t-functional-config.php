@@ -23,7 +23,14 @@ try {
         $options[$option] = $value;
     }
     $options['opensearch-host'] = 'search';
-    $options['base-url'] = 'http://magento.test:8080/';
+    $options['base-url'] = 'http://m2t.test:8080/';
+    foreach ($options as $name => $value) {
+        if (is_string($value) && (str_contains($value, '${')
+            || (preg_match('/(?:^|-)host$/', $name) && !in_array($value, [getenv('M2T_DB_HOST'), 'search', 'amqp', 'valkey'], true))
+            || (str_ends_with($name, 'url') && $value !== 'http://m2t.test:8080/'))) {
+            throw new RuntimeException('unsafe functional service');
+        }
+    }
     $temporary = tempnam($parent, '.install-functional-');
     try {
         chmod($temporary, 0600);

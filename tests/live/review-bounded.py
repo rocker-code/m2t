@@ -24,6 +24,7 @@ import environment
 import integration_operation
 import runtime_environment
 import shared_database as shared
+from fixture_selection import selection
 
 
 def main():
@@ -36,6 +37,7 @@ def main():
     replacement = manifest.get("fixture_kind") == "terminal-replacement-v1"
     assert root == base / ("project-terminal-fix" if replacement else "project-hygiene-fix")
     job = "terminal-fix" if replacement else "hygiene-fix"
+    layout, unit, integration = selection(root)
     image = manifest["image"]
     state = base / "state/m2t"
     infra = shared.existing(state, require_running=False)
@@ -43,7 +45,7 @@ def main():
     database = json.loads(shared.docker("inspect", owned["container"][0]))[0]["Id"]
     env = dict(os.environ, XDG_STATE_HOME=str(state.parent), TMPDIR=str(base / "scratch"),
                M2T_RUNNER_IMAGE=image)
-    scopes = [environment.identity(root, scope, job, "src")
+    scopes = [environment.identity(root, scope, job, layout)
               for scope, job in (("integration", ""), ("graphql", job))]
     containers = {}
     for expected in scopes:
@@ -57,7 +59,7 @@ def main():
             containers[identifier] = expected
     # Exact current fixture PHP generations only, not old worktrees/generations.
     php = {}
-    for expected in (environment.identity(root, scope, "", "src") for scope in ("tool", "unit")):
+    for expected in (environment.identity(root, scope, "", layout) for scope in ("tool", "unit")):
         path = state / "environments-v2" / expected["name"]
         db.checked_record(path / "ownership.json", expected)
         for receipt in path.glob("php-runtimes/*.json"):
@@ -212,8 +214,8 @@ def main():
         # Same proving set in either order; never substitute a partial phase
         # result for the complete matrix or omit the remaining negatives.
         for expected, args in (
-            (scopes[0], ["test", "app/code/Rancho/ClubGraphQl/Test/Integration/GraphQl/GraphQlAuthenticationTest.php"]),
-            (scopes[1], ["graphql", "--adapter", "rancho", "--sandbox-id", job, "--",
+            (scopes[0], ["test", integration]),
+            (scopes[1], ["graphql", "--sandbox-id", job, "--",
                         "dev/tests/api-functional/testsuite/Magento/GraphQl/Quote/Guest/CreateEmptyCartTest.php",
                         "--filter", "::testCreateEmptyCart$"]),
         ):
@@ -336,7 +338,7 @@ def main():
         children.append(detached)
         assert detached.stdout.readline().strip() == "READY"
         for requested_image in (image, os.environ["M2T_REPLACEMENT_TEST_IMAGE"]):
-            call(["graphql", "--adapter", "rancho", "--sandbox-id", job, "--", "Test.php"],
+            call(["graphql", "--sandbox-id", job, "--", "Test.php"],
                  wanted=73, extra_env={"M2T_RUNNER_IMAGE": requested_image})
             assert shared.docker("exec", runner, "sha256sum", selected_file, "/app/src/composer.lock") == before_file
             assert inspect(runner)["State"]["Running"]
@@ -349,11 +351,11 @@ def main():
         if inspect(database)["State"]["Running"]:
             shared.docker("stop", "--time", "15", database)
         for label, args in (
-            ("phpcs", ["exec", "--composer-dir", "src", "--", "vendor/bin/phpcs", "--standard=Magento2",
-                       "--extensions=php,phtml", "app/code/Rancho/AppLink/Test/Unit/EmailTemplateConfigTest.php"]),
-            ("grumphp", ["exec", "--composer-dir", "src", "--git", "--", "vendor/bin/grumphp",
+            ("phpcs", ["exec", "--composer-dir", layout, "--", "vendor/bin/phpcs", "--standard=Magento2",
+                       "--extensions=php,phtml", unit]),
+            ("grumphp", ["exec", "--composer-dir", layout, "--git", "--", "vendor/bin/grumphp",
                          "run", "--tasks=composer", "--no-interaction"]),
-            ("unit", ["unit", "app/code/Rancho/AppLink/Test/Unit/EmailTemplateConfigTest.php"]),
+            ("unit", ["unit", unit]),
         ):
             phase(label)
             call(args, label=label)

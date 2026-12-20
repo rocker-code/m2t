@@ -17,11 +17,27 @@ common_setup() {
   export PATH=$STUB_BIN:/usr/local/bin:/usr/bin:/bin
 }
 
+make_application() {
+  mkdir -p "$1/bin" "$1/app/code" "$1/dev/tests/unit"
+  touch "$1/bin/magento" "$1/app/bootstrap.php"
+  echo '{}' >"$1/composer.json"
+}
+
 # make_worktree <path>: the minimal layout m2t recognizes.
 make_worktree() {
   mkdir -p "$1/src/dev/tests/integration/etc" "$1/src/app/code"
   echo '{}' >"$1/src/composer.json"
   echo '{}' >"$1/src/composer.lock"
+}
+
+make_initialized_worktree() {
+  make_worktree "$1"
+  make_application "$1/src"
+  mkdir -p "$1/.m2t"
+  echo '{"version":1}' >"$1/.m2t/config.json"
+  echo '<phpunit/>' >"$1/src/dev/tests/unit/phpunit-m2t.xml.dist"
+  echo '<phpunit/>' >"$1/src/dev/tests/integration/phpunit-m2t.xml.dist"
+  echo '<?php return [];' >"$1/src/dev/tests/integration/etc/install-config-m2t-mysql.php.dist"
 }
 
 # stub_docker <script body>: a docker executable that logs its arguments, then runs <body>.

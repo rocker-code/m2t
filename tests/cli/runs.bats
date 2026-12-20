@@ -25,6 +25,22 @@ fixture_run() {
   m2t_run_publish "$dir"
 }
 
+@test "historical v1 adapter evidence remains readable and exportable without project settings" {
+  fixture_run
+  R[kind]=graphql
+  R[selection]='{"args":["Test.php"],"config":"[redacted]","adapter":"rancho"}'
+  m2t_run_publish "$dir"
+  original=$(sha256sum "$dir/run.json")
+  [[ ! -e $M2T_WORKTREE/.m2t/config.json ]]
+  run -0 m2t_cmd_runs show "${R[run_id]}" --json
+  [[ $output == *'"adapter":"rancho"'* ]]
+  m2t_runs_verify_dir "$dir"
+  m2t_runs_export "${R[run_id]}" "$BATS_TEST_TMPDIR/export"
+  m2t_runs_verify_dir "$BATS_TEST_TMPDIR/export"
+  grep -q '"adapter":"rancho"' "$BATS_TEST_TMPDIR/export/run.json"
+  [[ $(sha256sum "$dir/run.json") == "$original" ]]
+}
+
 @test "offline verifier checks metadata first then all artifacts" {
   fixture_run
   m2t_runs_verify_dir "$dir"

@@ -6,19 +6,23 @@ Enables isolated execution of Magento unit tests from a developer's selected wor
 ## Requirements
 
 ### Requirement: Magento unit command and selection
-`m2t unit` SHALL resolve the selected Magento worktree using the existing `src/` layout, accept one or more unit-test files or directories relative to `src/`, and run the selected tests with the worktree's `dev/tests/unit/phpunit.xml.dist` by default. It SHALL accept an explicitly requested configuration and pass supported PHPUnit options and their values as argv, without shell evaluation.
+`m2t unit` SHALL resolve the selected initialized worktree, accept one or more files or directories relative to its Magento root and run those tests with the project's unit configuration, defaulting to `dev/tests/unit/phpunit-m2t.xml.dist`. It SHALL accept an explicitly requested safe unit configuration and pass supported PHPUnit options and their values as argv without shell evaluation.
 
 #### Scenario: Run a real class from any subdirectory
-- **WHEN** the operator invokes `m2t unit app/code/Vendor/Module/Test/Unit/Model/Gateway/Command/OrderCommandTest.php` from a subdirectory of that Magento worktree
-- **THEN** the matching class runs under the Magento unit bootstrap with the default unit configuration, without requiring host PHP or manual mounts
+- **WHEN** the operator invokes `m2t unit app/code/Vendor/Module/Test/Unit/Model/OrderTest.php` from a subdirectory of that Magento worktree
+- **THEN** the matching class runs under the Magento unit bootstrap with the configured unit XML, without requiring host PHP or manual mounts
 
 #### Scenario: Explicit worktree, configuration and filter
-- **WHEN** the operator runs `m2t --worktree <other-worktree> unit --config <unit-configuration> app/code/Vendor/Module/Test/Unit --filter <method>`
-- **THEN** selection, configuration and filter refer to that worktree's snapshot, and the filter value reaches PHPUnit unchanged
+- **WHEN** the operator invokes `m2t --worktree <other-worktree> unit --config <unit-configuration> app/code/Vendor/Module/Test/Unit --filter <method>`
+- **THEN** selection, configuration and filter refer to that worktree's snapshot, the XML resolves under its unit suite and the filter value reaches PHPUnit unchanged
 
 #### Scenario: Missing or invalid selection
-- **WHEN** no test path is supplied, a path does not exist within the selected `src/` snapshot, a requested unit configuration is absent or a path attempts to escape the Magento source
+- **WHEN** a test path is missing, outside the configured Magento root, matches no files or the requested unit configuration is absent
 - **THEN** the command fails with an actionable selection/configuration diagnostic and does not report test success
+
+#### Scenario: Unit suite only
+- **WHEN** an initialized root or nested installation has only unit test inputs
+- **THEN** `unit` runs without integration templates, a GraphQL dump or application services
 
 ### Requirement: Service-free, isolated current code
 The unit command SHALL use current source, including uncommitted edits, in its own writable execution workspace while preserving the host worktree, Git index and permissions. It SHALL reuse the environment's PHP/dependency preparation, discard invocation-specific mutations, and SHALL NOT start Magento installation, MariaDB, OpenSearch, RabbitMQ or Valkey or consume another scope's mutable sandbox.

@@ -51,14 +51,19 @@ setup() {
   [ "$status" -eq 64 ]
 }
 
-@test "default configuration prefers phpunit-rancho.xml.dist" {
+@test "default configuration uses only the project derivative" {
   touch "$itest/phpunit.xml.dist" "$itest/phpunit-rancho.xml.dist"
-  [ "$(m2t_select_config "$itest")" = phpunit-rancho.xml.dist ]
+  run -64 m2t_select_config "$itest"
+  touch "$itest/phpunit-m2t.xml.dist"
+  [ "$(m2t_select_config "$itest")" = phpunit-m2t.xml.dist ]
 }
 
-@test "default configuration falls back to phpunit.xml.dist" {
-  touch "$itest/phpunit.xml.dist"
-  [ "$(m2t_select_config "$itest")" = phpunit.xml.dist ]
+@test "selection and configuration cannot escape through links or traversal" {
+  ln -s /etc/passwd "$itest/unsafe.xml"
+  run -64 m2t_select_config "$itest" unsafe.xml
+  run -64 m2t_expand_test_args "$src" dev/tests/integration/unsafe.xml
+  run -64 m2t_expand_test_args "$src" '../src/app/code'
+  run -64 m2t_expand_test_args "$src" app/code -c other.xml
 }
 
 @test "--config selects the named configuration" {

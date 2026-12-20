@@ -9,6 +9,68 @@ setup() {
   make_worktree "$BATS_TEST_TMPDIR/project"
 }
 
+@test "selected application controls dependency reuse and local Composer inputs across roots" {
+  python3 - "$M2T_HOME/lib" "$BATS_TEST_TMPDIR" <<'PY'
+import json, os, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import dependency_store as dep
+import environment
+base = Path(sys.argv[2])
+root = base / "selection"
+package = root / "packages/shared"
+package.mkdir(parents=True)
+(package / "composer.json").write_text('{"name":"fixture/shared","version":"1.0.0"}')
+(package / "input").write_text("local")
+store = dep.Store(base / "state", daemon="fixture", reuse_legacy_cache=False)
+image = "sha256:" + "1"*64
+records = {}
+store.cached = lambda description, image: records.get(description["digest"])
+def build(root, directory, image, expected, description, checkpoint):
+    key = description["digest"]
+    output = base / key
+    dep.snapshot(root, root / directory, output)
+    app = output / directory
+    subprocess.run(["composer", "install", "--quiet", "--no-interaction"], cwd=app, check=True,
+                   env=dict(os.environ, COMPOSER_MIRROR_PATH_REPOS="1", COMPOSER_DISABLE_NETWORK="1"))
+    assert (app / "vendor/fixture/shared/input").read_text() == "local"
+    assert (app / "vendor/script-output").read_text() == directory
+    records[key] = {"volume":"fixture-"+key, "token":key[:32]}
+    return records[key]
+store.build = build
+for directory in ("src", ".", "backend/magento"):
+    app = root / directory
+    app.mkdir(parents=True, exist_ok=True)
+    (app / "composer.json").write_text(json.dumps({
+        "name":"fixture/app","require":{"fixture/shared":"1.0.0"},
+        "repositories":[{"type":"path","url":os.path.relpath(package,app)},{"packagist.org":False}],
+        "scripts":{"post-install-cmd":"@php read.php"}}))
+    (app / "read.php").write_text("<?php copy('versioned.txt','vendor/script-output');")
+    (app / "versioned.txt").write_text(directory)
+    subprocess.run(["composer","update","--quiet","--no-install","--no-interaction"], cwd=app,check=True)
+    for scope in ("unit","integration","graphql"):
+        expected = environment.identity(root, scope, "", directory)
+        environment.ensure(store.state,expected)
+        key = store.describe(root,directory,image,expected)["digest"]
+        result = store.prepare(root,directory,image,expected,key)
+        assert result["cache_hit"] == (scope != "unit")
+        assert store.prepare(root,directory,image,expected,key)["cache_hit"]
+    (app / "read.php").write_text("<?php // changed")
+    assert store.describe(root,directory,image,expected)["digest"] != key
+assert len(records)==3
+PY
+}
+
+@test "vendor receives the configured directory even with a competing src" {
+  cd "$BATS_TEST_TMPDIR/project"
+  make_application backend/magento
+  mkdir -p .m2t
+  echo '{"version":1,"magento_root":"backend/magento"}' >.m2t/config.json
+  m2t_select_worktree
+  m2t_ensure_dependencies() { [ "$2" = backend/magento ]; }
+  m2t_ensure_vendor "$M2T_WORKTREE"
+}
+
 @test "installed revision reader rejects foreign volume provenance before any consumer runs" {
   python3 - "$M2T_HOME/lib" "$BATS_TEST_TMPDIR" <<'PY'
 import json
@@ -94,6 +156,28 @@ dep.snapshot(root, root / "src", output)
 assert not (output / "src/app/etc/env.php").exists()
 assert not (output / "auth.json").exists()
 assert (output / "src/composer.json").read_bytes() == (root / "src/composer.json").read_bytes()
+PY
+}
+
+@test "initialized snapshots omit unselected installations and private GraphQL inputs" {
+  cd "$BATS_TEST_TMPDIR/project"
+  make_application src
+  make_application backend/magento
+  mkdir -p src/app/etc db
+  touch src/app/etc/env.php db/dump.sql
+  chmod 000 src/app/etc/env.php db/dump.sql
+  "$M2T_BIN" init --magento-root backend/magento --json
+  python3 - "$M2T_HOME/lib" "$BATS_TEST_TMPDIR" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+import dependency_store as dep
+import project
+root=Path.cwd()
+output=Path(sys.argv[2])/"snapshot"
+dep.snapshot(root,root/"backend/magento",output,project.settings(root))
+assert (output/"backend/magento/composer.json").exists()
+assert not any((output/p).exists() for p in ("src","db/dump.sql",".m2t/templates/env.php.template"))
 PY
 }
 

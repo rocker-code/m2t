@@ -64,13 +64,13 @@ services:
     environment: *runtime-env
     volumes: *mounts
     working_dir: /app/src
-    command: [php, -d, opcache.enable_cli=0, -S, '0.0.0.0:8080', -t, pub, pub/index.php]
+    command: [php, -d, opcache.enable_cli=0, -S, 'm2t.test:8080', -t, pub, pub/index.php]
     networks:
       database: {}
       default:
-        aliases: [magento.test, http]
+        aliases: [m2t.test, http]
     healthcheck:
-      test: [CMD, php, -r, 'exit(is_resource(@fsockopen("127.0.0.1",8080))?0:1);']
+      test: [CMD, php, -r, 'exit(is_resource(@fsockopen("m2t.test",8080))?0:1);']
       interval: 3s
       timeout: 5s
       retries: 40

@@ -7,13 +7,15 @@ source /m2t/bin/m2t-lib.sh
 # shellcheck source=m2t-snapshot-lib.sh
 source /m2t/bin/m2t-snapshot-lib.sh
 
-# Host runtime files (env.php, auth.json, .env, nginx.conf, generated install configs) are never
-# read or copied in either scope, and a copy left in a reused snapshot by an earlier m2t is
-# deleted: rsync --delete keeps excluded receiver files. Test configuration comes only from
-# m2t-install-config (integration) and the GraphQL adapter's rendering of the templates.
-mapfile -t runtime < <(m2t_snapshot_runtime_paths /src/)
-rm -f "${runtime[@]/#//app}"
-skipped=("${runtime[@]}" /.git /src/vendor /src/generated /src/var /src/dev/tests/integration/tmp)
+root=${M2T_MAGENTO_ROOT:?missing project selection}
+prefix=${root%/}/
+[[ $root != . ]] || prefix=''
+app=/src${prefix:+/${root}}
+[[ $(realpath -e -- "$app") == "$app" && $app == /src* && -f $app/composer.json ]] \
+  || m2t_die "$M2T_EX_CONFIG" 'invalid application snapshot source'
+mapfile -t runtime < <(m2t_snapshot_runtime_paths /)
+mounts=(/vendor /generated /var /dev/tests/integration/tmp)
+IFS=: read -ra extra <<<"${M2T_SNAPSHOT_SKIP:-}"
 if [[ ${M2T_SCOPE:-integration} == graphql ]]; then
   phase="GraphQL snapshot"
 elif [[ ${M2T_SCOPE:-integration} == unit ]]; then
@@ -21,19 +23,63 @@ elif [[ ${M2T_SCOPE:-integration} == unit ]]; then
 else
   phase="integration snapshot"
   # Integration keeps its separately deployed Magento test modules intact.
-  skipped+=(/src/app/code/Magento)
+  mounts+=(/app/code/Magento)
 fi
-m2t_snapshot_preflight "$phase" "$M2T_EX_CONFIG" /src "" "${skipped[@]}"
-if [[ ! -r /src/src/composer.json ]]; then
-  m2t_die "$M2T_EX_CONFIG" "cannot read the worktree; its files must be readable by other users"
-fi
-rsync -a --delete --chown=m2t:m2t "${skipped[@]/#/--exclude=}" /src/ /app/ \
+skipped=("${runtime[@]}" /.git "${mounts[@]}" "${extra[@]/#//}")
+m2t_snapshot_preflight "$phase" "$M2T_EX_CONFIG" "$app" "$prefix" "${skipped[@]}"
+
+# Keep only the mounted application and its runtime volumes across synchronizations.
+[[ ! -L /app/src ]] || m2t_die "$M2T_EX_CONFIG" 'unsafe snapshot destination'
+find /app -mindepth 1 -maxdepth 1 ! -name src -exec rm -rf -- {} +
+rsync -aq --checksum --delete-excluded --chown=m2t:m2t "${mounts[@]/#/--filter=P }" \
+  "${skipped[@]/#/--exclude=}" "$app/" /app/src/ \
   || m2t_die "$M2T_EX_CONFIG" "cannot snapshot the worktree; its files must be readable by other users"
+
+# Copy only selected project inputs outside the application tree. Fixed private
+# destinations cannot collide with a checkout's own src/ or application paths.
+private=/app/.m2t-project
+install -d -m 700 -o m2t -g m2t "$private"
+project_input() {
+  local source=/src/$1 target=$private/$2
+  [[ -f $source && $(realpath -e -- "$source") == "$source" ]] \
+    || m2t_die "$M2T_EX_CONFIG" "$phase: invalid project input"
+  if ! install -m 600 -o m2t -g m2t "$source" "$target" || ! cmp -s "$source" "$target"; then
+    m2t_die "$M2T_EX_CONFIG" "$phase: project input changed"
+  fi
+}
+project_input .m2t/config.json config.json
+[[ $(sha256sum <"$private/config.json" | cut -d' ' -f1) == "${M2T_CONFIG_DIGEST:?}" ]] \
+  || m2t_die "$M2T_EX_CONFIG" "$phase: project settings changed during preparation"
+verify_suite() {
+  local name file digest actual=
+  for name in "$@"; do
+    file=/app/src/dev/tests/$name
+    [[ -f $file && $(realpath -e -- "$file") == "$file" ]] \
+      || m2t_die "$M2T_EX_CONFIG" "$phase: invalid suite input"
+    digest=$(sha256sum <"$file")
+    actual+=${actual:+:}${digest%% *}
+  done
+  [[ $actual == "${M2T_SUITE_DIGEST:?}" ]] || m2t_die "$M2T_EX_CONFIG" "$phase: suite inputs changed"
+}
+if [[ ${M2T_SCOPE:-integration} == unit && ${M2T_SUITE_DIGEST:--} != - ]]; then
+  verify_suite "unit/${M2T_UNIT_XML:?}"
+elif [[ ${M2T_SCOPE:-integration} == integration && ${M2T_SUITE_DIGEST:--} != - ]]; then
+  verify_suite "integration/${M2T_INTEGRATION_XML:?}" "integration/${M2T_INTEGRATION_INSTALL:?}"
+elif [[ ${M2T_SCOPE:-integration} == graphql && ${M2T_SUITE_DIGEST:--} != - ]]; then
+  verify_suite "api-functional/${M2T_GRAPHQL_XML:?}" "api-functional/${M2T_GRAPHQL_INSTALL:?}"
+fi
+if [[ ${M2T_SCOPE:-integration} == graphql ]]; then
+  project_input "${M2T_GRAPHQL_TEMPLATE:?}" env.php.template
+  project_input "${M2T_GRAPHQL_DUMP:?}" dump.sql
+fi
 
 # API-functional PHPUnit can deploy partial Magento/TestModule* trees and be killed before
 # teardown. The functional sync must delete those leftovers (or restore tracked modules)
 # before Magento DI is inspected; integration retains its existing exclusion above.
-mkdir -p /app/src/app/code/Magento /app/src/dev/tests/unit/tmp
+for dir in /app/src/app/code/Magento /app/src/dev/tests/{unit,integration}/tmp /app/src/{generated,var}; do
+  [[ $(realpath -m -- "$dir") == "$dir" ]] || m2t_die "$M2T_EX_CONFIG" 'unsafe runtime path'
+  mkdir -p "$dir"
+done
 # Volume roots and their parents in the snapshot belong to the runner user.
 chown m2t:m2t /app /app/src/generated /app/src/var /app/src/app/code/Magento \
   /app/src/dev/tests/integration/tmp /app/src/dev/tests/unit/tmp

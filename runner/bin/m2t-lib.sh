@@ -55,42 +55,44 @@ m2t_phpunit_takes_value() {
 # src/ and may be globs, expanded in sorted order; options (and their values) pass unchanged.
 # A path that matches nothing exits 64.
 m2t_expand_test_args() {
-  local src=$1 arg matches
+  local src=$1 arg matches match paths=0
   shift
   M2T_PHPUNIT_ARGS=()
   while [[ $# -gt 0 ]]; do
     arg=$1
     shift
     if [[ $arg == -* ]]; then
+      case $arg in
+        -c|-c?*|--configuration|--configuration=*|--bootstrap|--bootstrap=*|--no-configuration)
+          m2t_die "$M2T_EX_USAGE" 'configuration must come from the selected suite' ;;
+      esac
       M2T_PHPUNIT_ARGS+=("$arg")
-      if m2t_phpunit_takes_value "$arg" && [[ $# -gt 0 ]]; then
+      if m2t_phpunit_takes_value "$arg"; then
+        (($#)) || m2t_die "$M2T_EX_USAGE" "$arg needs a value"
         M2T_PHPUNIT_ARGS+=("$1")
         shift
       fi
-    elif [[ $arg == /* ]]; then
-      m2t_die "$M2T_EX_USAGE" "test path '$arg' is outside the worktree's src/; give paths relative to src/"
+    elif [[ -z $arg || $arg == /* || /$arg/ == */../* ]]; then
+      m2t_die "$M2T_EX_USAGE" 'give paths relative to the Magento root'
     else
       mapfile -t matches < <(compgen -G "$src/$arg" | LC_ALL=C sort)
-      [[ ${#matches[@]} -gt 0 ]] || m2t_die "$M2T_EX_USAGE" "no test path matches '$arg' (relative to src/)"
+      [[ ${#matches[@]} -gt 0 ]] || m2t_die "$M2T_EX_USAGE" "no test path matches '$arg' (relative to Magento)"
+      for match in "${matches[@]}"; do
+        [[ $match == "$src/"* && $(realpath -e -- "$match") == "$match" && ( -f $match || -d $match ) ]] \
+          || m2t_die "$M2T_EX_USAGE" 'unsafe test selection'
+        ((paths+=1))
+      done
       M2T_PHPUNIT_ARGS+=("${matches[@]}")
     fi
   done
+  ((paths)) || m2t_die "$M2T_EX_USAGE" 'select at least one test path'
 }
 
 # m2t_select_config <integration dir> [requested]: prints the PHPUnit configuration to use:
-# the requested one, else phpunit-rancho.xml.dist, else phpunit.xml.dist. Missing exits 64.
+# the validated project selection, with the v1 default for direct runner use.
 m2t_select_config() {
-  local dir=$1 requested=${2:-} candidate
-  if [[ -n $requested ]]; then
-    [[ -f $dir/$requested ]] || m2t_die "$M2T_EX_USAGE" "--config: $requested not found in src/dev/tests/integration"
-    printf '%s\n' "$requested"
-    return
-  fi
-  for candidate in phpunit-rancho.xml.dist phpunit.xml.dist; do
-    if [[ -f $dir/$candidate ]]; then
-      printf '%s\n' "$candidate"
-      return
-    fi
-  done
-  m2t_die "$M2T_EX_USAGE" "no phpunit-rancho.xml.dist or phpunit.xml.dist in src/dev/tests/integration"
+  local dir=$1 requested=${2:-phpunit-m2t.xml.dist}
+  [[ -f $dir/$requested && $(realpath -e -- "$dir/$requested") == "$dir/$requested" ]] \
+    || m2t_die "$M2T_EX_USAGE" 'missing or unsafe suite configuration'
+  printf '%s\n' "$requested"
 }

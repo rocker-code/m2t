@@ -121,7 +121,8 @@ else:
             self.assertEqual(destination.read_bytes(), expected_skill)
             self.assertIn(b'm2t exec -- php -v', destination.read_bytes())
             self.assertIn(b'e2e status', destination.read_bytes())
-            for payload in ('lib/e2e.py', 'lib/e2e_inputs.py', 'lib/e2e_runtime.py', 'compose/e2e.yaml'):
+            for payload in ('lib/e2e.py', 'lib/e2e_inputs.py', 'lib/e2e_runtime.py', 'compose/e2e.yaml',
+                            'lib/project.py', 'templates/env.php.template'):
                 self.assertTrue((destination.parent / 'scripts' / payload).is_file())
         # Filesystem delivery does not prove that a fresh agent discovers or invokes the skill.
         self.assertEqual(self.log.read_text().count('docker pull '), 4)
@@ -136,6 +137,31 @@ else:
                                     env=environment, capture_output=True)
             self.success(result)
             self.assertEqual(result.stdout.decode(), override or DIGEST)
+
+    def test_installed_init_and_update_require_resources(self):
+        self.success(self.invoke())
+        working = self.root / 'isolated'
+        app = working / 'backend/magento'
+        suite = app / 'dev/tests/integration'
+        for name in ('bin/magento', 'app/bootstrap.php', 'composer.json'):
+            (app / name).parent.mkdir(parents=True, exist_ok=True)
+            (app / name).touch()
+        suite.mkdir(parents=True)
+        (suite / 'custom.xml').write_text('<phpunit bootstrap="custom.php"/>')
+        before = self.log.read_bytes()
+        result = subprocess.run([self.cli, '--worktree', working, 'init', '--magento-root',
+                                 'backend/magento', '--integration-config', 'custom.xml', '--json'],
+                                cwd=self.root, env=self.env, capture_output=True)
+        self.success(result)
+        self.assertEqual(json.loads(result.stdout)['magento_root'], 'backend/magento')
+        self.assertEqual((suite / 'phpunit-m2t.xml.dist').read_bytes(), (suite / 'custom.xml').read_bytes())
+        self.assertTrue((working / '.m2t/templates/env.php.template').is_file())
+        self.assertEqual(self.log.read_bytes(), before)
+        files = self.data['tree']['tree']
+        for suffix in ('/lib/project.py', '/templates/env.php.template'):
+            self.data['tree']['tree'] = [f for f in files if not f['path'].endswith(suffix)]
+            self.save()
+            self.assertNotEqual(self.invoke('update').returncode, 0)
 
     def test_new_package_pins_search_atomically_without_pulling_it(self):
         self.success(self.invoke())

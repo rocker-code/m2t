@@ -27,13 +27,13 @@ Exemplo de manifesto (troque os arquivos pelos do seu projeto):
 ```
 
 `schema`, `schema_version`, `selection` e `groups` são obrigatórios. `config`
-opcional é relativo a `src/dev/tests/integration/`; sem ele, a precedência é
-`phpunit-rancho.xml.dist`, depois `phpunit.xml.dist`. `phpunit` opcional aceita
+opcional é relativo a `dev/tests/integration/`; sem ele, vale `integration.phpunit`
+do projeto (padrão `phpunit-m2t.xml.dist`). `phpunit` opcional aceita
 somente `filter` (string não vazia), `group` e `exclude_group` (arrays de strings
 não vazias, ordem preservada). Ausência significa sem esses filtros. IDs únicos
 seguem `[a-z][a-z0-9-]{0,63}`. Não há overrides por grupo.
 
-Seleções e grupos são arrays não vazios de arquivos/globs relativos a `src/`.
+Seleções e grupos são arrays não vazios de arquivos/globs relativos a `magento_root`.
 Somente arquivos regulares `.php`, ordenados byte a byte; espaços são literais.
 Sem diretórios, symlinks, caminhos absolutos, componentes `.`/`..`, caracteres de
 controle ou arquivos runtime excluídos do snapshot. Cada padrão deve encontrar
@@ -119,12 +119,12 @@ The project owns the intended selection; m2t validates its exact ordered file
 partition, not risk or full-suite sufficiency. Use the commands and JSON above.
 This opt-in interface is integration-only. Required fields: `schema`, integer
 `schema_version: 1`, nonempty `selection` and `groups`. Optional `config` is
-relative to `src/dev/tests/integration/` (default precedence: the project XML, then
-`phpunit.xml.dist`). Optional `phpunit` supports only a nonempty `filter` string
+relative to `dev/tests/integration/` and overrides the initialized project's
+`integration.phpunit` (`phpunit-m2t.xml.dist` by default). Optional `phpunit` supports only a nonempty `filter` string
 and ordered `group`/`exclude_group` string arrays. Group IDs are unique and match
 `[a-z][a-z0-9-]{0,63}`; no per-group overrides.
 
-Paths/globs are `src/`-relative regular PHP files, sorted bytewise with literal
+Paths/globs are regular PHP files relative to `magento_root`, sorted bytewise with literal
 spaces. No directories, symlinks, traversal, absolute/runtime paths or control
 characters. Empty matches, duplicate/overlapping patterns, omissions and extras
 fail before any group. Strict JSON is bounded to 8 MiB/depth32, rejects unknown/

@@ -5,7 +5,7 @@ source /m2t/bin/m2t-lib.sh
 
 src=/app/src
 unit=$src/dev/tests/unit
-config=phpunit.xml.dist
+config=phpunit-m2t.xml.dist
 if [[ ${1:-} == --config ]]; then
   (($# >= 2)) || m2t_die "$M2T_EX_USAGE" '--config needs a file'
   config=$2; shift 2
@@ -15,11 +15,11 @@ shift
 [[ -d $unit ]] || m2t_die "$M2T_EX_USAGE" 'src/dev/tests/unit is missing'
 [[ $config != /* ]] || m2t_die "$M2T_EX_USAGE" '--config must be relative to src/dev/tests/unit'
 unit_root=$(realpath -e -- "$unit")
-[[ $unit_root == "$src/"* ]] \
+[[ $unit_root == "$unit" ]] \
   || m2t_die "$M2T_EX_USAGE" 'src/dev/tests/unit resolves outside the isolated source'
 config_file=$(realpath -e -- "$unit/$config" 2>/dev/null) \
   || m2t_die "$M2T_EX_USAGE" "--config: $config not found in src/dev/tests/unit"
-[[ $config_file == "$unit_root/"* && -f $config_file ]] \
+[[ $config_file == "$unit_root/$config" && -f $config_file ]] \
   || m2t_die "$M2T_EX_USAGE" '--config escapes src/dev/tests/unit or is not a file'
 
 args=()
@@ -35,12 +35,12 @@ while (($#)); do
     continue
   fi
   # Globs are intentionally expanded against the fresh snapshot, never by a shell eval.
-  [[ $arg != /* && $arg != -* ]] || m2t_die "$M2T_EX_USAGE" "unit path must be relative to src/: $arg"
+  [[ $arg != /* && /$arg/ != */../* && -n $arg ]] || m2t_die "$M2T_EX_USAGE" 'unit path must be relative to the Magento root'
   mapfile -t matches < <(compgen -G "$src/$arg" | LC_ALL=C sort)
   ((${#matches[@]})) || m2t_die "$M2T_EX_USAGE" "no unit test path matches '$arg' (relative to src/)"
   for match in "${matches[@]}"; do
     resolved=$(realpath -e -- "$match") || m2t_die "$M2T_EX_USAGE" "unit test path missing: $arg"
-    [[ $resolved == "$src/"* && ( -f $resolved || -d $resolved ) ]] \
+    [[ $resolved == "$src/"* && $resolved == "$match" && ( -f $resolved || -d $resolved ) ]] \
       || m2t_die "$M2T_EX_USAGE" "unit test path escapes src/: $arg"
     args+=("$resolved"); ((paths+=1))
   done

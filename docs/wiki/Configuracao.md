@@ -1,7 +1,61 @@
 ## Configuração
 
-Tudo é configurado por variáveis de ambiente, todas opcionais. A exceção são as credenciais,
-necessárias quando um build de vendor precisa acontecer.
+### Projeto e caminhos
+
+`m2t init --json` cria `.m2t/config.json` no projeto. Exemplo com os padrões:
+
+```json
+{
+  "version": 1,
+  "magento_root": "src",
+  "unit": { "phpunit": "phpunit-m2t.xml.dist" },
+  "integration": {
+    "phpunit": "phpunit-m2t.xml.dist",
+    "install_config": "etc/install-config-m2t-mysql.php.dist"
+  },
+  "graphql": {
+    "phpunit": "phpunit-m2t-graphql.xml.dist",
+    "install_config": "config/install-config-m2t-mysql.php.dist",
+    "dump": "db/dump.sql",
+    "env_template": ".m2t/templates/env.php.template"
+  }
+}
+```
+
+Só `version` é obrigatório. Campos omitidos usam os padrões acima. Use JSON
+UTF-8 de até 64 KiB, sem duplicatas nem campos extras.
+
+- **Projeto**: a busca parte de `--worktree` ou do diretório atual e sobe até a raiz
+  do checkout Git. Vale o primeiro `.m2t/config.json` encontrado, inclusive se inválido.
+  Fora do Git, a busca fica no diretório inicial. A partir do projeto, resolva
+  `magento_root` (`src`, `.` ou, por exemplo, `backend/magento`), `dump` e `env_template`.
+- **Magento**: informe testes como `app/code/Vendor/Module/Test/Unit`, mesmo ao
+  chamar o comando dentro do módulo. Essa base também contém `dev/tests/`.
+- **Suíte**: `phpunit` e `install_config` partem de `dev/tests/unit`,
+  `dev/tests/integration` ou `dev/tests/api-functional` (GraphQL). Assim, no exemplo,
+  o arquivo de instalação de integração é `src/dev/tests/integration/etc/install-config-m2t-mysql.php.dist`.
+
+Use caminhos relativos, sem `..`, links simbólicos, outros checkouts ou arquivos
+de execução. Selecione XML `.xml` ou `.xml.dist`, instalações `.php.dist`, dump
+de teste `.sql` e modelo `.php.template`. Nunca use credenciais de desenvolvimento.
+
+### Recuperação por projeto
+
+Mesmo sem XML ou dump, use a mesma raiz do projeto, escopo e identificador.
+Por exemplo, para a instalação `site/backend/magento` configurada em `site/.m2t`:
+
+```sh
+m2t --worktree site down --scope graphql --sandbox-id review --dry-run
+m2t --worktree site db:sql --scope graphql --sandbox-id review 'SELECT 1'
+m2t --worktree site reset --scope graphql --sandbox-id review
+```
+
+Confira o caminho absoluto em `worktree` e `scope=graphql job=review` na prévia.
+SQL exige um banco existente. Só execute `reset` com autorização para descartar
+esse ambiente. Para integração, use `--scope integration` sem `--sandbox-id`.
+Se receber 73, aguarde a liberação do ambiente e repita a mesma seleção.
+
+### Ambiente
 
 Na instalação global de #31, o runner padrão é o digest GHCR imutável da
 revisão instalada, validado durante a instalação/atualização. Na instalação

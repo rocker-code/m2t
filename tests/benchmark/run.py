@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from budget import (ConfigurationError, METRIC, SCENARIO, WARNING, duration,
@@ -71,21 +72,37 @@ def command(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def prepare(target, fixture):
-    integration = target / 'src/dev/tests/integration'
-    source = next((integration / name for name in ('phpunit-rancho.xml.dist', 'phpunit.xml.dist')
-                   if (integration / name).is_file()), None)
-    if source is None:
-        raise ValueError('No integration PHPUnit configuration found')
+def prepare(checkout, target, revision, fixture):
+    """Materialize only the pinned Git tree, excluding local files and edits."""
+    repo = Path(__file__).resolve().parents[2]
+    command('git', '-c', 'core.hooksPath=/dev/null', 'clone', '-q', '--no-hardlinks',
+            '--no-checkout', '--', str(checkout), str(target))
+    command('git', '-C', str(target), '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '--detach', revision)
+    if command('git', '-C', str(target), 'rev-parse', 'HEAD') != revision:
+        raise ConfigurationError('Disposable checkout revision mismatch')
+    result = json.loads(command(str(repo / 'bin/m2t'), '--worktree', str(target), 'init', '--json'))
+    if not result['capabilities']['integration']['configured']:
+        raise ConfigurationError('Incomplete benchmark integration inputs')
+    inputs = json.loads(command(sys.executable, '-IB', str(repo / 'skills/m2t-integration-tests/scripts/lib/project.py'),
+                                'paths', str(target)))
+    integration = target / result['magento_root'] / 'dev/tests/integration'
+    source = target / inputs['integration']['phpunit']
     tree = ET.parse(source)
     bootstrap = tree.getroot().get('bootstrap')
     if not bootstrap:
         raise ValueError('A bootstrap is required to measure initialization')
     # The wrapper lives alongside the original XML; preserve its relative bootstrap semantics.
-    original = (integration / bootstrap).resolve()
-    original_relative = original.relative_to(integration.resolve()).as_posix()
+    original = (source.parent / bootstrap).resolve(strict=True)
+    if not original.is_file() or not original.is_relative_to(integration.resolve()):
+        raise ConfigurationError('Unsafe benchmark bootstrap')
+    original_relative = os.path.relpath(original, source.parent)
     literal = original_relative.replace('\\', '\\\\').replace("'", "\\'")
-    wrapper = integration / 'm2t-benchmark-bootstrap.php'
+    wrapper = source.parent / 'm2t-benchmark-bootstrap.php'
+    config = source.parent / 'm2t-benchmark.xml'
+    scenario = integration / 'testsuite/M2tBenchmark/EnvironmentTest.php'
+    for path in (wrapper, config, scenario):
+        if path.resolve() != path or path.exists() or path.is_symlink():
+            raise ConfigurationError('Benchmark instrumentation path is occupied or unsafe')
     wrapper.write_text("""<?php
 $started = hrtime(true);
 $completed = false;
@@ -104,11 +121,10 @@ try {
 }
 """.replace('ORIGINAL', literal))
     tree.getroot().set('bootstrap', wrapper.name)
-    tree.write(integration / 'm2t-benchmark.xml', encoding='UTF-8', xml_declaration=True)
-    scenario = integration / 'testsuite/M2tBenchmark/EnvironmentTest.php'
+    tree.write(config, encoding='UTF-8', xml_declaration=True)
     scenario.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(fixture, scenario)
-    return 'dev/tests/integration/testsuite/M2tBenchmark/EnvironmentTest.php'
+    return SCENARIO, config.relative_to(integration).as_posix(), source.relative_to(target).as_posix()
 
 
 def junit_result(path):
@@ -186,8 +202,12 @@ def budget_summary(result):
 
 
 def main():
-    target = Path(sys.argv[1]).resolve()
+    checkout = Path(sys.argv[1]).resolve()
+    disposable = None
     out = Path(sys.argv[2]).resolve()
+    if out.is_relative_to(checkout):
+        print('Benchmark reports must be outside the fixture checkout.', file=sys.stderr)
+        return 1
     repo = Path(__file__).resolve().parents[2]
     cli = str(repo / 'bin/m2t')
     requested_opcache = os.environ.get('M2T_OPCACHE_CLI', '1')
@@ -218,10 +238,13 @@ def main():
                               ('policy_id', 'config_sha256', 'configured_runner')})
         result_budget['limit_seconds'] = float(policy['limit_seconds'])
         # Reject known mismatches before prepare mutates the disposable fixture or launches M2T.
-        metadata['target_sha'] = command('git', '-C', str(target), 'rev-parse', 'HEAD')
+        metadata['target_sha'] = command('git', '-C', str(checkout), 'rev-parse', 'HEAD')
         validate_configuration(policy, repo / 'tests/benchmark/EnvironmentTest.php',
                                metadata['target_sha'], requested_opcache)
-        scenario = prepare(target, repo / 'tests/benchmark/EnvironmentTest.php')
+        disposable = tempfile.TemporaryDirectory(prefix='m2t-benchmark-', dir=out.parent)
+        target = Path(disposable.name).resolve() / 'project'
+        scenario, config, metadata['integration_xml'] = prepare(
+            checkout, target, metadata['target_sha'], repo / 'tests/benchmark/EnvironmentTest.php')
         if scenario != policy['scenario']:
             raise ConfigurationError('Prepared scenario differs from policy')
         optional_metadata('m2t_sha', lambda: command('git', '-C', str(repo), 'rev-parse', 'HEAD'))
@@ -236,7 +259,7 @@ def main():
                 if command('docker', 'inspect', '-f', '{{.Config.WorkingDir}}', container) == '/app':
                     subprocess.run(['docker', 'exec', container, 'rm', '-f',
                                     '/m2t/out/benchmark-bootstrap.json'], check=True)
-            args = [cli, '--worktree', str(target), 'test', '--config', 'm2t-benchmark.xml',
+            args = [cli, '--worktree', str(target), 'test', '--config', config,
                     '--junit', str(out / f'{name}.xml'), '--timings', str(out / f'{name}.tsv'), scenario]
             started = time.monotonic()
             with (out / f'{name}.log').open('w') as log:
@@ -347,6 +370,14 @@ def main():
             result_budget.update(outcome='infrastructure_failure', reason='preparation_probe_or_evaluator_failed')
         result_budget['diagnostics'].append(type(error).__name__)
     finally:
+        if disposable is not None:
+            try:
+                if (target / '.m2t/config.json').is_file() and runs:
+                    subprocess.run([cli, '--worktree', str(target), 'down', '--yes'], check=True, timeout=180)
+            except (OSError, subprocess.SubprocessError):
+                artifact_errors.append('benchmark_cleanup')
+            finally:
+                disposable.cleanup()
         # Reuse available diagnostics, but do not dump host memory/environment into the summary.
         result_budget['configuration'] = {key: metadata[key] for key in
             ('m2t_sha', 'target_sha', 'requested_opcache_cli', 'cpu_count', 'runner_image', 'php', 'db_tmpfs')

@@ -10,6 +10,8 @@ m2t_php_prepare() {
     python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["container"]+"\t"+d["volume"]+"\t"+d["invocation"])' <<<"$result"
   )
   M2T_PHP_UID=$uid M2T_PHP_GID=$gid M2T_PHP_SCOPE=$scope M2T_PHP_DIRECTORY=$directory
+  # Cleanup uses the runtime mountpoint, while generation identity uses the host directory.
+  if [[ $scope == unit ]]; then M2T_PHP_DIRECTORY=src; fi
   M2T_PHP_ACTIVE=1
   # A held workspace lock is not proof a detached Docker exec died. Reconcile
   # the exact previous token before clearing or copying a single source file.

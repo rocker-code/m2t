@@ -38,16 +38,21 @@ m2t_batch_array() {
 # Resolve each pattern separately, retaining duplicates as errors. Shell glob
 # expansion never evaluates project text; control characters are rejected.
 m2t_batch_expand() {
-  local pattern file relative matched
+  local pattern file relative matched skip
+  local -a skipped=()
+  IFS=: read -ra skipped <<<"$M2T_SNAPSHOT_SKIP"
   local -A seen=()
   B_EXPANDED=()
   for pattern in "$@"; do
-    m2t_batch_path "$pattern" "$M2T_WORKTREE/src" || m2t_batch_invalid 'unsafe file pattern'
+    m2t_batch_path "$pattern" "$B_APPLICATION" || m2t_batch_invalid 'unsafe file pattern'
     matched=false
     while IFS= read -r -d '' file; do
-      relative=${file#"$M2T_WORKTREE/src/"}
-      if ! m2t_batch_path "$relative" "$M2T_WORKTREE/src" || [[ ! -f $file || $file != *.php ]] ||
-        m2t_run_excluded "src/$relative"; then m2t_batch_invalid 'selection must contain regular non-runtime PHP files without symlinks'; fi
+      relative=${file#"$B_APPLICATION/"}
+      for skip in "${skipped[@]}"; do
+        [[ $relative != "$skip" && $relative != "$skip/"* ]] || m2t_batch_invalid 'excluded application path'
+      done
+      if ! m2t_batch_path "$relative" "$B_APPLICATION" || [[ ! -f $file || $file != *.php ]] ||
+        m2t_run_runtime_path "$relative"; then m2t_batch_invalid 'selection must contain regular non-runtime PHP files without symlinks'; fi
       [[ ! -v seen[$relative] ]] || m2t_batch_invalid "duplicate file: $relative"
       seen[$relative]=1; B_EXPANDED+=("$relative"); matched=true
     done < <(
@@ -55,7 +60,7 @@ m2t_batch_expand() {
       # Deliberate glob expansion with word splitting disabled. No eval, and
       # NUL framing preserves whitespace/newlines until validation rejects them.
       # shellcheck disable=SC2206
-      matches=( "$M2T_WORKTREE/src/"$pattern )
+      matches=( "$B_APPLICATION/"$pattern )
       ((${#matches[@]} == 0)) || printf '%s\0' "${matches[@]}" | LC_ALL=C sort -z
     )
     [[ $matched == true ]] || m2t_batch_invalid "no file matches: $pattern"
@@ -74,7 +79,10 @@ m2t_batch_manifest() {
   local manifest=$1 key index id prefix option value config='' file comma='' bytes
   local -A assigned=() selected=() ids=()
   B_SELECTED=() B_IDS=() B_FILES=() B_OPTIONS=() B_OWNER=()
-  [[ ! -L $M2T_WORKTREE/src && -d $M2T_WORKTREE/src ]] || m2t_batch_invalid 'src must be a non-symlink directory'
+  B_APPLICATION=$M2T_WORKTREE
+  [[ $M2T_MAGENTO_ROOT == . ]] || B_APPLICATION+=/$M2T_MAGENTO_ROOT
+  [[ -d $B_APPLICATION && $(realpath -e -- "$B_APPLICATION") == "$B_APPLICATION" ]] \
+    || m2t_batch_invalid 'unsafe Magento directory'
   [[ -f $manifest && ! -L $manifest ]] || m2t_batch_invalid 'missing or unsafe manifest'
   bytes=$(stat -c %s -- "$manifest")
   ((bytes > 0 && bytes <= 8388608)) || m2t_batch_invalid 'manifest size out of bounds'
@@ -117,15 +125,19 @@ m2t_batch_manifest() {
     [[ ${M2T_JSON_TYPE[/config]} == string ]] || m2t_batch_invalid 'config must be a string'
     config=${M2T_JSON[/config]}
   else
-    for file in phpunit-rancho.xml.dist phpunit.xml.dist; do
-      [[ ! -f $M2T_WORKTREE/src/dev/tests/integration/$file ]] || { config=$file; break; }
-    done
+    config=$M2T_INTEGRATION_XML
   fi
-  m2t_batch_path "$config" "$M2T_WORKTREE/src/dev/tests/integration" &&
-    [[ -f $M2T_WORKTREE/src/dev/tests/integration/$config ]] || m2t_batch_invalid 'missing or unsafe config'
-  if m2t_run_excluded "src/dev/tests/integration/$config"; then m2t_batch_invalid 'excluded runtime config'; fi
+  m2t_batch_path "$config" "$B_APPLICATION/dev/tests/integration" || m2t_batch_invalid 'unsafe config'
+  if m2t_run_runtime_path "dev/tests/integration/$config"; then m2t_batch_invalid 'excluded runtime config'; fi
+  if [[ -v M2T_JSON_TYPE[/config] ]]; then
+    [[ -f $B_APPLICATION/dev/tests/integration/$config && ( $config == *.xml || $config == *.xml.dist ) ]] \
+      || m2t_batch_invalid 'missing or unsafe config'
+  fi
   B_CONFIG=$config
-  B_CONFIG_DIGEST=$(sha256sum <"$M2T_WORKTREE/src/dev/tests/integration/$config"); B_CONFIG_DIGEST=${B_CONFIG_DIGEST%% *}
+  local inputs
+  inputs=$(python3 -IB "$M2T_HOME/lib/project.py" batch "$M2T_WORKTREE" "$M2T_CONFIG_DIGEST" "$config") || exit "$?"
+  B_CONFIG_DIGEST=${inputs%%:*}
+  B_INSTALL_DIGEST=${inputs#*:}
   m2t_batch_array /selection
   m2t_batch_expand "${B_VALUES[@]}"; B_SELECTED=("${B_EXPANDED[@]}")
   for file in "${B_SELECTED[@]}"; do selected[$file]=1; done
@@ -155,6 +167,8 @@ m2t_batch_manifest() {
   } | sha256sum); B_PATTERN_DIGEST=${B_PATTERN_DIGEST%% *}
   B_SELECTION=$(printf '{"schema":"m2t.batch-selection","schema_version":1,"pattern_digest":"%s","config":' "$B_PATTERN_DIGEST"
     m2t_run_json_string "$B_CONFIG"
+    printf ',"project_digest":"%s","install_digest":"%s","magento_root":' "$M2T_CONFIG_DIGEST" "$B_INSTALL_DIGEST"
+    m2t_run_json_string "$M2T_MAGENTO_ROOT"
     printf ',"config_digest":"%s","filter_digest":"%s","selected_files":' "$B_CONFIG_DIGEST" "$B_FILTER_DIGEST"
     m2t_batch_strings "${B_SELECTED[@]}"
     printf ',"groups":['

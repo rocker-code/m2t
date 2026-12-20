@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import json
 import io
+import subprocess
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
@@ -54,8 +55,8 @@ def synthetic(directory, seconds='20', status=0, raw=None, xml=None, bootstrap=N
                 'opcache_cli': '1', 'opcache_enabled': True})
         return ''
 
-    with patch.object(benchmark.sys, 'argv', ['run.py', directory, str(out)]), \
-         patch.object(benchmark, 'prepare', return_value=POLICY['scenario']) as prepare, \
+    with patch.object(benchmark.sys, 'argv', ['run.py', str(Path(directory) / 'source'), str(out)]), \
+         patch.object(benchmark, 'prepare', return_value=(POLICY['scenario'], 'm2t-benchmark.xml', 'fixture.xml')) as prepare, \
          patch.object(benchmark, 'command', side_effect=command), \
          patch.object(benchmark.subprocess, 'Popen', side_effect=process), \
          patch.object(benchmark.subprocess, 'run'), \
@@ -232,10 +233,10 @@ class ReportsTest(unittest.TestCase):
 
     def test_workflow_always_uploads_and_cleans_without_bypassing_failure(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/benchmark.yml').read_text()
-        self.assertEqual(workflow.count('if: always()'), 3)
+        self.assertEqual(workflow.count('if: always()'), 2)
         self.assertIn('Remove job-owned Composer credentials', workflow)
         self.assertIn('run: python3 tests/benchmark/run.py benchmark-fixture benchmark-results', workflow)
-        self.assertIn('bin/m2t --worktree benchmark-fixture down', workflow)
+        self.assertNotIn('bin/m2t --worktree benchmark-fixture down', workflow)
         self.assertIn('default: ' + POLICY['fixture_sha'], workflow)
         self.assertIn('runs-on: ' + POLICY['configured_runner'], workflow)
         self.assertNotIn('continue-on-error', workflow)
@@ -295,16 +296,53 @@ class ReportsTest(unittest.TestCase):
 
     def test_benchmark_copy_preserves_cleanup_and_original_bootstrap(self):
         with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory)
-            integration = target / 'src/dev/tests/integration'
+            checkout = Path(directory) / 'original'
+            target = Path(directory) / 'copy'
+            app = checkout / 'shop/web'
+            integration = app / 'dev/tests/integration'
             integration.mkdir(parents=True)
-            source = integration / 'phpunit-rancho.xml.dist'
-            original = '<phpunit bootstrap="framework/bootstrap.php"><php><const name="TESTS_CLEANUP" value="enabled"/></php></phpunit>'
+            for marker in ('composer.json', 'bin/magento', 'app/bootstrap.php',
+                           'dev/tests/integration/framework/bootstrap.php',
+                           'dev/tests/integration/etc/install-config-mysql.php.dist'):
+                (app / marker).parent.mkdir(parents=True, exist_ok=True)
+                (app / marker).write_text('<?php return [];')
+            (app / 'composer.json').write_text('{}')
+            cli = Path(__file__).resolve().parents[2] / 'bin/m2t'
+            subprocess.run([cli, '--worktree', checkout, 'init', '--json'], check=True, capture_output=True)
+            (checkout / '.m2t/config.json').write_text(json.dumps({
+                'version': 1, 'magento_root': 'shop/web', 'integration': {'phpunit': 'custom/selected.xml'}}))
+            source = integration / 'custom/selected.xml'
+            source.parent.mkdir()
+            original = '<phpunit bootstrap="../framework/bootstrap.php"><php><const name="TESTS_CLEANUP" value="enabled"/></php></phpunit>'
             source.write_text(original)
-            fixture = target / 'test.php'
+            subprocess.run(['git', 'init', '-q', checkout], check=True)
+            subprocess.run(['git', '-C', checkout, 'add', '.'], check=True)
+            subprocess.run(['git', '-C', checkout, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                            'commit', '-qm', 'fixture'], check=True)
+            revision = benchmark.command('git', '-C', checkout, 'rev-parse', 'HEAD')
+            fixture = Path(directory) / 'test.php'
             fixture.write_text('<?php // fixed test')
-            scenario = benchmark.prepare(target, fixture)
+            scenario, config, selected = benchmark.prepare(checkout, target, revision, fixture)
+            self.assertEqual(benchmark.command('git', '-C', checkout, 'status', '--porcelain'), '')
+            self.assertEqual(benchmark.command('git', '-C', target, 'rev-parse', 'HEAD'), revision)
+            self.assertEqual(selected, 'shop/web/dev/tests/integration/custom/selected.xml')
+            self.assertEqual(config, 'custom/m2t-benchmark.xml')
             self.assertEqual(source.read_text(), original)
-            self.assertEqual((target / 'src' / scenario).read_text(), fixture.read_text())
-            self.assertIn('value="enabled"', (integration / 'm2t-benchmark.xml').read_text())
-            self.assertIn("'/framework/bootstrap.php'", (integration / 'm2t-benchmark-bootstrap.php').read_text())
+            self.assertEqual((target / 'shop/web' / scenario).read_text(), fixture.read_text())
+            copy = target / 'shop/web/dev/tests/integration/custom'
+            self.assertIn('value="enabled"', (copy / 'm2t-benchmark.xml').read_text())
+            self.assertIn("'/../framework/bootstrap.php'", (copy / 'm2t-benchmark-bootstrap.php').read_text())
+            # The same pinned application before adoption gets initialized in the clone only.
+            subprocess.run(['git', '-C', checkout, 'rm', '-qr', '.m2t'], check=True)
+            (integration / 'phpunit.xml.dist').write_text('<phpunit bootstrap="framework/bootstrap.php"/>')
+            subprocess.run(['git', '-C', checkout, 'add', '.'], check=True)
+            subprocess.run(['git', '-C', checkout, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                            'commit', '-qm', 'stock'], check=True)
+            revision = benchmark.command('git', '-C', checkout, 'rev-parse', 'HEAD')
+            stock = Path(directory) / 'stock'
+            _, config, selected = benchmark.prepare(checkout, stock, revision, fixture)
+            self.assertTrue((stock / '.m2t/config.json').is_file())
+            self.assertFalse((checkout / '.m2t/config.json').exists())
+            self.assertEqual(benchmark.command('git', '-C', checkout, 'status', '--porcelain'), '')
+            self.assertEqual(selected, 'shop/web/dev/tests/integration/phpunit-m2t.xml.dist')
+            self.assertEqual(config, 'm2t-benchmark.xml')

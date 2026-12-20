@@ -463,7 +463,17 @@ m2t_cmd_batch() {
     shift
   done
   [[ -n $manifest ]] || m2t_batch_invalid '--resume requires --manifest'
-  m2t_select_worktree
+  m2t_select_worktree required
+  if [[ -n $resume ]]; then
+    m2t_batch_id_valid "$resume" || m2t_die 64 'invalid batch ID'
+    local prior
+    prior=$(m2t_batch_root)/$resume
+    if [[ -d $prior ]]; then
+      m2t_batch_safe_destination "$prior" && [[ -f $prior/selection.json && ! -L $prior/selection.json ]] &&
+        m2t_json_read "$prior/selection.json" && [[ ${M2T_JSON[/project_digest]:-} == "$M2T_CONFIG_DIGEST" ]] \
+        || m2t_die 78 'project settings changed or unavailable; start a new non-resume batch'
+    fi
+  fi
   m2t_batch_manifest "$manifest"
   if [[ -n ${M2T_PHP_MEMORY_LIMIT:-} && ! $M2T_PHP_MEMORY_LIMIT =~ ^(-1|[1-9][0-9]*[KMG]?)$ ]]; then
     m2t_die "$M2T_EX_CONFIG" 'M2T_PHP_MEMORY_LIMIT must be -1 or a size such as 4G'
@@ -498,7 +508,6 @@ m2t_cmd_batch() {
   B_TICKS=$(m2t_run_pid_ticks "$B_PID")
   B_STATUS=preparing B_TERMINAL=false B_RESULT='' B_FINISHED='' B_SOURCE=host-process B_VERIFY_REASON=''
   if [[ -n $resume ]]; then
-    m2t_batch_id_valid "$resume" || m2t_die 64 'invalid batch ID'
     B_ID=$resume B_DIR=$root/$resume
     m2t_batch_safe_destination "$B_DIR" && [[ -d $B_DIR && ! -L $B_DIR/lock ]] || m2t_die 78 'unsafe or unavailable batch'
     exec {B_LIFE_FD}>"$B_DIR/lock"; flock -n "$B_LIFE_FD" || m2t_die 73 'batch busy'

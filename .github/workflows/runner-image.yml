@@ -109,16 +109,21 @@ jobs:
       RELEASE_REVISION: ${{ needs.publish.outputs.revision }}
       RELEASE_RUNNER: ${{ needs.publish.outputs.runner }}
       RELEASE_SEARCH: ${{ needs.publish.outputs.search }}
+      M2T_FIXTURE_REVISION: ${{ vars.M2T_FIXTURE_REVISION }}
+      M2T_FIXTURE_REPOSITORY: ${{ vars.M2T_FIXTURE_REPOSITORY }}
     outputs:
       receipt: ${{ steps.consumer.outputs.receipt }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Require an authorized initialized fixture
+        run: |
+          [[ "$M2T_FIXTURE_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$M2T_FIXTURE_REVISION" =~ ^[a-f0-9]{40}$ ]]
       - uses: actions/checkout@v4
         with:
-          repository: rocker-code/rancho-das-figueiras-magento2
-          ref: 4262823d4b9887d59a69fcae0de34fdaa92cf97c
+          repository: ${{ env.M2T_FIXTURE_REPOSITORY }}
+          ref: ${{ env.M2T_FIXTURE_REVISION }}
           path: release-fixture
           token: ${{ secrets.M2T_BENCHMARK_TOKEN }}
           persist-credentials: false

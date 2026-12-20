@@ -18,12 +18,11 @@ import database_provision as db
 import environment
 import integration_operation as adapter
 import shared_database as shared
+from fixture_selection import selection
 
 BASE = Path("/tmp/opencode/m2t-issue45-magento-u3vstrdq")
 MANIFEST = BASE / "terminal-fix-fixture.json"
-UNIT = "app/code/Rancho/AppLink/Test/Unit/EmailTemplateConfigTest.php"
-INTEGRATION = "app/code/Rancho/ClubGraphQl/Test/Integration/GraphQl/GraphQlAuthenticationTest.php"
-GRAPHQL = ["graphql", "--adapter", "rancho", "--sandbox-id", "terminal-fix", "--",
+GRAPHQL = ["graphql", "--sandbox-id", "terminal-fix", "--",
            "dev/tests/api-functional/testsuite/Magento/GraphQl/Quote/Guest/CreateEmptyCartTest.php",
            "--filter", "::testCreateEmptyCart$"]
 
@@ -34,7 +33,8 @@ def create(image):
     root = BASE / "project-terminal-fix"
     assert not root.exists() and not MANIFEST.exists(), "one replacement only; reuse existing manifest"
     old_root = Path(old["root"])
-    expected = environment.identity(old_root, "integration", "", "src")
+    layout, unit, _ = selection(old_root)
+    expected = environment.identity(old_root, "integration", "", layout)
     journal = BASE / "state/m2t/environments-v2" / expected["name"] / "database-operation.json"
     value = json.loads(db.read_private(journal))
     assert value["invocation"] == "run-20261125T195354Z-8cfedd32" and value["state"] == "authorized"
@@ -54,13 +54,12 @@ def create(image):
         ["git", "-C", str(root), "-c", "core.hooksPath=/dev/null", "fetch", "--quiet",
          "--depth=1", "--no-tags", str(old_root), old["source_revision"]],
         ["git", "-C", str(root), "-c", "core.hooksPath=/dev/null", "checkout", "-q", "--detach", "FETCH_HEAD"],
-        ["git", "-C", str(root), "remote", "add", "origin",
-         "https://github.com/rocker-code/rancho-das-figueiras-magento2.git"],
     ):
         subprocess.run(command, env=env, check=True)
     # Carry only the historical ordinary-body test assertion into this new
     # isolated fixture; never modify the original consumer or quarantined clone.
-    (root / "src" / UNIT).write_bytes((old_root / "src" / UNIT).read_bytes())
+    assert selection(root) == selection(old_root)
+    (root / layout / unit).write_bytes((old_root / layout / unit).read_bytes())
     data["phase"] = "replacement-source-ready"
     MANIFEST.write_text(json.dumps(data, sort_keys=True) + "\n")
     print(json.dumps({"result": "PASS", "created": str(root), "image": image,
@@ -83,7 +82,8 @@ def main():
     image = manifest["image"]
     env = dict(os.environ, XDG_STATE_HOME=str(state.parent), TMPDIR=str(BASE / "scratch"),
                M2T_RUNNER_IMAGE=image, PYTHONDONTWRITEBYTECODE="1")
-    expected = environment.identity(root, "integration", "", "src")
+    layout, UNIT, INTEGRATION = selection(root)
+    expected = environment.identity(root, "integration", "", layout)
     path = state / "environments-v2" / expected["name"]
     old_path = Path(manifest["old_journal_path"])
     old_bytes = old_path.read_bytes()
@@ -105,7 +105,7 @@ def main():
 
     def stop():
         for scope, job in (("integration", ""), ("graphql", "terminal-fix"), ("tool", ""), ("unit", "")):
-            selected = environment.identity(root, scope, job, "src")
+            selected = environment.identity(root, scope, job, layout)
             for identifier in shared.docker("ps", "-q", "--no-trunc", "--filter",
                                            "label=m2t.environment=" + selected["digest"]).splitlines():
                 found = json.loads(shared.docker("inspect", identifier))[0]
@@ -154,9 +154,9 @@ def main():
     try:
         if args.action == "prepare":
             for arguments in (
-                ["exec", "--composer-dir", "src", "--", "vendor/bin/phpcs", "--standard=Magento2",
+                ["exec", "--composer-dir", layout, "--", "vendor/bin/phpcs", "--standard=Magento2",
                  "--extensions=php,phtml", UNIT],
-                ["exec", "--composer-dir", "src", "--git", "--", "vendor/bin/grumphp",
+                ["exec", "--composer-dir", layout, "--git", "--", "vendor/bin/grumphp",
                  "run", "--tasks=composer", "--no-interaction"],
                 ["unit", UNIT], ["test", INTEGRATION], GRAPHQL,
             ):
@@ -285,7 +285,7 @@ sys.exit(p.returncode)
             finally:
                 for fd in reversed(descriptors): os.close(fd)
             stop()
-            source = root / "src" / INTEGRATION
+            source = root / layout / INTEGRATION
             original = source.read_bytes()
             needle = b"    public function testClubSummaryRequiresCustomerAuthentication(): void\n    {\n"
             assert original.count(needle) == 1

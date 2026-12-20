@@ -21,6 +21,7 @@ import database_provision as db
 import environment
 import integration_operation as operation
 import shared_database as shared
+from fixture_selection import selection
 
 
 def main():
@@ -42,7 +43,8 @@ def main():
     state = base / "state/m2t"
     env = dict(os.environ, XDG_STATE_HOME=str(state.parent), TMPDIR=str(base / "scratch"),
                M2T_RUNNER_IMAGE=image)
-    source = root / "src/app/code/Rancho/AppLink/Test/Unit/EmailTemplateConfigTest.php"
+    layout, unit, integration = selection(root)
+    source = root / layout / unit
     source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
     historical = json.loads((base / "hygiene-development-loop.json").read_text())
     assert historical["result"] == "PASS" and historical["image"] == image
@@ -51,13 +53,13 @@ def main():
     assert subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip() == manifest["source_revision"]
     source_status = subprocess.check_output(["git", "-C", str(root), "status", "--porcelain=v1"])
     selections = [
-        ("phpcs", ["exec", "--composer-dir", "src", "--", "vendor/bin/phpcs", "--standard=Magento2",
-                   "--extensions=php,phtml", "app/code/Rancho/AppLink/Test/Unit/EmailTemplateConfigTest.php"]),
-        ("grumphp-composer", ["exec", "--composer-dir", "src", "--git", "--", "vendor/bin/grumphp",
+        ("phpcs", ["exec", "--composer-dir", layout, "--", "vendor/bin/phpcs", "--standard=Magento2",
+                   "--extensions=php,phtml", unit]),
+        ("grumphp-composer", ["exec", "--composer-dir", layout, "--git", "--", "vendor/bin/grumphp",
                              "run", "--tasks=composer", "--no-interaction"]),
-        ("unit", ["unit", "app/code/Rancho/AppLink/Test/Unit/EmailTemplateConfigTest.php"]),
-        ("integration", ["test", "app/code/Rancho/ClubGraphQl/Test/Integration/GraphQl/GraphQlAuthenticationTest.php"]),
-        ("graphql", ["graphql", "--adapter", "rancho", "--sandbox-id", "hygiene-fix", "--",
+        ("unit", ["unit", unit]),
+        ("integration", ["test", integration]),
+        ("graphql", ["graphql", "--sandbox-id", "hygiene-fix", "--",
                      "dev/tests/api-functional/testsuite/Magento/GraphQl/Quote/Guest/CreateEmptyCartTest.php",
                      "--filter", "::testCreateEmptyCart$"]),
     ]
@@ -96,7 +98,7 @@ def main():
     # Only our two verified idle runtime containers. Keep every storage volume,
     # shared server and historical fixture intact. Locks cover stop/start/remove.
     for scope, job in (("integration", ""), ("graphql", "hygiene-fix")):
-        expected = environment.identity(root, scope, job, "src")
+        expected = environment.identity(root, scope, job, layout)
         db.checked_record(state / "environments-v2" / expected["name"] / "ownership.json", expected)
         descriptors = []
         try:

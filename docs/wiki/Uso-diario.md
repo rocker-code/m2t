@@ -9,12 +9,12 @@ m2t --worktree /caminho/worktree unit --config phpunit.xml.dist \
   --junit /tmp/unit.xml app/code/Vendor/Module/Test/Unit
 ```
 
-Os caminhos de teste são relativos a `src/`, independentemente do diretório atual; aceitam
-glob entre aspas. `--config` é relativo a `src/dev/tests/unit` (padrão
-`phpunit.xml.dist`); `--filter` e as demais opções PHPUnit são repassadas como argumentos,
+Use um projeto inicializado com `.m2t/config.json`. Os caminhos de teste são
+relativos a `magento_root` e aceitam glob entre aspas. `--config` é relativo a
+`dev/tests/unit` (padrão `phpunit-m2t.xml.dist`); `--filter` e as demais opções PHPUnit são repassadas como argumentos,
 sem avaliação por shell. `-c`/`--configuration`, `--bootstrap` e `--log-junit` não podem
 substituir a configuração/recibo privado; use `--config` e `--junit` do m2t.
-Configurações/caminhos ausentes ou que escapem de `src/` falham com 64.
+Seleção inválida retorna 64. XML ausente ou inseguro retorna 78.
 
 O comando resolve a worktree, imagem e cache de vendor existente (chave de
 `composer.json` + `composer.lock` + ID da imagem). Imagem, preparação/reuso,
@@ -26,21 +26,19 @@ de recibo executável não são sucesso (64). `--junit` exporta o relatório do 
 run inclusive em falha, se produzido; sem a opção não há escrita de relatório no host.
 Não se registra `unit` no histórico `m2t runs` v1 de integração/GraphQL.
 
-Não há Compose, instalação Magento, banco, busca, broker nem cache de código mutável
-compartilhado: cada invocação usa um container `m2t-unit-*` com label `m2t.kind=unit`,
-`/src` vinculado à worktree somente para leitura, `/app` em volume anônimo gravável e
-`/app/src/vendor` sobreposto pelo volume compatível somente para leitura. O snapshot
+O ambiente PHP persistente de unitários dispensa banco, busca e broker. Somente
+o auxiliar de cópia monta a worktree em `/src` para leitura. O runner recebe
+uma cópia em `/app/src` com `vendor` montado somente para leitura. O snapshot
 é atualizado a cada execução, incluindo mudanças ainda não commitadas. A worktree,
 seu Git index, dono e permissões não são alterados. A preparação Composer é a única
 fase que recebe `COMPOSER_AUTH`; o runner final não recebe variável/arquivo de auth
-nem socket Docker. **Limite:** o código executado pode ler o bind `/src` inteiro,
-inclusive arquivos locais legíveis ali: isto não é um sandbox geral de segredos.
+nem socket Docker. Execute apenas código de confiança.
 Arquivos runtime conhecidos (`env.php`, `auth.json`, `.env` etc.) não são copiados
 para `/app`, mas proteja a worktree de outros arquivos sensíveis antes de executar
 testes não confiáveis. Um checkout estável durante a cópia é necessário para prova
 reproduzível. Um teste unitário que requer serviços deve usar o fluxo apropriado.
 
-Na saída normal ou Ctrl-C o container e seu volume anônimo são removidos. Se o
+Na saída normal ou Ctrl-C o m2t limpa a cópia da execução e preserva o ambiente PHP. Se o
 processo host for morto com SIGKILL, use `m2t doctor` somente como diagnóstico:
 uma observação de possível container unit órfão não comprova propriedade nem
 autoriza remoção. Não há comando público de limpeza verificada para órfãos unit.
@@ -52,6 +50,12 @@ Cache compartilhado de vendor não é removido pela limpeza unitária. Seu build
 primeiro uso requer as credenciais Composer existentes; falta/falha de build retorna
 70, plataforma incompatível 76 e configuração/Docker inválido 78. O comando não
 exige PHP ou Composer instalados no host.
+
+### Integração
+
+O m2t usa `integration.phpunit` e `integration.install_config` em
+`dev/tests/integration/`. Os padrões são `phpunit-m2t.xml.dist` e
+`etc/install-config-m2t-mysql.php.dist`. A configuração efetiva fica no ambiente privado.
 
 ```sh
 # Um módulo inteiro
@@ -76,7 +80,7 @@ m2t test app/code/Vendor/Module/Test/Integration --stop-on-failure --group slow
 # Relatório JUnit no host (o único arquivo que o m2t escreve, e só onde você pedir)
 m2t test --junit /tmp/module.xml app/code/Vendor/Module/Test/Integration
 
-# Outra configuração do PHPUnit (relativa a src/dev/tests/integration)
+# Outra configuração do PHPUnit (relativa a dev/tests/integration)
 m2t test --config phpunit.xml.dist app/code/Vendor/Module/Test/Integration
 
 # Rodar numa worktree sem entrar nela
@@ -91,8 +95,7 @@ M2T_PHP_MEMORY_LIMIT=6G m2t test 'app/code/Vendor/*/Test/Integration'
 
 Dicas:
 
-- **Prefira execuções focadas.** Toda execução reinstala o sandbox (`TESTS_CLEANUP=enabled` na
-  configuração deste exemplo), o que custa 1 a 2 minutos antes do primeiro teste.
+- **Prefira execuções focadas.** Consulte o log privado para verificar o reuso da instalação.
 - **Edite e rode de novo.** Cada execução testa uma cópia nova da worktree, então arquivos
   editados, criados e apagados sempre entram.
 - **Ctrl-C** interrompe também a execução dentro do container. A próxima começa limpa.
@@ -106,6 +109,9 @@ erro de preparação não prova sucesso nem falha dos testes.
 
 `m2t test --manifest <json> [--resume <batch-id>]` executa uma seleção explícita
 do projeto em grupos ordenados, com partição exata e evidência privada durável.
+Exemplo: `m2t test --manifest manifest.json`. Os arquivos partem de `magento_root`;
+`config` substitui o mesmo XML de integração em todos os grupos. Se a raiz ou as
+configurações mudarem, inicie um novo lote sem `--resume`.
 Consulte [manifesto, resultados, retomada e retenção](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/batches.md).
 Um subconjunto verde não comprova a suíte completa. / Runs a project-owned explicit
 selection in ordered groups with an exact partition and durable private evidence;

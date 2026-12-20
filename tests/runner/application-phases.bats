@@ -10,7 +10,9 @@ mkdir("$module/Model", 0700, true);
 mkdir("$module/etc", 0700, true);
 mkdir("$module/Setup/Patch/Data", 0700, true);
 mkdir("$root/src/app/etc", 0700, true);
-mkdir("$root/docker/db", 0700, true);
+mkdir("$root/db", 0700, true);
+mkdir("$root/.m2t/templates", 0700, true);
+file_put_contents("$root/.m2t/templates/env.php.template", 'synthetic template');
 $body = '<?php namespace Acme\Module\Model; class Service {'
     . 'public function __construct(private string $value = "first") {}'
     . 'public function run(): string { return "body"; }}';
@@ -20,7 +22,7 @@ file_put_contents("$module/etc/di.xml", '<config/>');
 file_put_contents("$module/etc/indexer.xml", '<config/>');
 file_put_contents("$module/Setup/Patch/Data/Add.php",
     '<?php namespace Acme\Module\Setup\Patch\Data; class Add {}');
-file_put_contents("$root/docker/db/dump.sql", 'source baseline one');
+file_put_contents("$root/db/dump.sql", 'source baseline one');
 file_put_contents("$root/src/app/etc/env.php", 'excluded unreadable secret');
 chmod("$root/src/app/etc/env.php", 0000);
 $inventory = fn () => M2tPhaseState::inventory($root, 'graphql', str_repeat('a', 64), str_repeat('b', 64));
@@ -41,7 +43,7 @@ assert($setup['setup'] !== $first['setup'] && $setup['di'] !== $first['di']);
 assert($setup['baseline'] === $first['baseline']);
 assert(isset($setup['patches']['Acme\Module\Setup\Patch\Data\Add']));
 file_put_contents("$module/etc/module.xml", '<module name="Acme_Module"/>');
-file_put_contents("$root/docker/db/dump.sql", 'source baseline two');
+file_put_contents("$root/db/dump.sql", 'source baseline two');
 $baseline = $inventory();
 assert($baseline['baseline'] !== $first['baseline']);
 assert($baseline['setup'] === $first['setup'] && $baseline['di'] === $first['di']);
@@ -56,6 +58,30 @@ try {
     assert(!str_contains($error->getMessage(), 'never print this body'));
 }
 chmod("$root/src/app/etc/env.php", 0600);
+PHP
+}
+
+@test "integration installation identity follows selected root and template independently of XML" {
+  php -d zend.assertions=1 -d assert.exception=1 /dev/stdin "$BATS_TEST_TMPDIR" <<'PHP'
+<?php
+require '/m2t/bin/m2t-phase-state.php';
+$root = $argv[1];
+mkdir("$root/.m2t");
+$inventory = fn () => M2tPhaseState::inventory($root, 'integration', 'vendor', 'db');
+foreach (['src', 'backend/magento', '.'] as $directory) {
+    $suite = "$root/$directory/dev/tests/integration";
+    mkdir($suite, 0700, true);
+    file_put_contents("$suite/custom.php.dist", '<?php return [];');
+    file_put_contents("$root/.m2t/config.json", json_encode(['version'=>1, 'magento_root'=>$directory,
+        'integration'=>['install_config'=>'custom.php.dist']]));
+    $first = $inventory();
+    assert($first['setup'] !== ($previous ?? null));
+    $previous = $first['setup'];
+    file_put_contents("$suite/phpunit-m2t.xml.dist", '<phpunit/>');
+    assert($inventory() === $first);
+    file_put_contents("$suite/custom.php.dist", '<?php return ["changed"];');
+    assert($inventory()['setup'] !== $first['setup']);
+}
 PHP
 }
 
@@ -128,7 +154,7 @@ foreach ($functional->php->const as $constant) {
     $constants[(string)$constant['name']] = (string)$constant['value'];
 }
 assert($constants['CUSTOM'] === 'preserved');
-assert($constants['TESTS_BASE_URL'] === 'http://magento.test:8080/');
+assert($constants['TESTS_BASE_URL'] === 'http://m2t.test:8080/');
 assert($constants['TESTS_INSTALL_CONFIG_FILE'] === '../../../../../m2t/etc/install-functional.php');
 assert($constants['TESTS_CLEANUP'] === 'enabled');
 assert((fileperms("$state/functional.xml") & 0777) === 0600);
@@ -156,7 +182,7 @@ foreach (['one', 'two'] as $scope) {
     assert($value['db-name'] === "owned_$scope" && $value['db-user'] === "user_$scope");
     assert($value['db-password'] === "fixture-password-$scope");
     assert($value['db-host'] === 'm2t-database');
-    assert($value['base-url'] === 'http://magento.test:8080/');
+    assert($value['base-url'] === 'http://m2t.test:8080/');
     assert($value['opensearch-host'] === 'search' && $value['custom'] === 'preserved');
     assert((fileperms($path) & 0777) === 0600);
 }
@@ -164,7 +190,8 @@ PHP
 }
 
 @test "integration configuration uses scoped settings outside source without changing its template" {
-  template=/app/src/dev/tests/integration/etc/install-config-mysql.php.dist
+  export M2T_INTEGRATION_INSTALL=etc/custom-install.php.dist
+  template=/app/src/dev/tests/integration/$M2T_INTEGRATION_INSTALL
   first=/app/src/app/autoload.php
   second=/app/src/dev/tests/integration/framework/autoload.php
   [ ! -e "$template" ] && [ ! -e "$first" ] && [ ! -e "$second" ]

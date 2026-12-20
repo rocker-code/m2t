@@ -10,9 +10,12 @@ out=${M2T_LIVE_EVIDENCE_DIR:-$(mktemp -d /tmp/opencode/m2t-registry.XXXXXX)}
 mkdir -p "$out"; chmod 700 "$out"
 [[ -z $(git --no-optional-locks -C "$source_tree" status --porcelain --untracked-files=all) ]] || { echo 'live source must be clean' >&2; exit 1; }
 export XDG_STATE_HOME=$out/state M2T_RUNNER_IMAGE=$image
-sandbox=${M2T_LIVE_SANDBOX_ID:-issue12-review-20261107}
-integration=app/code/Rancho/Menu/Test/Integration/AdminMenuTest.php
-graphql=app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php
+sandbox=${M2T_LIVE_SANDBOX_ID:-registry-$$}
+integration=${M2T_LIVE_INTEGRATION_TEST:?select a fixture integration test}
+graphql=${M2T_LIVE_GRAPHQL_TEST:?select a fixture GraphQL test with a cartId assignment}
+python3 -IB "$root/scripts/verify-consumer-search.py" fixture "$source_tree" "${M2T_FIXTURE_REVISION:?}" "$graphql" >"$out/config.txt"
+paths=$(python3 -IB "$root/skills/m2t-integration-tests/scripts/lib/project.py" paths "$source_tree")
+dump=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["graphql"]["dump"])' <<<"$paths")
 runner='' cli_pid='' run_id=''
 
 inspect_json() {
@@ -32,17 +35,18 @@ cleanup() {
   if [[ -n $runner ]]; then
     docker exec -u root "$runner" bash -c '
       if [[ -f /m2t/bin/m2t-graphql-real ]]; then mv /m2t/bin/m2t-graphql-real /m2t/bin/m2t-graphql; fi
-      rm -f /m2t/bin/mariadb /m2t/state/review-mode
+      if [[ -f /m2t/bin/m2t-clear-database-real ]]; then mv /m2t/bin/m2t-clear-database-real /m2t/bin/m2t-clear-database; fi
+      rm -f /m2t/state/review-mode /m2t/state/review-test
     ' >/dev/null 2>&1 || true
   fi
-  bash "$cli" --worktree "$source_tree" down --scope graphql --sandbox-id "$sandbox" >"$out/graphql-down.log" 2>&1 || true
-  bash "$cli" --worktree "$source_tree" down >"$out/integration-down.log" 2>&1 || true
+  bash "$cli" --worktree "$source_tree" down --scope graphql --sandbox-id "$sandbox" --yes >"$out/graphql-down.log" 2>&1 || true
+  bash "$cli" --worktree "$source_tree" down --yes >"$out/integration-down.log" 2>&1 || true
   git --no-optional-locks -C "$source_tree" status --short --untracked-files=all >"$out/source-final-status.txt"
   exit "$saved"
 }
 trap cleanup EXIT
 git -C "$source_tree" rev-parse HEAD >"$out/source-sha.txt"
-sha256sum "$source_tree/docker/db/dump.sql" >"$out/dump-sha256.txt"
+sha256sum "$source_tree/$dump" >"$out/dump-sha256.txt"
 docker image inspect -f '{{.Id}}' "$image" >"$out/image-id.txt"
 
 scenario() {
@@ -59,9 +63,9 @@ scenario() {
 }
 
 # Both command families, always-on reports and explicit report destinations.
-scenario integration-pass 0 test "$integration" --filter testDeclaresGroupingResourceUnderAdmin
+scenario integration-pass 0 test "$integration"
 inspect_json "$out/integration-pass.json" 'if($r["counts"]["tests"]<1||$r["artifacts"][1]["status"]!=="present")exit(1);'
-scenario graphql-pass 0 graphql --adapter rancho --sandbox-id "$sandbox" "$graphql"
+scenario graphql-pass 0 graphql --sandbox-id "$sandbox" "$graphql"
 instance=$(inspect_json "$out/graphql-pass.json" 'echo $r["process"]["instance"];')
 runner=$(docker ps -q --filter "label=m2t.instance=$instance" --filter label=com.docker.compose.service=runner)
 [[ $runner =~ ^[a-f0-9]{12,64}$ ]]
@@ -70,28 +74,32 @@ docker inspect --format '{{json .Mounts}}' "$runner" >"$out/runner-mounts.json"
 # Faults affect only the disposable runner and its /app snapshot. The mounted
 # immutable source is never edited. These are fault proofs, not pristine-code passes.
 docker exec -u root "$runner" mv /m2t/bin/m2t-graphql /m2t/bin/m2t-graphql-real
+docker exec "$runner" sh -c 'printf "%s" "$1" >/m2t/state/review-test' test "$graphql"
 docker exec -i -u root "$runner" sh -c 'cat >/m2t/bin/m2t-graphql; chmod 755 /m2t/bin/m2t-graphql' <<'WRAPPER'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ ${1:-} == test ]]; then
   mode=$(cat /m2t/state/review-mode 2>/dev/null || true)
+  test_file=/app/src/$(cat /m2t/state/review-test)
+  [[ $(realpath -e "$test_file") == "$test_file" ]]
   case $mode in
     assertion|assertion-restore)
-      sed -i '/$cartId = /a\        self::fail("controlled registry assertion");' /app/src/app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php ;;
+      sed -i '/$cartId = /a\        self::fail("controlled registry assertion");' "$test_file" ;;
     sleep)
-      sed -i '/$cartId = /a\        sleep(45);' /app/src/app/code/Rancho/Club/Test/ApiFunctional/GraphQl/PointsExclusiveAddToCartTest.php ;;
+      sed -i '/$cartId = /a\        sleep(45);' "$test_file" ;;
   esac
 fi
 exec /m2t/bin/m2t-graphql-real "$@"
 WRAPPER
-docker exec -i -u root "$runner" sh -c 'cat >/m2t/bin/mariadb; chmod 755 /m2t/bin/mariadb' <<'WRAPPER'
+docker exec -u root "$runner" mv /m2t/bin/m2t-clear-database /m2t/bin/m2t-clear-database-real
+docker exec -i -u root "$runner" sh -c 'cat >/m2t/bin/m2t-clear-database; chmod 755 /m2t/bin/m2t-clear-database' <<'WRAPPER'
 #!/usr/bin/env bash
 set -euo pipefail
 mode=$(cat /m2t/state/review-mode 2>/dev/null || true)
-if [[ $mode == *restore && $(cat /m2t/state/phase) == DIRTY && $* == *'DROP DATABASE IF EXISTS'* ]]; then
+if [[ $mode == *restore && $(cat /m2t/state/phase) == DIRTY ]]; then
   echo 'controlled registry baseline recreation fault' >&2; exit 1
 fi
-exec /usr/bin/mariadb "$@"
+exec /m2t/bin/m2t-clear-database-real "$@"
 WRAPPER
 mode() {
   if [[ $1 == *restore && $(docker exec "$runner" cat /m2t/state/phase) != READY ]]; then
@@ -100,20 +108,20 @@ mode() {
   fi
   docker exec "$runner" sh -c 'printf "%s" "$1" >/m2t/state/review-mode' mode "$1"
 }
-scenario graphql-empty 64 graphql --adapter rancho --sandbox-id "$sandbox" "$graphql" --filter NoSuchRegistryTest
+scenario graphql-empty 64 graphql --sandbox-id "$sandbox" "$graphql" --filter NoSuchRegistryTest
 mode assertion
-scenario graphql-fail 1 graphql --adapter rancho --sandbox-id "$sandbox" --junit "$out/fail.xml" --timings "$out/fail.tsv" "$graphql"
+scenario graphql-fail 1 graphql --sandbox-id "$sandbox" --junit "$out/fail.xml" --timings "$out/fail.tsv" "$graphql"
 mode pass-restore
-scenario pass-restore-fail 69 graphql --adapter rancho --sandbox-id "$sandbox" "$graphql"
+scenario pass-restore-fail 69 graphql --sandbox-id "$sandbox" "$graphql"
 [[ $(docker exec "$runner" cat /m2t/state/phase) == DIRTY ]]
 inspect_json "$out/pass-restore-fail.json" 'if($r["counts"]["failures"]!==0)exit(1);'
 mode normal
-scenario recover-before-assertion-restore 0 graphql --adapter rancho --sandbox-id "$sandbox" "$graphql"
+scenario recover-before-assertion-restore 0 graphql --sandbox-id "$sandbox" "$graphql"
 mode assertion-restore
-scenario assertion-restore-fail 1 graphql --adapter rancho --sandbox-id "$sandbox" "$graphql"
+scenario assertion-restore-fail 1 graphql --sandbox-id "$sandbox" "$graphql"
 [[ $(docker exec "$runner" cat /m2t/state/phase) == DIRTY ]]
 mode normal
-scenario restore-recovery 0 graphql --adapter rancho --sandbox-id "$sandbox" "$graphql"
+scenario restore-recovery 0 graphql --sandbox-id "$sandbox" "$graphql"
 
 launch_sleeping() {
   local name=$1 attempt
@@ -121,7 +129,7 @@ launch_sleeping() {
   # Async shell jobs inherit ignored SIGINT. Reset it before exec, so this
   # really exercises Ctrl-C rather than substituting SIGTERM for that proof.
   python3 -c 'import os,signal,sys; os.setsid(); signal.signal(signal.SIGINT,signal.SIG_DFL); os.execvp("bash",["bash",*sys.argv[1:]])' \
-    "$cli" --worktree "$source_tree" graphql --adapter rancho --sandbox-id "$sandbox" "$graphql" >"$out/$name.stdout" 2>"$out/$name.stderr" &
+    "$cli" --worktree "$source_tree" graphql --sandbox-id "$sandbox" "$graphql" >"$out/$name.stdout" 2>"$out/$name.stderr" &
   cli_pid=$!
   for ((attempt=0; attempt<900; attempt++)); do
     local active_id active_log
@@ -150,11 +158,11 @@ docker exec -u root "$runner" m2t-stop
 query incomplete
 inspect_json "$out/incomplete.json" 'if($r["state"]!=="incomplete"||$r["terminal"]||$r["exit_code"]!==null)exit(1);'
 mode normal
-scenario final-recovery 0 graphql --adapter rancho --sandbox-id "$sandbox" "$graphql"
+scenario final-recovery 0 graphql --sandbox-id "$sandbox" "$graphql"
 bash "$cli" runs export "$run_id" "$out/portable" >"$out/export.log" 2>&1
 mv "$out/portable" "$out/moved-portable"
 bash "$cli" runs verify "$out/moved-portable" >"$out/moved.verify" 2>&1
-bash "$cli" --worktree "$source_tree" down --scope graphql --sandbox-id "$sandbox" >"$out/down-survival.log" 2>&1
+bash "$cli" --worktree "$source_tree" down --scope graphql --sandbox-id "$sandbox" --yes >"$out/down-survival.log" 2>&1
 runner=''
 query after-down
 bash "$cli" runs verify "$run_id" >"$out/after-down.verify" 2>&1

@@ -1,7 +1,26 @@
 # shellcheck shell=bash
-# Functional project is independent of integration, including its lock and tmpfs database.
+# Compose cannot render until this invocation has prepared its DB env file.
+# Under the scope lock, after ownership and idle checks, stop only the exact
+# existing HTTP container. Never select another job via a shared DNS alias.
+m2t_graphql_quiesce_http() {
+  local id
+  id=$(docker ps -q --no-trunc --filter "label=m2t.instance=$M2T_INSTANCE" \
+    --filter "label=m2t.environment=${M2T_ENVIRONMENT_DIGEST:-}" \
+    --filter "label=m2t.worktree=$M2T_WORKTREE" --filter 'label=m2t.scope=graphql' \
+    --filter "label=com.docker.compose.project=$M2T_INSTANCE" \
+    --filter label=com.docker.compose.service=http) || return "$M2T_EX_SERVICE"
+  if [[ -n $id ]]; then
+    [[ $id =~ ^[a-f0-9]{64}$ && ${M2T_ENVIRONMENT_DIGEST:-} =~ ^[a-f0-9]{64}$ ]] \
+      || return "$M2T_EX_SERVICE"
+    docker stop "$id" >/dev/null || return "$M2T_EX_SERVICE"
+  fi
+  id=$(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
+    --filter label=com.docker.compose.service=http) || return "$M2T_EX_SERVICE"
+  [[ -z $id ]] || return "$M2T_EX_SERVICE"
+}
+
 m2t_cmd_graphql() {
-  local no_wait=0 adapter=${M2T_GRAPHQL_ADAPTER:-} sandbox_id='' config='' junit='' timings='' status=0 args=() prefix i reports_ready=0
+  local no_wait=0 sandbox_id='' config='' junit='' timings='' status=0 args=() prefix i reports_ready=0
   local prerequisites_started prerequisites_ms lock_started lock_ms failed_stage='test run' stage_status=0
   M2T_RUN_TAGS=()
   while (($#)); do
@@ -9,15 +28,16 @@ m2t_cmd_graphql() {
       --tag) (($# >= 2)) || m2t_die "$M2T_EX_USAGE" '--tag needs key=value'; m2t_run_tag "$2"; shift ;;
       --tag=*) m2t_run_tag "${1#*=}" ;;
       --no-wait) no_wait=1 ;;
-      --sandbox-id|--adapter|--config|--junit|--timings)
+      --adapter|--adapter=*) m2t_die "$M2T_EX_USAGE" 'remove --adapter; use .m2t/config.json for GraphQL' ;;
+      --sandbox-id|--config|--junit|--timings)
         (($# >= 2)) && [[ -n $2 ]] || m2t_die "$M2T_EX_USAGE" "$1 needs a value"
         case $1 in
-          --sandbox-id) sandbox_id=$2 ;; --adapter) adapter=$2 ;; --config) config=$2 ;;
+          --sandbox-id) sandbox_id=$2 ;; --config) config=$2 ;;
           --junit) junit=$2 ;; --timings) timings=$2 ;;
         esac
         shift ;;
       --sandbox-id=*) sandbox_id=${1#*=}; [[ -n $sandbox_id ]] || m2t_die "$M2T_EX_USAGE" '--sandbox-id needs a token' ;;
-      --adapter=*) adapter=${1#*=}; [[ -n $adapter ]] || m2t_die "$M2T_EX_USAGE" '--adapter needs a value' ;;
+      --config=) m2t_die "$M2T_EX_USAGE" '--config needs a value' ;;
       --config=*) config=${1#*=} ;;
       --junit=*) junit=${1#*=} ;;
       --timings=*) timings=${1#*=} ;;
@@ -26,30 +46,25 @@ m2t_cmd_graphql() {
     esac
     shift
   done
-  [[ $adapter == rancho ]] || m2t_die "$M2T_EX_CONFIG" "GraphQL requires explicit --adapter rancho (or M2T_GRAPHQL_ADAPTER=rancho); unsupported adapter '$adapter'"
-  m2t_select_graphql_instance "$sandbox_id"
-  prefix=$M2T_WORKTREE/src/
+  [[ -z ${M2T_GRAPHQL_ADAPTER:-} ]] \
+    || m2t_die "$M2T_EX_CONFIG" 'unset M2T_GRAPHQL_ADAPTER; use .m2t/config.json for GraphQL'
   for i in "${!args[@]}"; do
-    [[ ${args[i]} != "$prefix"* ]] || args[i]=${args[i]#"$prefix"}
     case ${args[i]} in
-      -c|--configuration|--configuration=*|--bootstrap|--bootstrap=*|--log-junit|--log-junit=*|--no-extensions|--list-tests*)
-        m2t_die "$M2T_EX_USAGE" "GraphQL option ${args[i]} could bypass the adapter or overwrite a report; use --config/--junit instead" ;;
+      --adapter|--adapter=*) m2t_die "$M2T_EX_USAGE" 'remove --adapter; use .m2t/config.json for GraphQL' ;;
+      -c|-c?*|--configuration|--configuration=*|--no-configuration|--bootstrap|--bootstrap=*|--log-junit|--log-junit=*|--no-extensions|--list-tests*)
+        m2t_die "$M2T_EX_USAGE" 'GraphQL option could bypass project settings or overwrite a report; use --config/--junit instead' ;;
     esac
   done
   ((${#args[@]})) || m2t_die "$M2T_EX_USAGE" 'graphql needs at least one test path'
-  [[ -z $config || $config == phpunit-rancho-graphql.xml.dist ]] \
-    || m2t_die "$M2T_EX_USAGE" 'Rancho adapter supports only phpunit-rancho-graphql.xml.dist (sandbox endpoint and installation policy)'
-  [[ -s $M2T_WORKTREE/docker/db/dump.sql && -s $M2T_WORKTREE/src/app/etc/env.php.template &&
-     -s $M2T_WORKTREE/src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist &&
-     -s $M2T_WORKTREE/src/dev/tests/api-functional/config/install-config-mysql.php.dist ]] \
-    || m2t_die "$M2T_EX_CONFIG" 'Rancho adapter requires committed dump.sql, env.php.template, api-functional PHPUnit XML and install-config-mysql.php.dist'
+  m2t_select_graphql_instance "$sandbox_id" required graphql "$config"
+  config=$M2T_GRAPHQL_XML
+  prefix=${M2T_MAGENTO_ROOT}/
+  [[ $M2T_MAGENTO_ROOT != . ]] || prefix=''
   local input
-  for input in docker/db/dump.sql src/app/etc/env.php.template src/dev/tests/api-functional/phpunit-rancho-graphql.xml.dist \
-    src/dev/tests/api-functional/config/install-config-mysql.php.dist; do
-    git -C "$M2T_WORKTREE" ls-files --error-unmatch -- "$input" >/dev/null 2>&1 \
-      || m2t_die "$M2T_EX_CONFIG" "Rancho adapter input $input must be committed in the worktree"
-    [[ ! -L $M2T_WORKTREE/$input && $(realpath -e -- "$M2T_WORKTREE/$input") == "$M2T_WORKTREE/"* ]] \
-      || m2t_die "$M2T_EX_CONFIG" "Rancho adapter input $input must be a regular file inside the worktree"
+  for input in .m2t/config.json "$M2T_GRAPHQL_DUMP" "$M2T_GRAPHQL_TEMPLATE" \
+    "${prefix}dev/tests/api-functional/$config" "${prefix}dev/tests/api-functional/$M2T_GRAPHQL_INSTALL"; do
+    git -C "$M2T_WORKTREE" --literal-pathspecs ls-files --error-unmatch -- "$input" >/dev/null 2>&1 \
+      || m2t_die "$M2T_EX_CONFIG" "GraphQL input must be tracked: $input"
   done
   local path
   for path in junit timings; do
@@ -64,10 +79,10 @@ m2t_cmd_graphql() {
   M2T_COMPOSE_FILE=graphql.yaml M2T_SCOPE=graphql
   export M2T_COMPOSE_FILE M2T_SCOPE
   M2T_TIMING_FILE=$timings
-  m2t_run_begin graphql "$config" "$adapter" "$junit" "$timings" "${args[@]}"
+  m2t_run_begin graphql "$config" '' "$junit" "$timings" "${args[@]}"
+  m2t_log "GraphQL tests (config $config) | selection: $(m2t_selection "${args[@]}")"
   m2t_vendor_preflight
   prerequisites_started=$(m2t_clock_ms) || prerequisites_started=''
-  m2t_log "GraphQL tests (adapter $adapter, config ${config:-phpunit-rancho-graphql.xml.dist}) | selection: $(m2t_selection "${args[@]}")"
   m2t_require_docker
   m2t_search_service preflight || return "$?"
   lock_started=$(m2t_clock_ms) || lock_started=''
@@ -103,13 +118,11 @@ m2t_cmd_graphql() {
   m2t_ensure_vendor "$M2T_WORKTREE"
   m2t_stage_end
   m2t_timing_record vendor
-  m2t_log "GraphQL instance $M2T_INSTANCE for $M2T_WORKTREE (adapter rancho)"
+  m2t_log "GraphQL instance $M2T_INSTANCE for $M2T_WORKTREE"
   # Never let HTTP read a partially synchronized snapshot. An interrupted run has its
   # process stopped before replacing the snapshot, under the same exclusive lock.
-  m2t_compose stop http >/dev/null 2>&1 || true
-  [[ -z $(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
-    --filter label=com.docker.compose.service=http) ]] \
-     || m2t_die "$M2T_EX_SERVICE" 'HTTP process remained running; refusing to synchronize live Magento snapshot'
+  m2t_graphql_quiesce_http \
+    || m2t_die "$M2T_EX_SERVICE" 'HTTP quiescence unverified; refusing to synchronize live Magento snapshot'
   m2t_prepare_persistent_database graphql "$sandbox_id" || return "$?"
   m2t_stage_start services
   m2t_services_ready || status=$?
@@ -124,7 +137,9 @@ m2t_cmd_graphql() {
     m2t_stage_start 'snapshot sync'
     m2t_graphql_idle || status=$?
     if ((status == 0)); then
-      m2t_compose exec -T -u root runner m2t-sync || status=$?
+      m2t_compose exec -T -u root -e M2T_MAGENTO_ROOT -e M2T_CONFIG_DIGEST -e M2T_SNAPSHOT_SKIP \
+        -e M2T_GRAPHQL_DUMP -e M2T_GRAPHQL_TEMPLATE -e M2T_GRAPHQL_XML -e M2T_GRAPHQL_INSTALL \
+        -e M2T_SUITE_DIGEST runner m2t-sync || status=$?
       m2t_timing_record snapshot "$status"
     fi
     m2t_stage_end "$status"
@@ -146,7 +161,7 @@ m2t_cmd_graphql() {
     reports_ready=1
     m2t_stage_start preparation
     m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_GRAPHQL_RESET_HINT=$reset_hint" \
-      runner "${run[@]}" || status=$?
+      -e M2T_GRAPHQL_XML -e M2T_GRAPHQL_INSTALL runner "${run[@]}" || status=$?
     m2t_stage_end "$status"
     m2t_timing_record preparation "$status"
     if ((status != 0)); then failed_stage=preparation; stage_status=$status; fi
@@ -170,7 +185,7 @@ m2t_cmd_graphql() {
       trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
       m2t_run_update running
        m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_PROGRESS_TOKEN=$token" \
-         -e M2T_DEFER_HYGIENE=1 -e "M2T_GRAPHQL_RESET_HINT=$reset_hint" runner "${run[@]}" || status=$?
+         -e M2T_DEFER_HYGIENE=1 -e M2T_GRAPHQL_XML -e "M2T_GRAPHQL_RESET_HINT=$reset_hint" runner "${run[@]}" || status=$?
        # Keep the scope lock and interruption trap across HTTP quiescence and
        # baseline recovery. Never restore underneath a live request process.
        local hygiene_status=0

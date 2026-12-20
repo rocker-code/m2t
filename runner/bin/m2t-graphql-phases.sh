@@ -8,6 +8,7 @@ m2t_graphql_prepare_phases() {
   local -a targets=() mode_targets=()
   local -A known=()
   m2t_stage_start 'application phase inputs'
+  render_env
   m2t_phase_init graphql
   m2t_phase_begin application
   if m2t_graphql_mode_pending; then
@@ -35,9 +36,6 @@ m2t_graphql_prepare_phases() {
     fi
     has_baseline=1
   fi
-  # Snapshot sync removes env.php. Mode observation must bootstrap only against
-  # this regenerated, isolated configuration.
-  render_env
   if ((match_status == 1)) || ! installed; then
     m2t_log 'baseline invalidated: selected dump/template changed, missing receipt or missing installed schema'
     mark PREPARING
@@ -49,7 +47,7 @@ m2t_graphql_prepare_phases() {
     reset_search || m2t_die "$M2T_EX_SERVICE" 'functional search reset failed'
     m2t-clear-database
     m2t_stage_start 'source dump import'
-    dbsql < /app/docker/db/dump.sql || m2t_die "$M2T_EX_SERVICE" 'source dump import failed; reset GraphQL sandbox'
+    dbsql < /app/.m2t-project/dump.sql || m2t_die "$M2T_EX_SERVICE" 'source dump import failed; reset GraphQL sandbox'
     m2t_phase_receipt publish baseline owned-database-present \
       || m2t_die "$M2T_EX_CONFIG" 'baseline phase publication failed'
     m2t_stage_end
@@ -94,8 +92,8 @@ m2t_graphql_prepare_phases() {
     m2t_stage_start 'config import and upgrade'
     magento app:config:import --no-interaction || m2t_die "$M2T_EX_SERVICE" 'Magento config import failed; reset --scope graphql'
     magento setup:upgrade --keep-generated --no-interaction || m2t_die "$M2T_EX_SERVICE" 'Magento upgrade failed; reset --scope graphql'
-    magento config:set web/unsecure/base_url http://magento.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento base URL setup failed'
-    magento config:set web/secure/base_url http://magento.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento secure base URL setup failed'
+    magento config:set web/unsecure/base_url http://m2t.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento base URL setup failed'
+    magento config:set web/secure/base_url http://m2t.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento secure base URL setup failed'
     installed || m2t_die "$M2T_EX_SERVICE" 'upgraded database has no verified Magento setup schema'
     schema=$(m2t_phase_schema) || m2t_die "$M2T_EX_SERVICE" 'cannot verify upgraded schema'
     m2t_phase_receipt publish setup "$schema" || m2t_die "$M2T_EX_CONFIG" 'setup receipt publication failed'

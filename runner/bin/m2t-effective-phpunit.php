@@ -56,7 +56,7 @@ final class M2tEffectivePhpunit
             ];
             if ($scope === 'graphql') {
                 $overrides += [
-                    'TESTS_BASE_URL' => 'http://magento.test:8080/',
+                    'TESTS_BASE_URL' => 'http://m2t.test:8080/',
                     'TESTS_MAGENTO_INSTALLATION' => 'disabled',
                     'TESTS_CLEANUP' => 'enabled',
                     'TESTS_GLOBAL_CONFIG_DIR' => '../../../app/etc',

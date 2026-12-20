@@ -45,8 +45,18 @@ def main():
         for index, scope, job in ((1, "integration", ""), (2, "integration", ""),
                                   (1, "graphql", ""), (1, "graphql", "job")):
             root = fixture / ("project-" + str(index))
-            (root / "src/dev/tests/integration").mkdir(parents=True, exist_ok=True)
+            suite = root / "src/dev/tests/integration"
+            (suite / "etc").mkdir(parents=True, exist_ok=True)
             (root / "src/composer.json").write_text("{}")
+            if scope == "integration":
+                (root / "src/bin").mkdir()
+                (root / "src/app").mkdir()
+                (root / "src/bin/magento").touch()
+                (root / "src/app/bootstrap.php").touch()
+                (suite / "phpunit.xml.dist").write_text("<phpunit/>")
+                (suite / "etc/install-config-mysql.php.dist").write_text("<?php return [];")
+                subprocess.run([ROOT / "bin/m2t", "--worktree", root, "init", "--json"],
+                               env=env, check=True, capture_output=True)
             expected = environment.identity(root, scope, job, "src")
             path = environment.ensure(state, expected)
             db.provision(state, expected, infra)
@@ -197,7 +207,7 @@ def main():
         (Path(env["HOME"]) / ".composer").mkdir()
         (Path(env["HOME"]) / ".composer/auth.json").write_text("{}")
         env["M2T_RUNNER_IMAGE"] = shared.docker(
-            "image", "inspect", "--format", "{{.Id}}", "m2t-runner:issue45-hygiene-fix")
+            "image", "inspect", "--format", "{{.Id}}", os.environ.get("M2T_TEST_RUNNER_IMAGE", "m2t-runner:dev"))
         (selected / "src/composer.lock").write_text('{"packages":[],"packages-dev":[]}')
         for args in (["test", "--no-wait", "--", "Test.php"],
                      ["down", "--yes"], ["reset", "--scope", "integration"]):
@@ -256,7 +266,7 @@ def main():
         functional_host = json.loads(db.read_private(functional_path / "database.json"))
         admin.query("CREATE TABLE " + db.identifier(functional["database"]) + ".setup_module (name VARCHAR(20));"
                     "INSERT INTO " + db.identifier(functional["database"]) + ".setup_module VALUES ('fixture');")
-        image = shared.docker("image", "inspect", "--format", "{{.Id}}", "m2t-runner:issue45-hygiene-fix")
+        image = env["M2T_RUNNER_IMAGE"]
         runner = shared.docker(
             "run", "-d", "--name", functional["name"] + "-runner-1",
             "--label", "m2t.environment=" + functional["digest"],
