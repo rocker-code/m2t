@@ -51,6 +51,21 @@ assert not v["exit_code"] or v["guidance"]
   result 65 worktree status --sandbox-id one
 }
 
+@test "E2E plain preview includes the selection, both URLs and scoped resources" {
+  python3 -IB - "$M2T_SCRIPTS/lib" <<'PY'
+import sys
+sys.path.insert(0,sys.argv[1])
+from e2e import diagnostic
+base="http://127.0.0.1:12345/"
+text=diagnostic(dict(action="down",sandbox_id="one",exit_code=0,error_code=None,
+    state="ready",guidance=None,base_url=base,graphql_url=base+"graphql",
+    preview=dict(resources=10,database=True,containers=["http","relay"])), "unavailable")
+for field in ("sandbox=one", "base_url="+base, "graphql_url="+base+"graphql",
+              '"resources":10', '"database":true', '"relay"'):
+    assert field in text
+PY
+}
+
 @test "adapter rejects drift, links and unknown fields; never copies protected files" {
   python3 -B - "$M2T_SCRIPTS/lib" "$wt" <<'PY'
 import sys,json,os,tempfile

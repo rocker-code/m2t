@@ -410,6 +410,18 @@ class Sandbox:
                 self.publish("failed")
 
 
+def diagnostic(result, log):
+    detail = result["guidance"] or result["state"]
+    if result["graphql_url"]:
+        detail += f' base_url={result["base_url"]} graphql_url={result["graphql_url"]}'
+    if "preview" in result:
+        detail += " preview=" + json.dumps(result["preview"], separators=(",", ":"))
+    safe_log = log if len(log) <= 512 and log.isprintable() else "unavailable"
+    stage = result["error_code"] or result["state"]
+    return (f'm2t: e2e {result["action"]} {stage} status {result["exit_code"]} '
+            f'sandbox={result["sandbox_id"]}: {detail} (log: {safe_log})\n')
+
+
 def main():
     source, *args = sys.argv[1:]
     structured = "--json" in args
@@ -472,10 +484,7 @@ def main():
     if structured:
         os.write(out, (json.dumps(result) + "\n").encode())
     if not structured or result["exit_code"]:
-        detail = result["guidance"] or result["graphql_url"] or result["state"]
-        safe_log = log if len(log) <= 512 and log.isprintable() else "unavailable"
-        stage = result["error_code"] or result["state"]
-        os.write(err, f'm2t: e2e {result["action"]} {stage} status {result["exit_code"]}: {detail} (log: {safe_log})\n'.encode())
+        os.write(err, diagnostic(result, log).encode())
     return result["exit_code"]
 
 
