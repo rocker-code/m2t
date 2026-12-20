@@ -2,6 +2,10 @@
 
 ## Não lançado
 
+### Adicionado
+
+- `m2t e2e` prepara uma API Magento em `127.0.0.1` para clientes externos, sem exigir PHPUnit. Com um adaptador versionado e `--sandbox-id`, agentes podem retomar a API, aplicar cenários, restaurar os dados iniciais e encerrar apenas o ambiente selecionado. As cinco ações aceitam `--json` ([#70](https://github.com/rocker-code/m2t/issues/70)).
+
 ### Alterado
 
 - As integrações locais de agentes em `.agents/`, `.claude/` e `.opencode/` deixam de ser distribuídas pelo repositório; em novos clones, instale as skills e os comandos OpenSpec separadamente. Arquivos locais existentes são preservados.
