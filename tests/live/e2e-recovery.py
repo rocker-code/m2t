@@ -1,4 +1,4 @@
-"""Fault injection on a single authorized disposable demo, never a normal client.
+"""Fault injection on one authorized disposable selection, never a normal client.
 
 Run after `up` on a fresh unseeded selection. The caller owns final down.
 """
@@ -74,7 +74,7 @@ def interrupt(action, *args):
 
 def timeout(seconds):
     start = time.monotonic()
-    result(launch("up", "--adapter", "demo", "--timeout", str(seconds)), "timeout")
+    result(launch("up", "--adapter", adapter, "--timeout", str(seconds)), "timeout")
     elapsed = time.monotonic() - start
     print("elapsed", round(elapsed, 2), "budget", seconds)
     assert elapsed < seconds + 4
@@ -112,6 +112,25 @@ def transient(action):
     print("file, cache, session, queue:", action, flush=True)
 
 
+def files(*, mutate=False):
+    return runtime.docker("exec", ids["runner"], "bash", "-euc", r'''
+        cd /app/src
+        if [[ $1 == mutate ]]; then
+            ref=$(mktemp)
+            trap 'rm -f "$ref"' EXIT
+            for file in composer.json /m2t/state/schema; do
+                [[ -f $file && ! -L $file && -s $file ]]
+                before=$(stat -c '%s %y' "$file")
+                touch -r "$file" "$ref"
+                printf '\0' | dd of="$file" bs=1 count=1 conv=notrunc status=none
+                touch -r "$ref" "$file"
+                [[ $(stat -c '%s %y' "$file") == "$before" ]]
+            done
+        fi
+        sha256sum composer.json /m2t/state/schema vendor/autoload.php
+    ''', "test", "mutate" if mutate else "read").splitlines()
+
+
 project = Path(sys.argv[1]).resolve(strict=True)
 job = sys.argv[2]
 assert len(sys.argv) == 4 and sys.argv[3] == "--disposable"
@@ -120,13 +139,19 @@ expected = environment.identity(project, "e2e", job)
 path = state / "environments-v2" / expected["name"]
 environment.checked_record(path / "ownership.json", expected)
 record = json.loads(db.read_private(path / "e2e.json"))
-assert record["adapter"] == "demo" and record["environment"] == expected["digest"]
+adapter = record["adapter"]
+assert adapter in ("demo", "rancho") and record["environment"] == expected["digest"]
 assert result(launch("status"))["state"] == "ready"
 ids = runtime.ids(record["resources"])
 transient("write")
-assert result(launch("up", "--adapter", "demo"))["state"] == "ready"
+assert result(launch("up", "--adapter", adapter))["state"] == "ready"
 transient("retained")
+original = files()
+changed = files(mutate=True)
+assert len(original) == 3 and [a != b for a, b in zip(original, changed)] == [True, True, False]
 assert result(launch("reset"))["state"] == "ready"
+assert files() == original
+print("same size and mtime: application and state bytes restored, vendor preserved", flush=True)
 transient("clean")
 with (state / "locks" / (expected["name"] + ".lock")).open("rb") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -153,7 +178,12 @@ baseline.rename(saved)
 try:
     baseline.write_bytes(b"corrupt")
     result(launch("reset"), "recovery_required")
-    result(launch("up", "--adapter", "demo"), "recovery_required")
+    result(launch("up", "--adapter", adapter), "recovery_required")
+    result(launch("status"), "recovery_required")
+    preview = result(launch("down", "--dry-run"), "recovery_required")
+    assert preview["state"] == "failed" and preview["preview"]["database"]
+    assert sorted(ids) == preview["preview"]["containers"]
+    assert baseline.read_bytes() == b"corrupt"
 finally:
     saved.replace(baseline)
 assert result(launch("status"))["state"] == "ready"

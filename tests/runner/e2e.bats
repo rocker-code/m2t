@@ -44,7 +44,7 @@ with contextlib.ExitStack() as stack:
     app.runner=calls.append
     app.execute()
     assert calls==["check"]
-    app.lock=lambda *args:None
+    app.lock=lambda *args:True
     for change,expected in (("source","incompatible"),("baseline","recovery_required")):
         if change=="source": app.inputs=lambda: ({},"other")
         else: app.baseline.write_bytes(b"corrupt")
@@ -52,5 +52,17 @@ with contextlib.ExitStack() as stack:
         except e2e.Failure as exc: assert exc.reason==expected
         else: raise AssertionError("stale reuse")
         assert calls==["check"]
+    app.action="down"
+    app.options["dry-run"]=True
+    plan={"records":[{"database":True}],"resources":[]}
+    with patch.object(e2e.lifecycle,"plan",return_value=plan):
+        try: app.execute()
+        except e2e.Failure as exc: assert exc.reason=="recovery_required"
+        else: raise AssertionError("preview advertised a corrupt baseline")
+        assert app.result["preview"]["database"] and calls==["check"]
+        app.baseline.write_bytes(b"installed")
+        app.inputs=lambda: ({},"source")
+        app.execute()
+        assert calls==["check","check"]
 PY
 }

@@ -90,8 +90,9 @@ case $action in
     staging=$(mktemp -d)
     trap 'rm -rf -- "$staging"' EXIT
     tar -C "$staging" -xf -
-    rsync -a --delete --exclude=/src/vendor "$staging/app/" /app/
-    rsync -a --delete "$staging/m2t/state/" "$state/"
+    # A client can change bytes without changing file size or mtime.
+    rsync -a --ignore-times --delete --exclude=/src/vendor "$staging/app/" /app/
+    rsync -a --ignore-times --delete "$staging/m2t/state/" "$state/"
     baseline_valid
     m2t-clear-database
     m2t_phase_sql <"$state/baseline.sql"

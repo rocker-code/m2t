@@ -143,15 +143,6 @@ m2t_require_docker() {
 m2t_main() {
   # E2E owns even selector failures, before normal project resolution/capture.
   local -a original=("$@")
-  while (( $# )); do
-    case $1 in
-      --worktree) [[ $# -ge 2 && $2 != e2e ]] && shift; shift ;;
-      --worktree=*) shift ;;
-      e2e) exec python3 -IB "$M2T_HOME/lib/e2e.py" "$M2T_SOURCE" "${original[@]}" </dev/null ;;
-      *) break ;;
-    esac
-  done
-  set -- "${original[@]}"
   M2T_WORKTREE_ARG=
   M2T_WORKTREE_GIVEN=0
   while [[ $# -gt 0 ]]; do
@@ -170,6 +161,9 @@ m2t_main() {
         M2T_WORKTREE_ARG=${1#--worktree=}
         M2T_WORKTREE_GIVEN=1
         shift
+        ;;
+      e2e)
+        exec python3 -IB "$M2T_HOME/lib/e2e.py" "$M2T_SOURCE" "${original[@]}" </dev/null
         ;;
       -*)
         m2t_die "$M2T_EX_USAGE" "unknown option '$1' (see m2t --help)"

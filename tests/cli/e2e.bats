@@ -51,6 +51,53 @@ assert not v["exit_code"] or v["guidance"]
   result 65 worktree status --sandbox-id one
 }
 
+@test "a worktree literally named e2e does not select the command" {
+  cd "$BATS_TEST_TMPDIR"
+  mv "$wt" e2e
+  wt=e2e
+  make_worktree "$wt"
+  run "$M2T_BIN" --worktree e2e test --config
+  [[ $status == 64 && $output == *"--config needs a file"* ]]
+  run "$M2T_BIN" --worktree e2e graphql --sandbox-id
+  [[ $status == 64 && $output == *"--sandbox-id needs a value"* ]]
+  result 0 ok status --sandbox-id one
+  run "$M2T_BIN" --worktree=e2e e2e status --sandbox-id one --json
+  [[ $status == 0 && $output == *'"stopped"'* ]]
+}
+
+@test "E2E status and retirement respect admission and up locks before registration" {
+  python3 -IB - "$M2T_SCRIPTS/lib" "$wt" "$M2T_BIN" <<'PY'
+import contextlib, fcntl, json, subprocess, sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import e2e
+
+def before_registration(daemon):
+    assert not app.path.exists()
+    for args in (["status"], ["down", "--dry-run"], ["down", "--yes"]):
+        p = subprocess.run([sys.argv[3], "--worktree", sys.argv[2], "e2e", *args,
+                            "--sandbox-id", "one", "--json"], capture_output=True, timeout=5)
+        r = json.loads(p.stdout)
+        assert p.returncode == r["exit_code"] == 73 and r["error_code"] == "busy", r
+        assert r["state"] == "failed" and not r["base_url"] and not r["graphql_url"]
+    assert not app.path.exists()
+
+with contextlib.ExitStack() as stack:
+    app = e2e.Sandbox({"worktree": sys.argv[2], "adapter": "demo"},
+                      {"action": "up", "sandbox_id": "one"}, "", stack)
+    with patch.object(e2e.runtime, "daemon", return_value="engine"):
+        app.prepare = before_registration
+        app.execute()
+admission = app.state / "locks" / ("v2-admission-" + app.expected["worktree_id"] + ".lock")
+with admission.open("rb") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    before_registration("engine")
+PY
+  result 0 ok status --sandbox-id one
+  result 0 ok down --yes --sandbox-id one
+  [ ! -e "$XDG_STATE_HOME/m2t/environments-v2" ]
+}
+
 @test "E2E plain preview includes the selection, both URLs and scoped resources" {
   python3 -IB - "$M2T_SCRIPTS/lib" <<'PY'
 import sys

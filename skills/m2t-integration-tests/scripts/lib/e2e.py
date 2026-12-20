@@ -60,7 +60,7 @@ def parse(args, result):
         if "worktree" in options:
             raise Failure("usage")
         key, sep, value = args.pop(0).partition("=")
-        if key != "--worktree" or (not sep and (not args or args[0] == "e2e")):
+        if key != "--worktree" or (not sep and not args):
             raise Failure("usage")
         options["worktree"] = value if sep else args.pop(0)
         if not options["worktree"]:
@@ -133,9 +133,15 @@ class Sandbox:
             directory.mkdir(parents=True, exist_ok=True)
         if directory.is_symlink():
             raise Failure("ownership")
-        fd = os.open(directory / (name + ".lock"), os.O_NOFOLLOW | os.O_RDWR | (os.O_CREAT if create else 0), 0o600)
+        try:
+            fd = os.open(directory / (name + ".lock"), os.O_NOFOLLOW | os.O_RDWR | (os.O_CREAT if create else 0), 0o600)
+        except FileNotFoundError:
+            if create:
+                raise
+            return False
         self.stack.callback(os.close, fd)
         fcntl.flock(fd, mode if create else mode | fcntl.LOCK_NB)
+        return True
 
     def read(self):
         environment.checked_record(self.path / "ownership.json", self.expected)
@@ -301,7 +307,7 @@ class Sandbox:
                 self.runner("reset", stdin=archive)
         self.open()
 
-    def retire(self):
+    def retire(self, daemon):
         plan = lifecycle.plan(self.state, self.root, "e2e", self.job)
         if len(plan["records"]) != 1:
             raise Failure("ownership")
@@ -310,8 +316,7 @@ class Sandbox:
             self.result["preview"] = {"containers": sorted(self.services), "resources": len(plan["resources"]),
                                       "database": bool(plan["records"][0]["database"])}
             if self.record and self.record["phase"] == "ready":
-                runtime.verify(self.state, self.path, self.expected, self.record)
-                self.ready()
+                self.validate_existing(daemon)
             return
         if "http" in self.services:
             # Validate the server-side owner before disrupting a live client.
@@ -323,6 +328,19 @@ class Sandbox:
         self.result["state"] = "stopped"
 
     def execute(self):
+        # Up owns both locks before it publishes any registration. Readers
+        # never create missing locks; presence without both is unverifiable.
+        admitted = self.lock("v2-admission-" + self.expected["worktree_id"], fcntl.LOCK_SH)
+        try:
+            locked = self.lock(self.expected["name"], fcntl.LOCK_EX)
+        except BlockingIOError:
+            if self.action == "status" and self.journal.exists():
+                record = self.read()
+                if record["phase"] == "preparing" and record["pending"] in OPTIONS:
+                    os.kill(record["pid"], 0)
+                    self.result["state"] = "preparing"
+                    return
+            raise
         existing = environment.list_owned(self.state, self.root)["records"]
         present = any(item["digest"] == self.expected["digest"] for item in existing)
         if not present and self.action != "up":
@@ -332,20 +350,11 @@ class Sandbox:
                 self.result["state"] = "stopped"
                 return
             raise Failure("recovery_required")
-        if self.action == "up" and not present:
-            self.inputs()
-        self.lock("v2-admission-" + self.expected["worktree_id"], fcntl.LOCK_SH)
-        try:
-            self.lock(self.expected["name"], fcntl.LOCK_EX)
-        except BlockingIOError:
-            if self.action == "status":
-                record = self.read()
-                if record["phase"] == "preparing" and record["pending"] in OPTIONS:
-                    os.kill(record["pid"], 0)
-                    self.result["state"] = "preparing"
-                    return
-            raise
+        if not admitted or not locked:
+            raise Failure("ownership")
         if self.action == "up":
+            if not present:
+                self.inputs()
             try:
                 composer_credentials.read_fixed()
             except Exception:
@@ -354,17 +363,21 @@ class Sandbox:
             daemon = runtime.daemon()
         except Exception:
             raise Failure("platform")
-        if not self.path.exists():
-            if self.action != "up":
-                raise Failure("ownership")
+        if not present:
             self.prepare(daemon)
             return
         if self.action == "down":
             if self.journal.exists():
                 self.record = self.read()
-            self.retire()
+            self.retire(daemon)
             return
         self.record = self.read()
+        self.validate_existing(daemon)
+        if self.action in ("seed", "reset"):
+            self.result.update(state="failed", base_url=None, graphql_url=None)
+            self.mutate()
+
+    def validate_existing(self, daemon):
         if self.record["daemon"] != daemon or (self.path / "lifecycle-deletion.json").exists():
             raise Failure("ownership")
         if self.record["phase"] != "ready" and self.action != "reset":
@@ -394,9 +407,6 @@ class Sandbox:
         if self.action != "reset":
             self.runner("check")
             self.ready()
-        if self.action in ("seed", "reset"):
-            self.result.update(state="failed", base_url=None, graphql_url=None)
-            self.mutate()
 
     def abort(self, interrupted):
         if self.pending:
