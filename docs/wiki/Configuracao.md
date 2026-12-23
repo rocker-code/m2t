@@ -2,20 +2,23 @@
 
 ### Projeto e caminhos
 
-`m2t init --json` cria `.m2t/config.json` no projeto. Exemplo com os padrões:
+Ao receber `project_not_initialized` (78), peça autorização para criar arquivos.
+Com permissão, execute `m2t init --json` no projeto. Revise os dois únicos arquivos
+gerados antes de versionar: `.m2t/templates/env.php.template` e `.m2t/config.json`.
+O segundo registra todos os campos, inclusive para suítes ausentes:
 
 ```json
 {
   "version": 1,
   "magento_root": "src",
-  "unit": { "phpunit": "phpunit-m2t.xml.dist" },
+  "unit": { "phpunit": "phpunit.xml.dist" },
   "integration": {
-    "phpunit": "phpunit-m2t.xml.dist",
-    "install_config": "etc/install-config-m2t-mysql.php.dist"
+    "phpunit": "phpunit.xml.dist",
+    "install_config": "etc/install-config-mysql.php.dist"
   },
   "graphql": {
-    "phpunit": "phpunit-m2t-graphql.xml.dist",
-    "install_config": "config/install-config-m2t-mysql.php.dist",
+    "phpunit": "phpunit_graphql.xml.dist",
+    "install_config": "config/install-config-mysql.php.dist",
     "dump": "db/dump.sql",
     "env_template": ".m2t/templates/env.php.template"
   }
@@ -25,6 +28,19 @@
 Só `version` é obrigatório. Campos omitidos usam os padrões acima. Use JSON
 UTF-8 de até 64 KiB, sem duplicatas nem campos extras.
 
+Na primeira execução, `--unit-config`, `--integration-config` e `--graphql-config`
+gravam nomes de XML revisados na respectiva suíte. Por exemplo, `m2t init
+--integration-config custom.xml --json` usa `custom.xml` diretamente. Repetir
+`init` preserva a seleção. Para trocar caminhos com autorização, edite o JSON
+da worktree. Para uma execução de `unit` ou `test`, use `--config`; em `graphql`
+ele deve coincidir com `graphql.phpunit`.
+
+No resultado v1, `created` lista as novas publicações e `preserved` os arquivos
+selecionados já presentes. Confira `capabilities.<suíte>.missing`: `configured`
+indica apenas presença. Mesmo com saída 0, ainda é preciso executar os testes.
+O consumidor fornece o dump sintético compatível com a chave fixa. Sua ausência
+afeta apenas GraphQL. Se perder o modelo, restaure a versão revisada sem exibir a chave.
+
 - **Projeto**: a busca parte de `--worktree` ou do diretório atual e sobe até a raiz
   do checkout Git. Vale o primeiro `.m2t/config.json` encontrado, inclusive se inválido.
   Fora do Git, a busca fica no diretório inicial. A partir do projeto, resolva
@@ -33,7 +49,7 @@ UTF-8 de até 64 KiB, sem duplicatas nem campos extras.
   chamar o comando dentro do módulo. Essa base também contém `dev/tests/`.
 - **Suíte**: `phpunit` e `install_config` partem de `dev/tests/unit`,
   `dev/tests/integration` ou `dev/tests/api-functional` (GraphQL). Assim, no exemplo,
-  o arquivo de instalação de integração é `src/dev/tests/integration/etc/install-config-m2t-mysql.php.dist`.
+  o arquivo de instalação de integração é `src/dev/tests/integration/etc/install-config-mysql.php.dist`.
 
 Use caminhos relativos, sem `..`, links simbólicos, outros checkouts ou arquivos
 de execução. Selecione XML `.xml` ou `.xml.dist`, instalações `.php.dist`, dump

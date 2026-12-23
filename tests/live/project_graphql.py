@@ -7,7 +7,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 sys.dont_write_bytecode = True
-from project_initialization import clean, fixture, install, snapshot
+from project_initialization import clean, fixture, install, shared, snapshot
 
 
 def functional(root, layout):
@@ -42,7 +42,9 @@ if ($argv[1] === 'config:set' && $argv[3] !== 'http://m2t.test:8080/') exit(1);
     suite = app / "dev/tests/api-functional"
     (suite / "config").mkdir(parents=True)
     (suite / "config/install-config-mysql.php.dist").write_text("<?php return [];")
-    (suite / "phpunit_graphql.xml.dist").write_text("<phpunit/>")
+    (suite / "phpunit_graphql.xml.dist").write_text(
+        '<phpunit><php><const name="TESTS_BASE_URL" value="http://magento.url"/></php></phpunit>')
+    (suite / "custom.xml").write_text("<phpunit/>")
     (app / "pub").mkdir()
     (app / "pub/index.php").write_text("""<?php
 $c = (require __DIR__.'/../app/etc/env.php')['db']['connection']['default'];
@@ -54,6 +56,9 @@ echo json_encode(['data'=>['storeConfig'=>['store_code'=>$name]]]);
 final class EndpointTest extends PHPUnit\Framework\TestCase {
     function testScopedEndpoint(): void {
         self::assertSame('http://m2t.test:8080/', TESTS_BASE_URL);
+        self::assertSame('/m2t/etc/install-functional.php', realpath(__DIR__.'/dev/tests/api-functional/'.TESTS_INSTALL_CONFIG_FILE));
+        $key = (require __DIR__.'/app/etc/env.php')['crypt']['key'];
+        self::assertTrue($key !== '' && str_contains(file_get_contents('/app/.m2t-project/env.php.template'), $key));
         $curl = curl_init(TESTS_BASE_URL.'graphql');
         curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_POST=>true,
             CURLOPT_POSTFIELDS=>'{"query":"{ storeConfig { store_code } }"}', CURLOPT_TIMEOUT=>5]);
@@ -68,7 +73,9 @@ def initialize(package, base, env, root, layout):
     functional(root, layout)
     cli = [package.cli, "--worktree", root]
     result = subprocess.run([*cli, "init", "--json"], cwd=base, env=env, check=True, capture_output=True)
-    assert json.loads(result.stdout)["magento_root"] == layout
+    init = json.loads(result.stdout)
+    assert init["magento_root"] == layout
+    assert init["created"] == [".m2t/templates/env.php.template", ".m2t/config.json"]
     git = ["git", "-C", root, "-c", "core.hooksPath=/dev/null"]
     subprocess.run([*git, "add", "."], check=True)
     subprocess.run([*git, "-c", "user.email=test@example.invalid", "-c", "user.name=test",
@@ -80,7 +87,15 @@ def exercise(package, base, state, env, root, layout):
     cli = initialize(package, base, env, root, layout)
     before = snapshot(root)
     try:
-        for phase in ("cold", "warm"):
+        selected = "phpunit_graphql.xml.dist"
+        for phase in ("cold", "warm", "custom"):
+            if phase == "custom":
+                selected = "custom.xml"
+                config = root / ".m2t/config.json"
+                settings = json.loads(config.read_text())
+                settings["graphql"]["phpunit"] = selected
+                config.write_text(json.dumps(settings))
+                before = snapshot(root)
             previous = set((state / "runs").glob("*/output.log"))
             report = base / f"{root.name}-{phase}.xml"
             result = subprocess.run([*cli, "graphql", "--sandbox-id", "one", "--junit", report, "EndpointTest.php"],
@@ -89,8 +104,12 @@ def exercise(package, base, state, env, root, layout):
             log, = set((state / "runs").glob("*/output.log")) - previous
             text = log.read_text()
             assert ("baseline invalidated:" if phase == "cold" else "baseline reused:") in text
+            assert ("source dump import: started" in text) == (phase == "cold")
+            assert f"GraphQL tests (config {selected})" in text
+            assert f"running functional PHPUnit ({selected})" in text
             record = json.loads((log.parent / "run.json").read_text())
-            assert record["selection"] == {"adapter": None, "config": "phpunit-m2t-graphql.xml.dist",
+            assert not shared.docker("port", record["process"]["instance"] + "-http-1")
+            assert record["selection"] == {"adapter": None, "config": selected,
                                            "args": ["EndpointTest.php"]}
             cases = ET.parse(report).findall(".//testcase")
             assert len(cases) == 1 and not list(cases[0])

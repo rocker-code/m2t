@@ -12,7 +12,6 @@ setup() {
   make_initialized_worktree "$M2T_WORKTREE"
   M2T_WORKTREE_ARG=$M2T_WORKTREE
   m2t_select_worktree required
-  touch "$M2T_WORKTREE/src/dev/tests/integration/phpunit.xml.dist"
   mkdir -p "$M2T_WORKTREE/src/tests"
   touch "$M2T_WORKTREE/src/tests/A Test.php" "$M2T_WORKTREE/src/tests/BTest.php"
   manifest=$BATS_TEST_TMPDIR/manifest.json
@@ -43,7 +42,7 @@ teardown() {
   m2t_batch_manifest "$manifest"
   [ "${B_SELECTED[0]}" = 'tests/A Test.php' ]
   [ "${B_IDS[*]}" = 'first second' ]
-  [ "$B_CONFIG" = phpunit-m2t.xml.dist ]
+  [ "$B_CONFIG" = phpunit.xml.dist ]
   [ "${#B_SELECTION_DIGEST}" = 64 ]
   printf '%s\n' "$B_SELECTION" >"$BATS_TEST_TMPDIR/selection.json"
   m2t_json_read "$BATS_TEST_TMPDIR/selection.json"
@@ -232,7 +231,7 @@ supervisor_setup() {
   }
 }
 
-@test "help selections and documented manifest resolve the initialized application and suite derivatives" {
+@test "help selections and documented manifest resolve the initialized application and native sources" {
   supervisor_setup
   cd "$M2T_WORKTREE"
   mv src shop
@@ -249,8 +248,8 @@ supervisor_setup() {
   m2t_vendor_preflight() {
     [ "$M2T_MAGENTO_ROOT" = shop ] || exit 1
     case $M2T_SCOPE in
-      unit) [ "$M2T_UNIT_XML" = phpunit-m2t.xml.dist ] && [ -d shop/app/code/Vendor/Module/Test/Unit ] || exit 1 ;;
-      integration) [ "$M2T_INTEGRATION_XML" = phpunit-m2t.xml.dist ] && [ -d shop/app/code/Vendor/Module/Test/Integration ] || exit 1 ;;
+      unit) [ "$M2T_UNIT_XML" = phpunit.xml.dist ] && [ -d shop/app/code/Vendor/Module/Test/Unit ] || exit 1 ;;
+      integration) [ "$M2T_INTEGRATION_XML" = phpunit.xml.dist ] && [ -d shop/app/code/Vendor/Module/Test/Integration ] || exit 1 ;;
     esac
     exit 70
   }
@@ -261,7 +260,7 @@ supervisor_setup() {
   m2t_select_worktree required
   m2t_batch_manifest manifest.json
   [ "$B_APPLICATION" = "$M2T_WORKTREE/shop" ]
-  [ "$B_CONFIG" = phpunit-m2t.xml.dist ]
+  [ "$B_CONFIG" = phpunit.xml.dist ]
   [ "${B_OPTIONS[*]}" = '--filter testA|testB' ]
 }
 
@@ -304,6 +303,26 @@ supervisor_setup() {
     [ "$(grep -c child- "$DOCKER_LOG")" = 2 ]
     [ "$(sha256sum "$dir/batch.json" "$dir/attempts/1/batch.json" "$dir/SHA256SUMS")" = "$original" ]
   done
+}
+
+@test "resume checks native source bytes before launching a child or replacing evidence" {
+  supervisor_setup
+  run -0 m2t_cmd_batch --manifest "$manifest"
+  dir=$(find "$(m2t_batch_root)" -mindepth 1 -maxdepth 1 -type d)
+  m2t_batch_runner_gone() { return 0; }
+  m2t_batch_verify_retained() { return 0; }
+  original=$(sha256sum "$dir/batch.json" "$dir/SHA256SUMS")
+  suite=$M2T_WORKTREE/src/dev/tests/integration
+  for input in "$suite/phpunit.xml.dist" "$suite/etc/install-config-mysql.php.dist" "$M2T_WORKTREE/.m2t/config.json"; do
+    cp "$input" "$BATS_TEST_TMPDIR/before"
+    printf '\n' >>"$input"
+    run -78 m2t_cmd_batch --manifest "$manifest" --resume "${dir##*/}"
+    cp "$BATS_TEST_TMPDIR/before" "$input"
+  done
+  run -0 m2t_cmd_batch --manifest "$manifest" --resume "${dir##*/}"
+  [ "$(grep -c child- "$DOCKER_LOG")" = 2 ]
+  [ ! -e "$dir/attempts/2" ]
+  [ "$(sha256sum "$dir/batch.json" "$dir/SHA256SUMS")" = "$original" ]
 }
 
 @test "completed resume verifies and is a no-op without creating another attempt" {
@@ -599,7 +618,7 @@ supervisor_setup() {
   dirty=$B_IDENTITY_DIGEST
   m2t_batch_identity
   [ "$B_IDENTITY_DIGEST" = "$dirty" ]
-  printf '<phpunit/>\n' >"$M2T_WORKTREE/src/dev/tests/integration/phpunit.xml.dist"
+  printf '<phpunit bootstrap="changed.php"/>\n' >"$M2T_WORKTREE/src/dev/tests/integration/phpunit.xml.dist"
   m2t_batch_manifest "$manifest"
   m2t_batch_identity
   [ "$B_IDENTITY_DIGEST" != "$dirty" ]

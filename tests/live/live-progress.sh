@@ -22,7 +22,7 @@ run_fixture() {
     printf "<?php\n" > app/autoload.php
     printf "<?php\n" > dev/tests/integration/framework/autoload.php
     chmod 700 /m2t/etc
-    printf "<?php return [];\n" > dev/tests/integration/etc/install-config-m2t-mysql.php.dist
+    printf "<?php return [];\n" > dev/tests/integration/etc/install-config-mysql.php.dist
     m2t-install-config
     php -l /m2t/etc/prepend.php >/dev/null
     status=0
@@ -33,7 +33,8 @@ run_fixture() {
       # Stub application/service observations only in this isolated progress fixture.
       # Real Magento restore/guard coverage is a separate consumer sandbox gate.
       mkdir -p /tmp/services /app/src/bin /app/src/dev/tests/api-functional
-      export M2T_GRAPHQL_XML=phpunit-m2t-graphql.xml.dist M2T_SCOPE=graphql M2T_DEFER_HYGIENE=1
+      export M2T_GRAPHQL_XML=phpunit_graphql.xml.dist M2T_SCOPE=graphql M2T_DEFER_HYGIENE=1
+      printf "<?php return [];\n" > /m2t/etc/install-functional.php
       printf "<phpunit/>\n" > "dev/tests/api-functional/$M2T_GRAPHQL_XML"
       php /m2t/bin/m2t-effective-phpunit.php "dev/tests/api-functional/$M2T_GRAPHQL_XML" /m2t/etc/phpunit-functional.xml graphql
       printf "<?php\n" > bin/magento

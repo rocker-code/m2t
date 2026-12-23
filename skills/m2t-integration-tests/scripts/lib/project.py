@@ -17,26 +17,21 @@ CONFIG = ".m2t/config.json"
 DEFAULTS = {
     "version": 1,
     "magento_root": "src",
-    "unit": {"phpunit": "phpunit-m2t.xml.dist"},
+    "unit": {"phpunit": "phpunit.xml.dist"},
     "integration": {
-        "phpunit": "phpunit-m2t.xml.dist",
-        "install_config": "etc/install-config-m2t-mysql.php.dist",
+        "phpunit": "phpunit.xml.dist",
+        "install_config": "etc/install-config-mysql.php.dist",
     },
     "graphql": {
-        "phpunit": "phpunit-m2t-graphql.xml.dist",
-        "install_config": "config/install-config-m2t-mysql.php.dist",
+        "phpunit": "phpunit_graphql.xml.dist",
+        "install_config": "config/install-config-mysql.php.dist",
         "dump": "db/dump.sql",
         "env_template": ".m2t/templates/env.php.template",
     },
 }
 SUITES = {"unit": "unit", "integration": "integration", "graphql": "api-functional"}
-PROTECTED = {
-    "TESTS_BASE_URL": "http://m2t.test:8080/",
-    "TESTS_MAGENTO_INSTALLATION": "disabled",
-    "TESTS_CLEANUP": "enabled",
-    "TESTS_INSTALL_CONFIG_FILE": "config/install-config-mysql.php",
-    "TESTS_GLOBAL_CONFIG_DIR": "../../../app/etc",
-}
+PROTECTED = {"TESTS_BASE_URL", "TESTS_MAGENTO_INSTALLATION", "TESTS_CLEANUP",
+             "TESTS_INSTALL_CONFIG_FILE", "TESTS_GLOBAL_CONFIG_DIR"}
 MAX_INPUT = 2 * 1024 * 1024
 SKIP = {".git", ".hg", ".svn", "vendor", "node_modules", "generated", "var"}
 MARKERS = ("composer.json", "bin/magento", "app/bootstrap.php")
@@ -272,7 +267,7 @@ def settings(project):
 
 def resolve(project, initialized, selected=None):
     if not initialized:
-        config = dict(DEFAULTS, magento_root=discover(project, selected))
+        config = complete({"magento_root": discover(project, selected)}, DEFAULTS)
     else:
         config = settings(project)
         root = discover(project, config["magento_root"])
@@ -304,17 +299,17 @@ def init_options(args):
 
 def init_selection(project, initialized, options):
     config = resolve(project, initialized, options.get("--magento-root"))
-    sources = {}
     for suite in SUITES:
         name = options.get(f"--{suite}-config")
         if name is not None:
             if relative(name).name != name or not name.endswith(SUFFIXES["phpunit"]):
                 raise Problem("invalid_config", "Select an XML filename in its suite.")
-            path = str(Path(config["magento_root"]) / "dev/tests" / SUITES[suite] / name)
-            if not present(project, path):
+            if initialized and config[suite]["phpunit"] != name:
+                raise Problem("configuration_conflict", f"Use the configured {suite} XML.")
+            config[suite]["phpunit"] = name
+            if not present(project, input_paths(config, suite)["phpunit"]):
                 raise Problem("missing_source", "Check the requested PHPUnit source.")
-            sources[suite] = path
-    return config, sources
+    return config
 
 
 class PhpunitTree(ET.TreeBuilder):
@@ -322,30 +317,30 @@ class PhpunitTree(ET.TreeBuilder):
         raise ValueError
 
 
-def phpunit(data, suite, derive=False):
+def phpunit(data, suite):
+    """Check source structure only. The runner sets and verifies private values."""
     try:
-        parser = ET.XMLParser(target=PhpunitTree(insert_comments=True, insert_pis=True))
+        parser = ET.XMLParser(target=PhpunitTree())
         xml = ET.fromstring(data, parser)
         if xml.tag != "phpunit" or len(xml.findall("php")) > 1:
             raise ValueError
-        php = xml.find("php")
-        if php is None:
-            php = ET.SubElement(xml, "php")
-        for name, value in PROTECTED.items():
-            matches = php.findall(f"const[@name='{name}']")
-            if len(matches) > 1:
+        seen = set()
+        for node in xml.iterfind("php/const"):
+            name = node.get("name")
+            if name in PROTECTED and name in seen:
                 raise ValueError
-            if suite != "graphql":
-                continue
-            if not derive and (not matches or matches[0].get("value") != value):
-                raise ValueError
-            node = matches[0] if matches else ET.SubElement(php, "const", name=name)
-            node.set("value", value)
-        if derive and suite == "graphql":
-            return ET.tostring(xml, encoding="utf-8", xml_declaration=True) + b"\n"
-        return data
+            seen.add(name)
     except (ValueError, LookupError, RecursionError, ET.ParseError):
         raise Problem("invalid_xml", f"Check {suite} PHPUnit XML and protected constants.")
+
+
+def suite_source(project, suite, field, name):
+    data = read_input(project, name, MAX_INPUT)
+    if field == "phpunit":
+        phpunit(data, suite)
+    elif not data.lstrip().startswith(b"<?php"):
+        raise Problem("invalid_config", f"Check {suite} installation template.")
+    return data
 
 
 def suite_inputs(project, config, suite, override):
@@ -361,56 +356,18 @@ def suite_inputs(project, config, suite, override):
         if suite == "graphql" and not (project / name).lstat().st_size:
             raise Problem("missing_input", f"Empty GraphQL input: {name}")
         if field in ("phpunit", "install_config"):
-            data = read_input(project, name, MAX_INPUT)
-            if field == "phpunit":
-                phpunit(data, suite)
-            elif not data.lstrip().startswith(b"<?php"):
-                raise Problem("invalid_config", f"Check {suite} installation template.")
+            data = suite_source(project, suite, field, name)
             hashes.append(hashlib.sha256(data).hexdigest())
     return ":".join(hashes)
 
 
-def derivatives(project, config, sources):
+def plan(project, initialized, config):
     writes = {}
-    for suite, directory in SUITES.items():
-        base = Path(config["magento_root"]) / "dev/tests" / directory
-        stock = "phpunit_graphql.xml.dist" if suite == "graphql" else "phpunit.xml.dist"
-        inputs = {"phpunit": sources.get(suite, str(base / stock))}
-        if suite != "unit":
-            inputs["install_config"] = str(base / DEFAULTS[suite]["install_config"].replace("-m2t-", "-"))
-        paths = input_paths(config, suite)
-        for field, source in inputs.items():
-            target = paths[field]
-            exists = present(project, target)
-            if exists:
-                original = read_input(project, target, MAX_INPUT)
-                if field == "phpunit":
-                    phpunit(original, suite)
-                elif not original.lstrip().startswith(b"<?php"):
-                    raise Problem("invalid_config", "Check the installation derivative.")
-                if field != "phpunit" or suite not in sources or source == target:
-                    continue
-            if config[suite][field] != DEFAULTS[suite][field]:
-                if field == "phpunit" and suite in sources:
-                    raise Problem("configuration_conflict", "Restore the configured custom XML.")
+    for suite in SUITES:
+        for field, name in input_paths(config, suite).items():
+            if field not in ("phpunit", "install_config") or not present(project, name):
                 continue
-            if not present(project, source):
-                continue
-            data = read_input(project, source, MAX_INPUT)
-            if field == "phpunit":
-                data = phpunit(data, suite, derive=True)
-            elif not data.lstrip().startswith(b"<?php"):
-                raise Problem("invalid_config", "Check the installation distribution file.")
-            if exists:
-                if data != original:
-                    raise Problem("configuration_conflict", "Review the existing XML before changing sources.")
-            else:
-                writes[target] = data
-    return writes
-
-
-def plan(project, initialized, config, sources):
-    writes = derivatives(project, config, sources)
+            suite_source(project, suite, field, name)
     template = config["graphql"]["env_template"]
     if present(project, template):
         data = read_input(project, template, MAX_INPUT)
@@ -495,7 +452,7 @@ def initialize(start, options, result):
         current, initialized = locate(start)
         if current != project or not os.path.samestat(os.fstat(lock), project.lstat()):
             raise Problem("configuration_conflict", "Project changed. Review and retry.")
-        config, sources = init_selection(project, initialized, options)
+        config = init_selection(project, initialized, options)
         result["magento_root"] = config["magento_root"]
         for suite in SUITES:
             for name in input_paths(config, suite).values():
@@ -504,7 +461,7 @@ def initialize(start, options, result):
         if initialized:
             result["preserved"].append(CONFIG)
         findings(project, config, result)
-        writes = plan(project, initialized, config, sources)
+        writes = plan(project, initialized, config)
         if writes:
             owned(os.fstat(lock))
         parents = preflight(project, writes)

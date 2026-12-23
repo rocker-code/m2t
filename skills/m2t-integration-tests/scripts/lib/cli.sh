@@ -13,9 +13,11 @@ commands also require host Python 3 and $HOME/.composer/auth.json (valid JSON ob
 Commands:
   init [--magento-root <directory>] [--unit-config <xml>] [--integration-config <xml>]
        [--graphql-config <xml>] [--json]
-            Initialize test files without prompts, Docker or PHP. Select an application
-            relative to the project and reviewed XML filenames in each suite.
-            Review and version the generated test files. No dump or test run is created.
+            With permission, create only .m2t/config.json and .m2t/templates/env.php.template.
+            Review both before versioning. Select a project-relative application and
+            record reviewed suite XML filenames directly (default: Magento distributions).
+            JSON v1: created, preserved and per-suite missing paths. configured reports
+            file presence only. No prompts, Docker, PHP, dump generation or test execution.
   test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run integration tests. Quote globs and use paths relative to magento_root
             in .m2t/config.json. Supported PHPUnit options retain their values.
@@ -24,7 +26,7 @@ Commands:
             Reported/skipped files do not prove all methods or the consumer's full suite.
   unit [--config <file>] [--junit <host-path>] <Magento-relative-path>... [PHPUnit options]
             Run Magento unit tests in a persistent service-free PHP environment. The default
-            config is dev/tests/unit/phpunit-m2t.xml.dist; --config is relative to
+            config is dev/tests/unit/phpunit.xml.dist; --config is relative to
             dev/tests/unit. --filter and other PHPUnit options retain their values.
             Empty/skipped-only selections exit 64. Private execution logs and receipts
             live under $XDG_STATE_HOME/m2t/executions (not in m2t runs history).
@@ -58,6 +60,7 @@ Commands:
   graphql [--sandbox-id <token>] [--no-wait] [--config <file>]
           [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run real HTTP GraphQL tests in a separate functional sandbox.
+            --config must match graphql.phpunit (default: phpunit_graphql.xml.dist).
   db:sql [--scope integration|graphql] [--sandbox-id <token>] [--no-wait] [--] [<SQL>]
             Run literal SQL against an existing selected sandbox DB (default: integration).
             Supply one argument or non-interactive stdin, not both. GraphQL selection
@@ -104,7 +107,7 @@ Global options:
 Test options:
   --no-wait           Exit with 73 instead of waiting when the instance is busy.
   --config <file>     Integration XML relative to dev/tests/integration
-                      (project default: phpunit-m2t.xml.dist). The manifest's
+                      (project default: phpunit.xml.dist). The manifest's
                       optional config uses the same base and precedence.
   --junit <path>      Write a JUnit XML report to <path> on the host.
   --timings <path>    Write phase timings (TSV) to <path> on the host.

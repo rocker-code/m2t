@@ -121,6 +121,9 @@ else:
             self.assertEqual(destination.read_bytes(), expected_skill)
             self.assertIn(b'm2t exec -- php -v', destination.read_bytes())
             self.assertIn(b'e2e status', destination.read_bytes())
+            self.assertIn(b'explicit permission', destination.read_bytes())
+            self.assertIn(b'only two generated files', destination.read_bytes())
+            self.assertIn(b'--integration-config custom.xml', destination.read_bytes())
             for payload in ('lib/e2e.py', 'lib/e2e_inputs.py', 'lib/e2e_runtime.py', 'compose/e2e.yaml',
                             'lib/project.py', 'templates/env.php.template'):
                 self.assertTrue((destination.parent / 'scripts' / payload).is_file())
@@ -153,8 +156,13 @@ else:
                                  'backend/magento', '--integration-config', 'custom.xml', '--json'],
                                 cwd=self.root, env=self.env, capture_output=True)
         self.success(result)
-        self.assertEqual(json.loads(result.stdout)['magento_root'], 'backend/magento')
-        self.assertEqual((suite / 'phpunit-m2t.xml.dist').read_bytes(), (suite / 'custom.xml').read_bytes())
+        init = json.loads(result.stdout)
+        self.assertEqual(init['magento_root'], 'backend/magento')
+        self.assertEqual(init['created'], ['.m2t/templates/env.php.template', '.m2t/config.json'])
+        self.assertEqual(init['preserved'], ['backend/magento/dev/tests/integration/custom.xml'])
+        self.assertFalse(init['capabilities']['integration']['configured'])
+        self.assertEqual(json.loads((working / '.m2t/config.json').read_text())['integration']['phpunit'],
+                         'custom.xml')
         self.assertTrue((working / '.m2t/templates/env.php.template').is_file())
         self.assertEqual(self.log.read_bytes(), before)
         files = self.data['tree']['tree']

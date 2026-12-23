@@ -51,10 +51,10 @@ setup() {
     [[ "$sparse" == *"\"magento_root\": \"$root\""* ]]
     python3 -c 'import json,sys
 d=json.load(sys.stdin)
-assert d["unit"]["phpunit"] == d["integration"]["phpunit"] == "phpunit-m2t.xml.dist"
-assert d["integration"]["install_config"] == "etc/install-config-m2t-mysql.php.dist"
-assert d["graphql"] == dict(phpunit="phpunit-m2t-graphql.xml.dist", dump="db/dump.sql",
-    env_template=".m2t/templates/env.php.template", install_config="config/install-config-m2t-mysql.php.dist")
+assert d["unit"]["phpunit"] == d["integration"]["phpunit"] == "phpunit.xml.dist"
+assert d["integration"]["install_config"] == "etc/install-config-mysql.php.dist"
+assert d["graphql"] == dict(phpunit="phpunit_graphql.xml.dist", dump="db/dump.sql",
+    env_template=".m2t/templates/env.php.template", install_config="config/install-config-mysql.php.dist")
 print(json.dumps({k:v for k,v in d.items() if k not in ("project","initialized")}))' <<<"$sparse" >.m2t/config.json
     [ "$(m2t_project discover)" = "$sparse" ]
   done
@@ -82,7 +82,7 @@ print(json.dumps({k:v for k,v in d.items() if k not in ("project","initialized")
   mkdir -p .m2t src/app/etc
   git init -q other
   unit=src/dev/tests/unit
-  touch "$unit/phpunit-m2t.xml.dist" other/fixture.sql
+  touch "$unit/phpunit.xml.dist" other/fixture.sql
   ln -s /dev/null "$unit/device.xml"
   ln -s "$wt/other" "$unit/link"
   mkfifo "$unit/pipe.xml" src/app/etc/env.php
@@ -121,11 +121,11 @@ print(json.dumps({k:v for k,v in d.items() if k not in ("project","initialized")
   cd "$wt/src/app/code/Vendor/Module"
   m2t_project paths | python3 -c 'import json,sys
 assert json.load(sys.stdin) == {
- "unit":{"phpunit":"src/dev/tests/unit/phpunit-m2t.xml.dist"},
- "integration":{"phpunit":"src/dev/tests/integration/phpunit-m2t.xml.dist",
- "install_config":"src/dev/tests/integration/etc/install-config-m2t-mysql.php.dist"},
- "graphql":{"phpunit":"src/dev/tests/api-functional/phpunit-m2t-graphql.xml.dist",
- "install_config":"src/dev/tests/api-functional/config/install-config-m2t-mysql.php.dist",
+ "unit":{"phpunit":"src/dev/tests/unit/phpunit.xml.dist"},
+ "integration":{"phpunit":"src/dev/tests/integration/phpunit.xml.dist",
+ "install_config":"src/dev/tests/integration/etc/install-config-mysql.php.dist"},
+ "graphql":{"phpunit":"src/dev/tests/api-functional/phpunit_graphql.xml.dist",
+ "install_config":"src/dev/tests/api-functional/config/install-config-mysql.php.dist",
  "dump":"db/dump.sql","env_template":".m2t/templates/env.php.template"}}'
 }
 
@@ -148,6 +148,24 @@ assert json.load(sys.stdin) == {
     run -78 m2t_project discover "$bad"
   done
   [ ! -e .m2t ]
+}
+
+@test "missing native inputs fail before provisioning even with legacy files present" {
+  make_initialized_worktree "$wt"
+  stub_docker 'exit 99'
+  cd "$wt/src/dev/tests"
+  for path in unit/phpunit.xml.dist integration/phpunit.xml.dist integration/etc/install-config-mysql.php.dist; do
+    command=test
+    [[ $path != unit/* ]] || command=unit
+    decoy=${path/phpunit.xml/phpunit-m2t.xml}
+    decoy=${decoy/install-config-mysql/install-config-m2t-mysql}
+    mv "$path" "$decoy"
+    run -78 "$M2T_BIN" --worktree "$wt" "$command" app/code
+    [[ $output == *missing_input*"$path"* ]]
+    mv "$decoy" "$path"
+  done
+  [ ! -e "$DOCKER_LOG" ]
+  [ ! -e "$XDG_STATE_HOME/m2t/runs" ]
 }
 
 @test "snapshot selection follows local changes and prunes only nested boundaries" {

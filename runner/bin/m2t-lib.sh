@@ -91,7 +91,7 @@ m2t_expand_test_args() {
 # m2t_select_config <integration dir> [requested]: prints the PHPUnit configuration to use:
 # the validated project selection, with the v1 default for direct runner use.
 m2t_select_config() {
-  local dir=$1 requested=${2:-phpunit-m2t.xml.dist}
+  local dir=$1 requested=${2:-phpunit.xml.dist}
   [[ -f $dir/$requested && $(realpath -e -- "$dir/$requested") == "$dir/$requested" ]] \
     || m2t_die "$M2T_EX_USAGE" 'missing or unsafe suite configuration'
   printf '%s\n' "$requested"

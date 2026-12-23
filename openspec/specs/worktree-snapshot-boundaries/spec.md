@@ -21,16 +21,20 @@ Vendor build and test snapshots SHALL exclude project-root `.env` and `auth.json
 - **THEN** stale runtime copies cannot become visible at the previous or new location, and paths in a different application cannot supply the selected configuration
 
 ### Requirement: Versioned inputs are preserved
-Every worktree entry within the selected copy scope outside the runtime catalog and other exclusions (`vendor`, `generated`, `var`, integration `tmp`, `.git`, and integration's separately deployed `app/code/Magento`) SHALL be copied unchanged. This includes versioned templates, `*.dist`, `*.sample`, `app/etc/config.php` and files needed by project Composer scripts or plugins.
+Every worktree entry within the selected copy scope outside the runtime catalog and other exclusions (`vendor`, `generated`, `var`, integration `tmp`, `.git`, and integration's separately deployed `app/code/Magento`) SHALL be copied unchanged. This includes versioned templates, selected suite sources, `*.dist`, `*.sample`, `app/etc/config.php` and files needed by project Composer scripts or plugins.
 
 #### Scenario: Composer script reads a versioned file
 - **WHEN** `composer install` runs a root script or plugin that reads a versioned file under the configured Magento root
 - **THEN** the vendor build finds that file with its versioned content and installation succeeds
 
 #### Scenario: Templates remain available to sandbox generators
-- **WHEN** GraphQL synchronizes an initialized checkout with a project-level test template and a suite-relative installation derivative
-- **THEN** those selected inputs reach the isolated generators and only those generators produce the sandbox's effective `env.php` and installation settings
+- **WHEN** GraphQL synchronizes an initialized checkout with a project-level test template and suite-relative native or custom installation and XML sources
+- **THEN** those selected inputs reach the isolated generators and only those generators produce the sandbox's effective `env.php`, XML and installation settings
 - **AND** dependency preparation and other test scopes do not acquire GraphQL credentials
+
+#### Scenario: Source changes during synchronization
+- **WHEN** a unit, integration or GraphQL snapshot contains project settings, selected XML or an applicable installation source differing from the validated selection
+- **THEN** the run rejects that snapshot before using the changed inputs, without publishing reusable evidence for the mismatched selection or altering the worktree
 
 ### Requirement: Stale excluded copies are removed
 Synchronizing an instance snapshot SHALL remove any runtime catalog file already in a reused snapshot volume, in both the integration and GraphQL scopes, before tests use the snapshot.

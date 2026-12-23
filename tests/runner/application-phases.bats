@@ -77,7 +77,7 @@ foreach (['src', 'backend/magento', '.'] as $directory) {
     $first = $inventory();
     assert($first['setup'] !== ($previous ?? null));
     $previous = $first['setup'];
-    file_put_contents("$suite/phpunit-m2t.xml.dist", '<phpunit/>');
+    file_put_contents("$suite/phpunit.xml.dist", '<phpunit/>');
     assert($inventory() === $first);
     file_put_contents("$suite/custom.php.dist", '<?php return ["changed"];');
     assert($inventory()['setup'] !== $first['setup']);
@@ -133,12 +133,15 @@ $xml = '<phpunit bootstrap="framework/custom &amp; safe.php" executionOrder="ran
     . '<testsuites><testsuite name="selected"><directory suffix="Test.php">../../tests &amp; selected</directory>'
     . '<file>specific.php</file><exclude>ignored</exclude></testsuite></testsuites>'
     . '<source><include><directory>../../app/code</directory></include></source>'
-    . '<php><const name="CUSTOM" value="preserved"/><const name="TESTS_BASE_URL" value="http://old.invalid/"/>'
+    . '<filter><whitelist><file>../relative.php</file></whitelist></filter>'
+    . '<extensions><bootstrap class="Example"/></extensions>'
+    . '<php><const name="CUSTOM" value="preserved"/><const name="TESTS_BASE_URL" value="http://magento.url"/>'
     . '<includePath>../../lib</includePath></php></phpunit>';
 file_put_contents($source, $xml);
 chmod($source, 0444);
 $before = hash_file('sha256', $source);
 M2tEffectivePhpunit::render($source, "$state/unit.xml", 'unit');
+M2tEffectivePhpunit::render($source, "$state/integration.xml", 'integration');
 M2tEffectivePhpunit::render($source, "$state/functional.xml", 'graphql');
 assert(hash_file('sha256', $source) === $before && (fileperms($source) & 0777) === 0444);
 $unit = simplexml_load_file("$state/unit.xml");
@@ -148,18 +151,63 @@ assert((string)$unit->testsuites->testsuite['name'] === 'selected');
 assert((string)$unit->testsuites->testsuite->directory['suffix'] === 'Test.php');
 assert((string)$unit->testsuites->testsuite->file === "$base/specific.php");
 assert((string)$unit->testsuites->testsuite->directory === dirname($argv[1]) . '/tests & selected');
+$integration = simplexml_load_file("$state/integration.xml");
+assert((string)$integration['bootstrap'] === (string)$unit['bootstrap']);
+assert((string)$integration->testsuites->testsuite->file === "$base/specific.php");
+assert((string)$integration->xpath('php/const[@name="TESTS_INSTALL_CONFIG_FILE"]')[0]['value']
+    === '../../../../../m2t/etc/install-config-mysql.php');
 $functional = simplexml_load_file("$state/functional.xml");
+assert((string)$functional['bootstrap'] === (string)$unit['bootstrap']);
+assert((string)$functional->testsuites->testsuite->file === "$base/specific.php");
+assert((string)$functional->extensions->bootstrap['class'] === 'Example');
+assert((string)$functional->filter->whitelist->file === $argv[1] . '/relative.php');
 $constants = [];
 foreach ($functional->php->const as $constant) {
+    assert(!isset($constants[(string)$constant['name']]));
     $constants[(string)$constant['name']] = (string)$constant['value'];
 }
 assert($constants['CUSTOM'] === 'preserved');
 assert($constants['TESTS_BASE_URL'] === 'http://m2t.test:8080/');
 assert($constants['TESTS_INSTALL_CONFIG_FILE'] === '../../../../../m2t/etc/install-functional.php');
 assert($constants['TESTS_CLEANUP'] === 'enabled');
+assert($constants['TESTS_MAGENTO_INSTALLATION'] === 'disabled');
+assert($constants['TESTS_GLOBAL_CONFIG_DIR'] === '../../../app/etc');
 assert((fileperms("$state/functional.xml") & 0777) === 0600);
 assert(count(glob("$base/*")) === 1);
 PHP
+}
+
+@test "GraphQL refuses unsafe rendered values before application preparation" {
+  export M2T_DB_NAME=fixture M2T_DB_USER=fixture M2T_DB_PASSWORD=fixture M2T_DB_HOST=db
+  export M2T_GRAPHQL_XML=phpunit_graphql.xml.dist M2T_GRAPHQL_INSTALL=config/install-config-mysql.php.dist
+  suite=/app/src/dev/tests/api-functional
+  mkdir -p "$suite/config"
+  chmod 700 /m2t/etc
+  trap 'rm -f "$suite/$M2T_GRAPHQL_INSTALL" "$suite/$M2T_GRAPHQL_XML" /m2t/etc/{install-functional.php,phpunit-functional.xml}' EXIT
+  echo '<?php return [];' >"$suite/$M2T_GRAPHQL_INSTALL"
+  echo '<phpunit/>' >"$suite/$M2T_GRAPHQL_XML"
+  # Corrupt only the private output after the real renderer returns.
+  cat >"$BATS_TEST_TMPDIR/php" <<'SH'
+#!/bin/bash
+set -e
+if [[ $1 == /m2t/bin/m2t-effective-phpunit.php ]]; then
+  /usr/local/bin/php "$@"
+  case $corrupt in
+    duplicate) sed -i '/name="TESTS_BASE_URL"/s@</php>@<const name="TESTS_BASE_URL" value="http://m2t.test:8080/"/></php>@' "$3" ;;
+    *) sed -i "s@name=\"$corrupt\" value=\"[^\"]*\"@name=\"$corrupt\" value=\"unsafe\"@" "$3" ;;
+  esac
+else
+  exec /usr/local/bin/php "$@"
+fi
+SH
+  chmod +x "$BATS_TEST_TMPDIR/php"
+  export PATH="$BATS_TEST_TMPDIR:$PATH" corrupt
+  for corrupt in TESTS_BASE_URL TESTS_CLEANUP TESTS_MAGENTO_INSTALLATION TESTS_GLOBAL_CONFIG_DIR TESTS_INSTALL_CONFIG_FILE duplicate; do
+    run m2t-graphql prepare
+    [ "$status" = 78 ]
+    [[ $output == *'unsafe functional PHPUnit setting:'* && $output != *'application phase inputs: started'* ]]
+    [ "$(cat "$suite/$M2T_GRAPHQL_XML")" = '<phpunit/>' ]
+  done
 }
 
 @test "functional generated installation configs keep distinct scoped accounts and preserve selected template" {

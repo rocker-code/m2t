@@ -38,7 +38,7 @@ setup() {
   echo '<phpunit/>' >"$suite/project.xml"
   run -78 m2t_cmd_test app/code
   [[ $output == *etc/custom.php.dist* ]]
-  mv "$suite/etc/install-config-m2t-mysql.php.dist" "$suite/etc/custom.php.dist"
+  mv "$suite/etc/install-config-mysql.php.dist" "$suite/etc/custom.php.dist"
   run -78 m2t_cmd_test --config ../project.xml app/code
   [ ! -e "$XDG_STATE_HOME/m2t/runs" ]
   m2t_compose() {
@@ -54,9 +54,11 @@ setup() {
   for arg in backend/magento etc/custom.php.dist project.xml 'app/code/*/Test' 'two words'; do
     grep -Fx "$arg" "$BATS_TEST_TMPDIR/args"
   done
-  run -2 m2t_cmd_test --config phpunit-m2t.xml.dist --junit "$BATS_TEST_TMPDIR/report.xml" \
+  run -2 m2t_cmd_test --config phpunit.xml.dist --junit "$BATS_TEST_TMPDIR/report.xml" \
     --timings "$BATS_TEST_TMPDIR/report.tsv" app/code
-  grep -Fx phpunit-m2t.xml.dist "$BATS_TEST_TMPDIR/args"
+  grep -Fx phpunit.xml.dist "$BATS_TEST_TMPDIR/args"
+  grep -Fq 'integration tests (config project.xml)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
+  grep -Fq 'integration tests (config phpunit.xml.dist)' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
   grep 'tests="1"' "$BATS_TEST_TMPDIR/report.xml"
   grep -F $'phpunit\t1\t2' "$BATS_TEST_TMPDIR/report.tsv"
 }
@@ -68,9 +70,9 @@ setup() {
   [[ $stderr != *'app/code/My\ Test --filter Example'* ]]
   local log
   log=$(echo "$XDG_STATE_HOME"/m2t/runs/run-*/output.log)
-  grep -q 'integration tests (config phpunit-m2t.xml.dist) | selection:' "$log"
+  grep -Fq 'integration tests (config phpunit.xml.dist) | selection:' "$log"
   awk '/integration tests .*selection:/ {seen=1} /docker checked/ {exit !seen}' "$log"
-  [[ $stderr != *phpunit-m2t* && ${#stderr} -lt 1024 ]]
+  [[ $stderr != *phpunit.xml.dist* && ${#stderr} -lt 1024 ]]
   grep -Fq 'app/code/My\ Test --filter Example' "$log"
   grep -q 'docker checked' "$log"
   for label in 'runner image' 'environment lock' 'vendor cache' services 'snapshot sync' 'ownership attestation'; do
