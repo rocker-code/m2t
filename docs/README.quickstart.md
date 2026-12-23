@@ -82,8 +82,10 @@ m2t status
 m2t down
 ```
 
-Para GraphQL, versione os derivados, a configuração, o dump sintético e o
-template com chave de teste compatível. Remova `M2T_GRAPHQL_ADAPTER`.
+O `init` cria apenas `.m2t/config.json` e `.m2t/templates/env.php.template`.
+Para GraphQL, revise e versione com autorização os dois arquivos, o XML e a
+instalação selecionados em `dev/tests/api-functional` e um dump sintético
+compatível com a chave fixa de teste. Remova `M2T_GRAPHQL_ADAPTER`.
 
 ```sh
 m2t graphql app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php

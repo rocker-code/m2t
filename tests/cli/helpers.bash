@@ -35,9 +35,9 @@ make_initialized_worktree() {
   make_application "$1/src"
   mkdir -p "$1/.m2t"
   echo '{"version":1}' >"$1/.m2t/config.json"
-  echo '<phpunit/>' >"$1/src/dev/tests/unit/phpunit-m2t.xml.dist"
-  echo '<phpunit/>' >"$1/src/dev/tests/integration/phpunit-m2t.xml.dist"
-  echo '<?php return [];' >"$1/src/dev/tests/integration/etc/install-config-m2t-mysql.php.dist"
+  echo '<phpunit/>' >"$1/src/dev/tests/unit/phpunit.xml.dist"
+  echo '<phpunit/>' >"$1/src/dev/tests/integration/phpunit.xml.dist"
+  echo '<?php return [];' >"$1/src/dev/tests/integration/etc/install-config-mysql.php.dist"
 }
 
 # stub_docker <script body>: a docker executable that logs its arguments, then runs <body>.

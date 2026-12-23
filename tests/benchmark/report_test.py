@@ -344,5 +344,9 @@ class ReportsTest(unittest.TestCase):
             self.assertTrue((stock / '.m2t/config.json').is_file())
             self.assertFalse((checkout / '.m2t/config.json').exists())
             self.assertEqual(benchmark.command('git', '-C', checkout, 'status', '--porcelain'), '')
-            self.assertEqual(selected, 'shop/web/dev/tests/integration/phpunit-m2t.xml.dist')
+            self.assertEqual(selected, 'shop/web/dev/tests/integration/phpunit.xml.dist')
             self.assertEqual(config, 'm2t-benchmark.xml')
+            self.assertEqual((stock / selected).read_bytes(), (checkout / selected).read_bytes())
+            for name in (config, 'm2t-benchmark-bootstrap.php'):
+                self.assertTrue((stock / selected).with_name(name).is_file())
+                self.assertFalse((integration / name).exists())

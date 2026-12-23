@@ -27,7 +27,7 @@ setup() {
   run "$M2T_BIN" help
   [ "$status" -eq 0 ]
   [[ $output == *'unit [--config'* ]]
-  [[ $output == *'dev/tests/unit/phpunit-m2t.xml.dist'* ]]
+  [[ $output == *'dev/tests/unit/phpunit.xml.dist'* ]]
   [[ $output == *'Empty/skipped-only selections exit 64'* ]]
 }
 

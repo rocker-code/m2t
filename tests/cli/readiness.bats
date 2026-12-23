@@ -12,7 +12,7 @@ setup() {
   M2T_WORKTREE=$BATS_TEST_TMPDIR/wt
   export M2T_VENDOR_KEY=k M2T_VENDOR_VOLUME=vendor-k M2T_RUNNER_IMAGE=r
   export SCENARIO=cookie
-  m2t_select_worktree() { M2T_INTEGRATION_XML=phpunit-m2t.xml.dist; }
+  m2t_select_worktree() { M2T_INTEGRATION_XML=phpunit.xml.dist; }
   m2t_require_docker() { :; }
   m2t_ensure_runner_image() { :; }
   m2t_ensure_vendor() { :; }

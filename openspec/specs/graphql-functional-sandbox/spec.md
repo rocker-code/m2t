@@ -20,14 +20,18 @@ Each functional sandbox SHALL retain its own HTTP runtime, mutable filesystem an
 The sandbox SHALL prepare Magento and required application services on its first run using the selected project's GraphQL test configuration. It SHALL generate scoped credentials and effective configuration privately inside the sandbox, use only the project's synthetic key, and reject missing or unsafe inputs before importing unknown data or connecting to external services.
 
 #### Scenario: Fresh consumer installation
-- **WHEN** the selected worktree has the versioned test dump, environment template, installation derivative and functional XML and no valid functional installation
-- **THEN** the sandbox prepares its own functional database, configuration, cache/search/queue services, Magento setup and HTTP runtime without host PHP/Composer or a manual hosts-file edit
+- **WHEN** the selected worktree has tracked project settings, synthetic dump, environment template, installation source and functional XML and no valid functional installation
+- **THEN** the sandbox prepares its own functional database, configuration, cache/search/queue services, Magento setup and HTTP runtime without host PHP/Composer, generated checkout copies or a manual hosts-file edit
 - **AND** the template's fixed test key is used unchanged while database credentials remain specific to this sandbox
 
 #### Scenario: Missing or unsafe project inputs
-- **WHEN** the selected configuration is absent, has unresolved values, references unapproved external endpoints or relies on production secrets
+- **WHEN** the selected configuration is absent, has unresolved effective values, would use unapproved external endpoints or relies on production secrets
 - **THEN** preparation fails with a specific diagnostic before using that installation
 - **AND** no alternative dump, key, host environment file or unselected XML is used
+
+#### Scenario: Untracked suite inputs
+- **WHEN** any of the five selected GraphQL inputs is present but untracked, including a custom XML or installation source
+- **THEN** `graphql` exits 78 before Docker or run registration, even if `init --json` reported the files present
 
 ### Requirement: Validated reuse and change detection
 The sandbox SHALL reuse valid installed dependencies, running services and application state on repeated runs. Installation, upgrade, DI and indexing SHALL be invalidated independently by relevant input or backing-state changes, not ordinary command invocation. Successful phase receipts SHALL be recorded only after verification; data hygiene SHALL remain a separate reuse condition.
@@ -106,12 +110,17 @@ Preinstalled GraphQL sandboxes SHALL bind clean baseline validity to the current
 - **THEN** the GraphQL preparation and scoped recovery preserve indexer modes outside the selected policy and leave other scopes unchanged
 
 ### Requirement: Private functional endpoint
-Functional GraphQL SHALL use `http://m2t.test:8080/` consistently in the generated XML, effective installation settings, Magento base URLs, allowed hosts and readiness probe. Only the selected sandbox network SHALL resolve the service for its clients. The test endpoint MUST remain unpublished.
+Functional GraphQL SHALL use `http://m2t.test:8080/` consistently in the private effective XML, effective installation settings, Magento base URLs, allowed hosts and readiness probe. Only the selected sandbox network SHALL resolve the service for its clients. The test endpoint MUST remain unpublished. The selected source XML MUST remain unchanged.
 
 #### Scenario: Stock source and private execution
-- **WHEN** init derives the functional XML from Magento's distribution placeholder and the agent runs GraphQL
-- **THEN** the original XML remains untouched and the runner verifies the isolated endpoint, installation policy and cleanup before PHPUnit
-- **AND** the probe requests `/graphql` on the selected private service and requires a valid GraphQL response
+- **WHEN** the agent selects Magento's `phpunit_graphql.xml.dist` with its distribution URL placeholder or absent protected constants
+- **THEN** the runner applies and verifies the private URL, `TESTS_MAGENTO_INSTALLATION=disabled`, `TESTS_CLEANUP=enabled`, `TESTS_GLOBAL_CONFIG_DIR=../../../app/etc` and a `TESTS_INSTALL_CONFIG_FILE` resolving to the private functional installation file before use
+- **AND** no request reaches the placeholder or a development endpoint, and the probe requests `/graphql` on the selected private service
+
+#### Scenario: Ambiguous source or unsafe effective settings
+- **WHEN** the selected XML is malformed, declares a DTD, repeats a protected constant or cannot yield the required private settings
+- **THEN** preparation fails with a configuration error before those settings can be used for installation, HTTP access or PHPUnit
+- **AND** no fallback XML is selected and no readiness is claimed
 
 #### Scenario: Two jobs share a hostname
 - **WHEN** two sandbox IDs run concurrently

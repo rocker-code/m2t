@@ -11,13 +11,13 @@ trabalha em uma cópia isolada para que as escritas do Magento fiquem fora da wo
 ```sh
 m2t unit app/code/Vendor/Module/Test/Unit/Model/Gateway/Command/OrderCommandTest.php
 m2t unit app/code/Vendor/Module/Test/Unit --filter 'testMethod'
-m2t --worktree /caminho/worktree unit --config phpunit.xml.dist \
+m2t --worktree /caminho/worktree unit --config custom.xml \
   --junit /tmp/unit.xml app/code/Vendor/Module/Test/Unit
 ```
 
 Use um projeto inicializado com `.m2t/config.json`. Os caminhos de teste são
 relativos a `magento_root` e aceitam glob entre aspas. `--config` é relativo a
-`dev/tests/unit` (padrão `phpunit-m2t.xml.dist`); `--filter` e as demais opções PHPUnit são repassadas como argumentos,
+`dev/tests/unit` (padrão `phpunit.xml.dist`); `--filter` e as demais opções PHPUnit são repassadas como argumentos,
 sem avaliação por shell. `-c`/`--configuration`, `--bootstrap` e `--log-junit` não podem
 substituir a configuração/recibo privado; use `--config` e `--junit` do m2t.
 Seleção inválida retorna 64. XML ausente ou inseguro retorna 78.
@@ -60,8 +60,11 @@ exige PHP ou Composer instalados no host.
 ### Integração
 
 O m2t usa `integration.phpunit` e `integration.install_config` em
-`dev/tests/integration/`. Os padrões são `phpunit-m2t.xml.dist` e
-`etc/install-config-m2t-mysql.php.dist`. A configuração efetiva fica no ambiente privado.
+`dev/tests/integration/`. Os padrões são `phpunit.xml.dist` e
+`etc/install-config-mysql.php.dist`. A configuração efetiva fica no ambiente privado.
+Use `--config custom.xml` ou `config` no manifesto para trocar só o XML nessa execução.
+O log privado identifica a fonte selecionada. Se alterar o XML, a instalação ou
+o JSON do projeto, inicie um novo lote em vez de retomar o anterior.
 
 ```sh
 # Um módulo inteiro

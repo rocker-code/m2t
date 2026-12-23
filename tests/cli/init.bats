@@ -34,33 +34,27 @@ stock() {
   done
 }
 
-@test "five stock derivatives preserve relative paths, original bytes and permissions" {
+@test "read-only suites: only two project files, no index, mode or source changes" {
   stock
+  git -C "$wt" add .
   cd "$suites"
   chmod 440 integration/phpunit.xml.dist
+  chmod 555 . unit integration integration/etc api-functional api-functional/config
   files=(unit/*.dist integration/*.dist integration/etc/*.dist api-functional/*.dist api-functional/config/*.dist)
-  sha256sum "${files[@]}" >"$BATS_TEST_TMPDIR/original"
-  modes=$(stat -c %a "${files[@]}")
-  run -0 "$M2T_BIN" init
+  sha256sum "${files[@]}" "$wt/.git/index" >"$BATS_TEST_TMPDIR/original"
+  modes=$(find . -printf '%m %p\n' | sort)
+  run -0 "$M2T_BIN" init --json
+  check_json 0
+  python3 -c 'import json,sys
+d=json.load(sys.stdin)
+assert d["created"]==[".m2t/templates/env.php.template",".m2t/config.json"]
+assert set(d["preserved"])=={"backend/magento/dev/tests/"+p for p in sys.argv[1:]}' "${files[@]}" <<<"$output"
+  run -0 "$M2T_BIN" init --json
+  check_json 0
+  python3 -c 'import json,sys; assert not json.load(sys.stdin)["created"]' <<<"$output"
   sha256sum -c "$BATS_TEST_TMPDIR/original"
-  [ "$(stat -c %a "${files[@]}")" = "$modes" ]
-  for suite in unit integration; do
-    cmp "$suite/phpunit.xml.dist" "$suite/phpunit-m2t.xml.dist"
-  done
-  for folder in integration/etc api-functional/config; do
-    cmp "$folder/install-config-mysql.php.dist" "$folder/install-config-m2t-mysql.php.dist"
-  done
-  python3 - <<'PY'
-import xml.etree.ElementTree as ET
-x=ET.parse("api-functional/phpunit-m2t-graphql.xml.dist").getroot()
-assert x.get("bootstrap") == "../bootstrap.php"
-assert x.find("extensions/bootstrap").get("class") == "Example"
-assert x.find(".//directory").text == "../relative"
-assert {e.get("name"):e.get("value") for e in x.findall("php/const")} == {
-    "TESTS_BASE_URL":"http://m2t.test:8080/", "TESTS_CLEANUP":"enabled",
-    "TESTS_INSTALL_CONFIG_FILE":"config/install-config-mysql.php",
-    "TESTS_MAGENTO_INSTALLATION":"disabled", "TESTS_GLOBAL_CONFIG_DIR":"../../../app/etc"}
-PY
+  [ "$(find . -printf '%m %p\n' | sort)" = "$modes" ]
+  chmod 755 . unit integration integration/etc api-functional api-functional/config
 }
 
 @test "only explicit reviewed integration XML overrides stock" {
@@ -69,8 +63,17 @@ PY
   echo '<phpunit bootstrap="relative.php"><filter><file>../a.php</file></filter></phpunit>' >integration/custom.xml
   cp integration/custom.xml unit/custom.xml
   run -0 "$M2T_BIN" init --integration-config custom.xml
-  cmp integration/custom.xml integration/phpunit-m2t.xml.dist
-  cmp unit/phpunit.xml.dist unit/phpunit-m2t.xml.dist
+  python3 - "$wt/.m2t/config.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d["integration"]["phpunit"]=="custom.xml"
+assert d["unit"]["phpunit"]=="phpunit.xml.dist"
+assert d["graphql"]["phpunit"]=="phpunit_graphql.xml.dist"
+PY
+  cp integration/custom.xml integration/identical.xml
+  run -78 "$M2T_BIN" init --integration-config identical.xml
+  [[ "$output" == *configuration_conflict* ]]
+  run -0 "$M2T_BIN" init --integration-config custom.xml
 }
 
 @test "malformed, DTD and duplicate protected XML stop the whole plan" {
@@ -81,15 +84,30 @@ PY
     echo "$xml" >api-functional/custom.xml
     run -78 "$M2T_BIN" init --graphql-config custom.xml
     [[ "$output" == *invalid_xml* ]]
-    [ ! -e unit/phpunit-m2t.xml.dist ]
     [ ! -e "$wt/.m2t" ]
   done
 }
 
 @test "missing stock suites remain absent" {
   echo '<phpunit/>' >"$suites/unit/phpunit.xml.dist"
-  run -0 "$M2T_BIN" init
-  [ -f "$suites/unit/phpunit-m2t.xml.dist" ]
+  run -0 "$M2T_BIN" init --json
+  python3 - "$wt/.m2t/config.json" "$output" <<'PY'
+import json,sys
+assert json.load(open(sys.argv[1])) == {
+    "version":1, "magento_root":"backend/magento",
+    "unit":{"phpunit":"phpunit.xml.dist"},
+    "integration":{"phpunit":"phpunit.xml.dist","install_config":"etc/install-config-mysql.php.dist"},
+    "graphql":{"phpunit":"phpunit_graphql.xml.dist","install_config":"config/install-config-mysql.php.dist",
+               "dump":"db/dump.sql","env_template":".m2t/templates/env.php.template"}}
+d=json.loads(sys.argv[2])
+base="backend/magento/dev/tests/"
+assert d["preserved"] == [base+"unit/phpunit.xml.dist"]
+assert d["capabilities"]["unit"]["configured"]
+assert d["capabilities"]["integration"]["missing"] == [
+    base+"integration/phpunit.xml.dist",base+"integration/etc/install-config-mysql.php.dist"]
+assert d["capabilities"]["graphql"]["missing"] == [
+    base+"api-functional/phpunit_graphql.xml.dist",base+"api-functional/config/install-config-mysql.php.dist","db/dump.sql"]
+PY
   [ ! -e "$suites/integration" ]
   [ ! -e "$suites/api-functional" ]
 }
@@ -119,7 +137,8 @@ PY
   cmp "$template" "$BATS_TEST_TMPDIR/copy/$template"
   git diff --exit-code --quiet
   rm "$template"
-  run -78 "$M2T_BIN" init
+  run -78 "$M2T_BIN" init --json
+  check_json 78 missing_template
   [[ "$output" == *Restore* ]]
   [ ! -e "$template" ]
 }
@@ -127,6 +146,8 @@ PY
 @test "noninteractive init help and selectors require no runtime or project execution" {
   run -0 "$M2T_BIN" init --help <&-
   [[ "$output" == *--magento-root*--unit-config*--integration-config*--graphql-config* ]]
+  [[ "$output" == *permission*".m2t/config.json"*".m2t/templates/env.php.template"* ]]
+  [[ "$output" == *"created, preserved"*missing*"file presence only"* ]]
   [ ! -e "$wt/.m2t" ]
   for suite in unit integration api-functional; do
     mkdir -p "$suites/$suite"
@@ -136,6 +157,13 @@ PY
   run -0 "$M2T_BIN" --worktree "$app" init --magento-root backend/magento \
     --unit-config=custom.xml --integration-config custom.xml --graphql-config custom.xml --json <&-
   [[ "$output" == *backend/magento* ]]
+  python3 - "$wt/.m2t/config.json" "$output" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert all(d[s]["phpunit"]=="custom.xml" for s in ("unit","integration","graphql"))
+assert json.loads(sys.argv[2])["preserved"] == [
+    f"backend/magento/dev/tests/{s}/custom.xml" for s in ("unit","integration","api-functional")]
+PY
 }
 
 @test "invalid init syntax, targets and explicit sources refuse writes" {
@@ -149,7 +177,7 @@ PY
   [ ! -e "$wt/.m2t" ]
 }
 
-@test "concurrent agents preserve git state, E2E, dump and edited derivatives" {
+@test "concurrent agents preserve git state, E2E, dump and edited sources" {
   stock
   cd "$wt"
   mkdir -p .m2t/e2e/example db
@@ -165,26 +193,33 @@ PY
   python3 - "$BATS_TEST_TMPDIR" <<'PY'
 import json,sys
 a,b=sorted([json.load(open(sys.argv[1]+"/"+n))["created"] for n in ("a","b")],key=len)
-assert not a and len(b)==7 and b[-1]==".m2t/config.json"
+assert not a and b==[".m2t/templates/env.php.template",".m2t/config.json"]
 PY
-  echo '<phpunit bootstrap="edited"/>' >"$suites/unit/phpunit-m2t.xml.dist"
-  sha256sum "$suites/unit/phpunit-m2t.xml.dist" .m2t/config.json .m2t/templates/env.php.template >>"$BATS_TEST_TMPDIR/before"
+  echo '<phpunit bootstrap="edited"/>' >"$suites/unit/phpunit.xml.dist"
+  sha256sum "$suites/unit/phpunit.xml.dist" .m2t/config.json .m2t/templates/env.php.template >>"$BATS_TEST_TMPDIR/before"
   run -0 "$M2T_BIN" init
-  run -78 "$M2T_BIN" init --unit-config phpunit.xml.dist
-  [[ "$output" == *configuration_conflict* ]]
+  run -0 "$M2T_BIN" init --unit-config phpunit.xml.dist
   make_application "$wt/src"
   run -78 "$M2T_BIN" init --magento-root src
   [[ "$output" == *configuration_conflict* ]]
   sha256sum -c "$BATS_TEST_TMPDIR/before"
 }
 
-@test "preflight refuses inaccessible destination before writes" {
+@test "preflight rejects unsafe inputs and inaccessible template destination before writes" {
   stock
-  chmod 555 "$suites/api-functional/config"
-  run -78 "$M2T_BIN" init
-  chmod 755 "$suites/api-functional/config"
-  [ ! -e "$suites/unit/phpunit-m2t.xml.dist" ]
+  ln -s /dev/null "$suites/unit/link.xml"
+  run -78 "$M2T_BIN" init --unit-config link.xml
   [ ! -e "$wt/.m2t" ]
+  echo broken >"$suites/integration/etc/install-config-mysql.php.dist"
+  run -78 "$M2T_BIN" init
+  [ ! -e "$wt/.m2t" ]
+  stock
+  mkdir -p "$wt/.m2t/templates"
+  chmod 555 "$wt/.m2t/templates"
+  run -78 "$M2T_BIN" init
+  chmod 755 "$wt/.m2t/templates"
+  [ ! -e "$wt/.m2t/templates/env.php.template" ]
+  [ ! -e "$wt/.m2t/config.json" ]
 }
 
 @test "interruption before config preserves complete key and allows retry" {
@@ -204,7 +239,7 @@ PY
   check_json 78 write_failed
   python3 -c 'import sys,json
 d=json.load(sys.stdin)
-assert len(d["created"])==6 and d["created"][-1]==".m2t/templates/env.php.template"
+assert d["created"]==[".m2t/templates/env.php.template"]
 assert d["capabilities"]["graphql"]["missing"] == ["db/dump.sql"]' <<<"$output"
   [ ! -e .m2t/config.json ]
   before=$(sha256sum .m2t/templates/env.php.template)
@@ -243,8 +278,8 @@ assert d["created"]==[".m2t/templates/env.php.template",".m2t/config.json"]' <<<
   check_json 0
   python3 -c 'import sys,json
 d=json.load(sys.stdin)
-assert d["preserved"]==[".m2t/templates/env.php.template",".m2t/config.json"]
-assert len(d["created"])==5
+assert d["preserved"][-2:]==[".m2t/templates/env.php.template",".m2t/config.json"]
+assert len(d["preserved"])==7 and not d["created"]
 c=d["capabilities"]
 assert c["unit"]["configured"] and c["integration"]["configured"]
 assert c["graphql"]=={"configured":False,"missing":["db/dump.sql"]}' <<<"$output"

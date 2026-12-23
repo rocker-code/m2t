@@ -122,20 +122,23 @@ render_functional_config() {
 }
 check_xml() {
   php -r '
-    $x=@simplexml_load_file($argv[1], SimpleXMLElement::class, LIBXML_NONET);
-    if (!$x) exit(78);
-    $constants=[];
-    foreach ($x->php->const as $c) {
-      $name=(string)$c["name"];
-      if (isset($constants[$name])) exit(78);
-      $constants[$name]=(string)$c["value"];
-    }
+    $doc = new DOMDocument();
+    if (realpath($argv[1]) !== $argv[1] || !@$doc->load($argv[1], LIBXML_NONET)
+        || $doc->doctype !== null || $doc->documentElement->tagName !== "phpunit") exit(78);
+    $xpath = new DOMXPath($doc);
+    if ($xpath->query("/phpunit/php")->length !== 1) exit(78);
     foreach (["TESTS_BASE_URL"=>"http://m2t.test:8080/", "TESTS_MAGENTO_INSTALLATION"=>"disabled",
-      "TESTS_CLEANUP"=>"enabled", "TESTS_INSTALL_CONFIG_FILE"=>"config/install-config-mysql.php",
+      "TESTS_CLEANUP"=>"enabled", "TESTS_INSTALL_CONFIG_FILE"=>"../../../../../m2t/etc/install-functional.php",
       "TESTS_GLOBAL_CONFIG_DIR"=>"../../../app/etc"] as $name=>$value) {
-      if (($constants[$name]??null)!==$value) {fwrite(STDERR,"unsafe functional PHPUnit setting: $name\n");exit(78);}
+      $nodes = $xpath->query("/phpunit/php/const[@name=\"$name\"]");
+      if ($nodes->length !== 1 || $nodes->item(0)->getAttribute("value") !== $value) {
+        fwrite(STDERR,"unsafe functional PHPUnit setting: $name\n");
+        exit(78);
+      }
+      if ($name === "TESTS_INSTALL_CONFIG_FILE"
+          && realpath("/app/src/dev/tests/api-functional/$value") !== "/m2t/etc/install-functional.php") exit(78);
     }
-  ' "$src/dev/tests/api-functional/${M2T_GRAPHQL_XML:?}" \
+  ' /m2t/etc/phpunit-functional.xml \
     || m2t_die "$M2T_EX_CONFIG" 'GraphQL XML must select the isolated endpoint and preserve cleanup/installation policy'
 }
 case $phase in
@@ -146,12 +149,12 @@ case $phase in
         || m2t_die "$M2T_EX_CONFIG" 'application readiness receipt ownership unverifiable'
     fi
     rm -f /m2t/out/junit.xml /m2t/out/graphql-timings.tsv
-    check_xml
     render_functional_config
     php /m2t/bin/m2t-effective-phpunit.php \
-      "$src/dev/tests/api-functional/$M2T_GRAPHQL_XML" \
+      "$src/dev/tests/api-functional/${M2T_GRAPHQL_XML:?}" \
       /m2t/etc/phpunit-functional.xml graphql \
       || m2t_die "$M2T_EX_CONFIG" 'functional effective PHPUnit configuration failed'
+    check_xml
     M2T_TIMING_FILE=/m2t/out/graphql-timings.tsv
     m2t_timing_start
     m2t_graphql_prepare_phases
@@ -165,6 +168,7 @@ case $phase in
     shift
     [[ $config == "$M2T_GRAPHQL_XML" && -f $src/dev/tests/api-functional/$config ]] \
       || m2t_die "$M2T_EX_USAGE" 'invalid functional PHPUnit config'
+    check_xml
     m2t_expand_test_args "$src" "$@"
     for path in "${M2T_PHPUNIT_ARGS[@]}"; do
       if [[ $path == "$src/"* ]]; then

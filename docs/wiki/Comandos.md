@@ -7,9 +7,9 @@ m2t [--worktree <caminho>] <comando> [opções]
 | Comando | O que faz |
 | --- | --- |
 | `init --json` | Cria arquivos de teste com autorização explícita. Revise os arquivos antes de versioná-los. |
-| `test [--no-wait] [--config <arquivo>] [--junit <caminho>] [--timings <caminho>] <caminho>... [opções do phpunit]` | Roda integração com `integration.phpunit` (padrão `phpunit-m2t.xml.dist`). Os caminhos partem de `magento_root` e aceitam glob. |
+| `test [--no-wait] [--config <arquivo>] [--junit <caminho>] [--timings <caminho>] <caminho>... [opções do phpunit]` | Roda integração com `integration.phpunit` (padrão `phpunit.xml.dist`) e `integration.install_config` (padrão `etc/install-config-mysql.php.dist`). Os caminhos partem de `magento_root` e aceitam glob. |
 | `test --manifest manifest.json [--resume <id>]` | Executa grupos com a mesma configuração de integração ou o `config` do manifesto. |
-| `unit <caminho>... [opções do phpunit]` | Roda testes unitários sem serviços Magento, com resultado resumido e log privado. |
+| `unit [--config <arquivo>] <caminho>... [opções do phpunit]` | Roda testes unitários sem serviços Magento com `unit.phpunit` (padrão `phpunit.xml.dist`), resultado resumido e log privado. |
 | `exec [opções] -- <programa> [args...]` | Executa ferramenta PHP isolada; `--write` e `--git` concedem acessos explícitos. |
 | `db:sql [--scope graphql] [--sandbox-id <id>] [--no-wait] [--] [SQL]` | Executa SQL no banco do sandbox existente e devolve o resultado solicitado em XML. Veja [SQL no sandbox existente](https://github.com/rocker-code/m2t/wiki/SQL-no-sandbox). |
 | `down [--no-wait]` | Remove a instância desta worktree: containers, rede e volumes. O cache de vendor compartilhado fica. |

@@ -52,20 +52,22 @@ m2t --worktree /caminho/da/worktree init --magento-root backend/magento --integr
 ```
 
 Em caso de `ambiguous_magento_root`, confirme a aplicação com o responsável.
-Para partir de XMLs revisados, use `--unit-config`, `--integration-config` ou
-`--graphql-config` com o nome do arquivo na suíte. Sem seleção, valem os
-arquivos de distribuição. Consulte [Configuração](docs/wiki/Configuracao.md).
+Na primeira inicialização, `--unit-config`, `--integration-config` e
+`--graphql-config` gravam diretamente o nome do XML revisado de cada suíte.
+Por padrão, o m2t lê `phpunit.xml.dist` (unit e integração) e
+`phpunit_graphql.xml.dist` (GraphQL). Consulte [Configuração](docs/wiki/Configuracao.md).
 
 Confira `exit_code`, `result` e `capabilities` no JSON. `configured` indica
 presença dos arquivos; confira `missing` antes de executar a suíte. Em caso de
 falha, veja `error_code`, `guidance`, `created` e `preserved` antes de repetir.
 O comando preserva edições. Restaure do Git um modelo perdido após inicialização.
 
-Revise e versione `.m2t/config.json`, `.m2t/templates/env.php.template` e os
-derivados `*-m2t*.dist` aprovados para outros worktrees e CI. O modelo contém
+Só dois arquivos são criados: `.m2t/config.json` e `.m2t/templates/env.php.template`.
+Revise ambos e versione com autorização para outras worktrees e CI. O modelo contém
 uma chave pública de teste fixa. Use apenas dados sintéticos compatíveis; o
 comando nunca cria `db/dump.sql`. Nunca importe credenciais de desenvolvimento.
-Após atualizar o Magento, revise manualmente as diferenças nos derivados.
+As próximas execuções leem as fontes de `dev/tests` da worktree, sem criar cópias ali.
+Sem o dump, ainda é possível rodar unit e integração. O `init` não executa testes.
 
 ## Primeiro teste
 
@@ -94,7 +96,7 @@ m2t down
 ```
 
 Para GraphQL, remova `--adapter` e a variável `M2T_GRAPHQL_ADAPTER`. Versione a
-configuração, os derivados, o dump sintético e o template com a chave de teste
+configuração, o XML e a instalação selecionados, o dump sintético e o template com a chave de teste
 compatível. `capabilities.graphql.configured` indica presença dos arquivos.
 Confirme o resultado da execução e a contagem de testes. O adaptador de E2E continua independente.
 

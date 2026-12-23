@@ -51,11 +51,11 @@ setup() {
   [ "$status" -eq 64 ]
 }
 
-@test "default configuration uses only the project derivative" {
-  touch "$itest/phpunit.xml.dist" "$itest/phpunit-rancho.xml.dist"
+@test "default configuration uses only the native integration XML" {
+  touch "$itest/phpunit-m2t.xml.dist" "$itest/phpunit-rancho.xml.dist"
   run -64 m2t_select_config "$itest"
-  touch "$itest/phpunit-m2t.xml.dist"
-  [ "$(m2t_select_config "$itest")" = phpunit-m2t.xml.dist ]
+  touch "$itest/phpunit.xml.dist"
+  [ "$(m2t_select_config "$itest")" = phpunit.xml.dist ]
 }
 
 @test "selection and configuration cannot escape through links or traversal" {

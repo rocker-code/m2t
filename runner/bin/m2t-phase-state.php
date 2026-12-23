@@ -296,8 +296,8 @@ final class M2tPhaseState
             $visit($directory, $relative, []);
         }
         $installTemplate = $scope === 'graphql'
-            ? 'src/dev/tests/api-functional/' . ($config['graphql']['install_config'] ?? 'config/install-config-m2t-mysql.php.dist')
-            : 'src/dev/tests/integration/' . ($config['integration']['install_config'] ?? 'etc/install-config-m2t-mysql.php.dist');
+            ? 'src/dev/tests/api-functional/' . ($config['graphql']['install_config'] ?? 'config/install-config-mysql.php.dist')
+            : 'src/dev/tests/integration/' . ($config['integration']['install_config'] ?? 'etc/install-config-mysql.php.dist');
         $source = $application . substr($installTemplate, 3);
         if ($config || file_exists($source) || is_link($source)) {
             $resolved = realpath($source);

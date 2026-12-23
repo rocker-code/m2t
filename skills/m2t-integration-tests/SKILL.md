@@ -29,7 +29,9 @@ m2t --worktree /path/to/worktree init --magento-root backend/magento --integrati
 Omit `--magento-root` for automatic discovery. For `ambiguous_magento_root`,
 ask which application to select. Roots include `src`, `.` and nested directories.
 Use `--unit-config`, `--integration-config` and `--graphql-config` only for
-reviewed XML filenames in the corresponding suite; defaults use stock distributions.
+reviewed XML filenames in the corresponding suite. First init records those names
+directly. For authorized path changes edit the worktree's settings. For a single
+unit or integration run use `--config`; GraphQL requires an exact settings match.
 
 Check `version:1`, `action:init`, `result:success` and `exit_code:0`. Inspect
 `capabilities` for the requested suite: `configured` is a static check. Report
@@ -38,10 +40,12 @@ consult runtime credentials or claim tests passed from init. On failure check
 `error_code`, `guidance`, `created` and `preserved` before retrying. Restore
 a missing initialized template from version control to keep the same test key.
 
-Have the owner review and version `.m2t/config.json`, `.m2t/templates/env.php.template`
-and generated suite derivatives for CI and other worktrees. The fixed key is public
-test data. Never print it or commit without permission. Repeating init preserves
-customizations; review upstream changes manually after upgrades.
+Review the only two generated files, `.m2t/config.json` and `.m2t/templates/env.php.template`,
+for versioning across CI and worktrees. `created` lists new files and `preserved`
+lists existing selected files. Magento's distribution sources are used directly
+without copies under `dev/tests`. A missing dump leaves unit and integration
+available when their own inputs are present. The fixed key is public test data.
+Never print it or commit without permission. Repeating init preserves customizations.
 
 ## Before the first run
 
@@ -200,7 +204,7 @@ Use `m2t unit app/code/Vendor/Module/Test/Unit/MyTest.php` or
 `m2t --worktree /path/to/worktree unit --config phpunit.xml.dist
 --junit /tmp/unit.xml app/code/Vendor/Module/Test/Unit --filter testMethod`.
 Paths are relative to `magento_root`; the default config is
-`dev/tests/unit/phpunit-m2t.xml.dist`. Use `--config` for a reviewed alternative
+`dev/tests/unit/phpunit.xml.dist`. Use `--config` for a reviewed alternative
 relative to that directory, e.g. the stock XML above if it exists.
 No host PHP/Composer or integration services are needed. Unit reuses its own
 service-free PHP runtime, separate from tool/application mutable workspaces.
@@ -244,9 +248,9 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
 
 - Arguments starting with `-` go to PHPUnit unchanged, including option values such as
   `--filter X` or `--group slow`.
-- `integration.phpunit` defaults to `phpunit-m2t.xml.dist`. Override it with
+- `integration.phpunit` defaults to `phpunit.xml.dist`. Override it with
   `--config <file>` relative to `dev/tests/integration`. The installation
-  template defaults to `etc/install-config-m2t-mysql.php.dist` under that suite.
+  template defaults to `etc/install-config-mysql.php.dist` under that suite.
 - By default, stderr returns a bounded result or error; selection, stage details,
   PHPUnit 10+ `Test Started` / outcome events and native PHPUnit diagnostics
   (including diffs and totals) remain in the private host log, not caller output.
@@ -463,9 +467,12 @@ with optional `--filter`, `--junit`, `--timings` and a unique CI `--sandbox-id`.
 Remove GraphQL `--adapter` and unset `M2T_GRAPHQL_ADAPTER`. Preserve the
 independent `e2e up --adapter NAME` flow and its loopback handoff.
 `capabilities.graphql.configured` reports static availability. Verify tracked
-`.m2t/config.json`, suite XML, installation derivative, synthetic dump and
+`.m2t/config.json`, suite XML, installation source, synthetic dump and
 template with its compatible fixed test key. Never supply production data or keys.
-Use the configured XML (`phpunit-m2t-graphql.xml.dist` by default). The private
+Defaults under `dev/tests/api-functional` are `phpunit_graphql.xml.dist` and
+`config/install-config-mysql.php.dist`. For a reviewed custom XML use
+`m2t init --graphql-config custom.xml --json` on authorized first setup.
+`selection.config` names the source. Leave the stock URL placeholder intact. The private
 `http://m2t.test:8080/` origin requires no host edits. Confirm successful
 execution, positive executable test counts and successful hygiene.
 See the [GraphQL reference](https://github.com/rocker-code/m2t/wiki/GraphQL)

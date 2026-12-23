@@ -126,6 +126,7 @@ def main():
         fixture(root, layout)
         result = json.loads(invoke("init", "--json"))
         assert result["magento_root"] == layout and not result["capabilities"]["graphql"]["configured"]
+        assert result["created"] == [".m2t/templates/env.php.template", ".m2t/config.json"]
         (root / ".m2t/templates/env.php.template").unlink()
         git = ["git", "-C", root, "-c", "core.hooksPath=/dev/null"]
         subprocess.run([*git, "add", "."], check=True)
@@ -143,6 +144,7 @@ def main():
                     assert len(cases) == 1 and not list(cases[0])
                     log, = set(logs.glob("*/output.log")) - previous
                     text = log.read_text()
+                    assert "phpunit.xml.dist" in text
                     if suite == "test":
                         assert f"integration installation {'pending' if phase == 'cold' else 'reused'}:" in text
                     elif phase == "warm":

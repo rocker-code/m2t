@@ -12,12 +12,15 @@ checkout is bind-mounted read-only; PHP and Composer run in the image.
 1. With permission to create files, run `m2t init --json`. The field
    `capabilities.graphql.configured` reports static availability. Check `missing`.
    Initialization never generates a database dump.
-2. Review and commit `.m2t/config.json`, `.m2t/templates/env.php.template`,
-   a synthetic `db/dump.sql` and the derivatives `phpunit-m2t-graphql.xml.dist`
-   and `config/install-config-m2t-mysql.php.dist` under `dev/tests/api-functional`.
+2. Review the only two generated files, `.m2t/config.json` and
+   `.m2t/templates/env.php.template`. With permission, version both alongside
+   a synthetic `db/dump.sql` and the selected Magento sources, by default
+   `phpunit_graphql.xml.dist` and `config/install-config-mysql.php.dist` under `dev/tests/api-functional`.
    The dump and template paths start at the project root; the suite starts at
    `magento_root`. All selected inputs must be tracked. `--config` must match
-   `graphql.phpunit`. For a custom dump, set `graphql.dump` to its relative path.
+   `graphql.phpunit`. Use `init --graphql-config custom.xml` on first setup or
+   edit `graphql.phpunit` with authorization. For a custom dump, set `graphql.dump`
+   to its relative path. Missing GraphQL fixtures leave unit and integration independent.
 3. Share the fixed test key through the versioned template. Encrypted fixture
    data requires a compatible synthetic key. Restore the reviewed template if
    lost. Never substitute a production key, customer dump or development `env.php`.
@@ -50,8 +53,12 @@ install, source-dump import, setup upgrade, full DI compile or full reindex.
 Constructor/signature or DI changes refresh generated state; a new module/patch
 upgrades only this database. Changed already-applied patches and incomplete
 upgrade attempts require scoped reset guidance, not blind retries.
-Effective PHPUnit/install configs live in private `/m2t/etc`, preserving source
-templates and original relative paths. Lost/inconsistent backing state prevents
+The stock `http://magento.url` placeholder and omitted settings are supported.
+The runner verifies the private URL, installation and cleanup policy, global
+config directory and private `/m2t/etc/install-functional.php` reference in the
+effective XML before preparation. The original suite files and relative path
+semantics are preserved. Selecting a different XML alone reuses the installed
+baseline. Lost/inconsistent backing state prevents
 false reuse; an interrupted or dirty test restores the installed baseline. HTTP
 mutations are not necessarily undone by PHPUnit fixture transactions or
 `TESTS_CLEANUP=enabled`. The baseline check covers the full database and a
@@ -85,7 +92,7 @@ These anonymized log lines illustrate a cold, non-TTY GraphQL run
 (elapsed times vary by machine):
 
 ```text
-m2t: GraphQL tests (config phpunit-m2t-graphql.xml.dist) | selection: app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
+m2t: GraphQL tests (config phpunit_graphql.xml.dist) | selection: app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
 m2t: services: started
 m2t: services: done in 107.6s
 m2t: preparation: started

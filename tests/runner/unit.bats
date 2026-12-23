@@ -7,7 +7,6 @@ setup() {
   cat >/app/src/dev/tests/unit/phpunit.xml.dist <<'XML'
 <?xml version="1.0"?><phpunit bootstrap="bootstrap.php" />
 XML
-  cp /app/src/dev/tests/unit/phpunit.xml.dist /app/src/dev/tests/unit/phpunit-m2t.xml.dist
   touch /app/src/dev/tests/unit/bootstrap.php
   # Override only the platform check in this fixture: runner behavior uses
   # synthetic PHPUnit to isolate argv/status/JUnit receipt tests from Composer.
@@ -85,13 +84,15 @@ teardown() {
   touch /app/src/test.php
   run --separate-stderr m2t-unit -- test.php --filter 'a method'
   [ "$status" -eq 0 ]
-  [[ $stderr == *'phpunit-m2t.xml.dist'* ]]
+  [[ $stderr == *'phpunit.xml.dist'* ]]
   mapfile -d '' -t argv <"$BATS_TEST_TMPDIR/unit-argv"
   [ "${argv[-1]}" = 'a method' ]
   [[ $output == *'native output before exit'* ]]
   [[ $stderr == *'PHPUnit: done'* ]]
-  run m2t-unit --config phpunit.xml.dist -- test.php --filter 'a method'
+  cp /app/src/dev/tests/unit/phpunit.xml.dist /app/src/dev/tests/unit/custom.xml
+  run m2t-unit --config custom.xml -- test.php --filter 'a method'
   [ "$status" -eq 0 ]
+  [[ $output == *custom.xml* ]]
   run m2t-unit -- test.php --filter FAIL
   [ "$status" -eq 1 ]
   run m2t-unit -- test.php --filter EMPTY

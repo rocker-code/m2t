@@ -63,6 +63,8 @@ assert_snapshot() {
 }
 run_sync() {
   docker run --rm --network none --user root -e M2T_SCOPE="$1" \
+    -e M2T_SUITE_DIGEST -e M2T_UNIT_XML -e M2T_INTEGRATION_XML -e M2T_INTEGRATION_INSTALL \
+    -e M2T_GRAPHQL_XML -e M2T_GRAPHQL_INSTALL \
     -e M2T_MAGENTO_ROOT -e M2T_CONFIG_DIGEST -e M2T_SNAPSHOT_SKIP -e M2T_GRAPHQL_DUMP -e M2T_GRAPHQL_TEMPLATE \
     -v "$tmp/src:/src:ro" -v "$tmp/app:/app" "$image" m2t-sync
 }
@@ -82,6 +84,33 @@ run_sync graphql
 assert_snapshot
 [[ ! -e $tmp/app/src/app/code/Magento/TestModuleGraphQlQuery/registration.php ]] \
   || { echo 'interrupted GraphQL test module survived synchronization' >&2; exit 1; }
+
+# Change one selected input after validation. Only a fresh selection may use it.
+suites=$tmp/src/src/dev/tests
+mkdir -p "$suites/unit"
+echo '<phpunit/>' >"$suites/unit/phpunit.xml.dist"
+echo '<phpunit/>' >"$suites/integration/phpunit.xml.dist"
+echo '<?php return [];' >"$suites/integration/etc/install-config-mysql.php.dist"
+check_selection() {
+  local scope=$1 file=$2 status=0 output
+  m2t_select_worktree required "$scope" ''
+  printf '\n' >>"$tmp/src/$file"
+  output=$(run_sync "$scope" 2>&1) || status=$?
+  [[ $status == 78 && $output == *changed* ]] || { echo "unexpected $scope sync: $status $output"; exit 1; }
+  m2t_select_worktree required "$scope" ''
+  run_sync "$scope"
+  if [[ $file != .m2t/config.json ]]; then
+    cmp "$tmp/src/$file" "$tmp/app/$file"
+  fi
+}
+check_selection unit src/dev/tests/unit/phpunit.xml.dist
+check_selection integration src/dev/tests/integration/phpunit.xml.dist
+check_selection integration src/dev/tests/integration/etc/install-config-mysql.php.dist
+check_selection integration .m2t/config.json
+echo '<phpunit/>' >"$suites/api-functional/phpunit_graphql.xml.dist"
+check_selection graphql src/dev/tests/api-functional/phpunit_graphql.xml.dist
+check_selection graphql src/dev/tests/api-functional/config/install-config-mysql.php.dist
+check_selection graphql .m2t/config.json
 
 # Root normally bypasses DAC restrictions, so remove both capabilities to exercise preflight.
 assert_unreadable_input() {
@@ -118,7 +147,7 @@ for root in backend/magento .; do
   app="$tmp/src/$root"
   mkdir -p "$app/app/etc" "$app/bin"
   mkdir -p "$app/dev/tests/api-functional/config"
-  echo '<?php return [];' >"$app/dev/tests/api-functional/config/install-config-m2t-mysql.php.dist"
+  echo '<?php return [];' >"$app/dev/tests/api-functional/config/install-config-mysql.php.dist"
   echo '{}' >"$app/composer.json"
   touch "$app/bin/magento" "$app/app/bootstrap.php"
   echo "$root" >"$app/app/etc/config.php"

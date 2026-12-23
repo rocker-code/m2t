@@ -186,7 +186,7 @@ class ConsumerSearchTest(TestCase):
         with self.assertRaisesRegex(SystemExit, 'revision mismatch'):
             consumer_search.fixture_config(root, old, self.test_path)
         self.assertEqual(consumer_search.fixture_config(root, revision, self.test_path),
-                         'phpunit-m2t-graphql.xml.dist')
+                         'phpunit_graphql.xml.dist')
         self.assertFalse(git('status', '--porcelain'))
         (root / 'dirty').touch()
         with self.assertRaisesRegex(SystemExit, 'dirty'):

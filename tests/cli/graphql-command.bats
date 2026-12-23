@@ -294,15 +294,55 @@ finalized_graphql() {
   [ ! -e "$DOCKER_LOG" ]
 }
 
-@test "GraphQL refuses missing committed preparation inputs" {
+@test "GraphQL admits tracked local edits with a placeholder or omitted protected constants" {
+  graphql_inputs
+  file=$M2T_WORKTREE_ARG/src/dev/tests/api-functional/phpunit_graphql.xml.dist
+  m2t_require_docker() { exit 69; }
+  for xml in '<phpunit/>' '<phpunit><php><const name="TESTS_BASE_URL" value="http://magento.url"/></php></phpunit>'; do
+    echo "$xml" >"$file"
+    run -69 m2t_cmd_graphql --config phpunit_graphql.xml.dist Test.php
+    [ "$(cat "$file")" = "$xml" ]
+  done
+}
+
+@test "GraphQL rejects ambiguous or malformed XML before registration or Docker" {
+  graphql_inputs
+  stub_docker 'exit 99'
+  file=$M2T_WORKTREE_ARG/src/dev/tests/api-functional/phpunit_graphql.xml.dist
+  for xml in '<phpunit>' '<wrong/>' '<!DOCTYPE phpunit><phpunit/>' '<phpunit><php/><php/></phpunit>' \
+    '<phpunit><php><const name="TESTS_BASE_URL"/><const name="TESTS_BASE_URL"/></php></phpunit>'; do
+    echo "$xml" >"$file"
+    run -78 m2t_cmd_graphql Test.php
+    [[ $output == *invalid_xml* ]]
+  done
+  [ ! -e "$DOCKER_LOG" ]
+  [ ! -e "$XDG_STATE_HOME/m2t/runs" ]
+}
+
+@test "GraphQL refuses missing or untracked selected inputs even alongside stock files" {
+  stub_docker 'exit 99'
   run --separate-stderr m2t_cmd_graphql app/code/Rancho/Test.php
   [ "$status" -eq 78 ]
   [[ $stderr == *missing_input* ]]
   graphql_inputs
-  git -C "$M2T_WORKTREE_ARG" rm -q --cached db/dump.sql
-  run -78 m2t_cmd_graphql Test.php
-  [[ $output == *'must be tracked: db/dump.sql'* ]]
+  cd "$M2T_WORKTREE_ARG"
+  suite=src/dev/tests/api-functional
+  cp "$suite/phpunit_graphql.xml.dist" "$suite/custom.xml"
+  cp "$suite/config/install-config-mysql.php.dist" "$suite/config/custom.php.dist"
+  echo '{"version":1,"graphql":{"phpunit":"custom.xml","install_config":"config/custom.php.dist"}}' >.m2t/config.json
+  git add .
+  for input in .m2t/config.json db/dump.sql .m2t/templates/env.php.template "$suite/custom.xml" "$suite/config/custom.php.dist"; do
+    git rm -q --cached "$input"
+    run -78 m2t_cmd_graphql Test.php
+    [[ $output == *"must be tracked: $input"* ]]
+    git add "$input"
+    mv "$input" "$BATS_TEST_TMPDIR/removed"
+    run -78 m2t_cmd_graphql Test.php
+    [[ $output == *"missing_input"*"$input"* || $output == *project_not_initialized* ]]
+    mv "$BATS_TEST_TMPDIR/removed" "$input"
+  done
   [ ! -e "$DOCKER_LOG" ]
+  [ ! -e "$XDG_STATE_HOME/m2t/runs" ]
 }
 
 @test "GraphQL rejects a symlinked project dump before using Docker" {
@@ -317,10 +357,12 @@ finalized_graphql() {
 
 @test "GraphQL refuses an alternate PHPUnit XML that could bypass the sandbox endpoint" {
   graphql_inputs
+  stub_docker 'exit 99'
   run --separate-stderr m2t_cmd_graphql --config other.xml app/code/Rancho/Test.php
   [ "$status" -eq 64 ]
   [[ $stderr == *"must match graphql.phpunit"* ]]
   [ ! -e "$DOCKER_LOG" ]
+  [ ! -e "$XDG_STATE_HOME/m2t/runs" ]
 }
 
 @test "GraphQL rejects empty job identity and unsafe PHPUnit overrides" {
@@ -398,7 +440,7 @@ finalized_graphql() {
   [[ $stderr != *'selection: app/code/Rancho/Test.php --filter MyCase'* ]]
   local log
   log=$(echo "$XDG_STATE_HOME"/m2t/runs/run-*/output.log)
-  grep -q 'GraphQL tests (config phpunit-m2t-graphql.xml.dist)' "$log"
+  grep -Fq 'GraphQL tests (config phpunit_graphql.xml.dist)' "$log"
   awk '/GraphQL tests .*selection:/ {seen=1} /instance lock: started/ {exit !seen}' "$log"
   [[ $stderr != *MyCase* && ${#stderr} -lt 1024 ]]
   grep -q 'selection: app/code/Rancho/Test.php --filter MyCase' "$log"
@@ -476,10 +518,10 @@ graphql_registry_cli() {
     ! grep -q old-timings "$dir/timings.tsv"
     m2t_runs_verify_dir "$dir"
     run -0 m2t_cmd_runs show "$id" --json
-    [[ $output == *'"config":"phpunit-m2t-graphql.xml.dist","adapter":null'* && $output != *'base64:'* ]]
+    [[ $output == *'"config":"phpunit_graphql.xml.dist","adapter":null'* && $output != *'base64:'* ]]
     m2t_runs_export "$id" "$dir-export"
     m2t_runs_verify_dir "$dir-export"
-    grep -q '"config":"phpunit-m2t-graphql.xml.dist","adapter":null' "$dir-export/run.json"
+    grep -Fq '"config":"phpunit_graphql.xml.dist","adapter":null' "$dir-export/run.json"
   done
 }
 

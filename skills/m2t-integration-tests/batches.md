@@ -28,7 +28,7 @@ Exemplo de manifesto (troque os arquivos pelos do seu projeto):
 
 `schema`, `schema_version`, `selection` e `groups` são obrigatórios. `config`
 opcional é relativo a `dev/tests/integration/`; sem ele, vale `integration.phpunit`
-do projeto (padrão `phpunit-m2t.xml.dist`). `phpunit` opcional aceita
+do projeto (padrão `phpunit.xml.dist`). `phpunit` opcional aceita
 somente `filter` (string não vazia), `group` e `exclude_group` (arrays de strings
 não vazias, ordem preservada). Ausência significa sem esses filtros. IDs únicos
 seguem `[a-z][a-z0-9-]{0,63}`. Não há overrides por grupo.
@@ -120,7 +120,7 @@ partition, not risk or full-suite sufficiency. Use the commands and JSON above.
 This opt-in interface is integration-only. Required fields: `schema`, integer
 `schema_version: 1`, nonempty `selection` and `groups`. Optional `config` is
 relative to `dev/tests/integration/` and overrides the initialized project's
-`integration.phpunit` (`phpunit-m2t.xml.dist` by default). Optional `phpunit` supports only a nonempty `filter` string
+`integration.phpunit` (`phpunit.xml.dist` by default). Optional `phpunit` supports only a nonempty `filter` string
 and ordered `group`/`exclude_group` string arrays. Group IDs are unique and match
 `[a-z][a-z0-9-]{0,63}`; no per-group overrides.
 
