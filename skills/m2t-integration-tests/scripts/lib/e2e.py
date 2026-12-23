@@ -33,6 +33,7 @@ OPTIONS = {"up": {"adapter", "timeout"}, "status": set(), "seed": {"scenario"},
 ERRORS = {
     "usage": (64, "Check m2t --help and supply one explicit sandbox ID."),
     "worktree": (65, "Select the original Magento Git worktree with --worktree."),
+    "invalid_config": (78, "Check magento_root in the Git worktree's .m2t/config.json and restore the selected Magento directory."),
     "adapter": (78, "Check the committed adapter, scenarios and tracked test inputs."),
     "unknown_scenario": (78, "Choose a scenario declared by the bound adapter."),
     "incompatible": (78, "Use a fresh ID or authorize exact retirement before recreating."),
@@ -44,6 +45,7 @@ ERRORS = {
     "seed_failed": (69, "Withhold the endpoint; authorize reset of this ID before reuse."),
     "recovery_required": (78, "Authorize scoped reset or preview exact retirement with down --dry-run."),
     "ownership": (78, "Preserve resources and escalate for ownership verification."),
+    "unexpected": (78, "Withhold both URLs, preserve the sandbox and report the failure to the operator."),
     "interrupted": (130, "Check this ID with status before authorized recovery."),
 }
 
@@ -109,6 +111,8 @@ class Sandbox:
     writing = False
     opening = False
     record = None
+    magento_root = None
+    fingerprint = None
 
     def __init__(self, options, result, source, stack):
         self.options, self.result, self.source, self.stack = options, result, source, stack
@@ -162,11 +166,38 @@ class Sandbox:
         self.pending = True
         self.publish("preparing")
 
+    def select(self):
+        try:
+            selected = inputs.selection(self.root)
+        except inputs.InvalidSelection:
+            raise Failure("invalid_config")
+        # Journals written before configurable roots could only describe src.
+        bound = self.record.get("magento_root", "src") if self.record else self.magento_root
+        if bound is not None and selected != bound:
+            raise Failure("incompatible")
+        self.magento_root = selected
+
     def inputs(self, destination=None):
         try:
-            return inputs.snapshot(self.root, self.options["adapter"], destination)
-        except Exception:
+            adapter, fingerprint, selected = inputs.snapshot(self.root, self.options["adapter"], destination)
+        except inputs.InvalidSelection:
+            raise Failure("invalid_config")
+        except inputs.SelectionChanged:
+            raise Failure("incompatible")
+        except (ValueError, TypeError, KeyError, OSError, subprocess.CalledProcessError, RecursionError):
             raise Failure("adapter")
+        if (self.magento_root is not None and self.magento_root != selected
+                or self.fingerprint is not None and self.fingerprint != fingerprint):
+            raise Failure("incompatible")
+        self.magento_root = selected
+        self.fingerprint = fingerprint
+        return adapter, fingerprint
+
+    def verify_inputs(self):
+        self.select()
+        self.adapter, fingerprint = self.inputs()
+        if fingerprint != self.record["inputs"]:
+            raise Failure("incompatible")
 
     def prepare(self, daemon):
         scratch = self.stack.enter_context(contextlib.ExitStack())
@@ -176,22 +207,30 @@ class Sandbox:
         runner = runtime.image(self.source)
         desired = search_runtime.resolve(runtime.HOME.parent, self.source)
         search_service.require_empty_application(self.expected)
+        self.select()
         environment.ensure(self.state, self.expected)
         self.result["adapter"] = self.options["adapter"]
         self.record = dict(version=1, environment=self.expected["digest"], daemon=daemon,
+                           magento_root=self.magento_root,
                            adapter=self.options["adapter"], inputs=fingerprint, runner=runner,
                            search={"desired": desired, "before": None})
         self.begin()
         try:
             store = dependency_store.Store(self.state)
-            description = store.describe(directory, "src", runner, self.expected)
+            project = directory / "project"
+            description = store.describe(project, self.magento_root, runner, self.expected)
             self.stack.enter_context(dependency_store.locked(Path(description["use_lock"]), shared_lock=True))
-            vendor = store.prepare(directory, "src", runner, self.expected, description["digest"])
+            vendor = store.prepare(project, self.magento_root, runner, self.expected, description["digest"])
         except dependency_store.PlatformError:
             raise Failure("platform")
         except Exception:
             traceback.print_exc()
             raise Failure("vendor")
+        self.select()
+        try:
+            package = inputs.package(directory, self.magento_root)
+        except (OSError, ValueError):
+            raise Failure("adapter")
         infrastructure = shared.prepare(self.state, runtime.HOME / "compose/shared-database.yaml",
                                         os.environ.get("M2T_DB_IMAGE", "mariadb:11.4"), 180)
         db.provision(self.state, self.expected, infrastructure)
@@ -212,20 +251,21 @@ class Sandbox:
         runtime.verify(self.state, self.path, self.expected, self.record)
         self.writing = True
         with tempfile.TemporaryFile() as archive:
-            subprocess.run(["tar", "-C", directory, "-cf", "-", "."], stdout=archive, check=True)
+            subprocess.run(["tar", "-C", package, "-cf", "-", "."], stdout=archive, check=True)
             # Include normal cleanup in the budget, before publishing a URL.
             shutil.rmtree(directory)
             scratch.pop_all()
             archive.seek(0)
             subprocess.run(["docker", "exec", "-i", self.services["runner"], "tar", "--no-same-owner",
                             "-C", "/app", "-xf", "-"], stdin=archive, check=True)
-        install = self.adapter["install"]
-        self.runner("prepare", install["mode"], install.get("dump", ""), install.get("template", ""))
+        mode = self.adapter["install"]["mode"]
+        install = inputs.INSTALL if mode == "dump" else {}
+        self.select()
+        self.runner("prepare", mode, install.get("dump", ""), install.get("template", ""))
+        self.verify_inputs()
         with self.baseline.open("xb") as archive:
             self.runner("capture", stdout=archive)
         self.record.update(baseline=checksum(self.baseline))
-        if self.inputs()[1] != fingerprint:
-            raise Failure("incompatible")
         self.open()
 
     @staticmethod
@@ -253,6 +293,7 @@ class Sandbox:
         attempts = 12 if self.opening or self.action == "up" else 1
         if not http["State"]["Running"] or not runtime.probe(self.record["port"], attempts):
             raise Failure("readiness")
+        self.verify_inputs()
         if self.read() != self.record:
             raise Failure("ownership")
         if self.pending:
@@ -264,6 +305,7 @@ class Sandbox:
         self.writing = False
         self.publish("preparing")
         runtime.verify(self.state, self.path, self.expected, self.record)
+        self.select()
         self.opening = True
         shared.docker("start", self.services["http"])
         self.ready()
@@ -278,9 +320,11 @@ class Sandbox:
         case = self.options.get("scenario")
         if self.read() != self.record:
             raise Failure("ownership")
+        self.verify_inputs()
         self.begin()
         self.close()
         runtime.verify(self.state, self.path, self.expected, self.record)
+        self.select()
         self.writing = True
         if case:
             path = ".m2t/e2e/" + self.record["adapter"] + "/" + self.adapter["scenarios"][case]
@@ -288,7 +332,8 @@ class Sandbox:
             if shared.docker("exec", self.services["runner"], "realpath", "-e", script) != script:
                 raise Failure("incompatible")
             actual = shared.docker("exec", self.services["runner"], "sha256sum", script).split()[0]
-            if actual != checksum(self.root / path) or self.inputs()[1] != self.record["inputs"]:
+            self.verify_inputs()
+            if actual != checksum(self.root / path):
                 raise Failure("incompatible")
             try:
                 self.runner("seed", path)
@@ -303,11 +348,15 @@ class Sandbox:
                 time.sleep(1)
             else:
                 raise Failure("readiness")
+            self.verify_inputs()
             with self.baseline.open("rb") as archive:
                 self.runner("reset", stdin=archive)
         self.open()
 
     def retire(self, daemon):
+        # Ownership and retirement survive a missing or changed application.
+        if self.record and self.record["daemon"] != daemon:
+            raise Failure("ownership")
         plan = lifecycle.plan(self.state, self.root, "e2e", self.job)
         if len(plan["records"]) != 1:
             raise Failure("ownership")
@@ -316,6 +365,7 @@ class Sandbox:
             self.result["preview"] = {"containers": sorted(self.services), "resources": len(plan["resources"]),
                                       "database": bool(plan["records"][0]["database"])}
             if self.record and self.record["phase"] == "ready":
+                self.select()
                 self.validate_existing(daemon)
             return
         if "http" in self.services:
@@ -344,14 +394,17 @@ class Sandbox:
         existing = environment.list_owned(self.state, self.root)["records"]
         present = any(item["digest"] == self.expected["digest"] for item in existing)
         if not present and self.action != "up":
-            if not (self.root / "src/composer.json").is_file():
-                raise Failure("worktree")
+            if self.action != "down":
+                self.select()
             if self.action in ("status", "down"):
                 self.result["state"] = "stopped"
                 return
             raise Failure("recovery_required")
         if not admitted or not locked:
             raise Failure("ownership")
+        if present and self.action != "down":
+            self.record = self.read()
+            self.select()
         if self.action == "up":
             if not present:
                 self.inputs()
@@ -371,7 +424,6 @@ class Sandbox:
                 self.record = self.read()
             self.retire(daemon)
             return
-        self.record = self.read()
         self.validate_existing(daemon)
         if self.action in ("seed", "reset"):
             self.result.update(state="failed", base_url=None, graphql_url=None)
@@ -390,9 +442,7 @@ class Sandbox:
                     or not runtime.verify_vendor(self.state, self.expected, self.record, current=True)):
                 raise Failure("incompatible")
         self.options["adapter"] = self.record["adapter"]
-        self.adapter, fingerprint = self.inputs()
-        if fingerprint != self.record["inputs"]:
-            raise Failure("incompatible")
+        self.verify_inputs()
         if self.action == "seed" and self.options["scenario"] not in self.adapter["scenarios"]:
             raise Failure("unknown_scenario")
         self.services = runtime.ids(self.record["resources"])
@@ -402,6 +452,7 @@ class Sandbox:
             runtime.database(self.state, self.path, self.expected, self.record)
             if lifecycle.inspected("container", self.services["http"])["State"]["Running"]:
                 raise Failure("ownership")
+            self.select()
             shared.docker("start", self.services["runner"])
         runtime.verify(self.state, self.path, self.expected, self.record)
         if self.action != "reset":
@@ -483,8 +534,14 @@ def main():
                 error = cancellation
             if not isinstance(error, Failure):
                 traceback.print_exc()
-                error = Failure("busy" if isinstance(error, BlockingIOError) else
-                                "readiness" if isinstance(error, subprocess.CalledProcessError) else "ownership")
+                if isinstance(error, BlockingIOError):
+                    error = Failure("busy")
+                elif isinstance(error, subprocess.CalledProcessError):
+                    error = Failure("readiness")
+                elif isinstance(error, (OSError, ValueError, KeyError, TypeError)):
+                    error = Failure("ownership")
+                else:
+                    error = Failure("unexpected")
             if sandbox:
                 sandbox.abort(error.reason in ("timeout", "interrupted"))
             result.update(result="error", exit_code=error.code, error_code=error.reason,

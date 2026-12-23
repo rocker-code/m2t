@@ -1,4 +1,5 @@
 """Build the application and Composer inputs from the same tracked, clean bytes."""
+from functools import cache
 import hashlib
 import json
 import os
@@ -7,12 +8,35 @@ import re
 import stat
 import subprocess
 
+import project
+
 NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
-REQUIRED = {"src/composer.json", "src/composer.lock", "src/app/bootstrap.php",
-            "src/bin/magento", "src/pub/index.php"}
-EXCLUDE = {"src/app/etc/env.php", "src/nginx.conf",
-           "src/dev/tests/integration/etc/install-config-mysql.php",
-           "src/dev/tests/api-functional/config/install-config-mysql.php"}
+REQUIRED = {*project.MARKERS, "composer.lock", "pub/index.php"}
+PRIVATE = project.SKIP | project.PRIVATE | {".m2t"}
+RUNTIME = ("pub/static/", "pub/media/", "dev/tests/integration/tmp/", "dev/tests/api-functional/")
+INSTALL = {"dump": ".m2t/install/dump.sql", "template": ".m2t/install/env.php.template"}
+
+
+class InvalidSelection(ValueError):
+    pass
+
+
+class SelectionChanged(ValueError):
+    pass
+
+
+def selection(root):
+    """Select only within the Git owner. Never discover candidates or open suite files."""
+    try:
+        config = project.settings(root) if project.present(root, project.CONFIG) else project.DEFAULTS
+        for suite in project.SUITES:
+            project.input_paths(config, suite)
+        selected = project.discover(root, config["magento_root"])
+        if protected(Path(selected)):
+            raise InvalidSelection
+        return selected
+    except (project.Problem, OSError) as error:
+        raise InvalidSelection from error
 
 
 def unique(items):
@@ -67,39 +91,90 @@ def checked(root, files, name, destination=None):
     if hashlib.new("sha1" if len(blob) == 40 else "sha256", header + data).hexdigest() != blob:
         raise ValueError("uncommitted input")
     if destination:
-        copy = destination / name
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(data)
-        copy.chmod(int(mode[-3:], 8))
-        if copy.read_bytes() != data:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("xb") as output:
+            output.write(data)
+        destination.chmod(int(mode[-3:], 8))
+        if destination.read_bytes() != data:
             raise ValueError("copy mismatch")
     return data
 
 
-def source(name):
-    parts = Path(name).parts
-    return (name.startswith("src/") and name not in EXCLUDE
-            and not name.startswith(("src/generated/", "src/var/", "src/pub/static/", "src/pub/media/"))
-            and not {".git", "vendor", "auth.json", ".composer", "env.php"}.intersection(parts)
-            and not any(p.startswith(".env") for p in parts)
-            and not name.endswith((".pem", ".key", ".sql", "env.php.template")))
+def protected(path):
+    return (any(part in PRIVATE or part.startswith(".env") or part.endswith((".pem", ".key"))
+                for part in path.parts)
+            or (str(path) + "/").startswith(RUNTIME))
+
+
+def authorized(root, files, app, adapter):
+    """Check boundaries using metadata only, including markers removed since HEAD."""
+    @cache
+    def boundary(directory):
+        local = root / directory
+        if local.is_symlink():
+            raise ValueError("linked input directory")
+        return (project.metadata(local / ".git") is not None
+                or directory != app and (all(str(directory / marker) in files for marker in project.MARKERS)
+                                         or project.application(local)))
+
+    def crosses(path):
+        return any(boundary(parent) for parent in reversed(path.parents) if parent.parts)
+
+    prefix = Path(".m2t/e2e") / adapter
+    path = prefix / "adapter.json"
+    if crosses(path):
+        raise ValueError("unsafe adapter directory")
+    value = manifest(checked(root, files, str(path)))
+    scripts = {prefix / name for name in value["scenarios"].values()}
+    extra = {str(item): str(item) for item in {path, *scripts}}
+    if value["install"]["mode"] == "dump":
+        for field, target in INSTALL.items():
+            item = Path(value["install"][field])
+            if protected(item) or item.is_relative_to(app) and protected(item.relative_to(app)):
+                raise ValueError("protected installation input")
+            extra[str(item)] = target
+    if any(crosses(Path(name)) for name in extra):
+        raise ValueError("unsafe adapter input")
+
+    sources = set()
+    for name, (mode, _) in files.items():
+        item = Path(name)
+        if mode == "160000" or not item.is_relative_to(app):
+            continue
+        relative = item.relative_to(app)
+        if protected(relative) or name.endswith((".sql", ".php.template")) or crosses(item):
+            continue
+        sources.add(name)
+    return value, sources, extra
 
 
 def snapshot(root, adapter, destination=None):
+    app = Path(selection(root))
     files = tracked(root)
-    prefix = f".m2t/e2e/{adapter}/"
-    path = prefix + "adapter.json"
-    value = manifest(checked(root, files, path))
-    names = REQUIRED | {path} | {prefix + relative for relative in value["scenarios"].values()}
-    if value["install"]["mode"] == "dump":
-        names.update(value["install"][key] for key in ("dump", "template"))
-    names.update(name for name in files if source(name))
+    value, sources, extra = authorized(root, files, app, adapter)
+    required = {str(app / name) for name in REQUIRED}
+    if not required <= sources:
+        raise ValueError("missing committed entry point")
     digest = hashlib.sha256()
-    for name in sorted(names):
-        data = checked(root, files, name, destination)
-        if name in REQUIRED and not data:
+    for name in sorted(sources | extra.keys()):
+        target = None
+        if destination:
+            target = destination / "runtime" / extra[name] if name in extra else destination / "project" / name
+        data = checked(root, files, name, target)
+        if name in required and not data:
             raise ValueError("empty entry point")
         digest.update(os.fsencode(name) + b"\0" + files[name][0].encode() + hashlib.sha256(data).digest())
+    if selection(root) != str(app):
+        raise SelectionChanged
     if files != tracked(root):
         raise ValueError("revision changed")
-    return value, digest.hexdigest()
+    return value, digest.hexdigest(), str(app)
+
+
+def package(directory, selected):
+    """Move only the verified application alongside the private runtime inputs."""
+    runtime = directory / "runtime"
+    if project.metadata(runtime / "src"):
+        raise ValueError("conflicting runtime destination")
+    (directory / "project" / selected).rename(runtime / "src")
+    return runtime

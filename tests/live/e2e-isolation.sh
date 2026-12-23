@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # Only on an exclusive disposable executor. Start with one seeded demo, an
 # unseeded dump fixture and private GraphQL (same token) and integration controls.
+# For root switching alone: DEMO --switch-root SEEDED PEER --disposable.
+# The unconfigured demo must have identical committed src and shop/web trees.
 set -euo pipefail
 : "${XDG_STATE_HOME:?private test state}" "${M2T_RUNNER_IMAGE:?candidate}"
-demo=$(realpath -e "$1")
-rancho=$(realpath -e "$2")
-seeded=$3 control=$4 peer=$5
-[[ $6 == --disposable && $demo != "$rancho" && $peer != "$seeded" ]]
 api() {
   local project=$1 id=$2
   shift 2
@@ -20,25 +18,47 @@ product() {
     --data '{"query":"{products(filter:{sku:{eq:\"demo-70\"}}){items{sku}}}"}' "$1" |
     jq -e --argjson n "$2" 'has("errors")==false and (.data.products.items|length)==$n'
 }
+demo=$(realpath -e "$1")
+seeded=$3
+if [[ $2 == --switch-root ]]; then
+  [[ $# == 5 && $5 == --disposable ]]
+  peer=$4
+  [[ $(git -C "$demo" rev-parse HEAD:src) == "$(git -C "$demo" rev-parse HEAD:shop/web)" ]]
+else
+  [[ $# == 6 && $6 == --disposable ]]
+  control_project=$(realpath -e "$2")
+  control=$4 peer=$5
+  [[ $demo != "$control_project" ]]
+  other=$(url "$control_project" "$control" status)
+fi
+[[ $peer != "$seeded" ]]
 first=$(url "$demo" "$seeded" status)
-other=$(url "$rancho" "$control" status)
 product "$first" 1
 api "$demo" "$peer" status | jq -e '.state=="stopped"'
 trap 'api "$demo" "$peer" down --yes' EXIT
 second=$(url "$demo" "$peer" up --adapter demo)
-[[ $first != "$second" && $first != "$other" && $second != "$other" ]]
+[[ $first != "$second" ]]
 product "$second" 0
+if [[ $2 == --switch-root ]]; then
+  python3 -B tests/live/e2e-recovery.py "$demo" "$peer" --disposable --retire-after-switch
+  trap - EXIT
+  if curl -q --noproxy '*' -s --max-time 5 "$second" >/dev/null; then exit 1; fi
+  [[ $(url "$demo" "$seeded" status) == "$first" ]]
+  product "$first" 1
+  exit 0
+fi
+[[ $first != "$other" && $second != "$other" ]]
 echo "distinct endpoints: $first $second $other"
-python3 -B - "$demo" "$rancho" "$seeded" "$control" "$peer" <<'PY'
+python3 -B - "$demo" "$control_project" "$seeded" "$control" "$peer" <<'PY'
 import json, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, "skills/m2t-integration-tests/scripts/lib")
 import environment
-demo, rancho = map(Path, sys.argv[1:3])
+demo, control_project = map(Path, sys.argv[1:3])
 seeded, control, peer = sys.argv[3:]
 records = [environment.identity(*args) for args in (
-    (demo,"e2e",seeded),(demo,"e2e",peer),(rancho,"e2e",control),
-    (rancho,"graphql",control),(rancho,"integration",""))]
+    (demo,"e2e",seeded),(demo,"e2e",peer),(control_project,"e2e",control),
+    (control_project,"graphql",control),(control_project,"integration",""))]
 for field in ("account","database","name"):
     assert len({r[field] for r in records}) == len(records)
 def docker(*args):
@@ -82,5 +102,5 @@ api "$demo" "$peer" down --yes | jq -e '.state=="stopped"'
 trap - EXIT
 if curl -q --noproxy '*' -s --max-time 5 "$second" >/dev/null; then exit 1; fi
 [[ $(url "$demo" "$seeded" status) == "$first" ]]
-[[ $(url "$rancho" "$control" status) == "$other" ]]
+[[ $(url "$control_project" "$control" status) == "$other" ]]
 product "$first" 1

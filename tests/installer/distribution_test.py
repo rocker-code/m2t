@@ -121,6 +121,10 @@ else:
             self.assertEqual(destination.read_bytes(), expected_skill)
             self.assertIn(b'm2t exec -- php -v', destination.read_bytes())
             self.assertIn(b'e2e status', destination.read_bytes())
+            for phrase in (b'withhold both URLs', b'`preview` can accompany an input error',
+                           b'preserve busy or ambiguous targets', b'Never use `reset` to switch applications',
+                           b'down --sandbox-id suite-a --yes --json', b'--sandbox-id suite-b --json'):
+                self.assertIn(phrase, destination.read_bytes())
             self.assertIn(b'explicit permission', destination.read_bytes())
             self.assertIn(b'only two generated files', destination.read_bytes())
             self.assertIn(b'--integration-config custom.xml', destination.read_bytes())
