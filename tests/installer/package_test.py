@@ -1,0 +1,138 @@
+"""Exercise real tag, package and approval bytes without registry access."""
+import hashlib
+import gzip
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import distribution as dist
+import package_release as package
+
+VERSION = '1.2.0'
+RUNNER = dist.RUNNER + '@sha256:' + 'c' * 64
+SEARCH = dist.SEARCH + '@sha256:' + 'f' * 64
+
+
+def source(name):
+    return 'scripts/install.py' if name == 'install.py' else name
+
+
+def resources():
+    return {name: (ROOT / source(name)).read_bytes() for name in dist.MODES}
+
+
+class PackageTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.git('init', '-q')
+        for name in dist.MODES:
+            path = self.root / source(name)
+            path.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copy(ROOT / source(name), path)
+
+    def git(self, *args):
+        return subprocess.check_output(['git', '-C', self.root, '-c', 'user.name=Test',
+                                        '-c', 'user.email=test@example.invalid', *args], text=True).strip()
+
+    def tag(self):
+        self.git('add', '-f', '.')
+        self.git('commit', '-qm', 'fixture')
+        self.git('tag', 'v' + VERSION)
+        self.revision = self.git('rev-parse', 'HEAD')
+
+    def build(self):
+        return package.build(self.root, self.root, VERSION, self.revision, RUNNER, SEARCH)
+
+    def test_tagged_resources_and_manifest(self):
+        tracked = subprocess.check_output(['git', 'ls-files', '--', dist.PREFIX], cwd=ROOT,
+                                          text=True).splitlines()
+        self.assertEqual(set(tracked), {name for name in dist.MODES if name.startswith(dist.PREFIX)})
+        self.tag()
+        (self.root / 'scripts/install.py').write_text('uncommitted change')
+        path = self.build()
+        self.assertEqual(path.name, 'm2t-1.2.0.tar.gz')
+        self.assertEqual(path.read_bytes(), self.build().read_bytes())
+        with tarfile.open(path, 'r:gz') as tar:
+            self.assertCountEqual(tar.getnames(), [*dist.MODES, 'distribution.json'])
+            self.assertTrue(all(m.isfile() for m in tar))
+            manifest = json.load(tar.extractfile('distribution.json'))
+            files = manifest.pop('files')
+            self.assertEqual(manifest, dict(schema=1, version=VERSION, revision=self.revision,
+                                           runner=RUNNER, search=SEARCH, recipe=(
+                                               ROOT / dist.PREFIX / 'search/recipe-version').read_text().strip()))
+            self.assertEqual(files.keys(), dist.MODES.keys())
+            for name, expected in resources().items():
+                self.assertEqual(tar.extractfile(name).read(), expected)
+                mode = int(self.git('ls-tree', self.revision, '--', source(name)).split()[0], 8) & 0o777
+                self.assertEqual(tar.getmember(name).mode, mode)
+                self.assertEqual(files[name], dict(size=len(expected), mode=mode,
+                                                   sha256=hashlib.sha256(expected).hexdigest()))
+        self.revision = '0' * 40
+        with self.assertRaisesRegex(ValueError, 'tag'):
+            self.build()
+
+    def test_private_and_unrelated_tree_entries_are_never_copied(self):
+        marker = b'SYNTHETIC_PRIVATE_FIXTURE_98c9'
+        for name in ('runner/bin/m2t-run', 'tests/fixtures/private', 'skills/else/SKILL.md',
+                     'db/dump.sql', '.composer/auth.json', '.env', 'scripts/__pycache__/file.pyc'):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(marker)
+        self.tag()
+        (self.root / dist.PREFIX / 'untracked').write_bytes(marker)
+        path = self.build()
+        self.assertNotIn(marker, gzip.decompress(path.read_bytes()))
+        with tarfile.open(path, 'r:gz') as tar:
+            self.assertCountEqual(tar.getnames(), [*dist.MODES, 'distribution.json'])
+
+    def test_new_skill_file_fails_review_even_when_ignored_locally(self):
+        for name in ('extra.md', '__pycache__/a.pyc', 'private.fixture', 'dump.sql', 'auth.json'):
+            with self.subTest(name=name):
+                path = self.root / dist.PREFIX / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_text('SYNTHETIC_CREDENTIAL')
+                self.tag()
+                with self.assertRaisesRegex(ValueError, 'unreviewed'):
+                    self.build()
+                self.assertFalse(list(self.root.glob('*.tar.gz')))
+                self.git('tag', '-d', 'v' + VERSION)
+                path.unlink()
+
+    def test_reviewed_name_cannot_be_a_link(self):
+        path = self.root / dist.PREFIX / 'SKILL.md'
+        path.unlink()
+        path.symlink_to('../../private')
+        self.tag()
+        with self.assertRaisesRegex(ValueError, 'unreviewed'):
+            self.build()
+        self.assertFalse(list(self.root.glob('*.tar.gz')))
+
+    def test_approval_round_trip(self):
+        self.tag()
+        pair = dist.identity(VERSION, self.revision, RUNNER, SEARCH)
+        data = self.build().read_bytes()
+        size, checksum = len(data), hashlib.sha256(data).hexdigest()
+        record = dist.approval(pair, size, checksum)
+
+        def verify(value):
+            return dist.approved_pair(json.dumps(value).encode(), VERSION, self.revision, size, checksum)
+
+        self.assertEqual(verify(record), pair)
+        self.assertEqual(record['package']['name'], 'm2t-1.2.0.tar.gz')
+        for change in (dict(schema=2), dict(schema=True), dict(revision='0' * 40),
+                       dict(tag='v1.2.1'), dict(runner=SEARCH), dict(search=RUNNER),
+                       dict(private='SENTINEL'), dict(package=dict(record['package'], size=size+1)),
+                       dict(package=dict(record['package'], sha256='a' * 64))):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify(dict(record, **change))
+        with self.assertRaises(ValueError):
+            dist.parse(b'{"schema": 1, "schema": 1}')

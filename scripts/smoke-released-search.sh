@@ -7,6 +7,7 @@ fixture=$(realpath -- "${1:?fixture checkout required}")
 revision=${RELEASE_REVISION:?}
 runner=${RELEASE_RUNNER:?}
 search=${RELEASE_SEARCH:?}
+checksum=${RELEASE_PACKAGE_SHA256:?}
 fixture_revision=${M2T_FIXTURE_REVISION:?authorized initialized fixture SHA required}
 test_path=dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php
 sandbox="release-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
@@ -46,7 +47,10 @@ printf '%s' "${COMPOSER_AUTH:?read-only fixture Composer access is required}" > 
 unset COMPOSER_AUTH M2T_RUNNER_IMAGE M2T_SEARCH_IMAGE M2T_SEARCH_PROFILE M2T_SEARCH_HEAP
 printf '%s' "${GH_TOKEN:?read-only GitHub/GHCR token is required}" \
     | docker login ghcr.io --username "${GITHUB_ACTOR:?}" --password-stdin
-python3 "$root/scripts/install.py" --revision "$revision" --mode install
+unset GH_TOKEN
+cd "$root"
+python3 -IB "$root/scripts/release-images.py" install-candidate "$runner" "$search" "$checksum" \
+    || fail 'candidate verification or installation failed'
 install="$XDG_DATA_HOME/m2t/active"
 [[ $(cat "$install/runner-image" 2>/dev/null) == "$runner" ]] || fail 'installed runner digest mismatch'
 [[ $(cat "$install/search-image" 2>/dev/null) == "$search" ]] || fail 'installed search digest mismatch'
@@ -55,8 +59,9 @@ import json
 from pathlib import Path
 import sys
 manifest = json.loads(Path(sys.argv[1]).read_text())
-sys.exit((manifest["revision"], manifest["image"], manifest["search"]["image"]) != tuple(sys.argv[2:]))
-' "$install/manifest.json" "$revision" "$runner" "$search" 2>/dev/null || fail 'installed manifest does not match the release pair'
+sys.exit((manifest["revision"], manifest["image"], manifest["search"]["image"],
+          manifest["package_sha256"]) != tuple(sys.argv[2:]))
+' "$install/manifest.json" "$revision" "$runner" "$search" "$checksum" 2>/dev/null || fail 'installed manifest does not match the release pair'
 
 mkdir -p "$root/consumer-evidence"
 cd "$home"  # Keep the installed entrypoint independent of the release checkout.
@@ -71,4 +76,5 @@ proof=$(python3 "$root/scripts/verify-consumer-search.py" "$m2t" "$home/native.x
 printf '%s\n' "$proof" >"$root/consumer-evidence/proof.json" || fail 'cannot write consumer proof'
 [[ -s $home/phases.tsv ]] || fail 'GraphQL timings were not exported'
 cp "$home/phases.tsv" "$root/consumer-evidence/phases.tsv" 2>/dev/null || fail 'cannot copy GraphQL timings'
-python3 "$root/scripts/release-images.py" proof "$revision" "$runner" "$search" || fail 'cannot emit promotion receipt'
+python3 -IB "$root/scripts/release-images.py" proof "$revision" "$runner" "$search" "$checksum" \
+    || fail 'cannot emit promotion receipt'

@@ -77,6 +77,8 @@ jobs:
       runner: ${{ steps.pair.outputs.runner }}
       search: ${{ steps.pair.outputs.search }}
       search_index: ${{ steps.pair.outputs.search_index }}
+      package_sha256: ${{ steps.pair.outputs.package_sha256 }}
+      artifact: ${{ steps.candidate.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -93,6 +95,7 @@ jobs:
         id: pair
         run: python3 scripts/release-images.py publish
       - uses: actions/upload-artifact@v4
+        id: candidate
         with:
           name: release-pair-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-evidence/
@@ -109,14 +112,21 @@ jobs:
       RELEASE_REVISION: ${{ needs.publish.outputs.revision }}
       RELEASE_RUNNER: ${{ needs.publish.outputs.runner }}
       RELEASE_SEARCH: ${{ needs.publish.outputs.search }}
+      RELEASE_PACKAGE_SHA256: ${{ needs.publish.outputs.package_sha256 }}
       M2T_FIXTURE_REVISION: ${{ vars.M2T_FIXTURE_REVISION }}
       M2T_FIXTURE_REPOSITORY: ${{ vars.M2T_FIXTURE_REPOSITORY }}
     outputs:
       receipt: ${{ steps.consumer.outputs.receipt }}
+      scan: ${{ steps.scan.outcome }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.publish.outputs.artifact }}
+          merge-multiple: true
+          path: release-evidence
       - name: Require an authorized initialized fixture
         run: |
           [[ "$M2T_FIXTURE_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$M2T_FIXTURE_REVISION" =~ ^[a-f0-9]{40}$ ]]
@@ -133,19 +143,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
         run: scripts/smoke-released-search.sh release-fixture
-      - name: Collect exact image license and vulnerability scan
+      - name: Collect both exact image license and vulnerability scans
+        id: scan
         run: |
           set -euo pipefail
-          scan_archive="$RUNNER_TEMP/m2t-search-scan.tar"
+          scan_archive="$RUNNER_TEMP/m2t-image-scan.tar"
           trap 'rm -f -- "$scan_archive"' EXIT
-          image_id=$(docker image inspect "$RELEASE_SEARCH" --format '{{.Id}}')
-          docker image save -o "$scan_archive" "$image_id"
-          docker run --rm --network bridge \
-            --mount "type=bind,src=$scan_archive,dst=/scan.tar,readonly" \
-            docker.io/aquasec/trivy:0.70.0@sha256:85e87be1a96459c38a4eea47dc64eb2d342bb14cd4b4cef96adcf6ff03378b7c \
-            image --input /scan.tar --scanners vuln,license --format json \
-            > consumer-evidence/search-scan.json
-          jq -e '.Results | length > 0' consumer-evidence/search-scan.json >/dev/null
+          for kind in runner search; do
+            ref="$RELEASE_RUNNER"
+            if [[ "$kind" == search ]]; then ref="$RELEASE_SEARCH"; fi
+            image_id=$(docker image inspect "$ref" --format '{{.Id}}')
+            docker image save -o "$scan_archive" "$image_id"
+            report="consumer-evidence/$kind-scan.json"
+            docker run --rm --network bridge \
+              --mount "type=bind,src=$scan_archive,dst=/scan.tar,readonly" \
+              docker.io/aquasec/trivy:0.70.0@sha256:85e87be1a96459c38a4eea47dc64eb2d342bb14cd4b4cef96adcf6ff03378b7c \
+              image --input /scan.tar --scanners vuln,license --format json > "$report"
+            jq -e '.Results | type == "array" and length > 0' "$report" >/dev/null
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: release-consumer-${{ github.run_id }}-${{ github.run_attempt }}
@@ -166,10 +181,18 @@ jobs:
       RELEASE_RUNNER: ${{ needs.publish.outputs.runner }}
       RELEASE_SEARCH: ${{ needs.publish.outputs.search }}
       CONSUMER_RECEIPT: ${{ needs.prove-consumer.outputs.receipt }}
+      RELEASE_PACKAGE_SHA256: ${{ needs.publish.outputs.package_sha256 }}
+      SCAN_RESULT: ${{ needs.prove-consumer.outputs.scan }}
+      COMPOSITION_REVIEW: ${{ vars.M2T_COMPOSITION_REVIEW }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.publish.outputs.artifact }}
+          merge-multiple: true
+          path: release-evidence
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -177,4 +200,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Promote only the verified runner aliases
-        run: python3 scripts/release-images.py promote "$RELEASE_RUNNER" "$RELEASE_SEARCH" "$CONSUMER_RECEIPT"
+        run: python3 scripts/release-images.py promote "$RELEASE_RUNNER" "$RELEASE_SEARCH" "$RELEASE_PACKAGE_SHA256" "$CONSUMER_RECEIPT"
+      - name: Prepare reviewed files for the release operator
+        uses: actions/upload-artifact@v4
+        with:
+          name: operator-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: operator-handoff/
+          if-no-files-found: error

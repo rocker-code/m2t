@@ -3,10 +3,12 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main, mock
+from package_test import resources
 
 ROOT = Path(__file__).resolve().parents[2]
 loader = importlib.util.spec_from_file_location("release_images", ROOT / "scripts/release-images.py")
@@ -20,6 +22,7 @@ RUNNER = release.RUNNER + '@sha256:' + '1' * 64
 SEARCH = release.SEARCH + '@sha256:' + '2' * 64
 OTHER = release.RUNNER + '@sha256:' + '3' * 64
 SEARCH_INDEX = release.SEARCH + '@sha256:' + '4' * 64
+CHECKSUM = '5' * 64
 MANIFEST_TYPE = 'application/vnd.oci.image.manifest.v1+json'
 
 
@@ -35,6 +38,21 @@ class ImagePublicationTest(TestCase):
             with self.subTest(trigger=trigger):
                 self.assertIn(trigger, self.tests)
         self.assertIn("run: tests/run.sh", self.tests)
+        self.assertNotIn('contents: write', self.workflow)
+        self.assertNotRegex(self.workflow, r'gh release|create-release|action-gh-release')
+        self.assertEqual(self.workflow.count('packages: write'), 2)
+        self.assertNotIn('upload-artifact', self.tests)
+        self.assertNotIn('operator-handoff', self.consumer)
+        self.assertIn('path: operator-handoff/', self.promote)
+        self.assertNotIn('consumer-evidence', self.promote)
+        for event, ref in (('push', 'refs/heads/main'), ('workflow_dispatch', 'refs/tags/v1.2.0'),
+                           ('pull_request', 'refs/tags/v1.2.0')):
+            with mock.patch.dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF=ref,
+                                 GITHUB_REPOSITORY='rocker-code/m2t'), \
+                    mock.patch.object(release.subprocess, 'run') as run:
+                with self.assertRaises(ValueError):
+                    release.publish()
+                run.assert_not_called()
 
     def test_candidate_builds_and_checks_search_read_only(self):
         self.assertIn('docker build --platform linux/amd64 -t m2t-opensearch:ci', self.tests)
@@ -62,12 +80,23 @@ class ImagePublicationTest(TestCase):
 
     def test_consumer_invokes_official_installer_and_correlates_running_container(self):
         smoke = (ROOT / "scripts/smoke-released-search.sh").read_text()
-        self.assertIn('scripts/install.py" --revision "$revision" --mode install', smoke)
+        self.assertIn('package_sha256: ${{ steps.pair.outputs.package_sha256 }}', self.publish)
+        self.assertIn('RELEASE_PACKAGE_SHA256: ${{ needs.publish.outputs.package_sha256 }}', self.consumer)
+        self.assertIn('artifact: ${{ steps.candidate.outputs.artifact-id }}', self.publish)
+        for job in (self.consumer, self.promote):
+            self.assertIn('artifact-ids: ${{ needs.publish.outputs.artifact }}', job)
+            self.assertIn('RELEASE_PACKAGE_SHA256: ${{ needs.publish.outputs.package_sha256 }}', job)
+        self.assertIn('actions/download-artifact@v4', self.consumer)
+        self.assertIn('install-candidate "$runner" "$search" "$checksum"', smoke)
+        self.assertIn('manifest["package_sha256"]', smoke)
+        self.assertEqual(smoke.count('verify-consumer-search.py" fixture'), 2)
+        self.assertIn('--junit "$home/native.xml"', smoke)
+        self.assertLess(smoke.index('installed manifest'), smoke.index('"$m2t" --worktree'))
         self.assertIn('unset COMPOSER_AUTH M2T_RUNNER_IMAGE M2T_SEARCH_IMAGE', smoke)
         self.assertIn('m2t="$home/.local/bin/m2t"', smoke)
         self.assertIn('"$m2t" --worktree "$fixture" graphql', smoke)
         self.assertLess(smoke.index('verify-consumer-search.py'), smoke.index('proof "$revision" "$runner" "$search"'))
-        self.assertIn('proof "$revision" "$runner" "$search"', smoke)
+        self.assertIn('proof "$revision" "$runner" "$search" "$checksum"', smoke)
 
     def test_conflicting_immutable_tag_causes_no_write(self):
         tag = release.RUNNER + ':1.2.3'
@@ -85,28 +114,79 @@ class ImagePublicationTest(TestCase):
                     release.check_labels(RUNNER, labels)
 
     def test_missing_and_mismatched_consumer_proof_leave_aliases_untouched(self):
-        wrong = release.proof(SHA, OTHER, SEARCH)
-        for receipt in ('', wrong):
+        for receipt in ('', release.proof(SHA, OTHER, SEARCH, CHECKSUM),
+                        release.proof('b'*40, RUNNER, SEARCH, CHECKSUM),
+                        release.proof(SHA, RUNNER, SEARCH_INDEX, CHECKSUM),
+                        release.proof(SHA, RUNNER, SEARCH, '9'*64)):
             with self.subTest(receipt=receipt), \
                     mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
                     mock.patch.object(release, 'resolve') as resolve, \
                     mock.patch.object(release.subprocess, 'run') as write:
                 with self.assertRaisesRegex(ValueError, 'proof missing or mismatched'):
-                    release.promote(RUNNER, SEARCH, receipt)
+                    release.promote(RUNNER, SEARCH, CHECKSUM, receipt, release.review_id(receipt), 'success')
                 resolve.assert_not_called()
                 write.assert_not_called()
 
+    def test_candidate_review_and_scans_required_before_registry_access(self):
+        self.assertIn('for kind in runner search', self.consumer)
+        self.assertIn('--scanners vuln,license', self.consumer)
+        self.assertIn('scan: ${{ steps.scan.outcome }}', self.consumer)
+        self.assertIn('SCAN_RESULT: ${{ needs.prove-consumer.outputs.scan }}', self.promote)
+        self.assertIn('COMPOSITION_REVIEW: ${{ vars.M2T_COMPOSITION_REVIEW }}', self.promote)
+        receipt = release.proof(SHA, RUNNER, SEARCH, CHECKSUM)
+        review = release.review_id(receipt)
+        for approval, scan in (('', 'success'), (receipt, 'success'), (review, 'skipped'),
+                               (review, 'failure'), (review, ''), (review, 'success')):
+            with self.subTest(approval=approval, scan=scan), \
+                    mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
+                    mock.patch.object(release, 'candidate', return_value=(b'changed bytes', {})), \
+                    mock.patch.object(release, 'resolve') as resolve, \
+                    mock.patch.object(release.subprocess, 'run') as write:
+                with self.assertRaises(ValueError):
+                    release.promote(RUNNER, SEARCH, CHECKSUM, receipt, approval, scan)
+                resolve.assert_not_called()
+                write.assert_not_called()
+
+    def candidate(self, version):
+        pair = release.dist.identity(version, SHA, RUNNER, SEARCH)
+        data = release.package_release.archive(pair, resources())
+        checksum = hashlib.sha256(data).hexdigest()
+        receipt = release.proof(SHA, RUNNER, SEARCH, checksum)
+        return (data, pair), (RUNNER, SEARCH, checksum, receipt, release.review_id(receipt), 'success')
+
     def test_older_retry_does_not_move_either_alias(self):
+        candidate, args = self.candidate('1.2.3-rc.2')
         channels = {release.RUNNER + ':1.2.3-rc.2': RUNNER, release.RUNNER + ':sha-aaaaaaa': RUNNER,
                     release.RUNNER + ':latest': OTHER, release.RUNNER + ':1.2': OTHER}
         with mock.patch.object(release, 'current_release', return_value=('1.2.3-rc.2', SHA)), \
+                mock.patch.object(release, 'candidate', return_value=candidate), \
                 mock.patch.object(release, 'resolve', side_effect=channels.get), \
                 mock.patch.object(release, 'check_labels'), \
                 mock.patch.object(release, 'image_labels', return_value={'org.opencontainers.image.version': '1.2.3'}), \
                 mock.patch.object(release.subprocess, 'run') as write:
             with self.assertRaisesRegex(ValueError, 'newer or conflicting alias'):
-                release.promote(RUNNER, SEARCH, release.proof(SHA, RUNNER, SEARCH))
+                release.promote(*args)
             write.assert_not_called()
+
+    def test_only_proved_archive_and_public_record_in_handoff(self):
+        candidate, args = self.candidate('1.2.3')
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root / 'consumer-evidence').mkdir()
+        (root / 'consumer-evidence/proof.json').write_text('PRIVATE_FIXTURE')
+        with mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
+                mock.patch.object(release, 'candidate', return_value=candidate), \
+                mock.patch.object(release, 'resolve', return_value=RUNNER), \
+                mock.patch.object(release, 'check_labels'), \
+                mock.patch.object(release, 'Path', side_effect=lambda name: root / name), \
+                mock.patch.object(release.subprocess, 'run') as write:
+            release.handoff(*release.promote(*args))
+            write.assert_not_called()
+        handoff = root / 'operator-handoff'
+        self.assertCountEqual([p.name for p in handoff.iterdir()], ['m2t-1.2.3.tar.gz', 'm2t-release.json'])
+        self.assertEqual((handoff / 'm2t-1.2.3.tar.gz').read_bytes(), candidate[0])
+        record = (handoff / 'm2t-release.json').read_bytes()
+        self.assertEqual(release.dist.approved_pair(record, '1.2.3', SHA, len(candidate[0]), args[2]), candidate[1])
+        self.assertNotIn(b'PRIVATE_FIXTURE', record)
 
 
 class ConsumerSearchTest(TestCase):

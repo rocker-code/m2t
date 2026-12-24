@@ -6,38 +6,61 @@ dispensáveis. Ferramentas PHP genéricas também funcionam com outros layouts.
 
 ## Instalar e atualizar
 
-Linux com `flock`, `readlink`, `realpath`, `sha256sum`, `timeout`, Docker Engine, Compose v2 e permissão de uso do Docker, Bash, Python 3,
-Git, curl e coreutils. Para este repositório privado, autentique o GitHub CLI
-(`gh auth login`, `gh auth setup-git`) com leitura do repositório e do package.
-Prepare o login do runner privado sem imprimir credenciais:
+**Canal público pendente de validação.** Os comandos abaixo descrevem o canal
+planejado. A prova anônima real de instalação e atualização ainda está pendente.
+
+Use Linux com Docker Engine Linux amd64, permissão para o daemon, plugin
+Compose v2, Bash, Python 3, Git, curl, `flock` e coreutils (`mktemp`, `tail`,
+`readlink`, `realpath`, `sha256sum`, `timeout`). A distribuição dispensa
+GitHub CLI, tokens, login no registro e credenciais Composer.
+
+Instalar a CLI e a skill para OpenCode e Codex:
 
 ```sh
-gh auth refresh -h github.com -s read:packages
-gh auth token | docker login ghcr.io -u "$(gh api user -q .login)" --password-stdin
+(
+  umask 077
+  d=$(mktemp -d) || exit 1
+  trap 'rm -rf "$d"' EXIT
+  trap 'exit 1' HUP INT TERM
+  code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/install.sh) || {
+    status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
+  }
+  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-install-complete' ] || {
+    echo 'm2t: incomplete script; retry later' >&2; exit 1
+  }
+  sh "$d/script"
+)
 ```
 
-Instale a versão publicada como `latest`, com CLI global e skill para OpenCode:
+Atualizar explicitamente pelo script externo:
 
 ```sh
-curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
-  -H 'Accept: application/vnd.github.raw+json' \
-  'https://api.github.com/repos/rocker-code/m2t/contents/scripts/install.sh?ref=main' | sh
+(
+  umask 077
+  d=$(mktemp -d) || exit 1
+  trap 'rm -rf "$d"' EXIT
+  trap 'exit 1' HUP INT TERM
+  code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/update.sh) || {
+    status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
+  }
+  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-update-complete' ] || {
+    echo 'm2t: incomplete script; retry later' >&2; exit 1
+  }
+  sh "$d/script"
+)
 ```
 
-Atualize pelo mesmo canal:
+Por padrão, os dois comandos selecionam a release estável aprovada mais recente
+no GitHub. Para fixar uma versão, troque a última linha `sh "$d/script"` por
+`sh "$d/script" --version 1.2.0` ou `sh "$d/script" --version 1.3.0-rc.1`.
+Pré-releases exigem versão explícita. Releases antigas sem pacote são incompatíveis.
 
-```sh
-curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
-  -H 'Accept: application/vnd.github.raw+json' \
-  'https://api.github.com/repos/rocker-code/m2t/contents/scripts/update.sh?ref=main' | sh
-```
+O instalador verifica o pacote, o runner e o OpenSearch por digest antes de
+ativar a versão. Se falhar, confira rede e disponibilidade da release e repita
+o comando. Se necessário, use `export PATH="$HOME/.local/bin:$PATH"`, execute
+`m2t --help` e abra uma nova sessão do agente. Não há atualização automática.
 
-No Bash, use `set -o pipefail` antes do pipeline para detectar também falhas
-de transporte do curl. Inclua `~/.local/bin` no `PATH` se necessário e confira
-`m2t --help`.
-O instalador baixa o runner correspondente à revisão instalada; a atualização
-prepara a nova versão antes de ativá-la. Veja detalhes e recuperação em
-[Instalação](https://github.com/rocker-code/m2t/wiki/Instalacao).
+[Guia de instalação e recuperação](docs/installation-global.md).
 
 ## Inicializar o projeto
 

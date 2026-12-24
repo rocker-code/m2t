@@ -135,6 +135,8 @@ PY
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/a" test app/code/Fixture/Test.php
   [ "$status" -eq 70 ]
   [[ "$stderr" != *'$HOME/.composer/auth.json'* && "$stderr" != *SENTINEL* ]]
+  [[ "$output$stderr" != *login* && "$output$stderr" != *auth.json* ]]
+  [ "${#stderr}" -lt 2048 ]
   [ ! -e "$DOCKER_LOG" ]
   [ -d "$XDG_STATE_HOME/m2t/runs" ]
   grep -Fq '$HOME/.composer/auth.json' "$XDG_STATE_HOME"/m2t/runs/run-*/output.log
@@ -159,5 +161,14 @@ PY
   stub_docker 'exit 1'
   run --separate-stderr m2t_ensure_runner_image
   [ "$status" -eq 78 ]
-  [[ "$stderr" == *"docker login"* ]]
+  [[ "$stderr" == *M2T_RUNNER_IMAGE* && "$stderr" != *"docker login"* ]]
+}
+
+@test "official runner pull failure has public recovery without raw registry output" {
+  export M2T_RUNNER_IMAGE=ghcr.io/rocker-code/m2t-runner@sha256:$(printf '%064d' 1)
+  stub_docker 'echo "SENTINEL docker login" >&2; exit 1'
+  run --separate-stderr m2t_ensure_runner_image
+  [ "$status" -eq 78 ]
+  [[ "$stderr" == *"public release availability"* && "$output$stderr" != *login* ]]
+  [[ "$output$stderr" != *SENTINEL* && "$output$stderr" != *Composer* ]]
 }

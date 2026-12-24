@@ -8,7 +8,7 @@ readonly M2T_PUBLISHED_IMAGE=ghcr.io/rocker-code/m2t-runner:main
 m2t_runner_source_hash() {
   (
     cd "$M2T_SOURCE" || exit
-    find runner skills/m2t-integration-tests/scripts/lib/common.sh .dockerignore -type f -print0 | sort -z | xargs -0 sha256sum
+    find runner skills/m2t-integration-tests/scripts/lib/common.sh .dockerignore LICENSE NOTICE -type f -print0 | sort -z | xargs -0 sha256sum
   ) | sha256sum | cut -c1-12
 }
 
@@ -32,8 +32,14 @@ m2t_ensure_runner_image() {
     fi
   elif ! docker image inspect "$M2T_RUNNER_IMAGE" >/dev/null 2>&1; then
     m2t_log "pulling runner image $M2T_RUNNER_IMAGE"
-    docker pull -q "$M2T_RUNNER_IMAGE" >/dev/null \
-      || m2t_die "$M2T_EX_CONFIG" "cannot pull runner image $M2T_RUNNER_IMAGE (M2T_RUNNER_IMAGE; a private package needs docker login ghcr.io)"
+    if ! docker pull -q "$M2T_RUNNER_IMAGE" >/dev/null 2>&1; then
+      case $M2T_RUNNER_IMAGE in
+        ghcr.io/rocker-code/m2t-runner[:@]*)
+          m2t_die "$M2T_EX_CONFIG" "cannot pull runner image; check Docker, network and public release availability, then retry" ;;
+        *)
+          m2t_die "$M2T_EX_CONFIG" "cannot pull runner image; check M2T_RUNNER_IMAGE and registry access, then retry" ;;
+      esac
+    fi
   fi
   M2T_RUNNER_IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$M2T_RUNNER_IMAGE" 2>/dev/null) \
     || m2t_die "$M2T_EX_CONFIG" "runner image $M2T_RUNNER_IMAGE not found (M2T_RUNNER_IMAGE)"

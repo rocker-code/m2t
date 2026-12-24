@@ -17,15 +17,18 @@ manuais não publicam imagens:
 | --- | --- |
 | `ghcr.io/rocker-code/m2t-runner:<versão>` e `:<maior>.<menor>` | tag `v<versão>` (ex.: `v1.2.0` gera `1.2.0` e `1.2`) |
 | `ghcr.io/rocker-code/m2t-runner:sha-<sha curto>` | cada commit publicado |
-| `ghcr.io/rocker-code/m2t-runner:latest` | última publicação bem-sucedida por tag, inclusive pré-release |
+| `ghcr.io/rocker-code/m2t-runner:latest` | última promoção permitida, inclusive pré-release |
 
-`latest` acompanha a publicação mais recente, não uma comparação de versões.
-Publicar uma tag antiga ou uma pré-release também move esse alias. Imagens
-anteriores com `:main` não são removidas, mas deixam de ser atualizadas.
+O job de promoção recusa regressões de versão nos dois aliases. O canal global
+usa **Latest** do GitHub Releases, reservado à versão estável aprovada,
+independentemente de `latest` do runner. A validação pública permanece pendente.
 
-O instalador global baixa `latest`, seleciona CLI e skill pelo commit declarado
-na imagem e salva seu digest imutável. Assim, atualizar o pacote não depende de
-uma imagem para commits ainda não lançados da `main`.
+O consumidor somente leitura instala o pacote por SHA-256 e confere o teste
+Magento de busca com as duas imagens por digest. A promoção exige recibo,
+scans e revisão de composição (`M2T_COMPOSITION_REVIEW`). O operador recebe
+apenas `m2t-<versão>.tar.gz` e `m2t-release.json` no artefato `operator-handoff`.
+A publicação da release exige autorização separada. Consulte o
+[guia de entrega](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#entrega-ao-operador-de-release).
 
 Para fixar uma versão (recomendado em equipe, para todos compartilharem o mesmo cache de
 vendor):
@@ -38,5 +41,3 @@ A chave do cache de vendor inclui o ID da imagem, então **cada imagem nova sign
 build de vendor** para as entradas selecionadas. Manifest, inputs locais e reset
 explícito também podem selecionar outra revisão; lock igual não basta. Tags móveis como `:latest` não são atualizadas sozinhas:
 rode `docker pull` quando quiser a versão nova.
-
-Para publicar uma versão: `git tag v1.0.0 && git push origin v1.0.0`.

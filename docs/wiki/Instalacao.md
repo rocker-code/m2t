@@ -2,43 +2,61 @@
 
 ### Caminho padrão: instalação global via curl
 
-Os scripts de instalação e atualização global estão disponíveis na `main`.
-Este é o caminho principal para novos usuários. A skill continua sendo
-`m2t-integration-tests`.
+**Canal público pendente de validação.** Os comandos abaixo descrevem o canal
+planejado. A prova anônima real de instalação e atualização ainda está pendente.
 
-Linux com Docker Engine, Compose v2 e permissão de uso do Docker, Bash, Python 3,
-Git, curl e coreutils. Para este repositório privado, autentique o GitHub CLI
-(`gh auth login`, `gh auth setup-git`) com leitura do repositório e do package.
-Prepare o login do runner privado sem imprimir credenciais:
+Use Linux com Docker Engine Linux amd64, permissão para o daemon, plugin
+Compose v2, Bash, Python 3, Git, curl, `flock` e coreutils (`mktemp`, `tail`,
+`readlink`, `realpath`, `sha256sum`, `timeout`). A distribuição dispensa
+GitHub CLI, tokens, login no registro e credenciais Composer.
 
-```sh
-gh auth refresh -h github.com -s read:packages
-gh auth token | docker login ghcr.io -u "$(gh api user -q .login)" --password-stdin
-```
-
-Instale a versão publicada como `latest`, com CLI global e skill para Codex e OpenCode:
+Instalar a CLI e a skill para OpenCode e Codex:
 
 ```sh
-curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
-  -H 'Accept: application/vnd.github.raw+json' \
-  'https://api.github.com/repos/rocker-code/m2t/contents/scripts/install.sh?ref=main' | sh
+(
+  umask 077
+  d=$(mktemp -d) || exit 1
+  trap 'rm -rf "$d"' EXIT
+  trap 'exit 1' HUP INT TERM
+  code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/install.sh) || {
+    status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
+  }
+  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-install-complete' ] || {
+    echo 'm2t: incomplete script; retry later' >&2; exit 1
+  }
+  sh "$d/script"
+)
 ```
 
-Atualize pelo mesmo canal:
+Atualizar explicitamente pelo script externo:
 
 ```sh
-curl -fsSL -H "Authorization: Bearer $(gh auth token)" \
-  -H 'Accept: application/vnd.github.raw+json' \
-  'https://api.github.com/repos/rocker-code/m2t/contents/scripts/update.sh?ref=main' | sh
+(
+  umask 077
+  d=$(mktemp -d) || exit 1
+  trap 'rm -rf "$d"' EXIT
+  trap 'exit 1' HUP INT TERM
+  code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/update.sh) || {
+    status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
+  }
+  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-update-complete' ] || {
+    echo 'm2t: incomplete script; retry later' >&2; exit 1
+  }
+  sh "$d/script"
+)
 ```
 
-No Bash, use `set -o pipefail` antes do pipeline para detectar também falhas
-de transporte do curl. Inclua `~/.local/bin` no `PATH` se necessário e confira
-`m2t --help`.
-O instalador baixa `latest`, obtém o pacote na revisão declarada pela imagem e
-fixa o runner por digest; a atualização prepara a nova versão antes de ativá-la.
-Commits não lançados da `main` não são instalados. Veja detalhes e recuperação em
-[guia operacional da instalação global](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md).
+Por padrão, os dois comandos selecionam a release estável aprovada mais recente
+no GitHub. Para fixar uma versão, troque a última linha `sh "$d/script"` por
+`sh "$d/script" --version 1.2.0` ou `sh "$d/script" --version 1.3.0-rc.1`.
+Pré-releases exigem versão explícita. Releases antigas sem pacote são incompatíveis.
+
+O instalador verifica o pacote, o runner e o OpenSearch por digest antes de
+ativar a versão. Se falhar, confira rede e disponibilidade da release e repita
+o comando. Se necessário, use `export PATH="$HOME/.local/bin:$PATH"`, execute
+`m2t --help` e abra uma nova sessão do agente. Não há atualização automática.
+
+[Guia de instalação e recuperação](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md).
 
 A instalação global usa `${XDG_DATA_HOME:-$HOME/.local/share}/m2t`, com versões
 imutáveis e symlink de versão ativa, e o comando `~/.local/bin/m2t`. As skills
@@ -71,13 +89,8 @@ Há duas formas de instalar:
 A skill `m2t-integration-tests` traz o CLI completo (`scripts/m2t`, `scripts/lib/`,
 `scripts/compose/`) e as instruções que ensinam os agentes a usá-lo.
 
-**1. Garanta acesso ao repositório privado.** O CLI do skills.sh clona via git, então seu git
-precisa conseguir ler `rocker-code/m2t`:
-
-```sh
-gh auth login             # se ainda não estiver autenticado
-gh auth setup-git         # faz o git usar as credenciais do gh
-```
+**1. Confira o acesso ao checkout.** Esta alternativa antiga requer leitura
+do repositório via Git e usa um canal separado da instalação global.
 
 **2. Instale a skill.** Rode no projeto onde os agentes trabalham (instalação por projeto), ou
 use `-g` para instalar para o seu usuário em todos os projetos:
@@ -104,17 +117,8 @@ ln -sf "$PWD/.claude/skills/m2t-integration-tests/scripts/m2t" ~/.local/bin/m2t
 
 Confira se `~/.local/bin` está no seu `PATH` (`echo $PATH`).
 
-**4. Faça login no GitHub Packages.** A imagem do runner
-(`ghcr.io/rocker-code/m2t-runner`) é um package privado. O token precisa do escopo
-`read:packages`:
-
-```sh
-gh auth refresh -h github.com -s read:packages
-gh auth token | docker login ghcr.io -u "$(gh api user -q .login)" --password-stdin
-```
-
-O `m2t` baixa a imagem sozinho na primeira execução. Se o login estiver faltando, ele sai com o
-código 78 e avisa.
+**4. Confira a imagem.** Se o pull falhar (78), verifique a rede e se a
+referência antiga está disponível. O canal global usa os digests da release.
 
 **5. Configure as credenciais do Magento:** veja [Credenciais](https://github.com/rocker-code/m2t/wiki/Instalacao#credenciais-do-magento).
 
