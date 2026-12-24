@@ -17,6 +17,20 @@ O relay publica apenas `127.0.0.1` numa porta TCP dinâmica e encaminha para
 o PHP da rede interna. O Magento não escuta na rede compartilhada do banco.
 Minimum, Valkey e RabbitMQ são exclusivos e privados.
 
+## Escolha da aplicação
+
+Use a raiz Git em `--worktree` nos três casos. Mesmo dentro de um módulo,
+o E2E lê apenas `.m2t/config.json` da raiz Git. O `magento_root` explícito
+tem precedência sobre `src/`. Não precisa de `init`, PHPUnit ou arquivos
+de GraphQL funcional. Configuração inválida ou instalação ausente resulta
+em `invalid_config` (78), sem procurar outra aplicação.
+
+| Configuração do worktree | Aplicação Magento |
+|---|---|
+| Arquivo ausente ou `{"version":1}` | `src/` |
+| `{"version":1,"magento_root":"."}` | Raiz Git |
+| `{"version":1,"magento_root":"shop/web"}` | `shop/web/` |
+
 ## Adaptador v1
 
 Versione `.m2t/e2e/NAME/adapter.json`:
@@ -48,6 +62,14 @@ configuração e upgrade, substitua `install` por:
 
 Os caminhos são relativos à raiz Git, em subdiretórios de letras ASCII,
 dígitos, `_` ou `-`; os nomes terminam em `.sql` e `env.php.template`.
+No exemplo de importação, mantenha `docker/db/dump.sql` na raiz Git. Para um
+template dentro do Magento, use `src/app/etc/env.php.template` no layout
+convencional, `app/etc/env.php.template` em `.` e
+`shop/web/app/etc/env.php.template` em `shop/web`. Já o `catalog` do `demo`
+fica em `.m2t/e2e/demo/scenarios/catalog.php` nos três layouts.
+Somente o adaptador `dump` recebe os dois arquivos declarados. A cópia
+privada exclui outras instalações, checkouts aninhados e demais adaptadores.
+
 O template segue o contrato de placeholders do validador `render_env` de
 `runner/bin/m2t-graphql`, com chave exclusivamente de teste compatível com
 o dump. O runner controla conexão e conta restrita, URLs, armazenamento,
@@ -56,9 +78,9 @@ externas, segredos nem overrides de lojas conflitantes. Valores aceitos:
 `en_US` ou `pt_BR`, `USD` ou `BRL`, `UTC`, `America/Sao_Paulo` ou
 `America/New_York`. Exemplos completos: [instalação limpa e importação de dump](https://github.com/rocker-code/m2t/tree/main/tests/fixtures/e2e).
 
-A raiz contém `src/composer.json`, `src/composer.lock`, `src/app/bootstrap.php`,
-`src/bin/magento` e `src/pub/index.php`. A cópia inclui entradas versionadas
-de `src/`, adaptador e scripts declarados; exclui vendor, runtime, `.git`,
+A aplicação selecionada contém `composer.json`, `composer.lock`, `app/bootstrap.php`,
+`bin/magento` e `pub/index.php`, todos versionados e não vazios. A cópia inclui
+entradas versionadas da aplicação, adaptador e scripts declarados; exclui vendor, runtime, `.git`,
 `env.php`, `.env`, `auth.json`, `generated/`, `var/`, mídia e conteúdo estático
 gerado. Não use links, caminhos absolutos, alterações não commitadas em entradas
 selecionadas ou dependências externas à cópia. O checkout permanece intacto.
@@ -113,8 +135,36 @@ limitados ficam em stderr; preserve o log privado indicado em falhas.
 | 69 | `timeout`, `readiness`, `seed_failed`: retenha o ID, consulte estado; após mutação parcial só reset autorizado ou retirada. |
 | 70, 76 | `vendor`, `platform`: corrija pré-requisitos do executor. |
 | 73 | `busy`: preserve a operação do proprietário. |
+| 78 | `invalid_config`: peça ao responsável para verificar a configuração e a instalação selecionada. `unexpected`: preserve os dados e encaminhe ao operador. |
 | 78 | `adapter`, `unknown_scenario`, `incompatible`: confira entradas e use outro ID se necessário. `recovery_required`: reset autorizado com baseline íntegro; caso contrário, retirada confirmada e recriação. `ownership`: preserve e escale. |
 | 128 + sinal | `interrupted`: não presuma sucesso; consulte o ID original. |
+
+## Recuperação após mudar `magento_root`
+
+Em qualquer falha, retenha as duas URLs e informe o código de saída,
+`error_code` e a orientação em inglês de `guidance`. A mudança de raiz
+preserva o ID e os dados originais. Se receber `incompatible` (78), o
+responsável pode restaurar a seleção original e conferir `status` para
+retomar a mesma porta. Para a nova seleção, escolha um ID novo:
+
+```sh
+m2t --worktree "$project" e2e up --adapter demo --sandbox-id suite-b --json
+```
+
+Nunca use `reset` para mudar de aplicação. Ele descarta alterações da mesma
+instalação e requer autorização. Para retirar o ambiente anterior, confira
+primeiro o worktree e o ID originais:
+
+```sh
+m2t --worktree "$project" e2e down --sandbox-id suite-a --dry-run --json
+```
+
+O campo `preview` pode acompanhar um erro de entrada (`incompatible` ou
+`invalid_config`). Confira os contêineres e o banco. Preserve alvos ocupados
+ou de propriedade incerta e consulte o operador. Só com autorização explícita
+para o alvo verificado, execute
+`m2t --worktree "$project" e2e down --sandbox-id suite-a --yes --json`
+e confirme `stopped`. A retirada continua disponível com a configuração inválida.
 
 ## CI
 

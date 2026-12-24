@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Opt-in only. Use two disposable, pinned Git roots in private executor state.
+# Opt-in only. Use clean, disposable, pinned Git roots in private executor state.
 set -euo pipefail
 : "${M2T_RUNNER_IMAGE:?candidate}" "${XDG_STATE_HOME:?isolated state}"
 project=$(realpath -e "$1")
@@ -7,6 +7,14 @@ adapter=$2 revision=$3 id=$4
 [[ $adapter == demo || $adapter == rancho ]]
 [[ $(git -C "$project" rev-parse HEAD) == "$revision" && -f $project/.m2t/e2e/$adapter/adapter.json ]]
 [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,100}$ ]]
+checkout() {
+  local changes
+  changes=$(git --no-optional-locks -C "$project" status --porcelain --ignored --untracked-files=all) || return 1
+  [[ -z $changes && $(git -C "$project" rev-parse HEAD) == "$revision" ]] || return 1
+  # Git verifies contents against the pin; also compare every path's mode and owner.
+  find "$project" -path "$project/.git" -prune -o -printf '%y:%m:%U:%G:%p\0' |
+    LC_ALL=C sort -z | sha256sum
+}
 api() {
   m2t --worktree "$project" e2e "$@" --sandbox-id "$id" --json </dev/null
 }
@@ -34,14 +42,19 @@ expect_error() {
     .base_url==null and .graphql_url==null and .guidance!=null' <<<"$reply"
 }
 finish() {
-  local status=$? cleanup=0
+  local status=$? cleanup=0 after
   api down --yes || cleanup=$?
   if ((cleanup)); then
     echo "E2E cleanup failed for $id: $cleanup" >&2
     ((status)) || status=$cleanup
   fi
+  if ! after=$(checkout) || [[ $after != "$before" ]]; then
+    echo "E2E checkout contents, permissions or ownership changed" >&2
+    ((status)) || status=1
+  fi
   exit "$status"
 }
+before=$(checkout)
 api status | jq -e '.state=="stopped"'
 trap finish EXIT
 url=$(ready up --adapter "$adapter")
@@ -52,6 +65,7 @@ expect_error unknown_scenario seed --scenario missing
 product 1
 cart=$(query 'mutation {createEmptyCart}' | jq -er '.data.createEmptyCart | select(length>0)')
 [[ $(ready up --adapter "$adapter") == "$url" ]]
+[[ $(ready status) == "$url" ]]
 product 1
 query "{cart(cart_id:\"$cart\"){id}}" | jq -e --arg id "$cart" '.data.cart.id==$id'
 [[ $(ready reset) == "$url" ]]

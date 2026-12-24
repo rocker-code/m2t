@@ -5,9 +5,10 @@ FROM php:8.4-cli-bookworm
 COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 
+# Redis 6.4 adds a phpser prompt. Keep the installer's answers aligned with the downloaded release.
 RUN install-php-extensions \
         bcmath ctype curl dom fileinfo ftp gd iconv intl mbstring openssl pcntl pdo_mysql \
-        simplexml soap sockets sodium xsl zip xmlwriter redis opcache \
+        simplexml soap sockets sodium xsl zip xmlwriter redis-6.4.0 opcache \
     && apt-get update \
     && apt-get install -y --no-install-recommends mariadb-client procps rsync git unzip tini curl \
     && rm -rf /var/lib/apt/lists/*

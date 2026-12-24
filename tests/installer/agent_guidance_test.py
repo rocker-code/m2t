@@ -1,4 +1,5 @@
 """Check the linked agent-facing surfaces without pretending to run an agent."""
+import json
 from pathlib import Path
 import unittest
 
@@ -9,6 +10,8 @@ class AgentGuidanceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.skill = (ROOT / 'skills/m2t-integration-tests/SKILL.md').read_text()
+        cls.e2e = cls.skill.split('## E2E Magento API')[1].split('## Running tests')[0]
+        cls.guide = (ROOT / 'docs/wiki/E2E.md').read_text()
         cls.readme = (ROOT / 'README.md').read_text()
         cls.daily_use = (ROOT / 'docs/wiki/Uso-diario.md').read_text()
         cls.unit_sigkill = cls.daily_use.split('Na saída normal ou Ctrl-C', 1)[1].split(
@@ -42,12 +45,54 @@ class AgentGuidanceTest(unittest.TestCase):
         self.assertIn('m2t graphql app/code/Vendor/Module/', self.readme)
 
     def test_e2e_handoff(self):
-        section = self.skill.split('## E2E Magento API')[1].split('## Running tests')[0]
         for required in ('e2e up', 'e2e status', 'e2e seed', 'e2e reset', 'e2e down',
                          '--dry-run', '--yes', 'adapter.json', 'state:ready', 'result:ok',
                          'graphql_url', 'base_url', 'error_code', 'Never poll', 'withhold'):
-            self.assertIn(required, section)
+            self.assertIn(required, self.e2e)
         self.assertIn('wiki/E2E', self.readme)
+
+    def test_e2e_selection(self):
+        for text in (self.e2e, self.guide):
+            for phrase in ('.m2t/config.json', '{"version":1}', 'src/', '{"version":1,"magento_root":"."}',
+                           '{"version":1,"magento_root":"shop/web"}', 'invalid_config', '78',
+                           '`init`', 'PHPUnit', 'GraphQL', '--worktree', '.m2t/e2e/NAME/adapter.json'):
+                self.assertIn(phrase, text)
+        self.assertIn('top-level', self.e2e)
+        self.assertIn('takes precedence over `src/`', self.e2e)
+        self.assertIn('tem precedência sobre `src/`', self.guide)
+
+    def test_e2e_adapter_paths(self):
+        modes = set()
+        for manifest in (ROOT / 'tests/fixtures/e2e').glob('*/adapter.json'):
+            base = manifest.parent
+            fixture = json.loads(manifest.read_text())
+            modes.add(fixture['install']['mode'])
+            scenario = fixture['scenarios']['catalog']
+            self.assertTrue((base / scenario).is_file())
+            for text in (self.e2e, self.guide):
+                for phrase in (scenario, fixture['install']['mode']):
+                    self.assertIn(phrase, text)
+                if fixture['install']['mode'] == 'dump':
+                    self.assertIn(fixture['install']['dump'], text)
+                    for layout in ('src', '.', 'shop/web'):
+                        template = Path(layout) / Path(fixture['install']['template']).relative_to('src')
+                        self.assertIn(f'`{template}`', text)
+        self.assertEqual(modes, {'fresh', 'dump'})
+
+    def test_e2e_retirement(self):
+        for text in (self.e2e, self.guide):
+            for phrase in ('incompatible', 'invalid_config', 'unexpected', 'busy', 'ownership',
+                           'guidance', 'error_code', '--sandbox-id suite-b --json',
+                           'down --sandbox-id suite-a --dry-run --json',
+                           'down --sandbox-id suite-a --yes --json'):
+                self.assertIn(phrase, text)
+        for phrase in ('withhold both URLs', 'preserve busy or ambiguous targets',
+                       'Never use `reset` to switch applications', 'explicit authorization',
+                       '`preview` can accompany an input error'):
+            self.assertIn(phrase, self.e2e)
+        for phrase in ('retenha as duas URLs', 'propriedade incerta', 'autorização explícita',
+                       'Nunca use `reset` para mudar de aplicação', '`preview` pode acompanhar um erro'):
+            self.assertIn(phrase, self.guide)
 
     def test_prerequisites_and_access(self):
         for phrase in ('$HOME/.composer/auth.json', 'even on cache hits',

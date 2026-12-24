@@ -190,7 +190,8 @@ def verify_vendor(state, expected, record, *, current=False):
     labels = volume.get("Labels") or {}
     marker = json.loads(docker("exec", ids(record["resources"])["runner"], "cat",
                                "/app/src/vendor/" + dependency_store.MARKER))
-    if (revision["volume"] != record["volume"] or revision["image"] != record["runner"]
+    if (revision["inputs"]["composer_directory"] != record.get("magento_root", "src")
+            or revision["volume"] != record["volume"] or revision["image"] != record["runner"]
             or marker != {"format": 2, "namespace": namespace, "image": record["runner"],
                           "digest": key, "token": revision["token"]}
             or labels.get("m2t.namespace") != namespace or labels.get("m2t.revision") != key

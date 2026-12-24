@@ -94,9 +94,25 @@ authorization.
 
 ## E2E Magento API for an independent client
 
-Use the public `m2t` on PATH, the same absolute Git worktree, executor state
-and local host throughout. E2E needs a committed Magento `src/` installation
-and a reviewed `.m2t/e2e/NAME/adapter.json`; it requires no PHPUnit suite.
+Use the public `m2t` on PATH, the same absolute Git worktree (`$project`),
+executor state and local host throughout. Even from a module, E2E reads only
+the top-level `.m2t/config.json` for that worktree. An explicit `magento_root`
+takes precedence over `src/`. E2E needs no `init`, PHPUnit or functional GraphQL fixtures.
+
+| Worktree settings | Committed Magento application |
+|---|---|
+| File absent or `{"version":1}` | `src/` |
+| `{"version":1,"magento_root":"."}` | Git root |
+| `{"version":1,"magento_root":"shop/web"}` | `shop/web/` |
+
+Keep `--worktree` pointed at the Git root in every example. Invalid settings
+or a missing installation fail with `invalid_config` (78), without fallback.
+Use a reviewed `.m2t/e2e/NAME/adapter.json` at the Git root.
+Scenario paths such as `scenarios/catalog.php` start at the adapter directory.
+`demo` uses `fresh`. In `dump` mode, both `docker/db/dump.sql`
+and the template are Git-relative. A template inside Magento is
+`src/app/etc/env.php.template`, `app/etc/env.php.template` or
+`shop/web/app/etc/env.php.template` for the three layouts above.
 Read the project’s adapter names and scenario keys. Use only approved synthetic
 data. Never invent missing inputs, edit files to recover, inspect Docker, read
 successful logs, expose the endpoint outside loopback or use global cleanup.
@@ -121,11 +137,33 @@ without reseeding, leave preparing to the owner, and treat stopped as absent.
 Compatible up retains mutations. Reset only with discard authorization, then
 seed again if needed. Preview and confirm down only for a finished, owned ID.
 
-On timeout, failed state, missing URLs or any error withhold the endpoint,
-report `error_code`, exit and `guidance`. Never poll or retry blindly. Failed
-seed/reset needs authorized reset or exact retirement. Preserve busy or
-ambiguous resources and escalate; incompatible inputs or damaged baseline
-require a fresh ID or approved recreation. See the [adapter contract](https://github.com/rocker-code/m2t/wiki/E2E).
+On timeout, failed state, missing URLs or any error, withhold both URLs.
+Report the exit status, `error_code` and English `guidance`. Never poll or
+retry blindly. For `invalid_config` (78), ask the owner to check the top-level
+settings and application. For `unexpected` (78), `busy` (73) or `ownership`
+(78), preserve busy or ambiguous targets and escalate to the operator.
+
+Changing `magento_root` leaves the original ID and data in place. On
+`incompatible` (78), the owner can restore the original selection for reuse.
+For the new selection, use a fresh ID, for example:
+
+```sh
+m2t --worktree "$project" e2e up --adapter demo --sandbox-id suite-b --json
+```
+
+Never use `reset` to switch applications. It discards changes within the same
+installation. A failed seed/reset needs authorized reset with a verified
+baseline or exact retirement. For retirement, preview the **original** ID:
+
+```sh
+m2t --worktree "$project" e2e down --sandbox-id suite-a --dry-run --json
+```
+
+`preview` can accompany an input error (`incompatible` or `invalid_config`).
+Check the worktree, ID, containers and database. The preview grants no consent.
+Only after explicit authorization for that verified target, retire it with
+`m2t --worktree "$project" e2e down --sandbox-id suite-a --yes --json`.
+Confirm `stopped`. See the [adapter contract](https://github.com/rocker-code/m2t/wiki/E2E).
 
 ## Running tests
 

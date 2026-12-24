@@ -1,7 +1,9 @@
 """Fault injection on one authorized disposable selection, never a normal client.
 
-Run after `up` on a fresh unseeded selection. The caller owns final down.
+Run after `up` on a fresh unseeded selection. The caller owns final down
+unless it explicitly requests --retire-after-switch on a disposable demo.
 """
+import contextlib
 import fcntl
 import json
 import os
@@ -15,6 +17,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/m2t-integration-tests/scripts/lib"))
 import database_provision as db
+import e2e_inputs
 import e2e_runtime as runtime
 import environment
 
@@ -26,7 +29,7 @@ def command(*args):
 def result(process, reason=None):
     output, _ = process.communicate(timeout=150)
     reply = json.loads(output)
-    assert reply["exit_code"] == process.returncode and reply["sandbox_id"] == job
+    assert reply["version"] == 1 and reply["exit_code"] == process.returncode and reply["sandbox_id"] == job
     assert reply["error_code"] == reason, reply
     if reason:
         assert reply["guidance"] and process.returncode and reply["result"] == "error"
@@ -131,9 +134,51 @@ def files(*, mutate=False):
     ''', "test", "mutate" if mutate else "read").splitlines()
 
 
+def switch_and_retire():
+    """Exercise an unconfigured src and a second committed demo at shop/web."""
+    config = project / ".m2t/config.json"
+    assert adapter == "demo" and not config.exists() and not config.is_symlink()
+    assert e2e_inputs.selection(project) == "src"
+    before = (path / "e2e.json").read_bytes()
+    url = f'http://127.0.0.1:{record["port"]}/graphql'
+
+    @contextlib.contextmanager
+    def switched():
+        with config.open("x") as writer:
+            json.dump({"version": 1, "magento_root": "shop/web"}, writer)
+        try:
+            assert e2e_inputs.snapshot(project, adapter)[2] == "shop/web"
+            yield
+        finally:
+            config.unlink()
+
+    transient("write")
+    with switched():
+        for args in (("status",), ("up", "--adapter", adapter), ("seed", "--scenario", "catalog"), ("reset",)):
+            rejected = result(launch(*args), "incompatible")
+            assert rejected["exit_code"] == 78
+            if args[0] == "up":
+                print(json.dumps(rejected), flush=True)
+        assert result(launch("down"), "usage")["exit_code"] == 64
+        assert (path / "e2e.json").read_bytes() == before
+        assert runtime.probe(record["port"])
+        transient("retained")
+    restored = result(launch("up", "--adapter", adapter))
+    assert restored["state"] == "ready" and restored["graphql_url"] == url
+    print(json.dumps(restored), flush=True)
+    transient("retained")
+    with switched():
+        preview = result(launch("down", "--dry-run"), "incompatible")
+        assert preview["preview"]["database"] and preview["preview"]["containers"] == sorted(ids)
+        for _ in range(2):
+            assert result(launch("down", "--yes"))["state"] == "stopped"
+        assert not runtime.probe(record["port"])
+
+
 project = Path(sys.argv[1]).resolve(strict=True)
 job = sys.argv[2]
-assert len(sys.argv) == 4 and sys.argv[3] == "--disposable"
+if not __debug__ or sys.argv[3:] not in (["--disposable"], ["--disposable", "--retire-after-switch"]):
+    raise SystemExit("Use assertions and an explicitly authorized disposable selection.")
 state = Path(os.environ["XDG_STATE_HOME"]).resolve() / "m2t"
 expected = environment.identity(project, "e2e", job)
 path = state / "environments-v2" / expected["name"]
@@ -143,6 +188,9 @@ adapter = record["adapter"]
 assert adapter in ("demo", "rancho") and record["environment"] == expected["digest"]
 assert result(launch("status"))["state"] == "ready"
 ids = runtime.ids(record["resources"])
+if "--retire-after-switch" in sys.argv[3:]:
+    switch_and_retire()
+    sys.exit(0)
 transient("write")
 assert result(launch("up", "--adapter", adapter))["state"] == "ready"
 transient("retained")
