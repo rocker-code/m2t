@@ -48,8 +48,8 @@ def environment(home):
 def smoke(home, pinned, events):
     env = environment(home)
 
-    def run(*args):
-        return subprocess.run(args, env=env, cwd=home, capture_output=True, timeout=2400)
+    def run(*args, environment=env):
+        return subprocess.run(args, env=environment, cwd=home, capture_output=True, timeout=2400)
 
     store = run('docker', 'image', 'ls', '-a', '-q')
     events.append(dict(command='docker image ls -a -q', status=store.returncode, empty=not store.stdout.strip()))
@@ -57,7 +57,7 @@ def smoke(home, pinned, events):
     active = home / 'data/m2t/active'
     cli = home / '.local/bin/m2t'
     skills = ['config/opencode/' + dist.PREFIX.rstrip('/'), '.codex/' + dist.PREFIX.rstrip('/')]
-    previous = None
+    stable = None
     for mode, version in (('install', None), ('install', pinned), ('update', None), ('update', None)):
         command = COMMAND.replace('MODE', mode)
         if version:
@@ -74,20 +74,24 @@ def smoke(home, pinned, events):
         pair = dist.identity(manifest['version'], manifest['revision'], manifest['image'], manifest['search']['image'])
         checksum = manifest['package_sha256']
         dist.require(re.fullmatch('[0-9a-f]{64}', checksum))
-        dist.require(pair['version'] == version if version else '-' not in pair['version'])
         event.update(pair, sha256=checksum, sources=urls)
+        current = (pair, checksum, os.readlink(active))
+        if version:
+            dist.require(pair['version'] == version)
+        elif stable is None:
+            dist.require('-' not in pair['version'] and pinned != pair['version'])
+            stable = current
+        else:
+            # A no-op update could otherwise pass twice on an older stable pin.
+            dist.require(current == stable)
         dist.require(cli.resolve() == (active / dist.PREFIX / 'scripts/m2t').resolve())
-        result = run(str(cli), '--help')
+        result = run('m2t', '--help', environment=dict(env, PATH=str(cli.parent) + os.pathsep + env['PATH']))
         event.update(help_command='m2t --help', help_status=result.returncode)
         dist.require(result.returncode == 0 and b'Usage: m2t' in result.stdout)
         for name in skills:
             path = home / name
             dist.require(path.resolve() == (active / dist.PREFIX).resolve() and (path / 'SKILL.md').is_file())
         event['skills'] = ['$HOME/' + name for name in skills]
-        if mode == 'update':
-            current = (pair, checksum, os.readlink(active))
-            dist.require(previous is None or current == previous)
-            previous = current
 
 
 def main():

@@ -30,14 +30,15 @@ apenas `m2t-<versão>.tar.gz` e `m2t-release.json` no artefato `operator-handoff
 A publicação da release exige autorização separada. Consulte o
 [guia de entrega](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#entrega-ao-operador-de-release).
 
-Para fixar uma versão (recomendado em equipe, para todos compartilharem o mesmo cache de
-vendor):
+No pacote global, prefira `--version` na instalação para manter o par de imagens
+e a CLI da mesma release. Para substituir apenas o runner em tempo de execução,
+use uma versão exata (exemplo):
 
 ```sh
-export M2T_RUNNER_IMAGE=ghcr.io/rocker-code/m2t-runner:1.0
+export M2T_RUNNER_IMAGE=ghcr.io/rocker-code/m2t-runner:1.0.0
 ```
 
 A chave do cache de vendor inclui o ID da imagem, então **cada imagem nova significa um novo
 build de vendor** para as entradas selecionadas. Manifest, inputs locais e reset
-explícito também podem selecionar outra revisão; lock igual não basta. Tags móveis como `:latest` não são atualizadas sozinhas:
+explícito também podem selecionar outra revisão; lock igual não basta. Tags móveis como `:1.0` e `:latest` não são atualizadas sozinhas:
 rode `docker pull` quando quiser a versão nova.

@@ -15,9 +15,17 @@ m2t_runner_source_hash() {
 # Sets M2T_RUNNER_IMAGE (reference) and M2T_RUNNER_IMAGE_ID (content ID used in vendor keys).
 m2t_ensure_runner_image() {
   if [[ -z ${M2T_RUNNER_IMAGE:-} && -z $M2T_SOURCE ]]; then
-    if [[ -f $M2T_HOME/../../../runner-image ]]; then
-      IFS= read -r M2T_RUNNER_IMAGE < "$M2T_HOME/../../../runner-image" \
-        || m2t_die "$M2T_EX_CONFIG" "cannot read installed runner image"
+    local package
+    package=$(realpath -e -- "$M2T_HOME/../../..") || m2t_die "$M2T_EX_CONFIG" "cannot locate installed package"
+    if [[ -e $package/manifest.json || -L $package/manifest.json || -e $package/runner-image ||
+          -L $package/runner-image || $package =~ /versions/[0-9a-f]{40}-[0-9a-f]{64}$ ]]; then
+      if [[ ! -f $package/manifest.json || -L $package/manifest.json ||
+            ! -f $package/runner-image || -L $package/runner-image ]] ||
+          ! IFS= read -r M2T_RUNNER_IMAGE < "$package/runner-image" ||
+          [[ ! $M2T_RUNNER_IMAGE =~ ^ghcr\.io/rocker-code/m2t-runner@sha256:[0-9a-f]{64}$ ||
+             ${package##*/} != *-"${M2T_RUNNER_IMAGE##*:}" ]]; then
+        m2t_die "$M2T_EX_CONFIG" "invalid installed runner image; restore a verified M2T version"
+      fi
     else
       M2T_RUNNER_IMAGE=$M2T_PUBLISHED_IMAGE
     fi

@@ -73,7 +73,7 @@ def check_link(path, target):
         raise Failure(f'conflicting destination: {path}; inspect and move it manually, then retry')
 
 
-def validate_version(version, files, metadata):
+def validate_version(version, files, metadata, *, legacy=False):
     if version.is_symlink() or not version.is_dir():
         raise Failure('conflicting version directory; inspect the installation and retry')
     expected = set(files) | set(metadata)
@@ -92,11 +92,17 @@ def validate_version(version, files, metadata):
                     and relative.parent.parent in official_dirs and relative.suffix == '.pyc'):
                 continue
             if name in metadata:
-                valid = stat.S_IMODE(info.st_mode) == 0o600 and path.read_bytes() == metadata[name]
+                valid = (stat.S_IMODE(info.st_mode) in ((0o600, 0o644) if legacy else (0o600,))
+                         and path.read_bytes() == metadata[name])
             elif name in files:
                 item = files[name]
-                valid = (stat.S_IMODE(info.st_mode) == item['mode'] and info.st_size == item['size']
-                         and hashlib.sha256(path.read_bytes()).hexdigest() == item['sha256'])
+                valid = stat.S_IMODE(info.st_mode) == item['mode'] and item['mode'] in (0o644, 0o755)
+                if legacy:
+                    valid = (valid and set(item) == {'mode', 'sha'} and name.startswith(PREFIX)
+                             and search_runtime.git_object('blob', path.read_bytes()).hex() == item['sha'])
+                else:
+                    valid = (valid and info.st_size == item['size']
+                             and hashlib.sha256(path.read_bytes()).hexdigest() == item['sha256'])
             else:
                 valid = False
             if valid:
@@ -107,10 +113,15 @@ def validate_version(version, files, metadata):
         raise Failure('incomplete immutable version; inspect installed files before retrying')
 
 
-def metadata_for(manifest):
-    return {'manifest.json': (json.dumps(manifest, sort_keys=True) + '\n').encode(),
-            'runner-image': (manifest['image'] + '\n').encode(),
-            'search-image': (manifest['search']['image'] + '\n').encode()}
+def metadata_for(manifest, *, legacy=False):
+    data = (json.dumps(manifest, sort_keys=True) + '\n').encode()
+    metadata = {'manifest.json': data, 'runner-image': (manifest['image'] + '\n').encode()}
+    if 'search' in manifest:
+        metadata['search-image'] = (manifest['search']['image'] + '\n').encode()
+    if not legacy:
+        # Detect accidental edits to the local inventory across different releases.
+        metadata['manifest.sha256'] = (hashlib.sha256(data).hexdigest() + '\n').encode()
+    return metadata
 
 
 def check_previous(directory):
@@ -118,12 +129,24 @@ def check_previous(directory):
     if directory.is_symlink() or path.is_symlink() or not path.is_file():
         raise Failure('unmanaged active destination; inspect it before retrying')
     manifest = json.loads(path.read_bytes())
-    if directory.name != manifest['revision'] + '-' + manifest['image'].split(':')[-1]:
-        raise Failure('active manifest mismatch; inspect installed files before retrying')
-    # Legacy private installations are retained for rollback, never reused
-    # as a verified candidate. New versions can also be checked on upgrade.
-    if 'package_sha256' in manifest:
-        validate_version(directory, manifest['files'], metadata_for(manifest))
+    message = 'active manifest mismatch; inspect installed files before retrying'
+    base = {'revision', 'image', 'files'}
+    legacy = set(manifest) in (base, base | {'search'})
+    if not legacy and (set(manifest) != base | {'version', 'package_sha256', 'search'}
+                       or not valid_version(manifest['version'])  # Provided by the verified bootstrap.
+                       or not re.fullmatch('[0-9a-f]{64}', manifest['package_sha256'])):
+        raise Failure(message)
+    files = manifest['files']
+    if (not isinstance(files, dict) or not {PREFIX + 'SKILL.md', PREFIX + 'scripts/m2t'} <= files.keys()
+            or not re.fullmatch(r'ghcr\.io/rocker-code/m2t-runner@sha256:[0-9a-f]{64}', manifest['image'])
+            or directory.name != manifest['revision'] + '-' + manifest['image'].split(':')[-1]):
+        raise Failure(message)
+    if 'search' in manifest:
+        search = manifest['search']
+        if (set(search) != {'image', 'recipe'} or not search_runtime.published(search['image'])
+                or not re.fullmatch(search_runtime.RECIPE, search['recipe'])):
+            raise Failure(message)
+    validate_version(directory, files, metadata_for(manifest, legacy=legacy), legacy=legacy)
 
 
 def prepare(root, version, package, checksum):

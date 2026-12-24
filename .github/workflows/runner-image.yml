@@ -28,7 +28,7 @@ jobs:
             -e SC2034,SC1091,SC2016 \
             skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh \
             "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/search-image-smoke.sh tests/compose-config.sh \
-            scripts/smoke-released-search.sh tests/live/*.sh
+            scripts/smoke-released-search.sh scripts/release-evidence.sh tests/live/*.sh
 
       - name: Distribution shell checks
         run: |
@@ -85,6 +85,10 @@ jobs:
           # Existing write-once search recipes can come from an earlier release.
           fetch-depth: 0
           persist-credentials: false
+      - name: Check private evidence prerequisites before publishing
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: bash scripts/release-evidence.sh check
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -94,11 +98,15 @@ jobs:
       - name: Publish only immutable runner and search coordinates
         id: pair
         run: python3 scripts/release-images.py publish
+      - name: Encrypt the candidate and provenance for review
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: bash scripts/release-evidence.sh seal-release
       - uses: actions/upload-artifact@v4
         id: candidate
         with:
           name: release-pair-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release-evidence/
+          path: release-evidence.tar.gz.gpg
           if-no-files-found: error
 
   prove-consumer:
@@ -126,7 +134,11 @@ jobs:
         with:
           artifact-ids: ${{ needs.publish.outputs.artifact }}
           merge-multiple: true
-          path: release-evidence
+          path: secure-input
+      - name: Recover the pinned candidate only
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: bash scripts/release-evidence.sh candidate
       - name: Require an authorized initialized fixture
         run: |
           [[ "$M2T_FIXTURE_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$M2T_FIXTURE_REVISION" =~ ^[a-f0-9]{40}$ ]]
@@ -161,10 +173,14 @@ jobs:
               image --input /scan.tar --scanners vuln,license --format json > "$report"
             jq -e '.Results | type == "array" and length > 0' "$report" >/dev/null
           done
+      - name: Encrypt consumer proof and scan reports for review
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: bash scripts/release-evidence.sh seal-consumer
       - uses: actions/upload-artifact@v4
         with:
           name: release-consumer-${{ github.run_id }}-${{ github.run_attempt }}
-          path: consumer-evidence/
+          path: consumer-evidence.tar.gz.gpg
           if-no-files-found: error
 
   promote:
@@ -192,7 +208,11 @@ jobs:
         with:
           artifact-ids: ${{ needs.publish.outputs.artifact }}
           merge-multiple: true
-          path: release-evidence
+          path: secure-input
+      - name: Recover the pinned candidate only
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: bash scripts/release-evidence.sh candidate
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:

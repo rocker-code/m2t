@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import secrets
 import subprocess
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main, mock
@@ -105,6 +106,54 @@ class ImagePublicationTest(TestCase):
             with self.assertRaisesRegex(ValueError, 'conflicting immutable tag'):
                 release.attach(RUNNER, [tag])
             write.assert_not_called()
+
+    def test_private_evidence_is_encrypted_and_only_the_package_is_restored(self):
+        self.assertLess(self.publish.index('release-evidence.sh check'), self.publish.index('docker/login-action'))
+        self.assertNotIn('M2T_EVIDENCE_PASSPHRASE', self.tests)
+        self.assertEqual(self.workflow.count('release-evidence.sh candidate'), 2)
+        self.assertEqual(self.workflow.count('path: secure-input'), 2)
+        for job, group in ((self.publish, 'release'), (self.consumer, 'consumer')):
+            self.assertLess(job.index('release-evidence.sh seal-' + group), job.index('actions/upload-artifact'))
+            upload = job.split('actions/upload-artifact')[1]
+            self.assertIn(f'path: {group}-evidence.tar.gz.gpg\n', upload)
+            self.assertNotIn(f'path: {group}-evidence/', upload)
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        key = secrets.token_hex(32)
+        env = dict(PATH='/usr/bin:/bin', HOME=str(root), GITHUB_REPOSITORY='rocker-code/m2t',
+                   GITHUB_EVENT_NAME='push', GITHUB_REF='refs/tags/v1.2.3')
+
+        def run(action, password=key):
+            result = subprocess.run(['bash', ROOT / 'scripts/release-evidence.sh', action],
+                                    env=dict(env, M2T_EVIDENCE_PASSPHRASE=password), cwd=root, capture_output=True)
+            self.assertNotIn(key.encode(), result.stdout + result.stderr)
+            self.assertNotIn(b'PRIVATE_FIXTURE', result.stdout + result.stderr)
+            return result.returncode
+
+        self.assertNotEqual(run('check', ''), 0)
+        self.assertEqual(run('check'), 0)
+        package = 'm2t-1.2.3.tar.gz'
+        archive = self.candidate('1.2.3')[0][0]
+        for group, files in (('release', [package, 'pair.json', 'search.spdx.json', 'search.provenance.json']),
+                             ('consumer', ['proof.json', 'phases.tsv', 'runner-scan.json', 'search-scan.json'])):
+            directory = root / (group + '-evidence')
+            directory.mkdir()
+            for name in files:
+                (directory / name).write_bytes(archive if name == package else b'PRIVATE_FIXTURE')
+            self.assertEqual(run('seal-' + group), 0)
+            sealed = root / (group + '-evidence.tar.gz.gpg')
+            self.assertGreater(sealed.stat().st_size, 0)
+            self.assertNotIn(b'PRIVATE_FIXTURE', sealed.read_bytes())
+            directory.rename(root / (group + '-original'))
+        (root / 'secure-input').mkdir()
+        sealed = root / 'release-evidence.tar.gz.gpg'
+        sealed.rename(root / 'secure-input' / sealed.name)
+        self.assertNotEqual(run('candidate', secrets.token_hex(32)), 0)
+        recovered = root / 'release-evidence'
+        self.assertFalse(recovered.exists())
+        self.assertEqual(run('candidate'), 0)
+        self.assertEqual(list(recovered.iterdir()), [recovered / package])
+        self.assertEqual((recovered / package).read_bytes(), archive)
 
     def test_wrong_search_recipe_or_digest_cannot_match_labels(self):
         labels = {'m2t.search.image': SEARCH, 'm2t.search.recipe': '3.10.0-m2t.1'}

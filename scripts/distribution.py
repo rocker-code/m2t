@@ -139,7 +139,9 @@ def activate(data, pair, checksum, mode):
         # Stay in the isolated bootstrap process: an interrupted caller must
         # never leave a detached installer that can still switch active.
         sys.argv = [str(root / 'install.py'), '--mode', mode, '--sha256', checksum]
-        runpy.run_path(sys.argv[0], run_name='__main__')
+        # The packaged installer also checks the previous local release using
+        # the bootstrap's version grammar, without importing from a checkout.
+        runpy.run_path(sys.argv[0], run_name='__main__', init_globals={'valid_version': valid_version})
         return 0
 
 

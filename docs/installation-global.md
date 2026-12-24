@@ -173,16 +173,37 @@ imutáveis conflitantes. A imagem de busca não tem alias `latest`.
 
 ### Entrega ao operador de release
 
-1. Somente um push de tag de versão autorizado em `rocker-code/m2t` inicia
+1. Antes de uma tag autorizada, configure o segredo de Actions
+   `M2T_EVIDENCE_PASSPHRASE` com uma senha aleatória exclusiva de alta entropia
+   (pelo menos 32 caracteres, uma linha). Compartilhe-a com os revisores
+   autorizados por um cofre e mantenha a versão correspondente às tentativas
+   pendentes. O workflow verifica esse pré-requisito antes de publicar imagens.
+   O consumidor público não usa esse segredo.
+   Somente um push de tag de versão autorizado em `rocker-code/m2t` inicia
    a publicação das imagens imutáveis. O job `publish` gera o arquivo a
    partir da árvore da tag, com os modos do Git. `scripts/distribution.py`
    contém o inventário v1; ao revisá-lo regenere as duas entradas com
    `python3 scripts/render-bootstrap.py` e teste a seleção das versões suportadas.
-2. `prove-consumer` baixa o artefato por ID, valida o SHA-256 recebido do
+2. Leitores do repositório podem baixar artefatos de Actions. Os jobs de tag
+   cifram os arquivos internos com GnuPG antes do upload. `prove-consumer`
+   baixa o artefato por ID, recupera só o pacote, valida o SHA-256 recebido do
    produtor e instala o candidato com acesso de leitura. Confira o teste
    GraphQL, JUnit, registro verificado, digest em execução e os dois relatórios
    de licença e segurança. Mantenha `release-evidence/` e `consumer-evidence/`
-   privados. Não copie a fixture nem os relatórios para a release.
+   privados. Para revisar os dois arquivos `.tar.gz.gpg` baixados dos artefatos
+   da mesma execução, use um diretório privado descartável e informe a senha
+   pelo prompt do GnuPG. Confira a lista antes de extrair os arquivos:
+
+   ```sh
+   umask 077
+   gpg --output release.tar.gz --decrypt release-evidence.tar.gz.gpg
+   gpg --output consumer.tar.gz --decrypt consumer-evidence.tar.gz.gpg
+   tar -tzf release.tar.gz
+   tar -tzf consumer.tar.gz
+   ```
+
+   Não copie a fixture nem os relatórios para a release. Restrinja também
+   o acesso aos registros locais e descarte os arquivos decifrados após a revisão.
 3. Conclua a revisão do inventário acima. Somente depois de resolver os
    bloqueios, o responsável autorizado registra na variável de repositório
    `M2T_COMPOSITION_REVIEW` o `review_id` de `pair.json`, vinculado à revisão,
@@ -237,6 +258,11 @@ a instalação valida o manifesto e os bytes antes de reutilizar um pacote.
 Arquivos regulares regeneráveis `__pycache__/*.pyc` dentro dos diretórios oficiais
 da skill são preservados e não impedem reutilização. Links simbólicos, alterações
 em recursos oficiais e outros arquivos extras continuam sendo rejeitados.
+`manifest.sha256` detecta alterações acidentais do inventário local. Para migrar
+uma instalação anterior, o instalador valida os arquivos pelos hashes de blobs
+Git do manifesto antigo. Se o manifesto ou `runner-image` estiver danificado,
+restaure uma versão íntegra antes de tentar de novo. A CLI global não escolhe
+uma tag móvel como substituta.
 
 ## Evidências e limites
 
@@ -249,11 +275,13 @@ em recursos oficiais e outros arquivos extras continuam sendo rejeitados.
 | D3 | Passou. Transferência incompleta, limite da API, pacote inválido, falha na segunda imagem, interrupção e conflito preservaram a instalação. Recuperação e rollback verificados. |
 | D4 | Passou. Projeto inicializado sem o arquivo Composer retornou 70. O diagnóstico específico ficou no log privado. A falha de pull teve orientação própria. |
 
-Passaram 80 testes em `tests/installer` e 115 testes Bats de CLI (`help`,
-`init`, `worktree`, `vendor`, `test-entrypoint`, `unit`, `exec` e
-`graphql-command`) na imagem local `m2t-test:dev`. As duas entradas passaram
-em `sh -n`, `dash -n` e ShellCheck. A validação do workflow usou testes locais;
-`actionlint` não estava instalado. Nenhum job de tag, scan das imagens reais,
+Passaram 84 testes em `tests/installer`, 18 testes de benchmark e 485 testes
+Bats do runner e da CLI. A simulação rejeitou uma atualização que permaneceu
+na versão fixada. Os testes de release confirmaram a recuperação do pacote
+original a partir do artefato cifrado. As duas entradas passaram em `sh -n`,
+`dash -n` e ShellCheck. O `actionlint` validou o workflow com o rótulo do
+runner Blacksmith configurado. Os testes locais das imagens e das definições
+Compose também passaram. Nenhum job de tag, scan das imagens de release,
 prova autenticada do candidato ou publicação foi executado nesta verificação.
 
 ### Prova anônima (pendente)
@@ -272,7 +300,10 @@ python3 -IB scripts/smoke-public.py --version 1.2.0 > prova-anonima.json
 O procedimento exige `docker image ls -a -q` vazio, sem limpar o daemon.
 Cria HOME, XDG e configuração Docker temporários e restringe PATH às ferramentas
 necessárias. Executa a instalação padrão, a seleção exata, a atualização e sua
-repetição fora do checkout. Confira o status final e os registros JSON:
+repetição fora do checkout. As duas atualizações devem retornar à identidade
+estável inicial, incluindo o pacote, as imagens e o diretório ativo. Se a
+release estável mudar durante a prova, repita-a em uma VM nova.
+Confira o status final e os registros JSON:
 comandos, URLs dos scripts e da API por ID, versão, revisão, SHA-256, digests,
 status do `m2t --help` e os dois destinos. Compare com os metadados esperados
 antes de registrar a prova. Descarte a VM. Uma simulação ou um resultado parcial

@@ -9,6 +9,7 @@
 
 ### Alterado
 
+- **Mudança incompatível:** os scripts de instalação e atualização passam a exigir uma release aprovada com o novo pacote da CLI e da skill. A seleção padrão usa a versão estável; `--version` fixa uma versão exata. Os scripts verificam o runner e o OpenSearch por digest antes da ativação. A [distribuição sem login no GitHub ou GHCR](docs/installation-global.md) ainda aguarda validação pública. As credenciais Composer do Magento continuam obrigatórias para operações que usam dependências privadas ([#77](https://github.com/rocker-code/m2t/issues/77)).
 - A seleção do projeto faz menos consultas ao sistema de arquivos ao preparar os testes. `m2t db:sql` e `m2t reset` deixam de percorrer a árvore da aplicação para calcular exclusões do snapshot.
 - **Mudança incompatível:** `unit`, `test` e `graphql` exigem um projeto inicializado. Execute `m2t init --json`, revise e versione os [arquivos gerados](docs/wiki/Configuracao.md). Os caminhos de teste passam a ser relativos à raiz configurada do Magento. Para GraphQL, remova `--adapter` e `M2T_GRAPHQL_ADAPTER` e forneça um dump sintético compatível com a chave de teste do projeto. O E2E mantém seu próprio adaptador.
 - As integrações locais de agentes em `.agents/`, `.claude/` e `.opencode/` deixam de ser distribuídas pelo repositório; em novos clones, instale as skills e os comandos OpenSpec separadamente. Arquivos locais existentes são preservados.

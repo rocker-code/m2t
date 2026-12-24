@@ -414,6 +414,31 @@ sys.exit(2)
                 self.assertIn(b'image verification failed', self.rejected().stderr)
                 obj[key] = original
 
+    def test_managed_runner_cannot_fall_back_to_a_tag(self):
+        self.success(self.invoke())
+        version = self.active.resolve()
+        runner = version / 'runner-image'
+        script = '''M2T_HOME="$1/scripts"; M2T_SOURCE=; M2T_EX_CONFIG=78
+        source "$M2T_HOME/lib/image.sh"
+        m2t_die() { echo "$2" >&2; exit "$1"; }
+        m2t_ensure_runner_image; printf '%s' "$M2T_RUNNER_IMAGE"'''
+
+        def check(skill):
+            return subprocess.run(['bash', '-c', script, '-', str(skill)], env=self.env, capture_output=True)
+
+        self.log.write_text('')
+        runner.unlink()
+        for value in (None, dist.RUNNER + ':main', dist.RUNNER + '@sha256:' + '7'*64):
+            if value:
+                runner.write_text(value + '\n')
+            result = check(version / dist.PREFIX)
+            self.assertEqual(result.returncode, 78)
+            self.assertIn(b'restore a verified', result.stderr)
+        self.assertEqual(self.log.read_text(), '')
+        standalone = self.root / 'standalone' / dist.PREFIX
+        shutil.copytree(version / dist.PREFIX, standalone)
+        self.assertEqual(check(standalone).stdout.decode(), dist.RUNNER + ':main')
+
     def test_read_only_candidate_uses_same_installer_without_network_selection(self):
         subprocess.run(['git', 'init', '-q', self.root], check=True)
         subprocess.run(['git', '-C', self.root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
@@ -475,6 +500,27 @@ sys.exit(2)
             self.assertEqual(e['runner'], RUNNER if e['version'] == VERSION else other)
             self.assertRegex(e['revision'], '^[a-f0-9]{40}$')
             self.assertRegex(e['sha256'], '^[a-f0-9]{64}$')
+
+    def test_smoke_requires_a_distinct_pin_and_return_to_original_stable(self):
+        shutil.copy(ROOT / 'scripts/install.sh', self.root)
+        first = self.images.copy()
+        self.release('1.2.1', 'b'*40, dist.RUNNER + '@sha256:' + '1'*64, asset_id=20)
+        self.images.update(first)
+        self.save_images()
+        (self.root / 'routes').write_text(json.dumps(self.routes))
+        source = (ROOT / 'scripts/update.sh').read_text()
+
+        def check(pin, update):
+            (self.root / 'update.sh').write_text(update)
+            return subprocess.run(['python3', '-IB', ROOT / 'scripts/smoke-public.py', '--version', pin],
+                                  env=self.env, cwd=self.root, capture_output=True)
+
+        self.assertNotEqual(check('1.2.1', source).returncode, 0)
+        stale = source.replace('m2t_bootstrap "$@"', 'm2t_bootstrap --version ' + VERSION)
+        failed = check(VERSION, stale)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual([e['version'] for e in json.loads(failed.stdout)[1:]], ['1.2.1', VERSION, VERSION])
+        self.success(check(VERSION, source))
 
     def test_installed_init_and_update_require_resources(self):
         self.success(self.invoke())
@@ -650,6 +696,51 @@ sys.exit(2)
         self.success(subprocess.run([self.cli, '--help'], env=self.env, capture_output=True))
         self.success(self.invoke('update'))
         self.assertEqual(self.active.resolve(), newer)
+
+    def test_upgrade_rejects_damaged_manifest_and_validates_legacy_files(self):
+        self.success(self.invoke())
+        old = self.active.resolve()
+        path = old / 'manifest.json'
+        original = json.loads(path.read_bytes())
+        skill = old / dist.PREFIX / 'SKILL.md'
+        text = skill.read_bytes()
+        self.release('1.2.1', 'd'*40, dist.RUNNER + '@sha256:' + 'e'*64)
+
+        def reject(manifest, *, rehash=False):
+            path.write_text(json.dumps(manifest, sort_keys=True) + '\n')
+            if rehash:
+                (old / 'manifest.sha256').write_text(dist.sha256(path.read_bytes()) + '\n')
+            self.assertNotEqual(self.invoke('update').returncode, 0)
+            self.assertEqual(self.active.resolve(), old)
+
+        reject(dict(original, version='1.9.0'))
+        reject(dict(original, package_sha256='0'*64))
+        reject(dict(original, version='1.2.0-01'), rehash=True)
+        reject(dict(original, package_sha256='invalid'), rehash=True)
+        damaged = original.copy()
+        del damaged['package_sha256']
+        reject(damaged, rehash=True)
+        skill.write_bytes(b'changed')
+        reject(damaged)
+        del damaged['version']
+        reject(damaged)
+        skill.write_bytes(text)
+
+        # Recreate the pre-channel Git blob inventory, without new package files.
+        for name in ('LICENSE', 'NOTICE', 'install.py', 'manifest.sha256'):
+            (old / name).unlink()
+        legacy = {k: original[k] for k in ('revision', 'image', 'search')}
+        legacy['files'] = {}
+        for name, info in original['files'].items():
+            if name.startswith(dist.PREFIX):
+                sha = subprocess.check_output(['git', 'hash-object', old / name], text=True).strip()
+                legacy['files'][name] = dict(sha=sha, mode=info['mode'])
+        skill.write_bytes(b'changed')
+        reject(legacy)
+        skill.write_bytes(text)
+        self.success(self.invoke('update'))
+        self.assertNotEqual(self.active.resolve(), old)
+        self.assertEqual(skill.read_bytes(), text)
 
     def test_regular_python_cache_is_preserved_but_symlinks_and_unknown_files_fail(self):
         self.success(self.invoke())
