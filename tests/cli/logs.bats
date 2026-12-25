@@ -147,6 +147,26 @@ reject() {
   [ "$output" = "$tool" ]
 }
 
+@test "run history alone keeps a nested Magento root after its config is removed" {
+  execution "$unit" "$PWD" 1767225600125
+  M2T_WORKTREE=$PWD/shop
+  make_application "$M2T_WORKTREE/backend/magento"
+  mkdir "$M2T_WORKTREE/.m2t"
+  echo '{"version":1,"magento_root":"backend/magento"}' >"$M2T_WORKTREE/.m2t/config.json"
+  provisional_run "$integration" integration
+  rm "$M2T_WORKTREE/.m2t/config.json"
+
+  run -0 --separate-stderr "$M2T_BIN" --worktree "$M2T_WORKTREE" logs
+  [ "$output" = "$integration" ]
+  [[ $stderr == *"worktree $M2T_WORKTREE" ]]
+  reject 1 --worktree "$M2T_WORKTREE" logs "$unit"
+  run -0 --separate-stderr "$M2T_BIN" --worktree "$M2T_WORKTREE" logs "$integration"
+  [ "$output" = "$integration" ]
+  cd "$M2T_WORKTREE"
+  run -0 --separate-stderr "$M2T_BIN" logs
+  [ "$output" = "$integration" ]
+}
+
 @test "null historical run association permits ID access alone" {
   provisional_run "$integration" integration
   R[code]='{"worktree":null}'

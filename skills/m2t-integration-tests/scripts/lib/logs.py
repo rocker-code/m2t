@@ -61,9 +61,9 @@ def worktree(state, start):
             return root
     except (project.Problem, OSError, RuntimeError):
         fail("invalid worktree directory", 65)
-    # An explicit exec --composer-dir can establish its own project inside
-    # another Composer tree. Never attribute its exact root to the outer one.
-    if path != root and any(owner == root for _, owner, _ in entries(state, "executions")):
+    # A custom project may lack a root manifest or have lost its config.
+    # Its published root takes precedence over an enclosing Composer tree.
+    if path != root and any(owner == root for _, owner, _ in entries(state)):
         return root
     return path
 
@@ -156,7 +156,7 @@ def store_for(identifier):
     return "runs" if identifier.startswith("run-") else "executions"
 
 
-def entries(state, store):
+def store_entries(state, store):
     try:
         with directory(state, store) as parent:
             names = os.listdir(parent)
@@ -173,12 +173,16 @@ def entries(state, store):
         yield name, owner, started
 
 
+def entries(state):
+    yield from store_entries(state, "executions")
+    yield from store_entries(state, "runs")
+
+
 def latest(state, root):
     winner = None
-    for store in ("runs", "executions"):
-        for name, owner, started in entries(state, store):
-            if owner == root and started is not None and (winner is None or (started, name) > winner):
-                winner = started, name
+    for name, owner, started in entries(state):
+        if owner == root and started is not None and (winner is None or (started, name) > winner):
+            winner = started, name
     if winner is None:
         fail("no execution found for this worktree")
     return winner
