@@ -38,7 +38,7 @@ cmd_status.sh cmd_test.sh cmd_unit.sh common.sh composer_credentials.py database
 database_operation.py database_provision.py database_sql.py dependency_build.sh
 dependency_revision.py dependency_store.py diagnostics_v2.py e2e.py e2e_inputs.py e2e_runtime.py
 environment.py environment_lifecycle.py image.sh instance.sh integration_operation.py
-lifecycle_cli.py lifecycle_gc.py lock.sh output_capture.sh php_runtime.py php_runtime.sh
+lifecycle_cli.py lifecycle_gc.py lock.sh logs.py output_capture.sh php_runtime.py php_runtime.sh
 project.py run_registry.sh runtime_environment.py search_ownership.py search_runtime.py
 search_service.py shared_database.py vendor.sh worktree.sh
 """.split()

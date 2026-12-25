@@ -13,12 +13,22 @@ setup() {
 @test "--help lists every subcommand and the exit-code table" {
   run "$M2T_BIN" --help
   [ "$status" -eq 0 ]
-  for command in test down reset status doctor gc help; do
+  for command in test down reset status doctor gc logs help; do
     [[ "$output" == *"  $command"* ]]
   done
   for code in 0 1 2 64 65 69 70 73 76 78; do
     [[ "$output" == *"  $code "* ]]
   done
+}
+
+@test "logs help separates operator follow from limited agent diagnosis" {
+  run -0 "$M2T_BIN" help
+  [[ $output == *'logs [<id>] [--tail N] [-f|--follow]'*'last 100 lines'* ]]
+  [[ $output == *'Operator in another terminal: m2t logs -f'* ]]
+  [[ $output == *'Agent after failure:'*'m2t logs <id> --tail 30'* ]]
+  [[ $output == *'use summaries first'*'Never follow unless the user explicitly asks'* ]]
+  [[ $output == *'tail -f, repeated reads, polling or streaming subprocesses'* ]]
+  [[ $output == *'Skip complete success logs'*'concrete diagnostic need'* ]]
 }
 
 @test "doctor help describes read-only context and documented exits" {

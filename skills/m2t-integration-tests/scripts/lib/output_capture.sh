@@ -23,6 +23,17 @@ m2t_output_begin() {
   M2T_OUTPUT_WRITER_ERR=$!
 }
 
+# Publish the ID, physical root and original start together, independently of
+# the final receipt. NUL separators preserve arbitrary directory names.
+m2t_output_associate() {
+  local file=$M2T_OUTPUT_DIR/selection
+  if ! (umask 077
+    printf '%s\0' "$M2T_OUTPUT_ID" "$1" "$M2T_OUTPUT_STARTED" >"$file.tmp" &&
+      mv -T -- "$file.tmp" "$file") 2>/dev/null; then
+    printf 'm2t: warning: log selection unavailable; use the execution ID\n' >&"$M2T_OUTPUT_STDERR"
+  fi
+}
+
 m2t_output_finish() {
   local status=$1 phase=$2 writer i incomplete=false duration=unavailable
   [[ -n ${M2T_OUTPUT_WRITER_ERR:-} ]] || return "$status"

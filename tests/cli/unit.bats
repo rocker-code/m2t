@@ -34,6 +34,11 @@ setup() {
 @test "unit value options remain argv and no service stack is invoked" {
   echo '<phpunit/>' >'src/dev/tests/unit/custom suite.xml.dist'
   stub_docker '
+if [[ $1 == version ]]; then
+  for dir in "$XDG_STATE_HOME"/m2t/executions/unit-*; do
+    [[ ! -e $dir/result ]] && /code/bin/m2t logs --tail 0 2>"$BATS_TEST_TMPDIR/early"
+  done
+fi
 case $1 in
   compose|version|volume) exit 0 ;;
   image) [[ $2 == inspect ]] && { [[ ${*: -1} == "{{.Id}}" ]] && echo image-id; exit 0; } ;;
@@ -57,12 +62,41 @@ exit 0'
   grep -Fx 'native unit stderr' "$log"
   [[ $stderr != *'native unit'* && $output != *'native unit'* ]]
   grep -Fx 'status=0' "${log%/*}/result"
+  dir=${log%/*}
+  [ "$(stat -c %a "$dir/selection")" = 600 ]
+  grep -F "${dir##*/} | unit | $log | worktree $PWD" "$BATS_TEST_TMPDIR/early"
+  mapfile -d '' -t fields <"$dir/selection"
+  [ "${#fields[@]}" -eq 3 ]
+  [[ ${fields[0]} == "${dir##*/}" && ${fields[1]} == "$PWD" && ${fields[2]} =~ ^[0-9]{13}$ ]]
   grep -F -- '--network none' "$DOCKER_LOG"
   grep -F -- ':/src:ro' "$DOCKER_LOG"
   grep -Fx '<m2t-vendor-v2-fixture>' "$BATS_TEST_TMPDIR/php-runtime-args"
   grep -F 'PHP environment reused/prepared:' "$log"
   grep -F -- 'm2t-unit --config custom suite.xml.dist -- app/code/Module/Test/Unit Test.php --filter method with spaces' "$DOCKER_LOG"
   ! grep -E 'services|compose .*up|COMPOSER_AUTH' "$DOCKER_LOG"
+}
+
+@test "missing start keeps the root; publication failure preserves native status and receipt" {
+  load_libs
+  m2t_clock_ms() { return 1; }
+  capture() {
+    m2t_output_begin unit
+    m2t_output_associate "$PWD"
+    m2t_output_finish 19 fixture
+  }
+  run -19 --separate-stderr capture
+  dir=${stderr%/output.log}
+  dir=${dir##*'log '}
+  printf '%s\0' "${dir##*/}" "$PWD" '' | cmp - "$dir/selection"
+  mv() {
+    [[ ${*: -1} != */selection ]] && command mv "$@"
+  }
+  run -19 --separate-stderr capture
+  [[ $stderr == *'log selection unavailable'*'exit 19'* ]]
+  dir=${stderr%/output.log}
+  dir=${dir##*'log '}
+  [ ! -e "$dir/selection" ]
+  grep -Fx 'status=19' "$dir/result"
 }
 
 @test "unit-only nested application selects its own configured XML before Docker" {

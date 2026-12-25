@@ -51,6 +51,7 @@ m2t_cmd_unit() {
   m2t_select_worktree required unit "$config"
   config=$M2T_UNIT_XML
   m2t_output_begin unit || m2t_die "$M2T_EX_CONFIG" 'execution log unavailable; command not started'
+  m2t_output_associate "$M2T_WORKTREE"
   M2T_SCOPE=unit
   export M2T_SCOPE
   m2t_vendor_preflight
