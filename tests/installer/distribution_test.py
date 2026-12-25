@@ -1,108 +1,355 @@
 """Exercise actual POSIX bootstraps and installed CLI with isolated API/Docker stubs."""
-import base64
-import hashlib
+import copy
+import gzip
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tarfile
 import unittest
+from package_test import dist, package, resources, VERSION, RUNNER, SEARCH
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = 'a' * 40
 TREE = 'b' * 40
-DIGEST = 'ghcr.io/rocker-code/m2t-runner@sha256:' + 'c' * 64
-SEARCH_DIGEST = 'ghcr.io/rocker-code/m2t-opensearch@sha256:' + 'f' * 64
 RECIPE_PATH = 'skills/m2t-integration-tests/search/recipe-version'
 RECIPE = (ROOT / RECIPE_PATH).read_text().strip()
 
+PROBE = b'''import pathlib, os, sys
+pathlib.Path(os.environ["HOME"], "ran").write_text(sys.argv[2])
+'''
 
-def blob(content):
-    return hashlib.sha1(b'blob ' + str(len(content)).encode() + b'\0' + content).hexdigest()
 
-
-class DistributionTest(unittest.TestCase):
+class PublicRelease(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
         self.home = self.root / 'home'
         self.home.mkdir()
         self.bin = self.root / 'bin'
         self.bin.mkdir()
-        self.fixture = self.root / 'fixture.json'
-        files, blobs = [], {}
-        for path in (ROOT / 'skills/m2t-integration-tests').rglob('*'):
-            if not path.is_file():
-                continue
-            content = path.read_bytes()
-            sha = blob(content)
-            files.append({'path': path.relative_to(ROOT).as_posix(), 'sha': sha,
-                          'mode': '100755' if os.access(path, os.X_OK) else '100644',
-                          'type': 'blob', 'size': len(content)})
-            blobs[sha] = {'sha': sha, 'size': len(content), 'encoding': 'base64',
-                          'content': base64.b64encode(content).decode()}
-        installer = (ROOT / 'scripts/install.py').read_bytes()
-        self.data = {'tree': {'sha': TREE, 'truncated': False, 'tree': files},
-                     'blobs': blobs, 'installer': {'type': 'file', 'path': 'scripts/install.py',
-                     'sha': blob(installer), 'encoding': 'base64', 'size': len(installer),
-                     'content': base64.b64encode(installer).decode()}}
-        self.recipe_item = next(item for item in files if item['path'] == RECIPE_PATH)
-        files.remove(self.recipe_item)  # Legacy package fixture unless enabled explicitly.
-        self.save()
-        self.log = self.root / 'calls'
-        stub = '''#!/usr/bin/env python3
-import json, os, pathlib, sys, time
-args = sys.argv[1:]
-with open(os.environ['CALLS'], 'a') as log: log.write(pathlib.Path(sys.argv[0]).name + ' ' + ' '.join(args) + '\\n')
-data = json.loads(pathlib.Path(os.environ['FIXTURE']).read_text())
-if pathlib.Path(sys.argv[0]).name == 'gh':
-    if args[0] == 'auth': sys.exit(0)
-    if os.environ.get('FAIL_GH'): sys.exit(1)
-    path = args[1]
-    if path.endswith('/commits/main'): print(os.environ.get('REVISION', 'a'*40))
-    elif '/contents/scripts/install.py' in path: print(json.dumps(data['installer']))
-    elif '/git/trees/' in path: print(json.dumps(data['tree']))
-    elif '/git/commits/' in path: print(json.dumps({'tree': {'sha': 'b'*40}}))
-    elif '/git/blobs/' in path: print(json.dumps(data['blobs'][path.split('/')[-1]]))
-    else: sys.exit(2)
-else:
-    if args[0] == 'pull':
-        if os.environ.get('FAIL_PULL'): sys.exit(1)
-        time.sleep(float(os.environ.get('PULL_DELAY', '0')))
-    elif args[:2] == ['image', 'inspect']:
-        labels = {'org.opencontainers.image.revision': os.environ.get('LABEL', 'a'*40)}
-        labels.update(json.loads(os.environ.get('SEARCH_LABELS', '{}')))
-        print(json.dumps([{'Id': 'sha256:test', 'Config': {'Labels': labels}, 'RepoDigests': [os.environ.get('DIGEST', 'ghcr.io/rocker-code/m2t-runner@sha256:'+'c'*64)]}]))
-'''
-        for tool in ('gh', 'docker'):
-            path = self.bin / tool
-            path.write_text(stub)
-            path.chmod(0o755)
-        self.env = dict(os.environ, HOME=str(self.home),
-                        XDG_DATA_HOME=str(self.home / 'data'), XDG_CONFIG_HOME=str(self.home / 'config'),
-                        FIXTURE=str(self.fixture), CALLS=str(self.log), PATH=str(self.bin) + ':' + os.environ['PATH'])
+        self.log = self.root / 'requests'
+        self.ran = self.home / 'ran'
         self.active = self.home / 'data/m2t/active'
         self.cli = self.home / '.local/bin/m2t'
+        self.env = dict(PATH=f'{self.bin}:/usr/bin:/bin', HOME=str(self.home),
+                        XDG_DATA_HOME=str(self.home / 'data'), XDG_CONFIG_HOME=str(self.home / 'config'),
+                        TMPDIR=str(self.root), FIXTURE=str(self.root))
+        self.stub('curl', r'''
+import json, os, pathlib, sys
+root = pathlib.Path(__file__).resolve().parents[1]
+args = sys.argv[1:]
+url = args[-1]
+with (root / 'requests').open('a') as log:
+    print(url, file=log)
+assert args[0].startswith('-q') and '-L' not in args and '--location' not in args
+assert not any('authorization' in arg.lower() for arg in args)
+if url.startswith('https://m2t.run/'):
+    path = url.split('/')[-1]
+    code = '200'
+else:
+    routes = json.loads((root / 'routes').read_text())
+    path, code = routes[url]
+    assert args[args.index('--proto')+1] == '=https'
+    assert args[args.index('-H')+1] == ('Accept: application/octet-stream' if
+        '/releases/assets/' in url or 'githubusercontent.com/' in url else 'Accept: application/vnd.github+json')
+if os.environ.get('FAIL_URL') == url:
+    print('SENSITIVE_RESPONSE', file=sys.stderr)
+    print('SENSITIVE_RESPONSE')
+    sys.exit(28)
+out = pathlib.Path(args[args.index('-o') + 1])
+out.write_bytes((root / path).read_bytes())
+print(code, end='')
+''')
+        self.routes = {}
+        self.files = resources()
+        self.files['install.py'] = PROBE
+        self.release()
+
+    def stub(self, name, code):
+        path = self.bin / name
+        path.write_text('#!/usr/bin/env python3\n' + code)
+        path.chmod(0o755)
+
+    def route(self, url, body, code='200'):
+        path = 'body-' + dist.sha256(url.encode())
+        self.routes[url] = (path, code)
+        (self.root / path).write_bytes(body if isinstance(body, bytes) else json.dumps(body).encode())
+
+    def release(self, version=VERSION, revision=REVISION, runner=RUNNER, asset_id=10, annotated=False):
+        self.pair = dist.identity(version, revision, runner, SEARCH)
+        tag = 'v' + version
+        self.tag_url = dist.API + '/git/ref/tags/' + tag
+        obj = dict(type='commit', sha=revision)
+        if annotated:
+            self.route(dist.API + '/git/tags/' + TREE, dict(sha=TREE, tag=tag, object=obj))
+            obj = dict(type='tag', sha=TREE)
+        self.route(self.tag_url, dict(ref='refs/tags/' + tag, object=obj))
+        self.release_url = dist.API + '/releases/tags/' + tag
+        self.meta = dict(tag_name=tag, prerelease='-' in version, draft=False, published_at='2026-12-24T00:00:00Z',
+                         target_commitish='main', id=asset_id, url=dist.API + '/releases/' + str(asset_id))
+        self.repack(package.archive(self.pair, self.files))
+
+    def repack(self, data):
+        self.data = data
+        self.record = dist.approval(self.pair, len(data), dist.sha256(data))
+        self.assets()
+
+    def assets(self):
+        self.meta['assets'] = []
+        for name, data in ((self.record['package']['name'], self.data),
+                           ('m2t-release.json', json.dumps(self.record).encode())):
+            number = self.meta['id'] + len(self.meta['assets'])
+            url = dist.API + '/releases/assets/' + str(number)
+            self.route(url, data)
+            self.meta['assets'].append(dict(name=name, id=number, url=url, size=len(data),
+                state='uploaded', digest='sha256:' + dist.sha256(data),
+                browser_download_url=f"{dist.RELEASES}/download/{self.meta['tag_name']}/{name}"))
+        self.save()
 
     def save(self):
-        self.fixture.write_text(json.dumps(self.data))
+        self.route(self.release_url, self.meta)
+        if '-' not in self.meta['tag_name']:
+            self.route(dist.API + '/releases/latest', self.meta)
 
-    def invoke(self, mode='install', shell='sh', **env):
-        return subprocess.run([shell], input=(ROOT / f'scripts/{mode}.sh').read_bytes(),
-                              env=dict(self.env, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    def invoke(self, mode='install', *args, shell='sh', **extra):
+        (self.root / 'routes').write_text(json.dumps(self.routes))
+        return subprocess.run([shell, ROOT / f'scripts/{mode}.sh', *args], env=dict(self.env, **extra),
+                              cwd=self.root, capture_output=True, timeout=30)
 
     def success(self, result):
-        self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def rejected(self, *args, **extra):
+        result = self.invoke('update', *args, **extra)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.ran.exists())
+        self.assertFalse(os.path.lexists(self.active))
+        self.assertNotIn(b'SENSITIVE_RESPONSE', result.stdout + result.stderr)
+        self.assertNotIn(b'Traceback', result.stderr)
+        self.assertLess(len(result.stderr + result.stdout), 300)
+        return result
+
+
+class SelectionTest(PublicRelease):
+    def test_default_stable_and_exact_prerelease(self):
+        self.files['install.py'] = PROBE.replace(b'sys.argv[2]', b'"rc-" + sys.argv[2]')
+        self.release('1.3.0-rc.1', 'd' * 40, asset_id=20, annotated=True)
+        for mode in ('install', 'update'):
+            for version, expected in ((None, mode), (VERSION, mode), ('1.3.0-rc.1', 'rc-' + mode)):
+                args = ['--version', version] if version else []
+                self.log.write_text('')
+                self.success(self.invoke(mode, *args, shell='dash'))
+                self.assertEqual(self.ran.read_text(), expected)
+                requests = self.log.read_text().splitlines()
+                endpoint = '/releases/tags/v' + version if version else '/releases/latest'
+                self.assertEqual(requests[0], dist.API + endpoint)
+                self.assertEqual(requests.count(requests[0]), 1)
+                self.assertEqual(len(requests), 5 if expected.startswith('rc-') else 4)
+                self.assertNotIn('main', self.log.read_text())
+
+    def test_unusable_release_and_conflicting_approval(self):
+        stable = copy.deepcopy(self.meta)
+        for changes in (dict(draft=True), dict(prerelease=True), dict(published_at=None),
+                        dict(assets=[]), dict(assets=stable['assets'][:1]),
+                        dict(assets=stable['assets']*2), dict(target_commitish='0'*40)):
+            self.meta = dict(stable, **changes)
+            self.save()
+            self.rejected()
+        self.meta = stable
+        self.meta['tag_name'] = 'v1.2.1'
+        self.save()
+        self.rejected('--version', VERSION)
+        self.release()
+        self.record['revision'] = '0' * 40
+        self.assets()
+        self.rejected()
+        self.release()
+        self.route(self.tag_url, dict(ref='refs/tags/v1.2.0', object=dict(type='tree', sha=TREE)))
+        self.rejected()
+
+    def test_latest_cannot_be_prerelease_even_if_flag_is_false(self):
+        self.release('1.3.0-rc.1')
+        self.meta['prerelease'] = False
+        self.route(dist.API + '/releases/latest', self.meta)
+        self.save()
+        self.rejected()
+        self.rejected('--version', '1.3.0-rc.1')
+
+
+class VerificationTest(PublicRelease):
+    def test_asset_origins_redirects_and_bytes(self):
+        asset = self.meta['assets'][0]
+        url = asset['url']
+        for changes in (dict(url='https://example.invalid/'), dict(browser_download_url='http://github.com'),
+                        dict(size=dist.MAX_PACKAGE + 1), dict(id=99), dict(digest=None), dict(state='open')):
+            original = asset.copy()
+            asset.update(changes)
+            self.save()
+            self.rejected()
+            asset.update(original)
+        self.save()
+        for redirect in ('http://objects.githubusercontent.com/file',
+                         'https://release-assets.githubusercontent.com.bad.invalid/file',
+                         'https://objects.githubusercontent.com@bad.invalid/file'):
+            self.route(url, b'', '302\n' + redirect)
+            self.rejected()
+            self.assertNotIn(redirect, self.log.read_text())
+        for body in (self.data[:-1], self.data + b'X', b'X' + self.data[1:]):
+            self.route(url, body)
+            self.rejected()
+        redirect = 'https://release-assets.githubusercontent.com/file?sig=SENSITIVE_RESPONSE'
+        self.route(url, b'', '302\n' + redirect)
+        self.route(redirect, b'', '302\n' + redirect)
+        self.rejected()
+        self.route(redirect, self.data)
+        result = self.invoke()
+        self.success(result)
+        self.assertNotIn(b'SENSITIVE_RESPONSE', result.stdout + result.stderr)
+
+    def test_untrusted_archive_never_runs_or_extracts(self):
+        original = self.data
+        outside = self.root / 'escape'
+        for case in ('../escape', str(outside), 'unexpected', 'symlink', 'hardlink', 'device',
+                     'missing', 'duplicate', 'setuid', 'executable', 'changed', 'manifest',
+                     'duplicate-key', 'too-large'):
+            with self.subTest(case=case):
+                output = io.BytesIO()
+                with tarfile.open(fileobj=io.BytesIO(original)) as src, \
+                        tarfile.open(fileobj=output, mode='w:gz') as dest:
+                    for info in src:
+                        data = src.extractfile(info).read()
+                        if info.name == 'distribution.json':
+                            if case == 'duplicate-key':
+                                data = b'{"schema":1,' + data[1:]
+                            elif case == 'manifest':
+                                data = data.replace(REVISION.encode(), b'0' * 40)
+                        if info.name == dist.PREFIX + 'SKILL.md':
+                            if case == 'missing':
+                                continue
+                            if case == 'duplicate':
+                                dest.addfile(info, io.BytesIO(data))
+                            if case in ('symlink', 'hardlink', 'device'):
+                                info.type = dict(symlink=tarfile.SYMTYPE, hardlink=tarfile.LNKTYPE,
+                                                 device=tarfile.CHRTYPE)[case]
+                                info.linkname = str(outside)
+                                data = b''
+                            if case in ('setuid', 'executable'):
+                                info.mode = 0o4755 if case == 'setuid' else 0o755
+                            if case in ('../escape', str(outside), 'unexpected'):
+                                info.name = case
+                            if case == 'changed':
+                                data += b'X'
+                            if case == 'too-large':
+                                data = bytes(dist.MAX_FILE + 1)
+                        info.size = len(data)
+                        dest.addfile(info, io.BytesIO(data))
+                self.repack(output.getvalue())
+                self.rejected()
+                self.assertFalse(outside.exists())
+                self.assertEqual(list(self.home.iterdir()), [])
+                self.assertFalse(list(self.root.glob('m2t-*')))
+        self.repack(gzip.compress(bytes(dist.MAX_EXPANDED + 1)))
+        self.rejected()
+
+
+class TransferTest(PublicRelease):
+    def test_constant_requests(self):
+        for size in (1, dist.MAX_FILE):
+            self.files[dist.PREFIX + 'SKILL.md'] = b'A' * size
+            self.release()
+            self.log.write_text('')
+            self.success(self.invoke())
+            self.assertEqual(len(self.log.read_text().splitlines()), 4)
+            self.assertNotRegex(self.log.read_text(), r'git/(trees|blobs)')
+
+    def test_transport_errors_and_sensitive_responses(self):
+        for url in (dist.API + '/releases/latest', self.tag_url, *(a['url'] for a in self.meta['assets'])):
+            self.assertIn(b'retry later', self.rejected(FAIL_URL=url).stderr)
+            for code in ('403', '429', '500', '200'):
+                self.route(url, b'SENSITIVE_RESPONSE', code)
+                self.assertIn(b'retry', self.rejected().stderr)
+                self.release()
+
+
+class DistributionTest(PublicRelease):
+    def setUp(self):
+        super().setUp()
+        self.files = resources()
+        self.release()
+        self.stub('docker', r'''
+import json, os, pathlib, sys, time
+root = pathlib.Path(__file__).resolve().parents[1]
+args = sys.argv[1:]
+with (root / 'requests').open('a') as log:
+    print('docker', *args, file=log)
+if args == ['info'] or args == ['compose', 'version']:
+    sys.exit()
+if args == ['image', 'ls', '-a', '-q']:
+    home = pathlib.Path(os.environ['HOME'])
+    assert not (home / '.composer').exists()
+    assert not any(key.startswith(('GH_', 'GITHUB_', 'COMPOSER_', 'M2T_')) for key in os.environ)
+    assert json.loads((pathlib.Path(os.environ['DOCKER_CONFIG']) / 'config.json').read_text()) == {'auths': {}}
+    assert not list(pathlib.Path(os.environ['PATH']).glob('docker-credential-*'))
+    if (root / 'cached').exists():
+        print('SENSITIVE_RESPONSE')
+    sys.exit()
+if args[0] == 'pull':
+    if os.environ.get('INTERRUPT') == args[-1]:
+        import signal
+        os.kill(os.getppid(), signal.SIGTERM)
+        sys.exit()
+    if os.environ.get('FAIL_PULL') in ('1', args[-1]):
+        print('SENSITIVE_RESPONSE docker login', file=sys.stderr)
+        sys.exit(1)
+    time.sleep(float(os.environ.get('PULL_DELAY', '0')))
+    sys.exit()
+if args[:2] == ['image', 'inspect']:
+    if args[-1] == 'custom:runtime' or '-f' in args:
+        print('sha256:' + '3' * 64)
+    else:
+        print(json.dumps([json.loads((root / 'images').read_text())[args[-1]]]))
+    sys.exit()
+sys.exit(2)
+''')
+
+    def release(self, *args, **kwargs):
+        super().release(*args, **kwargs)
+        p = self.pair
+        self.images = {}
+        for ref in (p['runner'], p['search']):
+            runner = ref == p['runner']
+            labels = {'org.opencontainers.image.source': 'https://github.com/rocker-code/m2t',
+                      'org.opencontainers.image.revision': p['revision'] if runner else '9' * 40,
+                      'org.opencontainers.image.version': p['version'] if runner else RECIPE,
+                      'm2t.kind': 'runner' if runner else 'opensearch-minimum'}
+            if runner:
+                labels.update({'m2t.search.image': p['search'], 'm2t.search.recipe': RECIPE})
+            else:
+                recipe = dist.PREFIX + 'search'
+                tree = subprocess.check_output(['git', 'rev-parse', 'HEAD:' + recipe], cwd=ROOT, text=True)
+                labels.update({'m2t.search.recipe-tree': tree.strip(),
+                               'm2t.opensearch.upstream.version': RECIPE.split('-')[0],
+                               'm2t.opensearch.upstream.sha512': self.files[recipe + '/archive.sha512'].decode().split()[0]})
+            self.images[ref] = dict(Os='linux', Architecture='amd64', Id=ref.split('@')[1],
+                                    RepoDigests=[ref], Config=dict(Labels=labels))
+        self.save_images()
+
+    def save_images(self):
+        (self.root / 'images').write_text(json.dumps(self.images))
 
     def test_both_shells_reinstall_update_and_installed_cli(self):
         for shell in ('sh', 'dash'):
             for mode in ('install', 'update'):
-                result = self.invoke(mode, shell, M2T_RUNNER_IMAGE='custom:runtime')
+                result = self.invoke(mode, shell=shell, M2T_RUNNER_IMAGE='custom:runtime')
                 self.success(result)
                 self.assertIn(b'export PATH=', result.stdout)
-                self.assertIn(DIGEST.encode(), result.stdout)
+                for text in (VERSION, REVISION, RUNNER, SEARCH, str(self.cli), 'new OpenCode/Codex'):
+                    self.assertIn(text.encode(), result.stdout)
         self.assertEqual(len(list((self.active.parent / 'versions').iterdir())), 1)
         for project in ('project-a', 'project-b'):
             working = self.root / project
@@ -128,13 +375,18 @@ else:
             self.assertIn(b'explicit permission', destination.read_bytes())
             self.assertIn(b'only two generated files', destination.read_bytes())
             self.assertIn(b'--integration-config custom.xml', destination.read_bytes())
+            for phrase in (b'https://m2t.run/install.sh', b'https://m2t.run/update.sh',
+                           b'diagnose PATH', b'Never update automatically', b'$HOME/.composer/auth.json',
+                           b'Never search other checkouts', b'Preserve exit 70'):
+                self.assertIn(phrase, destination.read_bytes())
             for payload in ('lib/e2e.py', 'lib/e2e_inputs.py', 'lib/e2e_runtime.py', 'compose/e2e.yaml',
                             'lib/project.py', 'templates/env.php.template'):
                 self.assertTrue((destination.parent / 'scripts' / payload).is_file())
         # Filesystem delivery does not prove that a fresh agent discovers or invokes the skill.
-        self.assertEqual(self.log.read_text().count('docker pull '), 4)
-        self.assertEqual(self.log.read_text().count('docker pull ghcr.io/rocker-code/m2t-runner:latest'), 4)
-        self.assertNotIn('docker pull ghcr.io/rocker-code/m2t-runner:sha-', self.log.read_text())
+        calls = [line for line in self.log.read_text().splitlines() if line.startswith('docker ')]
+        self.assertEqual(calls, ['docker info', 'docker compose version',
+                                 f'docker pull --platform linux/amd64 {RUNNER}', f'docker image inspect -- {RUNNER}',
+                                 f'docker pull --platform linux/amd64 {SEARCH}', f'docker image inspect -- {SEARCH}'] * 4)
         self.assertFalse((self.active / 'runner').exists())
         script = '''M2T_HOME="$1/scripts"; M2T_SOURCE=; source "$M2T_HOME/lib/image.sh";
         m2t_die() { exit 90; }; m2t_ensure_runner_image; printf '%s' "$M2T_RUNNER_IMAGE"'''
@@ -143,11 +395,137 @@ else:
             result = subprocess.run(['bash', '-c', script, '-', str(self.active / 'skills/m2t-integration-tests')],
                                     env=environment, capture_output=True)
             self.success(result)
-            self.assertEqual(result.stdout.decode(), override or DIGEST)
+            self.assertEqual(result.stdout.decode(), override or RUNNER)
+
+    def test_only_the_paired_runtime_and_compatible_recipe_are_accepted(self):
+        index = dist.SEARCH + '@sha256:' + '4' * 64
+        for ref, key, wrong in (
+                (RUNNER, 'Architecture', 'arm64'), (SEARCH, 'Os', 'other'),
+                (SEARCH, 'RepoDigests', [index]), (RUNNER, 'RepoDigests', [SEARCH]),
+                (RUNNER, 'm2t.search.image', index), (RUNNER, 'm2t.search.recipe', 'wrong'),
+                (RUNNER, 'org.opencontainers.image.version', '0.1.0'), (SEARCH, 'm2t.kind', 'runner'),
+                (RUNNER, 'org.opencontainers.image.source', 'unrelated'),
+                (SEARCH, 'm2t.search.recipe-tree', '7'*40), (SEARCH, 'm2t.opensearch.upstream.sha512', '0'*128)):
+            with self.subTest(field=key):
+                image = self.images[ref]
+                obj = image if key in image else image['Config']['Labels']
+                original, obj[key] = obj[key], wrong
+                self.save_images()
+                self.assertIn(b'image verification failed', self.rejected().stderr)
+                obj[key] = original
+
+    def test_managed_runner_cannot_fall_back_to_a_tag(self):
+        self.success(self.invoke())
+        version = self.active.resolve()
+        runner = version / 'runner-image'
+        script = '''M2T_HOME="$1/scripts"; M2T_SOURCE=; M2T_EX_CONFIG=78
+        source "$M2T_HOME/lib/image.sh"
+        m2t_die() { echo "$2" >&2; exit "$1"; }
+        m2t_ensure_runner_image; printf '%s' "$M2T_RUNNER_IMAGE"'''
+
+        def check(skill):
+            return subprocess.run(['bash', '-c', script, '-', str(skill)], env=self.env, capture_output=True)
+
+        self.log.write_text('')
+        runner.unlink()
+        for value in (None, dist.RUNNER + ':main', dist.RUNNER + '@sha256:' + '7'*64):
+            if value:
+                runner.write_text(value + '\n')
+            result = check(version / dist.PREFIX)
+            self.assertEqual(result.returncode, 78)
+            self.assertIn(b'restore a verified', result.stderr)
+        self.assertEqual(self.log.read_text(), '')
+        standalone = self.root / 'standalone' / dist.PREFIX
+        shutil.copytree(version / dist.PREFIX, standalone)
+        self.assertEqual(check(standalone).stdout.decode(), dist.RUNNER + ':main')
+
+    def test_read_only_candidate_uses_same_installer_without_network_selection(self):
+        subprocess.run(['git', 'init', '-q', self.root], check=True)
+        subprocess.run(['git', '-C', self.root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        'commit', '-qm', 'fixture', '--allow-empty'], check=True)
+        revision = subprocess.check_output(['git', '-C', self.root, 'rev-parse', 'HEAD'], text=True).strip()
+        self.release(revision=revision)
+        evidence = self.root / 'release-evidence'
+        evidence.mkdir()
+        archive = evidence / f'm2t-{VERSION}.tar.gz'
+        archive.write_bytes(self.data)
+        checksum = dist.sha256(self.data)
+        env = dict(self.env, GITHUB_REPOSITORY='rocker-code/m2t', GITHUB_EVENT_NAME='push',
+                   GITHUB_REF='refs/tags/v' + VERSION)
+        command = ['python3', '-IB', ROOT / 'scripts/release-images.py', 'install-candidate',
+                   RUNNER, SEARCH, checksum]
+        self.success(subprocess.run(command, cwd=self.root, env=env, capture_output=True))
+        self.assertNotIn('https:', self.log.read_text())
+        self.assertEqual(json.loads((self.active / 'manifest.json').read_bytes())['package_sha256'], checksum)
+        archive.write_bytes(self.data + b'changed')
+        self.assertNotEqual(subprocess.run(command, cwd=self.root, env=env, capture_output=True).returncode, 0)
+
+    def test_anonymous_smoke_with_simulated_endpoints(self):
+        for mode in ('install', 'update'):
+            shutil.copy(ROOT / f'scripts/{mode}.sh', self.root)
+        self.stub('docker-credential-pass', 'raise SystemExit(1)')
+        first = self.images.copy()
+        other = dist.RUNNER + '@sha256:' + '6' * 64
+        self.release('1.3.0-rc.1', '1' * 40, other, asset_id=20)
+        self.images.update(first)
+        self.save_images()
+        (self.root / 'routes').write_text(json.dumps(self.routes))
+        env = dict(self.env, GH_TOKEN='SENSITIVE_RESPONSE', M2T_RUNNER_IMAGE='other',
+                   COMPOSER_AUTH='SENSITIVE_RESPONSE', DOCKER_CONFIG='/unwanted')
+
+        def check():
+            return subprocess.run(['python3', '-IB', ROOT / 'scripts/smoke-public.py',
+                                   '--version', '1.3.0-rc.1'], env=env, cwd=self.root, capture_output=True)
+
+        (self.root / 'cached').touch()
+        rejected = check()
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertNotIn(b'SENSITIVE_RESPONSE', rejected.stdout + rejected.stderr)
+        self.assertNotIn('https:', self.log.read_text())
+        (self.root / 'cached').unlink()
+        result = check()
+        self.success(result)
+        self.assertNotRegex(result.stdout + result.stderr, b'SENSITIVE_RESPONSE|signature|token|private')
+        store, *events = json.loads(result.stdout)
+        self.assertTrue(store['empty'])
+        self.assertEqual([e['version'] for e in events], [VERSION, '1.3.0-rc.1', VERSION, VERSION])
+        for e, mode in zip(events, ['install', 'install', 'update', 'update']):
+            self.assertEqual(e['script'], f'https://m2t.run/{mode}.sh')
+            self.assertIn(e['script'], e['command'])
+            self.assertEqual((e['status'], e['help_status']), (0, 0))
+            self.assertEqual(e['help_command'], 'm2t --help')
+            self.assertEqual(len(e['sources']), 3)
+            self.assertEqual(len(e['skills']), 2)
+            self.assertEqual(e['search'], SEARCH)
+            self.assertEqual(e['runner'], RUNNER if e['version'] == VERSION else other)
+            self.assertRegex(e['revision'], '^[a-f0-9]{40}$')
+            self.assertRegex(e['sha256'], '^[a-f0-9]{64}$')
+
+    def test_smoke_requires_a_distinct_pin_and_return_to_original_stable(self):
+        shutil.copy(ROOT / 'scripts/install.sh', self.root)
+        first = self.images.copy()
+        self.release('1.2.1', 'b'*40, dist.RUNNER + '@sha256:' + '1'*64, asset_id=20)
+        self.images.update(first)
+        self.save_images()
+        (self.root / 'routes').write_text(json.dumps(self.routes))
+        source = (ROOT / 'scripts/update.sh').read_text()
+
+        def check(pin, update):
+            (self.root / 'update.sh').write_text(update)
+            return subprocess.run(['python3', '-IB', ROOT / 'scripts/smoke-public.py', '--version', pin],
+                                  env=self.env, cwd=self.root, capture_output=True)
+
+        self.assertNotEqual(check('1.2.1', source).returncode, 0)
+        stale = source.replace('m2t_bootstrap "$@"', 'm2t_bootstrap --version ' + VERSION)
+        failed = check(VERSION, stale)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual([e['version'] for e in json.loads(failed.stdout)[1:]], ['1.2.1', VERSION, VERSION])
+        self.success(check(VERSION, source))
 
     def test_installed_init_and_update_require_resources(self):
         self.success(self.invoke())
         working = self.root / 'isolated'
+        subprocess.run(['git', 'init', '-q', working], check=True)
         app = working / 'backend/magento'
         suite = app / 'dev/tests/integration'
         for name in ('bin/magento', 'app/bootstrap.php', 'composer.json'):
@@ -169,59 +547,6 @@ else:
                          'custom.xml')
         self.assertTrue((working / '.m2t/templates/env.php.template').is_file())
         self.assertEqual(self.log.read_bytes(), before)
-        files = self.data['tree']['tree']
-        for suffix in ('/lib/project.py', '/templates/env.php.template'):
-            self.data['tree']['tree'] = [f for f in files if not f['path'].endswith(suffix)]
-            self.save()
-            self.assertNotEqual(self.invoke('update').returncode, 0)
-
-    def test_new_package_pins_search_atomically_without_pulling_it(self):
-        self.success(self.invoke())
-        old = self.active.resolve()
-        self.assertFalse((old / 'search-image').exists())
-        self.data['tree']['tree'].append(self.recipe_item)
-        self.save()
-        runner = 'ghcr.io/rocker-code/m2t-runner@sha256:' + 'e' * 64
-        labels = {'m2t.search.image': SEARCH_DIGEST, 'm2t.search.recipe': RECIPE}
-        result = self.invoke('update', DIGEST=runner, SEARCH_LABELS=json.dumps(labels),
-                             M2T_RUNNER_IMAGE='other:runtime')
-        self.success(result)
-        self.assertNotEqual(self.active.resolve(), old)
-        self.assertEqual((self.active / 'runner-image').read_text(), runner + '\n')
-        self.assertEqual((self.active / 'search-image').read_text(), SEARCH_DIGEST + '\n')
-        manifest = json.loads((self.active / 'manifest.json').read_text())
-        self.assertEqual(manifest['search'], {'image': SEARCH_DIGEST, 'recipe': RECIPE})
-        self.assertNotIn('docker pull ' + SEARCH_DIGEST, self.log.read_text())
-        self.assertNotIn('docker pull other:runtime', self.log.read_text())
-
-        (self.active / 'search-image').write_text('tampered')
-        result = self.invoke('update', DIGEST=runner, SEARCH_LABELS=json.dumps(labels))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b'immutable search metadata changed', result.stderr)
-
-    def test_missing_bad_and_mismatched_search_metadata_leave_legacy_active(self):
-        self.success(self.invoke())
-        old = self.active.resolve()
-        self.data['tree']['tree'].append(self.recipe_item)
-        self.save()
-        cases = (
-            ({}, b'runner search recipe does not match package'),
-            ({'m2t.search.recipe': '99.0.0-m2t.1', 'm2t.search.image': SEARCH_DIGEST},
-             b'runner search recipe does not match package'),
-            ({'m2t.search.recipe': RECIPE}, b'no valid immutable search image'),
-            ({'m2t.search.recipe': RECIPE, 'm2t.search.image': 'ghcr.io/rocker-code/m2t-opensearch:latest'},
-             b'no valid immutable search image'),
-            ({'m2t.search.recipe': RECIPE, 'm2t.search.image': DIGEST},
-             b'no valid immutable search image'),
-        )
-        for labels, diagnostic in cases:
-            with self.subTest(labels=labels):
-                result = self.invoke('update', SEARCH_LABELS=json.dumps(labels))
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn(diagnostic, result.stderr)
-                self.assertEqual(self.active.resolve(), old)
-                self.assertEqual((old / 'runner-image').read_text().strip(), DIGEST)
-                self.assertFalse((old / 'search-image').exists())
 
     def test_foreign_destinations_preserved(self):
         for kind in ('file', 'directory', 'symlink'):
@@ -236,89 +561,186 @@ else:
             if kind == 'directory': self.cli.rmdir()
             else: self.cli.unlink()
 
-    def test_failed_update_preserves_prior_version_and_digest(self):
+    def test_public_pull_vs_private_composer_failure(self):
+        result = self.rejected(FAIL_PULL=RUNNER)
+        self.assertIn(b'public runner pull failed', result.stderr)
+        self.assertNotRegex(result.stdout + result.stderr, b'login|Composer|auth.json')
+        self.success(self.invoke())
+        project = self.root / 'project'
+        subprocess.run(['git', 'init', '-q', project], check=True)
+        for name, text in (('.m2t/config.json', '{"version":1}'), ('src/bin/magento', ''),
+                           ('src/app/bootstrap.php', ''), ('src/composer.json', '{}'), ('src/composer.lock', '{}'),
+                           ('src/dev/tests/integration/phpunit.xml.dist', '<phpunit/>'),
+                           ('src/dev/tests/integration/etc/install-config-mysql.php.dist', '<?php return [];')):
+            path = project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        before = self.log.read_bytes()
+        result = subprocess.run([self.cli, '--worktree', project, 'test', 'app/code/Fixture/Test.php'],
+                                env=self.env, capture_output=True, cwd=project)
+        self.assertEqual(result.returncode, 70, result.stderr)
+        self.assertEqual(self.log.read_bytes(), before)
+        self.assertLess(len(result.stdout + result.stderr), 2048)
+        self.assertNotRegex(result.stdout + result.stderr, b'login|auth.json|token')
+        log, = (self.home / '.local/state/m2t/runs').glob('run-*/output.log')
+        self.assertIn(b'$HOME/.composer/auth.json', log.read_bytes())
+        self.assertNotIn(b'login', log.read_bytes())
+
+    def test_switch_and_repeat_preserve_prior_version_for_two_worktrees(self):
         self.success(self.invoke())
         old = self.active.resolve()
-        for failure in ({'FAIL_PULL': '1'}, {'LABEL': ''}, {'LABEL': 'invalid'},
-                        {'DIGEST': 'foreign@sha256:'+'c'*64}):
-            self.assertNotEqual(self.invoke('update', **failure).returncode, 0)
-            self.assertEqual(self.active.resolve(), old)
-            self.assertEqual((old / 'runner-image').read_text().strip(), DIGEST)
-        new_digest = 'ghcr.io/rocker-code/m2t-runner@sha256:' + 'e'*64
-        self.success(self.invoke('update', DIGEST=new_digest))
-        self.assertNotEqual(old, self.active.resolve())
-        self.assertTrue((old / 'skills/m2t-integration-tests/scripts/m2t').exists())
-        self.assertEqual((old / 'runner-image').read_text().strip(), DIGEST)
+        a, b = self.root / 'a', self.root / 'b'
+        subprocess.run(['git', 'init', '-q', a], check=True)
+        subprocess.run(['git', '-C', a, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        'commit', '-qm', 'fixture', '--allow-empty'], check=True)
+        subprocess.run(['git', '-C', a, 'worktree', 'add', '-q', '--detach', b], check=True)
+        previous = self.cli.resolve()
+        revision = 'd' * 40
+        runner = dist.RUNNER + '@sha256:' + 'e' * 64
+        self.release('1.2.1', revision, runner)
+        for _ in range(2):
+            self.success(self.invoke('update'))
+            version = self.active.resolve()
+            self.assertEqual(version.name, revision + '-' + 'e'*64)
+            self.assertCountEqual(version.parent.iterdir(), [old, version])
+            self.assertEqual((old / 'runner-image').read_text().strip(), RUNNER)
+            self.assertEqual((version / 'runner-image').read_text().strip(), runner)
+            self.assertEqual((version / 'search-image').read_text().strip(), SEARCH)
+            manifest = json.loads((version / 'manifest.json').read_bytes())
+            self.assertEqual(manifest['search'], dict(image=SEARCH, recipe=RECIPE))
+            self.assertEqual(manifest['package_sha256'], dist.sha256(self.data))
+            self.assertEqual(self.cli.resolve(), version / dist.PREFIX / 'scripts/m2t')
+            for agent in ('.codex', 'config/opencode'):
+                self.assertEqual((self.home / agent / dist.PREFIX).resolve(), version / dist.PREFIX)
+            for worktree in (a, b):
+                for cli in (previous, self.cli):
+                    self.success(subprocess.run([cli, '--help'], cwd=worktree, env=self.env, capture_output=True))
+                self.assertEqual(subprocess.check_output(['git', '-C', worktree, 'status', '--porcelain']), b'')
 
-    def test_latest_selects_package_revision_not_unreleased_main(self):
-        published = 'd' * 40
-        self.success(self.invoke(LABEL=published))
-        manifest = json.loads((self.active / 'manifest.json').read_text())
-        self.assertEqual(manifest['revision'], published)
-        self.assertEqual(manifest['image'], DIGEST)
-        calls = self.log.read_text()
-        self.assertIn('contents/scripts/install.py?ref=' + REVISION, calls)
-        self.assertIn('/git/trees/' + published + '?recursive=1', calls)
-        self.assertNotIn('/git/trees/' + REVISION, calls)
-
-    def test_unavailable_latest_never_falls_back_to_sha_or_changes_active(self):
-        self.success(self.invoke())
-        before = os.readlink(self.active)
-        self.log.write_text('')
-        self.assertNotEqual(self.invoke('update', FAIL_PULL='1').returncode, 0)
-        calls = self.log.read_text()
-        self.assertIn('docker pull ghcr.io/rocker-code/m2t-runner:latest', calls)
-        self.assertNotIn('docker pull ghcr.io/rocker-code/m2t-runner:sha-', calls)
-        self.assertEqual(os.readlink(self.active), before)
-
-    def test_explicit_revision_still_rejects_a_different_image_revision(self):
-        self.success(self.invoke())
-        old = self.active.resolve()
-        result = subprocess.run(
-            ['python3', str(ROOT / 'scripts/install.py'), '--revision', REVISION, '--mode', 'update'],
-            env=dict(self.env, LABEL='d' * 40), capture_output=True,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b'runner revision does not match package', result.stderr)
-        self.assertEqual(self.active.resolve(), old)
-
-    def test_api_truncation_corruption_and_unsafe_resources(self):
-        original = json.loads(json.dumps(self.data))
-        mutations = [lambda: self.data['tree'].update(truncated=True),
-                     lambda: self.data['tree']['tree'].pop(),
-                     lambda: self.data['tree']['tree'][0].update(mode='120000'),
-                     lambda: self.data['tree']['tree'][0].update(path='skills/m2t-integration-tests/../escape'),
-                     lambda: self.data['blobs'][self.data['tree']['tree'][0]['sha']].update(content='YQ==')]
-        for mutate in mutations:
-            self.data = json.loads(json.dumps(original))
-            mutate()
-            # Remove a mandatory resource rather than relying on filesystem iteration order.
-            if len(self.data['tree']['tree']) != len(original['tree']['tree']):
-                self.data['tree']['tree'] = [item for item in self.data['tree']['tree'] if not item['path'].endswith('/SKILL.md')]
-            self.save()
-            self.assertNotEqual(self.invoke().returncode, 0)
-            self.assertFalse(os.path.lexists(self.active))
-
-    def test_bootstrap_truncation_or_corrupt_installer_has_no_mutations(self):
-        for shell in ('sh', 'dash'):
-            code = (ROOT / 'scripts/install.sh').read_bytes()
-            result = subprocess.run([shell], input=code[:code.index(b'    python3 -')],
-                                    env=self.env, capture_output=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse(self.log.exists())
-        self.assertNotEqual(self.invoke(FAIL_GH='1').returncode, 0)
-        self.assertFalse(self.active.parent.exists())
-        self.data['installer']['content'] = 'YQ=='
-        self.save()
-        self.assertNotEqual(self.invoke().returncode, 0)
-        self.assertFalse(self.active.parent.exists())
+    def test_default_paths_and_invalid_xdg(self):
+        self.assertNotEqual(self.invoke(XDG_DATA_HOME='relative').returncode, 0)
+        self.assertNotEqual(self.invoke(XDG_CONFIG_HOME='relative').returncode, 0)
+        self.success(self.invoke(XDG_DATA_HOME='', XDG_CONFIG_HOME=''))
+        self.assertTrue((self.home / '.local/share/m2t/active').is_symlink())
+        self.assertTrue((self.home / '.config/opencode' / dist.PREFIX / 'SKILL.md').is_file())
 
     def test_tampered_existing_version_is_preserved_and_rejected(self):
         self.success(self.invoke())
         resource = self.active / 'skills/m2t-integration-tests/SKILL.md'
+        original = resource.read_bytes()
+        resource.chmod(0o755)
+        self.assertNotEqual(self.invoke('update').returncode, 0)
+        resource.chmod(0o644)
         resource.write_text('foreign modification')
         self.assertNotEqual(self.invoke('update').returncode, 0)
+        self.release('1.2.1', 'd'*40, dist.RUNNER + '@sha256:' + 'e'*64)
+        self.assertNotEqual(self.invoke('update').returncode, 0)
+        self.release()
         self.assertEqual(resource.read_text(), 'foreign modification')
+        resource.write_bytes(original)
+        for name in ('search-image', 'runner-image', 'manifest.json'):
+            file = self.active / name
+            data = file.read_bytes()
+            file.write_bytes(b'tampered')
+            self.assertNotEqual(self.invoke('update').returncode, 0)
+            self.assertEqual(file.read_bytes(), b'tampered')
+            file.write_bytes(data)
+        self.success(self.invoke('update'))
+
+    def test_failed_candidate_and_manual_rollback(self):
+        self.success(self.invoke())
+        links = [self.active, self.cli, self.home / '.codex' / dist.PREFIX,
+                 self.home / 'config/opencode' / dist.PREFIX]
+        old = self.active.resolve()
+
+        def snapshot():
+            return ([os.readlink(p) for p in links],
+                    {p: p.read_bytes() for p in old.rglob('*') if p.is_file()})
+
+        before = snapshot()
+        next_runner = dist.RUNNER + '@sha256:' + '7'*64
+        self.release('1.2.1', '2'*40, next_runner)
+
+        def fail(**env):
+            result = self.invoke('update', **env)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(snapshot(), before)
+            self.assertNotRegex(result.stdout + result.stderr, b'SENSITIVE_RESPONSE|Traceback|login')
+            return result.stderr
+
+        self.assertIn(b'public search pull failed', fail(FAIL_PULL=SEARCH))
+        self.assertIn(b'interrupted', fail(INTERRUPT=SEARCH))
+        fail(FAIL_URL=dist.API + '/releases/latest')
+        for key in ('org.opencontainers.image.revision', 'm2t.search.recipe'):
+            labels = self.images[next_runner]['Config']['Labels']
+            previous, labels[key] = labels[key], 'invalid'
+            self.save_images()
+            fail()
+            labels[key] = previous
+        self.save_images()
+        cli = dist.PREFIX + 'scripts/m2t'
+        original = self.files[cli]
+        self.files[cli] = b'#!/bin/sh\necho SENSITIVE_RESPONSE >&2\nexit 1\n'
+        self.repack(package.archive(self.pair, self.files))
+        self.assertIn(b'help check failed', fail())
+        self.files[cli] = original
+        self.repack(package.archive(self.pair, self.files))
+        self.success(self.invoke('update'))
+        newer = self.active.resolve()
+        self.assertNotEqual(newer, old)
+        pointer = self.active.parent / 'restore'
+        pointer.symlink_to(before[0][0])
+        subprocess.run(['mv', '-T', pointer, self.active], check=True)
+        self.assertEqual(snapshot(), before)
+        self.assertTrue(newer.exists())
+        self.success(subprocess.run([self.cli, '--help'], env=self.env, capture_output=True))
+        self.success(self.invoke('update'))
+        self.assertEqual(self.active.resolve(), newer)
+
+    def test_upgrade_rejects_damaged_manifest_and_validates_legacy_files(self):
+        self.success(self.invoke())
+        old = self.active.resolve()
+        path = old / 'manifest.json'
+        original = json.loads(path.read_bytes())
+        skill = old / dist.PREFIX / 'SKILL.md'
+        text = skill.read_bytes()
+        self.release('1.2.1', 'd'*40, dist.RUNNER + '@sha256:' + 'e'*64)
+
+        def reject(manifest, *, rehash=False):
+            path.write_text(json.dumps(manifest, sort_keys=True) + '\n')
+            if rehash:
+                (old / 'manifest.sha256').write_text(dist.sha256(path.read_bytes()) + '\n')
+            self.assertNotEqual(self.invoke('update').returncode, 0)
+            self.assertEqual(self.active.resolve(), old)
+
+        reject(dict(original, version='1.9.0'))
+        reject(dict(original, package_sha256='0'*64))
+        reject(dict(original, version='1.2.0-01'), rehash=True)
+        reject(dict(original, package_sha256='invalid'), rehash=True)
+        damaged = original.copy()
+        del damaged['package_sha256']
+        reject(damaged, rehash=True)
+        skill.write_bytes(b'changed')
+        reject(damaged)
+        del damaged['version']
+        reject(damaged)
+        skill.write_bytes(text)
+
+        # Recreate the pre-channel Git blob inventory, without new package files.
+        for name in ('LICENSE', 'NOTICE', 'install.py', 'manifest.sha256'):
+            (old / name).unlink()
+        legacy = {k: original[k] for k in ('revision', 'image', 'search')}
+        legacy['files'] = {}
+        for name, info in original['files'].items():
+            if name.startswith(dist.PREFIX):
+                sha = subprocess.check_output(['git', 'hash-object', old / name], text=True).strip()
+                legacy['files'][name] = dict(sha=sha, mode=info['mode'])
+        skill.write_bytes(b'changed')
+        reject(legacy)
+        skill.write_bytes(text)
+        self.success(self.invoke('update'))
+        self.assertNotEqual(self.active.resolve(), old)
+        self.assertEqual(skill.read_bytes(), text)
 
     def test_regular_python_cache_is_preserved_but_symlinks_and_unknown_files_fail(self):
         self.success(self.invoke())
@@ -346,6 +768,7 @@ else:
     def test_concurrent_updates_serialize(self):
         self.active.parent.mkdir(parents=True)
         (self.active.parent / '.active-interrupted').symlink_to('versions/missing')
+        (self.root / 'routes').write_text(json.dumps(self.routes))
         processes = [subprocess.Popen(['sh'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, env=dict(self.env, PULL_DELAY='0.15')) for _ in range(2)]
         for process in processes:
@@ -357,6 +780,8 @@ else:
             self.assertEqual(process.returncode, 0, (stdout + stderr).decode())
         self.assertEqual(len(list((self.active.parent / 'versions').iterdir())), 1)
         self.assertFalse(list(self.active.parent.glob('.stage-*')))
+        self.assertEqual([line.split()[-1] for line in self.log.read_text().splitlines()
+                          if line.startswith('docker pull ')], [RUNNER, SEARCH] * 2)
         self.success(subprocess.run([str(self.cli), '--help'], env=self.env, capture_output=True))
 
     def test_failure_during_link_setup_rolls_back_created_links(self):
@@ -367,6 +792,8 @@ else:
         self.assertFalse(os.path.lexists(self.cli))
         self.assertFalse(os.path.lexists(self.active))
         self.assertEqual(broken.read_text(), 'foreign parent')
+        broken.unlink()
+        self.success(self.invoke())
 
 
 if __name__ == '__main__':

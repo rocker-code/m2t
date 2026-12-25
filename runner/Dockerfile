@@ -27,6 +27,7 @@ RUN groupadd --gid "$M2T_UID" m2t \
     && chown -R m2t:m2t /app /build /m2t /home/m2t/.composer
 
 COPY --chmod=0755 runner/bin/ /m2t/bin/
+COPY LICENSE NOTICE /m2t/
 COPY skills/m2t-integration-tests/scripts/lib/common.sh /m2t/lib/common.sh
 COPY runner/php/m2t-live-progress.php /m2t/lib/m2t-live-progress.php
 

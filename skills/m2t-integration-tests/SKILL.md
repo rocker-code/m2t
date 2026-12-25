@@ -76,19 +76,23 @@ with the operator; agents must not run its commands, inspect Docker internals,
 or manually remove resources. An ordinal is not a Docker selector or cleanup
 authorization.
 
-1. Use the globally installed `m2t` on PATH (`m2t --help`), never a
-   skill-relative launcher fallback. If unavailable, diagnose PATH and ask the
-   operator to use the documented global install/update process, not modify a
-   consumer checkout. A pre-existing shell may need its PATH refreshed. In an
-   m2t source checkout use the documented CLI development/build flow rather
-   than the bundled skill script. The global package pins a GHCR runner digest;
-   on private image pull failure request operator registry access without
-   handling tokens yourself.
+1. Use the globally installed `m2t` on PATH (`m2t --help`). If missing,
+   diagnose PATH with `command -v m2t` and check `$HOME/.local/bin/m2t`.
+   Suggest refreshing PATH and opening a new agent session. Never launch a
+   bundled script or change the consumer checkout to recover the command.
+   For installation (`https://m2t.run/install.sh`) or an explicit external
+   update (`https://m2t.run/update.sh`), point the operator to the
+   [verified download commands](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md)
+   and the channel's validation status. Never update automatically. Report
+   the failed stage and status for public package, runner or search failures;
+   check network, Docker and release availability. Never ask for GitHub or
+   GHCR credentials. Keep raw transfer responses private.
 2. Docker must work for the current user: `docker compose version`.
 3. Vendor-dependent operations require host Python 3 and a readable, valid JSON object
    at the executor's `$HOME/.composer/auth.json`, even on cache hits. If exit 70
    reports missing, unreadable or invalid credentials, ask the operator to configure
-   that fixed path. Never search other checkouts, inspect, print, copy or export
+   that fixed path. Preserve exit 70 and keep the diagnostic in the private log.
+   Never search other checkouts, inspect, print, copy or export
    credentials per invocation. Doctor presence is not validity. Exact unselected
    `m2t exec -- php -v` needs neither Composer authentication nor a project.
 

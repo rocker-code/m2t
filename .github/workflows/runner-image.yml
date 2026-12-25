@@ -28,7 +28,7 @@ jobs:
             -e SC2034,SC1091,SC2016 \
             skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh \
             "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/search-image-smoke.sh tests/compose-config.sh \
-            scripts/smoke-released-search.sh tests/live/*.sh
+            scripts/smoke-released-search.sh scripts/release-evidence.sh tests/live/*.sh
 
       - name: Distribution shell checks
         run: |
@@ -62,8 +62,84 @@ jobs:
       - name: Compose template renders without host ports
         run: bash tests/compose-config.sh m2t-runner:dev
 
-  publish:
+  prepare:
     needs: test
+    if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      revision: ${{ steps.pair.outputs.revision }}
+      runner: ${{ steps.pair.outputs.runner }}
+      search: ${{ steps.pair.outputs.search }}
+      search_index: ${{ steps.pair.outputs.search_index }}
+      package_sha256: ${{ steps.pair.outputs.package_sha256 }}
+      review_id: ${{ steps.pair.outputs.review_id }}
+      scan: ${{ steps.scan.outcome }}
+      artifact: ${{ steps.candidate.outputs.artifact-id }}
+      images: ${{ steps.images.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Existing write-once search recipes can come from an earlier release.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check private evidence prerequisites before publishing
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: bash scripts/release-evidence.sh check
+      - name: Ensure Skopeo is available for digest-preserving copies
+        run: command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Stage both OCI layouts and the exact package without registry writes
+        id: pair
+        run: python3 scripts/release-images.py prepare
+      - name: Collect both exact image license and vulnerability scans before review
+        id: scan
+        env:
+          RUNNER_IMAGE_ID: ${{ steps.pair.outputs.runner_id }}
+          SEARCH_IMAGE_ID: ${{ steps.pair.outputs.search_id }}
+        run: |
+          set -euo pipefail
+          for kind in runner search; do
+            image_id="$RUNNER_IMAGE_ID"
+            if [[ "$kind" == search ]]; then image_id="$SEARCH_IMAGE_ID"; fi
+            report="release-evidence/$kind-scan.json"
+            docker run --rm --network bridge \
+              --mount "type=bind,src=$PWD/release-images/$kind,dst=/layout,readonly" \
+              docker.io/aquasec/trivy:0.70.0@sha256:85e87be1a96459c38a4eea47dc64eb2d342bb14cd4b4cef96adcf6ff03378b7c \
+              image --input /layout --scanners vuln,license --format json > "$report"
+            jq -e --arg id "$image_id" \
+              '.Metadata.ImageID == $id and (.Results | type == "array" and length > 0)' "$report" >/dev/null
+          done
+      - name: Encrypt the candidate and provenance for review
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: |
+          bash scripts/release-evidence.sh seal-release
+          bash scripts/release-evidence.sh seal-images
+      - uses: actions/upload-artifact@v4
+        id: candidate
+        with:
+          name: release-pair-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-evidence.tar.gz.gpg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        id: images
+        with:
+          name: release-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-images.tar.gpg
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: blacksmith-4vcpu-ubuntu-2404
     concurrency:
@@ -72,31 +148,54 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      RELEASE_RUNNER: ${{ needs.prepare.outputs.runner }}
+      RELEASE_SEARCH: ${{ needs.prepare.outputs.search }}
+      RELEASE_SEARCH_INDEX: ${{ needs.prepare.outputs.search_index }}
+      RELEASE_PACKAGE_SHA256: ${{ needs.prepare.outputs.package_sha256 }}
+      SCAN_RESULT: ${{ needs.prepare.outputs.scan }}
+      COMPOSITION_REVIEW: ${{ vars.M2T_COMPOSITION_REVIEW }}
     outputs:
-      revision: ${{ steps.pair.outputs.revision }}
-      runner: ${{ steps.pair.outputs.runner }}
-      search: ${{ steps.pair.outputs.search }}
-      search_index: ${{ steps.pair.outputs.search_index }}
+      revision: ${{ needs.prepare.outputs.revision }}
+      runner: ${{ needs.prepare.outputs.runner }}
+      search: ${{ needs.prepare.outputs.search }}
+      search_index: ${{ needs.prepare.outputs.search_index }}
+      package_sha256: ${{ needs.prepare.outputs.package_sha256 }}
+      scan: ${{ needs.prepare.outputs.scan }}
+      artifact: ${{ needs.prepare.outputs.artifact }}
     steps:
+      - name: Require the operator's review before acquiring registry credentials
+        env:
+          EXPECTED_REVIEW: ${{ needs.prepare.outputs.review_id }}
+        run: |
+          if [[ "$SCAN_RESULT" != success || -z "$EXPECTED_REVIEW" || "$COMPOSITION_REVIEW" != "$EXPECTED_REVIEW" ]]; then
+            echo 'Review the encrypted candidate and approve its exact composition before retrying publish.' >&2
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
-          # Existing write-once search recipes can come from an earlier release.
-          fetch-depth: 0
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }},${{ needs.prepare.outputs.images }}
+          merge-multiple: true
+          path: secure-input
+      - name: Recover the reviewed bytes without rebuilding
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: |
+          bash scripts/release-evidence.sh candidate
+          bash scripts/release-evidence.sh images
+      - name: Ensure Skopeo is available for digest-preserving copies
+        run: command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Publish only immutable runner and search coordinates
-        id: pair
+      - name: Publish only reviewed immutable runner and search coordinates
         run: python3 scripts/release-images.py publish
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-pair-${{ github.run_id }}-${{ github.run_attempt }}
-          path: release-evidence/
-          if-no-files-found: error
 
   prove-consumer:
     needs: publish
@@ -109,6 +208,7 @@ jobs:
       RELEASE_REVISION: ${{ needs.publish.outputs.revision }}
       RELEASE_RUNNER: ${{ needs.publish.outputs.runner }}
       RELEASE_SEARCH: ${{ needs.publish.outputs.search }}
+      RELEASE_PACKAGE_SHA256: ${{ needs.publish.outputs.package_sha256 }}
       M2T_FIXTURE_REVISION: ${{ vars.M2T_FIXTURE_REVISION }}
       M2T_FIXTURE_REPOSITORY: ${{ vars.M2T_FIXTURE_REPOSITORY }}
     outputs:
@@ -117,6 +217,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.publish.outputs.artifact }}
+          merge-multiple: true
+          path: secure-input
+      - name: Recover the pinned candidate only
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: bash scripts/release-evidence.sh candidate
       - name: Require an authorized initialized fixture
         run: |
           [[ "$M2T_FIXTURE_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$M2T_FIXTURE_REVISION" =~ ^[a-f0-9]{40}$ ]]
@@ -133,23 +242,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
         run: scripts/smoke-released-search.sh release-fixture
-      - name: Collect exact image license and vulnerability scan
-        run: |
-          set -euo pipefail
-          scan_archive="$RUNNER_TEMP/m2t-search-scan.tar"
-          trap 'rm -f -- "$scan_archive"' EXIT
-          image_id=$(docker image inspect "$RELEASE_SEARCH" --format '{{.Id}}')
-          docker image save -o "$scan_archive" "$image_id"
-          docker run --rm --network bridge \
-            --mount "type=bind,src=$scan_archive,dst=/scan.tar,readonly" \
-            docker.io/aquasec/trivy:0.70.0@sha256:85e87be1a96459c38a4eea47dc64eb2d342bb14cd4b4cef96adcf6ff03378b7c \
-            image --input /scan.tar --scanners vuln,license --format json \
-            > consumer-evidence/search-scan.json
-          jq -e '.Results | length > 0' consumer-evidence/search-scan.json >/dev/null
+      - name: Encrypt consumer proof for review
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: bash scripts/release-evidence.sh seal-consumer
       - uses: actions/upload-artifact@v4
         with:
           name: release-consumer-${{ github.run_id }}-${{ github.run_attempt }}
-          path: consumer-evidence/
+          path: consumer-evidence.tar.gz.gpg
           if-no-files-found: error
 
   promote:
@@ -165,11 +265,24 @@ jobs:
     env:
       RELEASE_RUNNER: ${{ needs.publish.outputs.runner }}
       RELEASE_SEARCH: ${{ needs.publish.outputs.search }}
+      RELEASE_SEARCH_INDEX: ${{ needs.publish.outputs.search_index }}
       CONSUMER_RECEIPT: ${{ needs.prove-consumer.outputs.receipt }}
+      RELEASE_PACKAGE_SHA256: ${{ needs.publish.outputs.package_sha256 }}
+      SCAN_RESULT: ${{ needs.publish.outputs.scan }}
+      COMPOSITION_REVIEW: ${{ vars.M2T_COMPOSITION_REVIEW }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.publish.outputs.artifact }}
+          merge-multiple: true
+          path: secure-input
+      - name: Recover the pinned candidate only
+        env:
+          M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
+        run: bash scripts/release-evidence.sh candidate
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
@@ -177,4 +290,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Promote only the verified runner aliases
-        run: python3 scripts/release-images.py promote "$RELEASE_RUNNER" "$RELEASE_SEARCH" "$CONSUMER_RECEIPT"
+        run: python3 scripts/release-images.py promote "$RELEASE_RUNNER" "$RELEASE_SEARCH" "$RELEASE_PACKAGE_SHA256" "$CONSUMER_RECEIPT"
+      - name: Prepare reviewed files for the release operator
+        uses: actions/upload-artifact@v4
+        with:
+          name: operator-handoff-${{ github.run_id }}-${{ github.run_attempt }}
+          path: operator-handoff/
+          if-no-files-found: error

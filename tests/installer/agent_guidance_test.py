@@ -34,6 +34,14 @@ class AgentGuidanceTest(unittest.TestCase):
                 self.assertIn(phrase, text)
         self.assertIn('explicit permission to create project files', self.skill)
 
+    def test_external_distribution_and_private_diagnostics(self):
+        for phrase in ('command -v m2t', '$HOME/.local/bin/m2t', 'https://m2t.run/install.sh',
+                       'https://m2t.run/update.sh', 'Never update automatically', 'failed stage',
+                       'Never ask for GitHub', 'Preserve exit 70', 'private log', 'new agent session'):
+            self.assertIn(phrase, self.skill)
+        for forbidden in ('docker login', 'gh auth', 'request operator registry access', 'm2t update'):
+            self.assertNotIn(forbidden, self.skill)
+
     def test_graphql_migration(self):
         guide = (ROOT / 'docs/wiki/GraphQL.md').read_text()
         for text in (guide, self.skill):

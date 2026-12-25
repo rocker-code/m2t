@@ -72,15 +72,17 @@ The skill SHALL retain the existing selection, bounded summary/error and private
 - **THEN** it explains the default disposable-copy isolation and grants `--write` and/or `--git` only by explicit intent, preserving hooks and worktree-safety rules
 
 ### Requirement: Global skill distribution proof
-The skill SHALL be included in the existing global installation/update package for OpenCode and Codex; instruction and package tests SHALL verify its content and installed destinations. A real fresh-session discovery and invocation claim SHALL require independent operational evidence, not stubbed filesystem tests.
+The global GitHub Releases package SHALL install the M2T skill for OpenCode and Codex on the host. Instruction and package tests SHALL verify its content and installed destinations. A real fresh-session discovery and invocation claim SHALL require independent operational evidence for each agent.
 
 #### Scenario: Package fixture
-- **WHEN** installer tests use an isolated HOME and stubbed GitHub/Docker services
+- **WHEN** installer tests use an isolated HOME and stubbed GitHub/Docker services without credentials
 - **THEN** they verify updated skill content is installed for both supported agents without claiming a real agent session loaded it
+- **AND** both paths reference the active release alongside the global CLI after installation and repeated update
 
 #### Scenario: Fresh agent session
-- **WHEN** authenticated installation/update and new OpenCode/Codex sessions are available
-- **THEN** the acceptance record verifies agents discover the global skill and choose a public `m2t` command, or marks that operational proof pending with its #31 dependency
+- **WHEN** anonymous installation or update and new OpenCode or Codex sessions are available
+- **THEN** the acceptance record verifies each tested agent discovers the installed global skill and chooses a public `m2t` command outside the source checkout
+- **AND** it marks missing agent evidence pending separately from the anonymous installation result
 
 ### Requirement: Agent-operated E2E handoff
 The distributed skill SHALL teach an AI agent to select a project-declared adapter and scenario, use the public E2E CLI to prepare, verify, resume, restore or retire one ID and pass ready URLs to the project's executor. The workflow SHALL require no Docker inspection, prompts, manual file edits, routine log reads, continuous polling or framework-specific integration. The skill and E2E guide SHALL explain application selection and recovery after a root change.
@@ -135,3 +137,14 @@ The distributed skill and public guides SHALL teach agents to use the installed 
 - **WHEN** an agent prepares a project with standard Magento test sources
 - **THEN** guidance identifies `.m2t/config.json` and `.m2t/templates/env.php.template` as the only generated files to review for versioning, with no required `dev/tests` copies
 - **AND** it distinguishes authorized worktree path edits from one-run overrides and explains GraphQL tracking, restoring the fixed key and supplying a compatible synthetic dump without printing key material or committing without permission
+
+### Requirement: Public distribution recovery guidance
+The distributed skill SHALL direct operators to the documented `m2t.run` install and update scripts and distinguish public distribution failures from Magento dependency failures. It SHALL preserve PATH diagnosis, user control of updates and private credential handling.
+
+#### Scenario: Command missing or public download failed
+- **WHEN** `m2t` is absent from PATH or a public package or image transfer fails
+- **THEN** the skill directs the agent to check PATH, report the failed stage and point to the appropriate documented recovery or external script without requesting GitHub or GHCR credentials, running an automatic update or launching a bundled script
+
+#### Scenario: Dependency error after installation
+- **WHEN** a vendor-dependent operation reports missing Composer credentials
+- **THEN** the skill directs the operator to configure the fixed HOME prerequisite and preserves the reported status and private log boundary without requesting a distribution token or inspecting credentials

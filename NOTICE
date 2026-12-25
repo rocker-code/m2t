@@ -1,0 +1,12 @@
+M2T — https://github.com/rocker-code/m2t
+
+LICENSE applies to M2T's own code and documentation. The host archive
+contains the search build recipe. The separately distributed images have
+additional terms. Retain the license and copyright notices of each component,
+including the distribution packages' /usr/share/doc/*/copyright, OpenSearch
+Minimum's LICENSE.txt and NOTICE.txt, and the bundled JDK's legal notices.
+
+M2T changes OpenSearch's jvm.options heap settings and supplies its own
+opensearch.yml. OpenSearch is distributed under Apache License 2.0.
+See docs/installation-global.md in the release source for the inventory
+and corresponding source review.
