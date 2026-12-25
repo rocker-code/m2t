@@ -37,6 +37,33 @@ class SearchServiceTest(unittest.TestCase):
     def prepare(self):
         return search.prepare(EXPECTED, self.project, ROOT, ROOT)
 
+    def test_admission_revokes_only_run_and_retains_proof_across_history_expiry(self):
+        expected = {**EXPECTED, 'identity': {'scope': 'integration'}}
+        search.invalidate(self.project, expected)
+        self.assertFalse((self.project / 'search-use.json').exists())
+        use = dict(DESIRED, container_id=CURRENT['container_id'], network_id=CURRENT['network_id'],
+                   backing_identity=search.digest(CURRENT['backing']))
+        self.docker.return_value = 'daemon'
+        self.observe.return_value = CURRENT
+        ready = {'Id': CURRENT['container_id'], 'State': {
+            'Running': True, 'StartedAt': 'now', 'Health': {'Status': 'healthy'}}}
+        with mock.patch.object(search, 'inspect', return_value=ready):
+            search.publish(self.project, expected, use, 'run-20261225T120000Z-1234abcd')
+            self.assertIsNotNone(search.read_use(self.project, expected)['run'])
+            search.invalidate(self.project, expected)
+            self.assertIsNone(search.read_use(self.project, expected)['run'])
+            search.publish(self.project, expected, use, '')
+            self.assertIsNone(search.read_use(self.project, expected)['run'])
+        plan = search.prepare(expected, self.project, ROOT, ROOT)
+        search.check(expected, plan)
+        self.assertEqual(self.observe.call_args.kwargs['original'], use)
+        self.docker.return_value = 'other-daemon'
+        with self.assertRaises(ValueError):
+            search.prepare(expected, self.project, ROOT, ROOT)
+        (self.project / 'search-use.json').write_bytes(b'{"run":null,"run":"stale"}')
+        with self.assertRaises(ValueError):
+            search.invalidate(self.project, expected)
+
     def test_new_selection_can_start_and_attest_when_it_becomes_ready(self):
         plan = self.prepare()
         self.assertIsNone(search.check(EXPECTED, plan))

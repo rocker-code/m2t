@@ -13,3 +13,8 @@
 | 76 | o lock exige PHP ou extensão que o runner não tem | atualizar `runner/Dockerfile` |
 | 78 | erro de configuração: Docker ou Compose ausente, daemon inacessível, imagem não baixa, variável inválida | ver a mensagem |
 | 130 | interrompido (Ctrl-C) | nada; a próxima execução começa limpa |
+
+Em `gc selected`, 64 rejeita todo o pedido antes da descoberta. 0 indica
+que todos os alvos foram avaliados sem pendências, inclusive na prévia. 73
+indica apenas ocupação (`busy` ou `active`); 78 tem precedência se algum alvo
+falhou ou falta comprovação. Consulte cada `status` e `reason` antes de repetir.

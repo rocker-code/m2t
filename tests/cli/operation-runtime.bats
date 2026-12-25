@@ -7,6 +7,39 @@ setup() {
   load_libs
 }
 
+@test "selected search reuses runner liveness and preserves uncertain starts" {
+  python3 -B - "$M2T_HOME/lib" <<'PY'
+import sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import selected_cleanup as gc
+proof = dict(operation=dict(runtime="runner",image="image"), search={}, cid="search", started="before")
+service = dict(Id="search", HostConfig=dict(AutoRemove=False, RestartPolicy=dict(Name="no")),
+               State=dict(StartedAt="after", Status="exited", Running=False, Pid=0, Paused=False,
+                          Restarting=False, Dead=False))
+with patch.object(gc.database_sql, "assert_clients_quiet"), patch.object(gc.integration_operation, "runtime") as runtime, \
+        patch.object(gc.integration_operation, "runner_ids", return_value={"runner"}) as ids, \
+        patch.object(gc.search_service, "checked_image"), patch.object(gc.search_ownership, "observe", return_value={"container_id":"search"}), \
+        patch.object(gc.search_ownership, "inspect", return_value=service):
+    def running(): return gc.search_running(Path("."), {"name":"project"}, proof)
+    runtime.side_effect = BlockingIOError
+    try: running()
+    except BlockingIOError: pass
+    else: raise AssertionError("active runner ignored")
+    runtime.side_effect = None
+    try: running()
+    except gc.Preserve: pass
+    else: raise AssertionError("changed start accepted")
+    service["State"]["StartedAt"]="before"
+    assert running() is False
+    ids.return_value.add("another")
+    try: running()
+    except gc.Preserve: pass
+    else: raise AssertionError("ambiguous runner accepted")
+PY
+}
+
 @test "host ownership adapter imports under the actual isolated CLI Python mode" {
   run python3 -I "$M2T_HOME/lib/integration_operation.py" --help
   [ "$status" = 0 ]

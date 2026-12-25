@@ -7,6 +7,15 @@ setup() {
   load_libs
 }
 
+@test "selected preview from an unprepared project never provisions, reconciles or calls Docker" {
+  make_initialized_worktree "$BATS_TEST_TMPDIR/project"
+  cd "$BATS_TEST_TMPDIR/project/src"
+  stub_docker 'exit 99'
+  TMPDIR=$BATS_TEST_TMPDIR/missing run -78 "$M2T_BIN" gc selected --dry-run --stop-search run-20261225T120000Z-abcd1234
+  [[ $output == *'preserved unproven' ]]
+  [ ! -e "$XDG_STATE_HOME" ] && [ ! -e "$DOCKER_LOG" ]
+}
+
 @test "scoped recovery selects only the nested project and job with missing test inputs" {
   wt=$BATS_TEST_TMPDIR/repo
   git init -q "$wt"

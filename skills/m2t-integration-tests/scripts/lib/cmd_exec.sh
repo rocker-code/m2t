@@ -477,6 +477,19 @@ m2t_exec_persistent() {
   return "$status"
 }
 
+# Optional delayed-cleanup attribution. The invocation lock and the scope
+# lock are held here; only Docker writes the exclusive, durable CID.
+m2t_exec_attribution() {
+  local role=$1 file=$M2T_OUTPUT_DIR/helper daemon digest
+  if [[ $role == exec-tool ]]; then
+    daemon=$(m2t_exec_docker info --format '{{.ID}}') || return 1
+    digest=$(python3 -IB -c 'import json,sys; print(json.load(sys.stdin)["digest"])' <<<"$M2T_ENVIRONMENT") || return 1
+    [[ $daemon =~ ^[a-zA-Z0-9:-]+$ && $digest =~ ^[a-f0-9]{64}$ && $M2T_RUNNER_IMAGE_ID =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+    set -- "$role" "$M2T_OUTPUT_ID" "$digest" "$M2T_EXEC_NAMESPACE" "$daemon" "$M2T_EXEC_TOKEN" "$M2T_RUNNER_IMAGE_ID"
+  fi
+  (umask 077; printf '%s\n' "$@" >"$file.tmp" && mv -T -- "$file.tmp" "$file")
+}
+
 m2t_cmd_exec() {
   local composer_dir='' composer_dir_given=0 arg status=0 uid gid source_volume vendor_volume='' mode manifest_stamp snapshot_stamp
   M2T_EXEC_WRITE=0; M2T_EXEC_GIT=0; M2T_EXEC_COVERAGE=0; M2T_EXEC_ENTRIES=; M2T_EXEC_CONTAINER_ID=
@@ -506,6 +519,7 @@ m2t_cmd_exec() {
   if (($# == 2)) && [[ $1 == php && $2 == -v && ${M2T_WORKTREE_GIVEN:-0} == 0 \
     && $composer_dir_given == 0 && $M2T_EXEC_WRITE == 0 && $M2T_EXEC_GIT == 0 \
     && $M2T_EXEC_COVERAGE == 0 ]]; then
+    m2t_exec_attribution preflight || :
     m2t_exec_php_version
     return $?
   fi
@@ -545,6 +559,7 @@ m2t_cmd_exec() {
   fi
   m2t_lock_environment tool "$M2T_EXEC_PROJECT" '' 0 "${M2T_EXEC_DIR:-.}" || return "$?"
   if [[ $M2T_EXEC_WRITE == 0 && $M2T_EXEC_GIT == 0 && ${M2T_OUTPUT_INTERACTIVE:-0} == 0 ]]; then
+    m2t_exec_attribution persistent || :
     m2t_exec_persistent "$manifest_stamp" "${command[@]}"
     return "$?"
   fi
@@ -639,12 +654,15 @@ m2t_cmd_exec() {
   fi
   M2T_EXEC_CONTAINER_NAME=m2t-exec-$M2T_EXEC_TOKEN
   M2T_EXEC_CIDFILE=$M2T_TMP/exec.cid
+  if m2t_exec_attribution exec-tool 2>/dev/null; then
+    M2T_EXEC_CIDFILE=$M2T_OUTPUT_DIR/helper.cid
+  fi
   # Docker itself writes the exclusive cidfile; a stale file is never reused.
   [[ ! -e $M2T_EXEC_CIDFILE ]] || m2t_die "$M2T_EX_CONFIG" 'exec: cidfile already exists'
   local -a interactive=(-i)
   [[ ${M2T_OUTPUT_INTERACTIVE:-0} == 1 ]] && interactive+=(-t)
   m2t_stage_start 'exec tool'
-  docker run --rm --cidfile "$M2T_EXEC_CIDFILE" --name "$M2T_EXEC_CONTAINER_NAME" \
+  (umask 077; exec docker run --rm --cidfile "$M2T_EXEC_CIDFILE" --name "$M2T_EXEC_CONTAINER_NAME" \
     --label m2t.kind=exec-tool --label "m2t.namespace=$M2T_EXEC_NAMESPACE" \
     --label "m2t.invocation=$M2T_EXEC_TOKEN" --network none \
     -u "$uid:$gid" "${interactive[@]}" \
@@ -652,7 +670,7 @@ m2t_cmd_exec() {
     -e HOME=/home/exec -e COMPOSER_HOME=/home/exec -e COMPOSER_CACHE_DIR=/home/exec/cache \
     "${M2T_EXEC_ENV[@]}" "${M2T_EXEC_MOUNTS[@]}" \
     -w "/project${M2T_EXEC_DIR:+/$M2T_EXEC_DIR}" \
-    "$M2T_RUNNER_IMAGE" "${command[@]}" <&0 &
+    "$M2T_RUNNER_IMAGE" "${command[@]}") <&0 &
   local tool_pid=$!
   wait "$tool_pid" || status=$?
   if ((status >= 125 && status <= 127)); then

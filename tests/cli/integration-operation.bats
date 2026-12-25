@@ -59,6 +59,18 @@ setup() {
   [ "$(cat "$BATS_TEST_TMPDIR/events")" = $'authorize\nrunner-stage\nattest\npublish' ]
 }
 
+@test "failed SQL admission has already revoked earlier search use under lock" {
+  m2t_search_service() {
+    if [[ $1 == invalidate ]]; then
+      [[ ${#M2T_ENVIRONMENT_LOCK_FDS[@]} == 2 && $M2T_SEARCH_RUN == run-* ]] || return 1
+      echo invalidate >>"$BATS_TEST_TMPDIR/events"
+    fi
+  }
+  m2t_sql_activity() { echo sql >>"$BATS_TEST_TMPDIR/events"; return 73; }
+  run -73 m2t_cmd_test Test.php
+  [ "$(cat "$BATS_TEST_TMPDIR/events")" = $'invalidate\nsql' ]
+}
+
 @test "known PHPUnit failure attests ownership without publishing phase success" {
   fixture_status=19
   run m2t_cmd_test Test.php

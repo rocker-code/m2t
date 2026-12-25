@@ -116,6 +116,8 @@ print(d["name"])
       ! flock -n "$held_lock"; then m2t_die "$M2T_EX_BUSY" 'invalid internal batch lock'; fi
   fi
   m2t_stage_start 'environment lock'
+  local M2T_SEARCH_RUN=''
+  if [[ -z $control && -z $held_lock ]]; then M2T_SEARCH_RUN=${M2T_RUN_ID:-}; fi
   m2t_select_persistent_environment integration '' "$no_wait" || return "$?"
   m2t_stage_end
   m2t_timing_record lock_wait

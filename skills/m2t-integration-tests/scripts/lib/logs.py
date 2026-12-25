@@ -69,7 +69,7 @@ def worktree(state, start):
 
 
 @contextmanager
-def directory(state, store, identifier=None):
+def directory(state, store, identifier=None, *, sealed_state=False):
     """Walk from / without resolving links, including in the XDG prefix."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open("/", flags)
@@ -78,12 +78,20 @@ def directory(state, store, identifier=None):
         if identifier:
             path /= identifier
         for depth, component in enumerate(path.parts[1:], 1):
+            # Legacy init can create m2t with the caller's group umask. It
+            # remains inaccessible to that group inside an owner-only XDG root.
+            private_parent = False
+            if sealed_state and depth == len(state.parts):
+                parent = os.fstat(fd)
+                private_parent = parent.st_uid == os.getuid() and not parent.st_mode & 0o077
             child = os.open(component, flags, dir_fd=fd)
             os.close(fd)
             fd = child
             if depth >= len(state.parts):
                 info = os.fstat(fd)
                 forbidden = 0o077 if component == identifier else 0o022
+                if private_parent:
+                    forbidden = 0o002
                 if info.st_uid != os.getuid() or info.st_mode & forbidden or not info.st_mode & 0o100:
                     fail("unsafe storage directory")
         yield fd
@@ -91,14 +99,21 @@ def directory(state, store, identifier=None):
         os.close(fd)
 
 
-def private_file(parent, name):
+def open_private(parent, name):
     fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
     info = os.fstat(fd)
     if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid()
             or info.st_mode & 0o077 or not info.st_mode & 0o400):
         os.close(fd)
-        fail("unsafe or unreadable private file")
+        raise ValueError("unsafe or unreadable private file")
     return os.fdopen(fd, "rb")
+
+
+def private_file(parent, name):
+    try:
+        return open_private(parent, name)
+    except ValueError as error:
+        fail(str(error))
 
 
 def unique_object(pairs):

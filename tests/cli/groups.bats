@@ -500,6 +500,20 @@ supervisor_setup() {
   ! m2t_batch_verify "$dir"
 }
 
+@test "batch admission invalidates standalone search authority before preparation" {
+  supervisor_setup
+  m2t_search_service() {
+    if [[ $1 == invalidate ]]; then
+      [[ ${#M2T_ENVIRONMENT_LOCK_FDS[@]} == 2 && -z ${M2T_SEARCH_RUN:-} ]] || return 1
+      touch "$BATS_TEST_TMPDIR/invalidated"
+      return 78
+    fi
+  }
+  run -78 m2t_cmd_batch --manifest "$manifest"
+  [ -f "$BATS_TEST_TMPDIR/invalidated" ]
+  ! grep -q 'child-' "$DOCKER_LOG"
+}
+
 @test "supervisor fail-fast preserves original child exit and marks later files not started" {
   supervisor_setup
   FAKE_CHILD_EXIT=76

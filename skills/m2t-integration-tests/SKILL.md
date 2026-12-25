@@ -429,6 +429,36 @@ from execution commands.
 
 ## Instance housekeeping
 
+### Asynchronous delivery cleanup
+
+Collect the original project root and `exec-…` IDs from bounded summaries of
+disposable project helpers (`--write`, `--git` or interactive). Only on explicit
+request to release search memory, include the latest successful standalone
+integration `run-…` ID from its summary. Skip persistent executions, project-free
+preflight, batches, GraphQL and E2E. Dispatch a closeout subagent **only after
+confirmed delivery** and only for a nonempty, fixed list of IDs and actions.
+Let the main queue continue without waiting for the worker.
+
+From anywhere, preview with the original root. Omit unrequested actions. Repeat
+selectors only for distinct IDs. Confirm only authorized eligible actions from
+the preview; if none qualify, stop there.
+
+```sh
+m2t --worktree "$project" gc selected --remove-exec "$exec_id" --stop-search "$run_id" --dry-run --json
+m2t --worktree "$project" gc selected --remove-exec "$exec_id" --stop-search "$run_id" --yes --json
+```
+
+Record the worker exit and each `id`, `action`, `status`, `reason` in closeout,
+including preview refusals. `would_remove` and `would_stop` are predictions;
+`removed`, `stopped`, `absent` and `already_stopped` resolve targets. A missing
+callback or output, `preserved` or `failed` stays unresolved. Exit 73 means
+busy only; 78 takes precedence for unsafe evidence or failure. Keep test and
+delivery outcomes separate. Diagnose and retry the same selection; never
+substitute a newer ID, infer targets from logs or containers, escalate to
+general GC, teardown, pruning or manual Docker changes, or delete a checkout.
+Another admission revokes the earlier search request. The next compatible
+`m2t test` resumes stopped integration search with its original backing.
+
 ### Persistent environment transition (#45)
 
 The approved v2 identity combines the canonical project (Git common directory

@@ -50,6 +50,9 @@ m2t_select_persistent_environment() {
   M2T_INSTANCE=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["name"])' <<<"$M2T_ENVIRONMENT")
   M2T_ENVIRONMENT_DIGEST=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["digest"])' <<<"$M2T_ENVIRONMENT")
   export M2T_INSTANCE M2T_ENVIRONMENT_DIGEST
+  if [[ $scope == integration ]]; then
+    m2t_search_service invalidate || return "$?"
+  fi
   m2t_run_update runtime_selection
   m2t_sql_activity "$scope" "$job" || return "$?"
 }
@@ -113,7 +116,8 @@ m2t_search_service() {
   local source=()
   [[ -z $M2T_SOURCE ]] || source=(--source "$M2T_SOURCE")
   (umask 077; python3 "$M2T_HOME/lib/search_service.py" "$1" --state "$(m2t_state_dir)" \
-    --directory "$M2T_TMP" --skill "$M2T_HOME/.." "${source[@]}" <<< "${M2T_ENVIRONMENT:-}")
+    --directory "$M2T_TMP" --skill "$M2T_HOME/.." --standalone "${M2T_SEARCH_RUN:-}" \
+    "${source[@]}" <<< "${M2T_ENVIRONMENT:-}")
 }
 
 m2t_search_prepare() {

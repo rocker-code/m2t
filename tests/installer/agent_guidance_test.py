@@ -34,6 +34,17 @@ class AgentGuidanceTest(unittest.TestCase):
                 self.assertIn(phrase, text)
         self.assertIn('explicit permission to create project files', self.skill)
 
+    def test_selected_closeout(self):
+        guide = self.skill.split('### Asynchronous delivery cleanup')[1].split('###')[0]
+        for phrase in ('bounded summaries', 'confirmed delivery', 'nonempty', 'closeout subagent',
+                       'without waiting', 'standalone', 'worker exit', 'preview refusals',
+                       'retry the same selection', 'missing', 'unresolved', 'reason'):
+            self.assertIn(phrase, guide)
+        for mode in ('--dry-run', '--yes'):
+            self.assertIn('m2t --worktree "$project" gc selected --remove-exec "$exec_id" '
+                          f'--stop-search "$run_id" {mode} --json', guide)
+        self.assertNotRegex(guide, r'\b(?:docker|git) (?:rm|stop|kill|worktree)|m2t (?:down|reset)')
+
     def test_external_distribution_and_private_diagnostics(self):
         for phrase in ('command -v m2t', '$HOME/.local/bin/m2t', 'https://m2t.run/install.sh',
                        'https://m2t.run/update.sh', 'Never update automatically', 'failed stage',
