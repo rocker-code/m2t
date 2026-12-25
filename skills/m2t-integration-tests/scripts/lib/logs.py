@@ -44,21 +44,28 @@ def arguments(args):
     return identifier, 100 if lines is None else lines, follow
 
 
-def worktree(start):
+def worktree(state, start):
     try:
         root, configured = project.locate(start)
         if configured or project.metadata(root / ".git"):
             return root
-        # Outside Git, match exec's standalone Composer layouts. An explicit
-        # custom Composer directory may leave no manifest at the project root.
+        # Outside Git, match exec's standalone Composer layouts.
         for path in (root, *root.parents):
             if (path / "src/composer.json").is_file():
-                return path
+                break
             if (path / "composer.json").is_file():
-                return path.parent if path.name == "src" else path
-        return root
+                if path.name == "src":
+                    path = path.parent
+                break
+        else:
+            return root
     except (project.Problem, OSError, RuntimeError):
         fail("invalid worktree directory", 65)
+    # An explicit exec --composer-dir can establish its own project inside
+    # another Composer tree. Never attribute its exact root to the outer one.
+    if path != root and any(owner == root for _, owner, _ in entries(state, "executions")):
+        return root
+    return path
 
 
 @contextmanager
@@ -149,22 +156,27 @@ def store_for(identifier):
     return "runs" if identifier.startswith("run-") else "executions"
 
 
+def entries(state, store):
+    try:
+        with directory(state, store) as parent:
+            names = os.listdir(parent)
+    except FileNotFoundError:
+        return
+    for name in names:
+        if not ID.fullmatch(name) or store_for(name) != store:
+            continue
+        try:
+            with directory(state, store, name) as parent:
+                _, owner, started = association(parent, name)
+        except FileNotFoundError:
+            continue  # Directory removed or first publication still pending.
+        yield name, owner, started
+
+
 def latest(state, root):
     winner = None
     for store in ("runs", "executions"):
-        try:
-            with directory(state, store) as parent:
-                names = os.listdir(parent)
-        except FileNotFoundError:
-            continue
-        for name in names:
-            if not ID.fullmatch(name) or store_for(name) != store:
-                continue
-            try:
-                with directory(state, store, name) as parent:
-                    _, owner, started = association(parent, name)
-            except FileNotFoundError:
-                continue  # Directory removed or first publication still pending.
+        for name, owner, started in entries(state, store):
             if owner == root and started is not None and (winner is None or (started, name) > winner):
                 winner = started, name
     if winner is None:
@@ -221,12 +233,12 @@ def display(path):
 def main(explicit, start, *args):
     identifier, lines, follow = arguments(args)
     automatic = identifier is None
-    root = None
-    if explicit == "1" or automatic:
-        root = worktree(start if explicit == "1" else ".")
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     if not state.is_absolute() or ".." in state.parts:
         fail("invalid state directory")
+    root = None
+    if explicit == "1" or automatic:
+        root = worktree(state, start if explicit == "1" else ".")
     selected_start = None
     if automatic:
         selected_start, identifier = latest(state, root)

@@ -20,7 +20,7 @@
 ## 4. Check the combined change
 
 - [x] 4.1 Follow the design preflight before expensive runs. Run `tests/run.sh tests/cli/{logs,runs,run-registry,progress,graphql-command,unit,exec,groups,help}.bats` and the focused installer cases before broad validation. Record T1–T6 and #46 regression results, including unchanged exit precedence and report behavior.
-- [ ] 4.2 Check the current `.github/workflows/runner-image.yml` test job: ShellCheck, distribution shell syntax, `python3 -m unittest discover -s tests/installer -p '*_test.py'` and equivalent benchmark discovery, full `tests/run.sh`, runner smoke, Linux amd64 search build and both smoke cases, benchmark PHP syntax and Compose rendering. Verify `openspec validate add-execution-logs --type change --strict` and report any missing proof separately.
+- [x] 4.2 Check the current `.github/workflows/runner-image.yml` test job: ShellCheck, distribution shell syntax, `python3 -m unittest discover -s tests/installer -p '*_test.py'` and equivalent benchmark discovery, full `tests/run.sh`, runner smoke, Linux amd64 search build and both smoke cases, benchmark PHP syntax and Compose rendering. Verify `openspec validate add-execution-logs --type change --strict` and report any missing proof separately.
 
 ## Workflow follow-up
 

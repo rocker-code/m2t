@@ -131,6 +131,22 @@ reject() {
   reject 1 --worktree src/app/code logs
 }
 
+@test "a published custom root takes precedence over an enclosing standalone Composer project" {
+  custom=$PWD/custom
+  mkdir -p "$custom/packages/tool"
+  echo '{}' >"$custom/packages/tool/composer.json"
+  execution "$unit" "$PWD" 1767225600125
+  execution "$tool" "$custom" 1767225600123
+  run -0 --separate-stderr "$M2T_BIN" --worktree "$custom" logs
+  [ "$output" = "$tool" ]
+  reject 1 --worktree "$custom" logs "$unit"
+  execution "$tool" "$custom" ''
+  cd "$custom"
+  reject 1 logs
+  run -0 --separate-stderr "$M2T_BIN" --worktree . logs "$tool"
+  [ "$output" = "$tool" ]
+}
+
 @test "null historical run association permits ID access alone" {
   provisional_run "$integration" integration
   R[code]='{"worktree":null}'
