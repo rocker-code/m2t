@@ -88,6 +88,15 @@ Commands:
   doctor    Read-only prerequisites and conservative managed-resource diagnosis.
              Outside Magento, project checks are not applicable; no setup or cleanup.
              V2 ownership conflicts remain unknown/failed; stopped is not automatically corrupt.
+  logs [<id>] [--tail N] [-f|--follow]
+            Read one private output.log locally (Python 3). Default: last 100 lines.
+            Without an ID, select the latest start in this or the selected worktree
+            across test, graphql, unit and exec. Unassociated history needs an ID.
+            Raw, potentially sensitive bytes go to stdout; ID, type, path and
+            automatic worktree selection go to stderr. N >= 0; zero skips old lines.
+            Follow stays on this file until Ctrl+C (130) or access loss.
+            Reader exits: 0 read, 1 unavailable, 64 usage/unknown ID, 65 bad worktree.
+            A partial log or reader exit never establishes the test result.
   runs [--json] [--limit N] [--tag key=value]
             List durable run history (verified state and time).
   runs show <id> [--json]
@@ -125,8 +134,17 @@ Output:  test and graphql retain stages, PHPUnit output and per-test diagnostics
          execution receipt; its success is not a test result.
          The caller receives a bounded result on stderr; errors include stage,
          exit code and an accessible host log path when capture succeeded.
-         No verbose or operational-streaming mode is offered. --junit,
+         Execution commands have no verbose or streaming mode. --junit,
          --timings, literal exec argv and program exit codes remain unchanged.
+
+Private logs: only the separate reader can stream (#46 exception).
+  Operator in another terminal: m2t logs -f
+  Agent after failure:          m2t logs <id> --tail 30
+  Agents: use summaries first. Never follow unless the user explicitly asks
+  you to follow. Running tests or implementing logs does not authorize it.
+  Never fill waits with tail -f, repeated reads, polling or streaming subprocesses.
+  Skip complete success logs. Expand excerpts only for a concrete diagnostic need.
+  Protect unredacted output.
 
 Exit codes:
 EOF
@@ -193,6 +211,9 @@ m2t_main() {
   }
   local command=$1
   shift
+  if [[ $command == logs ]]; then
+    exec python3 -IB "$M2T_HOME/lib/logs.py" "$M2T_WORKTREE_GIVEN" "$M2T_WORKTREE_ARG" "$@" </dev/null
+  fi
   if [[ $command == init ]]; then
     if [[ $# == 1 && ( $1 == -h || $1 == --help ) ]]; then
       m2t_usage

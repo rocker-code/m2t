@@ -511,6 +511,7 @@ m2t_cmd_exec() {
   fi
   m2t_stage_start 'exec project'
   m2t_exec_project "${M2T_WORKTREE_ARG:-$PWD}" "$composer_dir"
+  m2t_output_associate "$M2T_EXEC_PROJECT"
   if [[ $M2T_EXEC_WRITE == 1 ]]; then
     local nested_git
     nested_git=$(find "$M2T_EXEC_PROJECT" -mindepth 2 -name vendor -prune -o -name .git -print -quit) \

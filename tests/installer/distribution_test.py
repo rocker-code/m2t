@@ -367,6 +367,8 @@ sys.exit(2)
                             self.home / 'config/opencode/skills/m2t-integration-tests/SKILL.md'):
             self.assertEqual(destination.read_bytes(), expected_skill)
             self.assertIn(b'm2t exec -- php -v', destination.read_bytes())
+            self.assertIn(b'user explicitly asks you to follow', destination.read_bytes())
+            self.assertIn(b'm2t logs <id> --tail 30', destination.read_bytes())
             self.assertIn(b'e2e status', destination.read_bytes())
             for phrase in (b'withhold both URLs', b'`preview` can accompany an input error',
                            b'preserve busy or ambiguous targets', b'Never use `reset` to switch applications',
@@ -380,8 +382,21 @@ sys.exit(2)
                            b'Never search other checkouts', b'Preserve exit 70'):
                 self.assertIn(phrase, destination.read_bytes())
             for payload in ('lib/e2e.py', 'lib/e2e_inputs.py', 'lib/e2e_runtime.py', 'compose/e2e.yaml',
-                            'lib/project.py', 'templates/env.php.template'):
+                            'lib/project.py', 'lib/logs.py', 'templates/env.php.template'):
                 self.assertTrue((destination.parent / 'scripts' / payload).is_file())
+        state = self.home / '.local/state/m2t'
+        state.mkdir(parents=True, mode=0o700)
+        (state / 'executions').mkdir(mode=0o700)
+        execution = state / 'executions/unit-20260101T000000Z-1234abcd'
+        execution.mkdir(mode=0o700)
+        log = execution / 'output.log'
+        log.write_bytes(b'first\nlast\n')
+        log.chmod(0o600)
+        result = subprocess.run([str(self.cli), 'logs', execution.name, '--tail', '1'],
+                                cwd=working, env=self.env, capture_output=True, timeout=5)
+        self.success(result)
+        self.assertEqual(result.stdout, b'last\n')
+        self.assertIn(str(log).encode(), result.stderr)
         # Filesystem delivery does not prove that a fresh agent discovers or invokes the skill.
         calls = [line for line in self.log.read_text().splitlines() if line.startswith('docker ')]
         self.assertEqual(calls, ['docker info', 'docker compose version',

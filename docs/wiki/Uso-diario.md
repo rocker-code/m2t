@@ -104,15 +104,19 @@ M2T_PHP_MEMORY_LIMIT=6G m2t test 'app/code/Vendor/*/Test/Integration'
 
 Dicas:
 
-- **Prefira execuções focadas.** Consulte o log privado para verificar o reuso da instalação.
+- **Prefira execuções focadas.** Comece pelo resumo. Se houver falha e precisar
+  investigar o reuso, consulte só o trecho relevante com `m2t logs <id> --tail 30`.
+  Não abra logs completos de sucesso nem acompanhe a execução para preencher a espera.
+  [Regras para agentes e exemplos para o operador](https://github.com/rocker-code/m2t/wiki/Comandos).
 - **Edite e rode de novo.** Cada execução testa uma cópia nova da worktree, então arquivos
   editados, criados e apagados sempre entram.
-- **Ctrl-C** interrompe também a execução dentro do container. A próxima começa limpa.
+- **Ctrl-C** no terminal de `m2t logs -f` encerra só o leitor. No terminal do
+  comando de teste, interrompe também a execução dentro do container.
 - **O código de saída** é o do PHPUnit (0, 1 ou 2), ou um dos códigos próprios do m2t (64 a 78)
   quando os testes nem chegaram a rodar.
 
-Consulte o estágio e o log antes de concluir se o PHPUnit chegou a executar; um
-erro de preparação não prova sucesso nem falha dos testes.
+Em falha, consulte o estágio e, se necessário, um trecho do log para verificar
+se o PHPUnit chegou a executar. Um erro de preparação não prova sucesso nem falha dos testes.
 
 ### Lotes de integração / integration batches
 

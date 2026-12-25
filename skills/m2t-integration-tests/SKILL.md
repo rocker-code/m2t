@@ -15,6 +15,25 @@ worktree. Concurrent runs in different worktrees never share mutable databases,
 sandboxes or generated code. Compatible immutable vendor revisions may be shared.
 Suite execution never creates `vendor/`, `generated/` or `install-config-mysql.php` there.
 
+## Private logs: summaries first
+
+**Never start `-f` or `--follow` unless the user explicitly asks you to follow
+the execution.** Permission to run tests or implement this feature does not
+authorize follow. Never fill a wait with `tail -f`, repeated reads, polling
+loops or streaming subprocesses. Wait for completion. Do not routinely open
+complete successful logs.
+
+- **Agent after failure:** `m2t logs <id> --tail 30` with the reported ID.
+  Inspect only the relevant excerpt. Expand it only for a concrete diagnostic
+  need. Protect unredacted output; it may contain secrets or control bytes.
+- **Operator in another terminal:** `m2t logs -f`. Only this separate reader
+  supports streaming. Ctrl+C stops the reader alone.
+
+`m2t logs` reads the last 100 lines locally by default. Without an ID it
+selects the latest start in the current or selected worktree across `test`,
+`graphql`, `unit` and `exec`. Unassociated history requires an ID. Keep the
+producer's exit status: reading a partial log cannot prove a test outcome.
+
 ## Initialize a test project
 
 `unit`, `test` (including groups and resume) and `graphql` need `.m2t/config.json`.
@@ -301,15 +320,15 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
 - The exit code is PHPUnit's (0 pass, 1 failures, 2 errors) when PHPUnit ran, or one of
   m2t's own codes below. A new runner image rebuilds vendor and the GraphQL sandbox
   on the first run after an upgrade; subsequent runs reuse them.
-- Prefer focused runs (a module directory plus `--filter`). Check the private
-  preparation log for installation reuse and any scoped recovery guidance.
+- Prefer focused runs (a module directory plus `--filter`). When diagnosing a
+  preparation failure, check a limited excerpt for reuse or recovery guidance.
 - The first run may pull/build the image, prepare vendor and boot services.
   The caller may see a bounded stage transition, not live preparation or test
   progress. Do not treat silence as a hang, reinstall the skill or reset state
   merely because cold setup is slow. For integration/GraphQL, correlate the
   announced run ID with `m2t runs show <id> --json` and `m2t runs verify <id>`;
-  inspect the indicated private log only for a failure or a concrete unresolved
-  stall. Unit/exec have private execution receipts, not `m2t.run` records.
+  use a limited log excerpt if needed after failure.
+  Unit/exec have private execution receipts, not `m2t.run` records.
 - Edits to the worktree are always picked up: each run tests a fresh snapshot of it.
 - A whole-suite run in one process can need more than the default 4G of PHP memory. If it dies
   with `Allowed memory size ... exhausted`, rerun with `M2T_PHP_MEMORY_LIMIT=6G` (or `-1`), or
@@ -405,7 +424,8 @@ Errors before PHPUnit mean no test passed: retain the actual code, stage and
 accessible absolute host log path (or explicit log-unavailable indication), and
 never call a partial log complete. Codes 64–78 are M2T errors, not proof of a
 test failure or pass; inspect the reported stage to determine whether PHPUnit ran.
-Do not routinely open complete successful logs or request verbose/live output.
+Do not routinely open complete successful logs or request verbose/live output
+from execution commands.
 
 ## Instance housekeeping
 
@@ -538,7 +558,8 @@ relative paths resolve from the original template directory. Receipts live in
 the environment's durable state and verify inputs/dependencies/backing state,
 not container ID. Regenerating transient config is not a database reinstall.
 GraphQL DIRTY/HTTP fixture hygiene remains separate from installed-phase reuse;
-read each invalidation/reuse reason in the private log, not just a READY marker.
+when diagnosing a failure, check the relevant invalidation/reuse reason in a
+limited excerpt. A READY marker alone cannot establish reuse.
 
 ### Search used by persistent test commands
 

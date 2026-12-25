@@ -662,6 +662,7 @@ supervisor_setup() {
   grep -Fx 'native preparation stdout' "$log"
   grep -Fx 'native preparation stderr' "$log"
   grep -Fx 'phase=dependencies' "${log%/*}/result"
+  [ ! -e "${log%/*}/selection" ]
   [ ! -e "$XDG_STATE_HOME/m2t/runs" ]
 }
 

@@ -77,6 +77,25 @@ exec_log() {
   [ ! -e "$XDG_STATE_HOME/m2t/exec-receipts/$token" ]
 }
 
+@test "exec binds a custom non-Git root before Docker, even when preparation fails" {
+  root=$BATS_TEST_TMPDIR/project
+  rm "$root/composer.json"
+  export M2T_EXEC_PROJECT=/ignored M2T_WORKTREE=/ignored
+  stub_docker '
+    for dir in "$XDG_STATE_HOME"/m2t/executions/exec-*; do
+      [[ ! -e $dir/result ]] && /code/bin/m2t --worktree "$BATS_TEST_TMPDIR/project" logs --tail 0 2>"$BATS_TEST_TMPDIR/early"
+    done
+    exit 1'
+  run -78 --separate-stderr "$M2T_BIN" --worktree "$root" exec --composer-dir packages/tool -- php sentinel
+  log=$(exec_log)
+  dir=${log%/*}
+  grep -F "${dir##*/} | exec | $log | worktree $root" "$BATS_TEST_TMPDIR/early"
+  mapfile -d '' -t fields <"$dir/selection"
+  [ "${#fields[@]}" -eq 3 ]
+  [[ ${fields[0]} == "${dir##*/}" && ${fields[1]} == "$root" && ${fields[2]} =~ ^[0-9]{13}$ ]]
+  grep -Fx 'status=78' "$dir/result"
+}
+
 @test "exact php -v uses only the runner with receipt outside a project" {
   export M2T_RUNNER_IMAGE=m2t-exec:stub
   export DOCKER_TOOL_ARGS=$BATS_TEST_TMPDIR/tool-args
@@ -99,10 +118,12 @@ case $1 in
 esac
 exit 1'
   cd "$BATS_TEST_TMPDIR"
+  export M2T_EXEC_PROJECT=$BATS_TEST_TMPDIR/project
   run --separate-stderr "$M2T_BIN" exec -- php -v
   [ "$status" -eq 0 ]
   [[ $output != *'PHP 8.3.0'* && $stderr == *'M2T: passed'* ]]
   log=$(exec_log)
+  [ ! -e "${log%/*}/selection" ]
   grep -Fx 'PHP 8.3.0 (cli)' "$log"
   grep -F 'project, source copy, vendor and coverage skipped' "$log"
   grep -F 'exec image: done' "$log"

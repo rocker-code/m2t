@@ -136,6 +136,25 @@ class AgentGuidanceTest(unittest.TestCase):
             self.assertIn(phrase, self.skill)
         self.assertNotIn('request `--verbose`', self.skill)
 
+    def test_private_log_authorization(self):
+        skill = ' '.join(self.skill.split())
+        for phrase in ('summaries first', 'Never start `-f` or `--follow`',
+                       'user explicitly asks you to follow', 'does not authorize follow',
+                       'Agent after failure:', 'Operator in another terminal:',
+                       'repeated reads', 'polling loops', 'streaming subprocesses',
+                       'only for a concrete diagnostic need', 'Protect unredacted output'):
+            self.assertIn(phrase, skill)
+        for name in ('Comandos.md', 'Agentes.md'):
+            guide = ' '.join((ROOT / 'docs/wiki' / name).read_text().split())
+            for phrase in ('primeiro o resumo', 'pedido explícito do usuário para o agente',
+                           'leituras repetidas', 'polling', 'subprocessos de streaming',
+                           'Diagnóstico pelo agente após falha', 'Operador em outro terminal',
+                           'necessidade concreta de diagnóstico', 'completos após sucesso'):
+                self.assertIn(phrase, guide)
+            for text in (guide, skill):
+                for example in ('`tail -f`', 'm2t logs -f', 'm2t logs <id> --tail 30'):
+                    self.assertIn(example, text)
+
 
 if __name__ == '__main__':
     unittest.main()

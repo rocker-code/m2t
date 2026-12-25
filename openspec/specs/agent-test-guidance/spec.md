@@ -49,11 +49,11 @@ The skill SHALL assign credential discovery, Docker lifecycle and bounded recove
 - **THEN** the agent may use the documented scoped public reset/down for the selected worktree, without deleting a different worker's instance or shared caches
 
 ### Requirement: Preserve test outcomes and access boundaries
-The skill SHALL retain the existing selection, bounded summary/error and private operational-log contract for integration, GraphQL and unit tests, hooks, generic exec, durable run evidence and explicit source/Git access. It SHALL distinguish tests that ran and failed from preparation/diagnostic failures without routinely reading successful logs, suppressing available failure evidence or rewriting exit codes. It SHALL NOT instruct a verbose or live-streaming operational mode.
+The skill SHALL retain the existing selection, bounded summary/error and private operational-log contract for integration, GraphQL and unit tests, hooks, generic exec, durable run evidence and explicit source/Git access. It SHALL distinguish tests that ran and failed from preparation/diagnostic failures without routinely reading successful logs, suppressing available failure evidence or rewriting exit codes. It SHALL NOT instruct a verbose or streaming mode on execution commands.
 
 #### Scenario: PHPUnit fails
 - **WHEN** a selected test runs and fails
-- **THEN** the agent preserves the original status and requested JUnit, inspects the failure's accessible private log as needed, and does not reinterpret the summary as proof of success or demand raw PHPUnit output on the caller stream
+- **THEN** the agent preserves the original status and requested JUnit, inspects only a relevant limited excerpt as needed, and does not reinterpret the summary as proof of success or demand raw PHPUnit output on the caller stream
 
 #### Scenario: Environment fails before PHPUnit
 - **WHEN** m2t reports a prerequisite, service or selection error before tests execute
@@ -148,3 +148,15 @@ The distributed skill SHALL direct operators to the documented `m2t.run` install
 #### Scenario: Dependency error after installation
 - **WHEN** a vendor-dependent operation reports missing Composer credentials
 - **THEN** the skill directs the operator to configure the fixed HOME prerequisite and preserves the reported status and private log boundary without requesting a distribution token or inspecting credentials
+
+### Requirement: Explicit authorization for continuous reading
+The distributed skill, CLI help and public command documentation SHALL prominently distinguish operator follow in another terminal from agent diagnosis. They MUST direct agents to use summaries first and prohibit autonomous follow, including `tail -f`, repeated reads, polling loops and streaming subprocesses. Only an explicit user request for the agent to perform follow authorizes `m2t logs -f` or `--follow`.
+
+#### Scenario: Waiting or implementing
+- **WHEN** a run is quiet or a user asks an agent to build the feature or run tests
+- **THEN** guidance forbids filling the wait with continuous output or treating feature or test authorization as consent to follow
+
+#### Scenario: Separate examples
+- **WHEN** a reader consults help, documentation or the installed skill
+- **THEN** operator follow is clearly labelled separately from a bounded agent example such as `m2t logs <id> --tail 30` after failure
+- **AND** agents expand excerpts only for a concrete diagnostic need, avoid complete success logs and protect unredacted content from disclosure

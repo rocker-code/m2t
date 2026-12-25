@@ -6,7 +6,7 @@ Provides a bounded, truthful command result while retaining the full operational
 ## Requirements
 
 ### Requirement: Bounded operational result for execution commands
-`m2t test`, `graphql`, `unit` and `exec` SHALL return only bounded operational summaries or errors, not raw program output, per-test lines, repeating heartbeats or mandatory ANSI; no verbose or optional operational-streaming mode SHALL be offered.
+`m2t test`, `graphql`, `unit` and `exec` SHALL return only bounded operational summaries or errors, without raw program output, per-test lines, repeating heartbeats or mandatory ANSI. They SHALL NOT offer a verbose or streaming mode or start a reader automatically. The sole exception to #46's streaming prohibition SHALL be explicit follow in the separate `m2t logs` command.
 
 #### Scenario: Four successful invocations
 - **WHEN** any of the four commands completes successfully while its preparation or program generates extensive output
@@ -19,6 +19,10 @@ Provides a bounded, truthful command result while retaining the full operational
 #### Scenario: Slow stage
 - **WHEN** preparation takes a long time
 - **THEN** the caller may receive a bounded short stage transition or warning without recurring heartbeat or per-test output
+
+#### Scenario: Separate reader
+- **WHEN** an operator follows a private log in another terminal
+- **THEN** only the reader returns the requested bytes; the producer retains its bounded stderr, actual status, log availability, reports and cleanup behavior
 
 ### Requirement: Persistent complete operational evidence
 The four commands SHALL capture operational stdout and stderr in a private host log from the earliest capturable execution stage through catchable finalization, independent of temporary containers, and SHALL disclose whether the log is complete, partial or unavailable.

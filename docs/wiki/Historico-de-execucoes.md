@@ -6,8 +6,15 @@ por teste ficam somente no log privado. Em falha, o resumo informa fase,
 código e caminho absoluto do log quando disponível. Não existe modo verboso.
 `unit` e `exec` mantêm logs e recibos privados separados em
 `$XDG_STATE_HOME/m2t/executions/<id>/`, fora de `m2t runs`; não são registros
-`m2t.run` e não aparecem em `runs show`/`runs export`. Consulte esses logs
-sob demanda em caso de erro, não automaticamente após cada sucesso.
+`m2t.run` e não aparecem em `runs show`/`runs export`. Antes da preparação,
+o arquivo privado `selection` associa o ID à raiz física do projeto e ao
+instante inicial, quando disponível. O recibo `result` continua separado.
+`m2t logs` consulta `output.log` nos dois diretórios. Use o ID para históricos
+sem associação ou início confiável e para `exec -- php -v` sem projeto. A
+preparação de dependências de lotes não participa da seleção.
+Após uma falha, consulte só o trecho necessário; não abra o log completo
+automaticamente após sucesso. Veja [Comandos](https://github.com/rocker-code/m2t/wiki/Comandos) para os exemplos.
+
 **Contrato para consumidores (#39 e repositórios dependentes):** não analise
 stdout/stderr operacional como progresso ou resultado de testes. Use o resumo
 `M2T:`, `m2t runs show <id> --json` para dados estruturados, `runs verify` para
