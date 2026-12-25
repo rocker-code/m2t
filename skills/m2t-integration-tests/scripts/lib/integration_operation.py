@@ -37,6 +37,10 @@ class ReadinessError(RuntimeError):
     """Explicit PHP/helper capability proof failed, distinct from busy."""
 
 
+class LivenessProbeError(BlockingIOError):
+    """Keep legacy callers blocked while distinguishing a failed probe from activity."""
+
+
 class TerminalReceiptError(ValueError):
     """Missing/invalid terminal authority, never interchangeable with success."""
 
@@ -53,8 +57,8 @@ def readiness(container):
         raise ReadinessError("runner PHP/helper readiness unavailable or timed out") from error
 
 
-def runtime(expected, container, image, allow_stopped=False):
-    found = json.loads(shared.docker("inspect", "--type", "container", container))[0]
+def runtime(expected, container, image, allow_stopped=False, *, docker=None):
+    found = json.loads((docker or shared.docker)("inspect", "--type", "container", container))[0]
     labels = found["Config"].get("Labels", {})
     state = found["State"]
     wanted = {
@@ -94,23 +98,30 @@ def runtime(expected, container, image, allow_stopped=False):
         probe = subprocess.run(["docker", "exec", container, "php", "-r", QUIET],
                                capture_output=True, check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise BlockingIOError("integration operation liveness unverifiable") from error
-    if probe.returncode:
+        raise LivenessProbeError("integration operation liveness unverifiable") from error
+    if probe.returncode == 73:
         raise BlockingIOError("integration operation runtime active or liveness ambiguous")
+    if probe.returncode:
+        raise LivenessProbeError("integration operation liveness probe failed")
 
 
-def selected_runtime(expected, image=None, allow_missing=False):
-    ids = shared.docker("ps", "-aq", "--no-trunc", "--filter",
-                        "label=m2t.environment=" + expected["digest"],
-                        "--filter", "label=com.docker.compose.service=runner").splitlines()
+def runner_ids(expected, docker):
+    ids = docker("ps", "-aq", "--no-trunc", "--filter",
+                 "label=m2t.environment=" + expected["digest"],
+                 "--filter", "label=com.docker.compose.service=runner").splitlines()
     # A same-name or project-owned runner with conflicting labels is not absent.
     project = expected["name"]
     ids = set(ids)
-    ids.update(shared.docker("ps", "-aq", "--no-trunc", "--filter",
-                             "name=^/" + project + "-runner-1$").splitlines())
-    ids.update(shared.docker("ps", "-aq", "--no-trunc", "--filter",
-                             "label=com.docker.compose.project=" + project,
-                             "--filter", "label=com.docker.compose.service=runner").splitlines())
+    ids.update(docker("ps", "-aq", "--no-trunc", "--filter",
+                      "name=^/" + project + "-runner-1$").splitlines())
+    ids.update(docker("ps", "-aq", "--no-trunc", "--filter",
+                      "label=com.docker.compose.project=" + project,
+                      "--filter", "label=com.docker.compose.service=runner").splitlines())
+    return ids
+
+
+def selected_runtime(expected, image=None, allow_missing=False):
+    ids = runner_ids(expected, shared.docker)
     if not ids and allow_missing:
         return None
     if len(ids) != 1:

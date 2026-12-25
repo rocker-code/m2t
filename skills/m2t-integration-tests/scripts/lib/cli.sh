@@ -103,6 +103,11 @@ Commands:
   runs export <id> <dest-dir> [--include-reports] [--include-logs]
   runs verify <id|dir>
   runs fingerprint [--json] [--run <id>]
+  gc selected [--remove-exec <exec-id>] [--stop-search <run-id>] (--dry-run|--yes) [--json]
+            Give at least one distinct target from this project (options repeat).
+            Remove inactive disposable project helpers or gracefully stop only the
+            latest idle standalone integration search. Next test resumes it.
+            Results in request order. Busy only: 73; unsafe or failed: 78.
   gc [--idle <duration>] | gc --runs-older-than <duration>
             Remove instances whose worktree is gone (with --idle, also instances with no
              run in that period, e.g. 30m, 12h, 2d), then unused vendor caches.
@@ -213,6 +218,10 @@ m2t_main() {
   shift
   if [[ $command == logs ]]; then
     exec python3 -IB "$M2T_HOME/lib/logs.py" "$M2T_WORKTREE_GIVEN" "$M2T_WORKTREE_ARG" "$@" </dev/null
+  fi
+  if [[ $command == gc && ${1:-} == selected ]]; then
+    shift
+    exec python3 -IB "$M2T_HOME/lib/lifecycle_gc.py" selected "$M2T_WORKTREE_GIVEN" "$M2T_WORKTREE_ARG" "$@" </dev/null
   fi
   if [[ $command == init ]]; then
     if [[ $# == 1 && ( $1 == -h || $1 == --help ) ]]; then

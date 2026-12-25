@@ -24,20 +24,27 @@ def preview_locks(state, worktree, scope, job):
              scope is None or (value["identity"]["scope"] == scope and value["identity"]["job"] == job)]
     paths = [state / "locks" / ("v2-admission-" + catalog["selected"]["worktree_id"] + ".lock")]
     paths += [state / "locks" / (name + ".lock") for name in sorted(names)]
+    with existing_locks(paths, required=bool(names)):
+        yield
+
+
+@contextmanager
+def existing_locks(paths, *, required=True):
     fds = []
     try:
         for path in paths:
             if not path.exists() and not path.is_symlink():
-                if names:
+                if required:
                     raise BlockingIOError("environment lock provenance missing")
                 continue
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             fds.append(fd)
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_nlink != 1 or info.st_mode & 0o002):
                 raise ValueError("lifecycle lock ownership mismatch")
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+        yield fds
     finally:
         for fd in reversed(fds):
             os.close(fd)

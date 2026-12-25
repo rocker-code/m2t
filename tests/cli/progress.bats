@@ -170,7 +170,7 @@ m2t_instance_exists() { return 1; }
 m2t_application_idle() { :; }
 m2t_search_service() {
   case $1 in
-    preflight) : ;;
+    preflight|invalidate) : ;;
     prepare) printf 'fixture-search:dev\t128m\n' ;;
     *) return 64 ;;
   esac

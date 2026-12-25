@@ -21,6 +21,7 @@ import database_operation as operation
 import database_provision as db
 import environment
 import integration_operation as integration
+from logs import MAX_METADATA, open_private, unique_object
 import runtime_environment
 import shared_database as shared
 
@@ -42,6 +43,22 @@ def client_labels(record):
             "m2t.infrastructure": record["infrastructure"]}
 
 
+def read_invocation(path, limit):
+    # Validate the opened descriptor without waiting for a FIFO writer under lock.
+    with open_private(None, path) as stream:
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("oversized SQL invocation record")
+    return data.decode()
+
+
+def read_cid(path):
+    cid = read_invocation(path, 65).removesuffix("\n")
+    if not re.fullmatch(r"[a-f0-9]{64}", cid):
+        raise ValueError("SQL invocation immutable ID invalid")
+    return cid
+
+
 def assert_clients_quiet(path, expected, docker=None):
     """Read-only orphan admission; locks alone cannot attest Docker workload loss."""
     docker = shared.docker if docker is None else docker
@@ -56,8 +73,11 @@ def assert_clients_quiet(path, expected, docker=None):
     info = base.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("SQL invocation directory unverifiable")
-    for receipt in sorted(base.glob("*.json")):
-        record = json.loads(db.read_private(receipt))
+    files = set(base.iterdir())
+    if any(p.with_suffix(".json") not in files for p in files if p.name.endswith(".cid")):
+        raise ValueError("SQL invocation receipt missing")
+    for receipt in sorted(p for p in files if p.name.endswith(".json")):
+        record = json.loads(read_invocation(receipt, MAX_METADATA), object_pairs_hook=unique_object)
         token = record.get("token", "")
         if (not re.fullmatch(r"[a-f0-9]{64}", token) or receipt.name != token + ".json"
                 or record.get("version") != 1 or record.get("environment") != expected
@@ -67,13 +87,11 @@ def assert_clients_quiet(path, expected, docker=None):
                 or record.get("name") != "m2t-shared-" + record["infrastructure"][:24] + "-sql-" + token[:16]):
             raise ValueError("SQL invocation identity conflicts")
         cidfile = base / (token + ".cid")
-        if not cidfile.exists() and not cidfile.is_symlink():
+        if cidfile not in files:
             # A lost host in the create/CID gap cannot prove that Docker will
             # never finish a pending launch. Never guess success or replay SQL.
             raise BlockingIOError("SQL launch completion is unverifiable")
-        cid = db.read_private(cidfile).strip()
-        if not re.fullmatch(r"[a-f0-9]{64}", cid):
-            raise ValueError("SQL invocation immutable ID invalid")
+        cid = read_cid(cidfile)
         if docker("ps", "-aq", "--no-trunc", "--filter", "id=" + cid):
             raise BlockingIOError("recorded SQL client still exists")
         # An absent immutable CID cannot be restarted later. Keep the original
@@ -163,8 +181,8 @@ def remove_client(record, cidfile):
         if ids:
             raise ValueError("SQL launch lacks immutable CID; preserve client")
         return
-    cid = db.read_private(cidfile).strip()
-    if not re.fullmatch(r"[a-f0-9]{64}", cid) or any(value != cid for value in ids):
+    cid = read_cid(cidfile)
+    if any(value != cid for value in ids):
         raise ValueError("SQL client immutable identity changed")
     for container in ids:
         found = json.loads(shared.docker("inspect", container))[0]

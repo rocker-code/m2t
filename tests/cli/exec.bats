@@ -124,6 +124,8 @@ exit 1'
   [[ $output != *'PHP 8.3.0'* && $stderr == *'M2T: passed'* ]]
   log=$(exec_log)
   [ ! -e "${log%/*}/selection" ]
+  grep -Fx preflight "${log%/*}/helper"
+  [ ! -e "${log%/*}/helper.cid" ]
   grep -Fx 'PHP 8.3.0 (cli)' "$log"
   grep -F 'project, source copy, vendor and coverage skipped' "$log"
   grep -F 'exec image: done' "$log"
@@ -275,7 +277,8 @@ exit 1'
   stub_docker '
 case $1 in
   version|rm) exit 0 ;;
-  image) [[ " $* " == *" -f {{.Id}} "* ]] && echo sha256:stub; exit 0 ;;
+  image) [[ " $* " == *" -f {{.Id}} "* ]] && printf "sha256:%064d\n" 7; exit 0 ;;
+  info) [[ ${NO_SERVER_ID:-0} == 0 ]] || exit 1; echo daemon; exit 0 ;;
   volume)
     case $2 in
       create)
@@ -323,6 +326,7 @@ case $1 in
         next=$((i+1))
         if [[ ${MALFORMED_CID:-0} == 1 ]]; then printf 'bad\n' >"${!next}"
         else printf "%064d\n" 2 >"${!next}"; fi
+        if [[ ${INTERRUPT_TOOL:-0} == 1 ]]; then kill -TERM "$PPID"; exit 143; fi
       fi
     done
     printf "<%s>\n" "$@" >"$DOCKER_ARGS"
@@ -337,6 +341,7 @@ exit 1'
     printf 'stdout=%s\nstderr=%s\n' "$output" "$stderr"; false;
   }
   grep -Fx tool-output "$(exec_log)"
+  grep -Fx persistent "$(dirname "$(exec_log)")/helper"
   grep -F 'exec tool: failed' "$(exec_log)"
   grep -F 'exec cleanup: done' "$(exec_log)"
   grep -Fx '<a;$(echo injected) "two words">' "$DOCKER_ARGS"
@@ -353,9 +358,23 @@ exit 1'
   export TOOL_COLLISION=1
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 125 ]
+  dir=$(dirname "$(exec_log)")
+  grep -Fx exec-tool "$dir/helper"
+  [ ! -e "$dir/helper.cid" ]
   grep -F 'cidfile absent or unverified' "$(exec_log)"
   ! grep -q '^rm -f ' "$DOCKER_LOG"
   unset TOOL_COLLISION
+  export NO_SERVER_ID=1
+  run -19 --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
+  [ ! -e "$(dirname "$(exec_log)")/helper" ]
+  grep -F '/exec.cid>' "$DOCKER_ARGS"
+  unset NO_SERVER_ID
+  export INTERRUPT_TOOL=1
+  run -130 --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
+  dir=$(dirname "$(exec_log)")
+  grep -Fx 'status=130' "$dir/result"
+  grep -Fx "$(printf '%064d' 2)" "$dir/helper.cid"
+  unset INTERRUPT_TOOL
   export MALFORMED_CID=1
   run --separate-stderr "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/project" exec --write -- php -v
   [ "$status" -eq 19 ]

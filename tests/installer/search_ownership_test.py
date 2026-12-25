@@ -101,6 +101,48 @@ class SearchOwnershipTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'legacy or differs'):
                 ownership.observe(EXPECTED, {'reference': reference, 'image_id': IMAGE}, {})
 
+    def test_missing_endpoint_requires_same_exited_integration_service_and_network(self):
+        expected = dict(EXPECTED, identity=dict(EXPECTED['identity'], scope='integration'))
+        network = {'Id': '8' * 64, 'Containers': {}}
+        name = PROJECT + '_default'
+        endpoint = {'NetworkID': '', 'EndpointID': ''}
+        container = {'Id': CID, 'State': {'Status': 'exited', 'Running': False},
+                     'HostConfig': {'NetworkMode': name}, 'NetworkSettings': {'Networks': {name: endpoint}}}
+        original = {'container_id': CID, 'network_id': network['Id']}
+        with mock.patch.object(ownership, 'private_network', return_value=network):
+            self.assertEqual(ownership.verify_network(expected, container, original=original), network['Id'])
+            for owner, proof in ((EXPECTED, original), (expected, None), (expected, dict(original, network_id='x')),
+                                 (expected, dict(original, container_id='x'))):
+                with self.assertRaises(ValueError):
+                    ownership.verify_network(owner, container, original=proof)
+            endpoint['NetworkID'] = 'different'
+            with self.assertRaises(ValueError):
+                ownership.verify_network(expected, container, original=original)
+            endpoint['NetworkID'] = network['Id']
+            container['State'] = {'Status': 'running', 'Running': True}
+            with self.assertRaises(ValueError):
+                ownership.verify_network(expected, container, original=original)
+
+    def test_same_name_recreated_backing_blocks_resume(self):
+        expected = dict(EXPECTED, identity=dict(EXPECTED['identity'], scope='integration'))
+        desired = {'reference': 'local:minimum', 'image_id': IMAGE, 'heap': '128m'}
+        original = {'container_id': CID, 'network_id': '8' * 64,
+                    'backing_identity': ownership.digest(self.volume)}
+        container = {
+            'Id': CID, 'Name': f'/{PROJECT}-search-1', 'Image': IMAGE, 'Mounts': [self.mount],
+            'Config': {'Labels': {**ownership.labels_for(expected), 'com.docker.compose.service': 'search'},
+                       'Image': desired['reference'], 'Env': ['OPENSEARCH_JAVA_OPTS=' + ownership.jvm_options('128m')]},
+            'State': {'Status': 'exited', 'Running': False}, 'HostConfig': {'NanoCpus': 2_000_000_000},
+        }
+        with mock.patch.object(ownership, 'candidates', return_value=CID), \
+                mock.patch.object(ownership, 'inspect', return_value=container), \
+                mock.patch.object(ownership, 'verify_network', return_value=original['network_id']), \
+                mock.patch.object(ownership, 'volume_backing', return_value=self.volume):
+            ownership.observe(expected, desired, {'Config': {}}, original=original)
+            self.volume['CreatedAt'] = 'later'
+            with self.assertRaisesRegex(ValueError, 'identity changed'):
+                ownership.observe(expected, desired, {'Config': {}}, original=original)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -2,6 +2,7 @@
 
 import json
 
+from environment import digest
 from search_runtime import docker, jvm_options
 
 DATA = '/usr/share/opensearch/data'
@@ -47,7 +48,7 @@ def candidates(project):
     return next(iter(selected), None)
 
 
-def private_network(expected, search_id=None):
+def private_network(expected, search_id=None, *, runner=None):
     project = expected['name']
     name = project + '_default'
     listed = docker('network', 'ls', '--no-trunc', '--format', '{{.ID}} {{.Name}}',
@@ -65,6 +66,7 @@ def private_network(expected, search_id=None):
             or network.get('Internal') is not (expected['identity']['scope'] in ('graphql', 'e2e'))
             or network.get('Ingress') or network.get('Options')):
         raise ValueError('search network identity or driver is incompatible')
+    peers = {}
     for peer, endpoint in (network.get('Containers') or {}).items():
         if peer == search_id:
             continue
@@ -72,16 +74,19 @@ def private_network(expected, search_id=None):
         other_labels = other['Config'].get('Labels') or {}
         verify_labels(other_labels, wanted)
         service = other_labels.get('com.docker.compose.service')
+        peers[service] = peer
         attached = other['NetworkSettings']['Networks'].get(name) or {}
         if (other['Id'] != peer or service not in SERVICES[expected['identity']['scope']] - {'search'}
                 or other.get('Name') != f'/{project}-{service}-1'
                 or attached.get('NetworkID') != identifier or not endpoint.get('EndpointID')
                 or attached.get('EndpointID') != endpoint['EndpointID']):
             raise ValueError('search network has an unexpected peer')
+    if runner and (peers.get('runner') != runner or set(peers) != {'runner', 'amqp'}):
+        raise ValueError('missing dedicated integration peers')
     return network
 
 
-def verify_network(expected, container):
+def verify_network(expected, container, *, original=None, runner=None):
     identifier = container['Id']
     host = container['HostConfig']
     settings = container['NetworkSettings']
@@ -91,10 +96,15 @@ def verify_network(expected, container):
             or any((settings.get('Ports') or {}).values()) or host.get('NetworkMode') != name
             or set(networks) != {name} or host.get('Links')):
         raise ValueError('search is attached outside its private network or publishes a host port')
-    network = private_network(expected, identifier)
+    network = private_network(expected, identifier, runner=runner)
     endpoint = networks[name]
     # A never-started Compose container has a declared network but no endpoint.
     pending_endpoint = container['State'].get('Status') == 'created' and not endpoint.get('NetworkID')
+    if (original and expected['identity']['scope'] == 'integration'
+            and container['State'].get('Status') == 'exited' and container['State']['Running'] is False
+            and original['container_id'] == identifier and original['network_id'] == network['Id']
+            and not endpoint.get('EndpointID') and identifier not in (network.get('Containers') or {})):
+        pending_endpoint = not endpoint.get('NetworkID')
     if not pending_endpoint and endpoint.get('NetworkID') != network['Id']:
         raise ValueError('search network identity or driver is incompatible')
     attached = network.get('Containers') or {}
@@ -127,7 +137,7 @@ def volume_backing(expected, wanted, identifier, mounts):
     return volume
 
 
-def observe(expected, desired, image, *, ready=False):
+def observe(expected, desired, image, *, ready=False, original=None, runner=None):
     project = expected['name']
     identifier = candidates(project)
     if identifier is None:
@@ -156,8 +166,12 @@ def observe(expected, desired, image, *, ready=False):
         raise BlockingIOError('search process state is ambiguous')
     if ready and (not state['Running'] or state.get('Health', {}).get('Status') != 'healthy'):
         raise ValueError('search did not pass its Compose healthcheck')
-    return {
+    observation = {
         'container_id': identifier,
-        'network_id': verify_network(expected, container),
+        'network_id': verify_network(expected, container, original=original, runner=runner),
         'backing': volume_backing(expected, wanted, identifier, container['Mounts']),
     }
+    if original and (original['container_id'] != identifier or original['network_id'] != observation['network_id']
+                     or original['backing_identity'] != digest(observation['backing'])):
+        raise ValueError('integration search identity changed')
+    return observation

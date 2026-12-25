@@ -17,7 +17,42 @@ m2t [--worktree <caminho>] <comando> [opções]
 | `reset [--no-wait]` | Descarta o banco de integração, o sandbox, o código gerado e os módulos de teste. A próxima execução instala do zero. |
 | `status` | Lista todas as instâncias: estado (`running`, `stopped`, `busy`), última execução, chave do vendor, worktree e `orphaned` quando a worktree sumiu. |
 | `gc [--idle <duração>]` | Remove instâncias órfãs; com `--idle` (`30m`, `12h`, `2d`), também as sem execução no período. Depois remove caches de vendor sem uso e informa o espaço liberado. |
+| `gc selected` | Avalia somente os IDs indicados, com prévia ou confirmação explícita. |
 | `help`, `--help` | Ajuda, com a tabela de códigos de saída. |
+
+### Limpeza seletiva depois da entrega
+
+Use a raiz original e os IDs dos resumos. Repita as opções para alvos distintos;
+omita a opção de busca se não houver pedido de liberar memória.
+
+```sh
+m2t --worktree "$projeto" gc selected --remove-exec "$exec_id" --stop-search "$run_id" --dry-run --json
+m2t --worktree "$projeto" gc selected --remove-exec "$exec_id" --stop-search "$run_id" --yes --json
+```
+
+`--remove-exec` aceita um `exec-…` de helper descartável do projeto (`--write`,
+`--git` ou terminal). Normalmente ele já saiu e foi removido. Só um resíduo
+inativo com identidade comprovada pode ser removido. Execução persistente,
+`php -v` sem projeto, `unit` e registros antigos não dão essa autorização.
+
+`--stop-search` aceita o `run-…` do último `test` individual bem-sucedido para
+parar graciosamente o OpenSearch Minimum dedicado à integração. A admissão de
+outro teste ou lote invalida o pedido, mesmo que a preparação falhe. O próximo
+`test` compatível retoma o mesmo serviço, verifica rede, dados e saúde antes
+do uso e mantém a instalação reutilizável. Em caso de divergência, preserve o
+ambiente e diagnostique. Use uma versão compatível para retomar após downgrade.
+O runner, banco, volumes, vendor, evidências, serviços compartilhados, GraphQL
+e E2E ficam fora da limpeza.
+
+Escolha exatamente um modo. A prévia não grava estado. A confirmação repete as
+verificações sob lock. `--json` devolve `mode` (`preview` ou `apply`) e
+`results` em ordem, com `id`, `action`, `status` e `reason`. A prévia indica
+`would_remove` ou `would_stop`; a confirmação, `removed` ou `stopped`. `absent`
+e `already_stopped` são repetições seguras. Preserve os resultados `preserved`
+e `failed` para diagnóstico e nova tentativa com os mesmos IDs. Uma falha não
+desfaz outro sucesso. Sem `--json`, cada linha traz a mesma decisão.
+
+### Opções
 
 | Opção | Comandos | Efeito |
 | --- | --- | --- |

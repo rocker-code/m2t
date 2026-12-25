@@ -45,6 +45,19 @@ hold_environment() {
   [ "${#M2T_ENVIRONMENT_LOCK_FDS[@]}" -eq 0 ]
 }
 
+@test "selected requires existing lifetime and update locks and never waits on admission" {
+  hold_environment integration "$wt"
+  id=run-20261225T120000Z-1234abcd
+  dir=$XDG_STATE_HOME/m2t/runs/$id
+  (umask 077; mkdir -p "$dir"; touch "$dir/lock")
+  run -78 "$M2T_BIN" --worktree "$wt" gc selected --stop-search "$id" --yes
+  [ ! -e "$dir/update.lock" ]
+  (umask 077; touch "$dir/update.lock")
+  run -73 "$M2T_BIN" --worktree "$wt" gc selected --stop-search "$id" --yes
+  [[ $output == *'preserved busy' ]]
+  flock -n "$dir/lock" -c true
+}
+
 @test "different worktrees and independent scopes execute concurrently" {
   hold_environment integration "$wt"
   m2t_lock_environment graphql "$wt" '' 1

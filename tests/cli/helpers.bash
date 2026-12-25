@@ -140,7 +140,7 @@ stub_search_coordinator() {
   m2t_application_idle() { :; }
   m2t_search_service() {
     case $1 in
-      preflight|start) : ;;
+      preflight|invalidate|start) : ;;
       prepare) printf 'fixture-search:dev\t%s\n' "${M2T_SEARCH_HEAP:-128m}" ;;
       identity|check)
         printf '{"heap":"%s","cpus":2,"image_id":"%s"}\n' \

@@ -119,6 +119,9 @@ def collect_legacy(state, instance, worktree):
 
 
 def main():
+    if sys.argv[1:2] == ["selected"]:
+        import selected_cleanup
+        return selected_cleanup.main(source_selection, *sys.argv[2:])
     parser = argparse.ArgumentParser()
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--idle", type=int)
