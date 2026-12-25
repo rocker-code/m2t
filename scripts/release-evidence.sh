@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Workflow artifacts can be downloaded by repository readers. Keep the private
-# reports sealed, and expose only the candidate bytes to downstream jobs.
+# reports sealed. Only the approved publication job needs the OCI layouts.
 set -euo pipefail
 umask 077
 
@@ -35,9 +35,17 @@ seal() {
 
 case ${1:-} in
     seal-release)
-        seal release-evidence "$package" pair.json search.spdx.json search.provenance.json ;;
+        seal release-evidence "$package" pair.json {runner,search}.spdx.json \
+            {runner,search}.provenance.json {runner,search}-scan.json ;;
+    seal-images)
+        tar -C release-images -cf - -- runner search |
+            crypt --symmetric --cipher-algo AES256 --compress-algo none --output release-images.tar.gpg ;;
+    images)
+        crypt --output "$private/images.tar" --decrypt secure-input/release-images.tar.gpg
+        mkdir release-images
+        tar -C release-images -xf "$private/images.tar" -- runner search ;;
     seal-consumer)
-        seal consumer-evidence proof.json phases.tsv runner-scan.json search-scan.json ;;
+        seal consumer-evidence proof.json phases.tsv ;;
     candidate)
         # Finish decryption and authentication before consuming any plaintext.
         crypt --output "$private/evidence.tar.gz" --decrypt secure-input/release-evidence.tar.gz.gpg

@@ -163,8 +163,8 @@ runner e de `ghcr.io/rocker-code/m2t-opensearch`. Se faltar o digest emparelhado
 ou a receita não corresponder, o instalador mantém a versão ativa. O pacote e a
 imagem de busca são validados sem iniciar um nó durante a instalação.
 
-Em uma release com esse suporte, o workflow publica primeiro as coordenadas
-imutáveis. Um consumidor isolado e somente leitura instala a revisão exata
+Após a revisão de composição, o workflow publica as coordenadas imutáveis.
+Um consumidor isolado e somente leitura instala a revisão exata
 pelo instalador oficial, executa o teste de busca com o CLI instalado e
 confere o digest da imagem em execução. Só então o workflow atualiza os aliases
 do runner. Se o smoke falhar, os aliases anteriores permanecem disponíveis
@@ -180,43 +180,51 @@ imutáveis conflitantes. A imagem de busca não tem alias `latest`.
    pendentes. O workflow verifica esse pré-requisito antes de publicar imagens.
    O consumidor público não usa esse segredo.
    Somente um push de tag de versão autorizado em `rocker-code/m2t` inicia
-   a publicação das imagens imutáveis. O job `publish` gera o arquivo a
+   a preparação. Com acesso de leitura ao GHCR, `prepare` gera os layouts
+   OCI locais ou copia imagens imutáveis existentes por digest com Skopeo.
+   Confere as camadas, a proveniência e o SBOM, gera os relatórios de licença
+   e vulnerabilidade para os dois IDs de imagem e monta o pacote a
    partir da árvore da tag, com os modos do Git. `scripts/distribution.py`
    contém o inventário v1; ao revisá-lo regenere as duas entradas com
    `python3 scripts/render-bootstrap.py` e teste a seleção das versões suportadas.
 2. Leitores do repositório podem baixar artefatos de Actions. Os jobs de tag
-   cifram os arquivos internos com GnuPG antes do upload. `prove-consumer`
-   baixa o artefato por ID, recupera só o pacote, valida o SHA-256 recebido do
-   produtor e instala o candidato com acesso de leitura. Confira o teste
-   GraphQL, JUnit, registro verificado, digest em execução e os dois relatórios
-   de licença e segurança. Mantenha `release-evidence/` e `consumer-evidence/`
-   privados. Para revisar os dois arquivos `.tar.gz.gpg` baixados dos artefatos
-   da mesma execução, use um diretório privado descartável e informe a senha
-   pelo prompt do GnuPG. Confira a lista antes de extrair os arquivos:
+   cifram os arquivos internos com GnuPG antes do upload. Sem aprovação,
+   `publish` para antes do login de escrita. Baixe os artefatos `release-pair`
+   e `release-images` da mesma tentativa de `prepare`. Em um diretório privado
+   descartável, informe a senha pelo prompt do GnuPG e confira a lista antes
+   de extrair os arquivos:
 
    ```sh
    umask 077
    gpg --output release.tar.gz --decrypt release-evidence.tar.gz.gpg
-   gpg --output consumer.tar.gz --decrypt consumer-evidence.tar.gz.gpg
+   gpg --output images.tar --decrypt release-images.tar.gpg
    tar -tzf release.tar.gz
-   tar -tzf consumer.tar.gz
+   tar -tf images.tar
    ```
 
-   Não copie a fixture nem os relatórios para a release. Restrinja também
-   o acesso aos registros locais e descarte os arquivos decifrados após a revisão.
-3. Conclua a revisão do inventário acima. Somente depois de resolver os
+3. Confira o pacote, os layouts `runner/` e `search/`, os dois relatórios
+   e as obrigações do inventário acima. Somente depois de resolver os
    bloqueios, o responsável autorizado registra na variável de repositório
    `M2T_COMPOSITION_REVIEW` o `review_id` de `pair.json`, vinculado à revisão,
-   aos dois digests e ao SHA-256. Sem esse valor `promote` falha. Reexecute
-   o job de promoção para o mesmo candidato após a revisão. Uma mudança
-   de identidade exige nova prova e revisão. Aliases mais novos impedem regressão.
-4. O artefato `operator-handoff-<run>-<tentativa>` contém exclusivamente os
+   ao SHA-256 do pacote, ao índice do runner, ao índice da busca e ao manifesto
+   Linux amd64 de busca. Reexecute **apenas `publish` e seus dependentes**.
+   O job recupera os arquivos por ID, verifica os digests e as tags e envia
+   as imagens revisadas sem recompilá-las. Se os artefatos expirarem, refaça
+   a preparação e a revisão antes de publicar.
+4. `prove-consumer` recupera só o pacote, valida seu SHA-256 e instala o
+   candidato com acesso de leitura. Confira o teste GraphQL, JUnit, registro
+   verificado e digest em execução. Para inspecionar a prova use
+   `gpg --output consumer.tar.gz --decrypt consumer-evidence.tar.gz.gpg`.
+   Não copie a fixture nem os relatórios para a release. Descarte os arquivos
+   decifrados após a revisão. `promote` exige a prova, os scans e a mesma
+   aprovação. Aliases mais novos impedem regressão.
+5. O artefato `operator-handoff-<run>-<tentativa>` contém exclusivamente os
    dois arquivos descritos no formato v1. A publicação no GitHub Releases
    depende de autorização separada. Confira tag, commit e digests da API e
    designe como **Latest** somente uma release estável aprovada. Marque
    pré-releases explicitamente. O alias `latest` do runner é independente.
    O workflow conserva `contents: read` e não cria releases.
-5. A operação do domínio deve servir diretamente as versões revisadas dos
+6. A operação do domínio deve servir diretamente as versões revisadas dos
    dois scripts em `m2t.run`. Registre URLs, comandos e identidades antes
    da prova pública. DNS, implantação e mudanças de visibilidade são separados.
 
@@ -275,10 +283,11 @@ uma tag móvel como substituta.
 | D3 | Passou. Transferência incompleta, limite da API, pacote inválido, falha na segunda imagem, interrupção e conflito preservaram a instalação. Recuperação e rollback verificados. |
 | D4 | Passou. Projeto inicializado sem o arquivo Composer retornou 70. O diagnóstico específico ficou no log privado. A falha de pull teve orientação própria. |
 
-Passaram 84 testes em `tests/installer`, 18 testes de benchmark e 485 testes
+Passaram 88 testes em `tests/installer`, 18 testes de benchmark e 485 testes
 Bats do runner e da CLI. A simulação rejeitou uma atualização que permaneceu
-na versão fixada. Os testes de release confirmaram a recuperação do pacote
-original a partir do artefato cifrado. As duas entradas passaram em `sh -n`,
+na versão fixada. Os testes de release bloquearam escritas no registro sem
+aprovação e confirmaram a recuperação do pacote e dos layouts OCI a partir
+dos artefatos cifrados. As duas entradas passaram em `sh -n`,
 `dash -n` e ShellCheck. O `actionlint` validou o workflow com o rótulo do
 runner Blacksmith configurado. Os testes locais das imagens e das definições
 Compose também passaram. Nenhum job de tag, scan das imagens de release,

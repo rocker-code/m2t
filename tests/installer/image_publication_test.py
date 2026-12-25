@@ -30,7 +30,8 @@ MANIFEST_TYPE = 'application/vnd.oci.image.manifest.v1+json'
 class ImagePublicationTest(TestCase):
     def setUp(self):
         self.workflow = (ROOT / ".github/workflows/runner-image.yml").read_text()
-        self.tests, tagged = self.workflow.split("\n  publish:\n", 1)
+        self.tests, tagged = self.workflow.split("\n  prepare:\n", 1)
+        self.prepare, tagged = tagged.split("\n  publish:\n", 1)
         self.publish, tagged = tagged.split("\n  prove-consumer:\n", 1)
         self.consumer, self.promote = tagged.split("\n  promote:\n", 1)
 
@@ -53,6 +54,8 @@ class ImagePublicationTest(TestCase):
                     mock.patch.object(release.subprocess, 'run') as run:
                 with self.assertRaises(ValueError):
                     release.publish()
+                with self.assertRaises(ValueError):
+                    release.prepare()
                 run.assert_not_called()
 
     def test_candidate_builds_and_checks_search_read_only(self):
@@ -65,9 +68,12 @@ class ImagePublicationTest(TestCase):
     def test_release_permissions_and_order(self):
         gate = ("    if: github.repository == 'rocker-code/m2t' && github.event_name == 'push'"
                 " && startsWith(github.ref, 'refs/tags/v')\n")
-        for job in (self.publish, self.consumer, self.promote):
+        for job in (self.prepare, self.publish, self.consumer, self.promote):
             self.assertIn(gate, job)
-        self.assertIn("    needs: test\n", self.publish)
+        self.assertIn("    needs: test\n", self.prepare)
+        self.assertIn("    needs: prepare\n", self.publish)
+        self.assertIn("packages: read", self.prepare)
+        self.assertNotIn("packages: write", self.prepare)
         self.assertIn("    needs: publish\n", self.consumer)
         self.assertIn("    needs: [publish, prove-consumer]\n", self.promote)
         self.assertIn("packages: write", self.publish)
@@ -81,9 +87,11 @@ class ImagePublicationTest(TestCase):
 
     def test_consumer_invokes_official_installer_and_correlates_running_container(self):
         smoke = (ROOT / "scripts/smoke-released-search.sh").read_text()
-        self.assertIn('package_sha256: ${{ steps.pair.outputs.package_sha256 }}', self.publish)
+        self.assertIn('package_sha256: ${{ steps.pair.outputs.package_sha256 }}', self.prepare)
         self.assertIn('RELEASE_PACKAGE_SHA256: ${{ needs.publish.outputs.package_sha256 }}', self.consumer)
-        self.assertIn('artifact: ${{ steps.candidate.outputs.artifact-id }}', self.publish)
+        self.assertIn('artifact: ${{ steps.candidate.outputs.artifact-id }}', self.prepare)
+        self.assertIn('artifact: ${{ needs.prepare.outputs.artifact }}', self.publish)
+        self.assertIn('artifact-ids: ${{ needs.prepare.outputs.artifact }},${{ needs.prepare.outputs.images }}', self.publish)
         for job in (self.consumer, self.promote):
             self.assertIn('artifact-ids: ${{ needs.publish.outputs.artifact }}', job)
             self.assertIn('RELEASE_PACKAGE_SHA256: ${{ needs.publish.outputs.package_sha256 }}', job)
@@ -107,12 +115,81 @@ class ImagePublicationTest(TestCase):
                 release.attach(RUNNER, [tag])
             write.assert_not_called()
 
+    def test_preparation_only_writes_local_layouts(self):
+        self.assertIn('release-images.py prepare', self.prepare)
+        self.assertNotIn('release-images.py publish', self.prepare)
+        with mock.patch.object(release.subprocess, 'run') as run:
+            release.stage('runner', None, '.', 'runner/Dockerfile', {})
+            build = run.call_args.args[0]
+            self.assertIn('type=oci,dest=release-images/runner,tar=false', build)
+            self.assertNotIn('push', ' '.join(build))
+            release.stage('search', SEARCH_INDEX, '.', 'Dockerfile', {})
+            run.assert_called_with(['skopeo', 'copy', '--all', '--preserve-digests',
+                                    'docker://' + SEARCH_INDEX, 'oci:release-images/search'], check=True)
+
+    def test_no_publication_without_exact_review_and_scans(self):
+        self.assertIn('EXPECTED_REVIEW: ${{ needs.prepare.outputs.review_id }}', self.publish)
+        self.assertIn('COMPOSITION_REVIEW: ${{ vars.M2T_COMPOSITION_REVIEW }}', self.publish)
+        self.assertIn('SCAN_RESULT: ${{ needs.prepare.outputs.scan }}', self.publish)
+        self.assertLess(self.publish.index('"$COMPOSITION_REVIEW" != "$EXPECTED_REVIEW"'),
+                        self.publish.index('docker/login-action'))
+        env = dict(RELEASE_RUNNER=RUNNER, RELEASE_SEARCH=SEARCH, RELEASE_SEARCH_INDEX=SEARCH_INDEX,
+                   RELEASE_PACKAGE_SHA256=CHECKSUM, SCAN_RESULT='success')
+        review = release.review_id(release.proof(SHA, RUNNER, SEARCH, CHECKSUM), SEARCH_INDEX)
+        for change in ({'COMPOSITION_REVIEW': ''}, {'COMPOSITION_REVIEW': '0'*64},
+                       {'SCAN_RESULT': 'skipped'}, {'SCAN_RESULT': 'failure'},
+                       {'RELEASE_SEARCH_INDEX': SEARCH}, {'RELEASE_SEARCH': SEARCH_INDEX},
+                       {'RELEASE_RUNNER': OTHER}, {'RELEASE_PACKAGE_SHA256': '9'*64}):
+            with self.subTest(change=change), \
+                    mock.patch.dict(os.environ, {**env, 'COMPOSITION_REVIEW': review, **change}), \
+                    mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
+                    mock.patch.object(release, 'resolve') as resolve, \
+                    mock.patch.object(release, 'attach') as attach, \
+                    mock.patch.object(release.subprocess, 'run') as write:
+                with self.assertRaisesRegex(ValueError, 'scans or exact composition review'):
+                    release.publish()
+                resolve.assert_not_called()
+                attach.assert_not_called()
+                write.assert_not_called()
+
+    def test_publication_rechecks_both_images_and_tags_before_first_write(self):
+        candidate, args = self.candidate('1.2.3')
+        env = dict(RELEASE_RUNNER=RUNNER, RELEASE_SEARCH=SEARCH, RELEASE_SEARCH_INDEX=SEARCH_INDEX,
+                   RELEASE_PACKAGE_SHA256=args[2], COMPOSITION_REVIEW=args[4], SCAN_RESULT='success')
+        staged = {'search': mock.Mock(index=SEARCH_INDEX, runtime=SEARCH), 'runner': mock.Mock(index=RUNNER)}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
+                mock.patch.object(release, 'candidate', return_value=candidate), \
+                mock.patch.object(release, 'local_image', side_effect=lambda kind, repo: staged[kind]), \
+                mock.patch.object(release, 'resolve', return_value=None) as resolve, \
+                mock.patch.object(release, 'search_manifest', return_value=(SEARCH, {}, {})), \
+                mock.patch.object(release, 'attach') as attach, \
+                mock.patch.object(release.subprocess, 'run') as write:
+            with mock.patch.object(staged['runner'], 'index', OTHER):
+                with self.assertRaisesRegex(ValueError, 'staged images'):
+                    release.publish()
+            resolve.side_effect = [None, None, OTHER]
+            with self.assertRaisesRegex(ValueError, 'conflicting immutable'):
+                release.publish()
+            write.assert_not_called()
+            attach.assert_not_called()
+            resolve.side_effect = None
+            release.publish()
+            self.assertEqual(write.call_args_list, [
+                mock.call(['skopeo', 'copy', '--all', '--preserve-digests',
+                           'oci:release-images/' + kind, 'docker://' + ref], check=True)
+                for kind, ref in [('search', SEARCH_INDEX), ('runner', RUNNER)]])
+            self.assertEqual([call.args[0] for call in attach.call_args_list], [SEARCH_INDEX, RUNNER])
+
     def test_private_evidence_is_encrypted_and_only_the_package_is_restored(self):
-        self.assertLess(self.publish.index('release-evidence.sh check'), self.publish.index('docker/login-action'))
+        self.assertLess(self.prepare.index('release-evidence.sh check'), self.prepare.index('docker/login-action'))
         self.assertNotIn('M2T_EVIDENCE_PASSPHRASE', self.tests)
-        self.assertEqual(self.workflow.count('release-evidence.sh candidate'), 2)
-        self.assertEqual(self.workflow.count('path: secure-input'), 2)
-        for job, group in ((self.publish, 'release'), (self.consumer, 'consumer')):
+        self.assertEqual(self.workflow.count('release-evidence.sh candidate'), 3)
+        self.assertEqual(self.workflow.count('path: secure-input'), 3)
+        self.assertIn('path: release-images.tar.gpg', self.prepare)
+        self.assertIn('release-evidence.sh images', self.publish)
+        self.assertNotIn('release-evidence.sh images', self.consumer + self.promote)
+        for job, group in ((self.prepare, 'release'), (self.consumer, 'consumer')):
             self.assertLess(job.index('release-evidence.sh seal-' + group), job.index('actions/upload-artifact'))
             upload = job.split('actions/upload-artifact')[1]
             self.assertIn(f'path: {group}-evidence.tar.gz.gpg\n', upload)
@@ -134,8 +211,10 @@ class ImagePublicationTest(TestCase):
         self.assertEqual(run('check'), 0)
         package = 'm2t-1.2.3.tar.gz'
         archive = self.candidate('1.2.3')[0][0]
-        for group, files in (('release', [package, 'pair.json', 'search.spdx.json', 'search.provenance.json']),
-                             ('consumer', ['proof.json', 'phases.tsv', 'runner-scan.json', 'search-scan.json'])):
+        for group, files in (('release', [package, 'pair.json', 'search.spdx.json', 'search.provenance.json',
+                                          'runner.spdx.json', 'runner.provenance.json',
+                                          'runner-scan.json', 'search-scan.json']),
+                             ('consumer', ['proof.json', 'phases.tsv'])):
             directory = root / (group + '-evidence')
             directory.mkdir()
             for name in files:
@@ -154,6 +233,20 @@ class ImagePublicationTest(TestCase):
         self.assertEqual(run('candidate'), 0)
         self.assertEqual(list(recovered.iterdir()), [recovered / package])
         self.assertEqual((recovered / package).read_bytes(), archive)
+        layouts = root / 'release-images'
+        for kind in ('runner', 'search'):
+            (layouts / kind).mkdir(parents=True)
+            (layouts / kind / 'index.json').write_text('PRIVATE_FIXTURE:' + kind)
+        self.assertEqual(run('seal-images'), 0)
+        sealed = root / 'release-images.tar.gpg'
+        self.assertNotIn(b'PRIVATE_FIXTURE', sealed.read_bytes())
+        sealed.rename(root / 'secure-input' / sealed.name)
+        layouts.rename(root / 'original-images')
+        self.assertNotEqual(run('images', secrets.token_hex(32)), 0)
+        self.assertFalse(layouts.exists())
+        self.assertEqual(run('images'), 0)
+        for kind in ('runner', 'search'):
+            self.assertEqual((layouts / kind / 'index.json').read_text(), 'PRIVATE_FIXTURE:' + kind)
 
     def test_wrong_search_recipe_or_digest_cannot_match_labels(self):
         labels = {'m2t.search.image': SEARCH, 'm2t.search.recipe': '3.10.0-m2t.1'}
@@ -172,18 +265,20 @@ class ImagePublicationTest(TestCase):
                     mock.patch.object(release, 'resolve') as resolve, \
                     mock.patch.object(release.subprocess, 'run') as write:
                 with self.assertRaisesRegex(ValueError, 'proof missing or mismatched'):
-                    release.promote(RUNNER, SEARCH, CHECKSUM, receipt, release.review_id(receipt), 'success')
+                    release.promote(RUNNER, SEARCH, CHECKSUM, receipt, release.review_id(receipt, SEARCH_INDEX),
+                                    'success', SEARCH_INDEX)
                 resolve.assert_not_called()
                 write.assert_not_called()
 
     def test_candidate_review_and_scans_required_before_registry_access(self):
-        self.assertIn('for kind in runner search', self.consumer)
-        self.assertIn('--scanners vuln,license', self.consumer)
-        self.assertIn('scan: ${{ steps.scan.outcome }}', self.consumer)
-        self.assertIn('SCAN_RESULT: ${{ needs.prove-consumer.outputs.scan }}', self.promote)
+        self.assertIn('for kind in runner search', self.prepare)
+        self.assertIn('--scanners vuln,license', self.prepare)
+        self.assertIn('.Metadata.ImageID == $id', self.prepare)
+        self.assertIn('scan: ${{ steps.scan.outcome }}', self.prepare)
+        self.assertIn('SCAN_RESULT: ${{ needs.publish.outputs.scan }}', self.promote)
         self.assertIn('COMPOSITION_REVIEW: ${{ vars.M2T_COMPOSITION_REVIEW }}', self.promote)
         receipt = release.proof(SHA, RUNNER, SEARCH, CHECKSUM)
-        review = release.review_id(receipt)
+        review = release.review_id(receipt, SEARCH_INDEX)
         for approval, scan in (('', 'success'), (receipt, 'success'), (review, 'skipped'),
                                (review, 'failure'), (review, ''), (review, 'success')):
             with self.subTest(approval=approval, scan=scan), \
@@ -192,7 +287,7 @@ class ImagePublicationTest(TestCase):
                     mock.patch.object(release, 'resolve') as resolve, \
                     mock.patch.object(release.subprocess, 'run') as write:
                 with self.assertRaises(ValueError):
-                    release.promote(RUNNER, SEARCH, CHECKSUM, receipt, approval, scan)
+                    release.promote(RUNNER, SEARCH, CHECKSUM, receipt, approval, scan, SEARCH_INDEX)
                 resolve.assert_not_called()
                 write.assert_not_called()
 
@@ -201,7 +296,8 @@ class ImagePublicationTest(TestCase):
         data = release.package_release.archive(pair, resources())
         checksum = hashlib.sha256(data).hexdigest()
         receipt = release.proof(SHA, RUNNER, SEARCH, checksum)
-        return (data, pair), (RUNNER, SEARCH, checksum, receipt, release.review_id(receipt), 'success')
+        return (data, pair), (RUNNER, SEARCH, checksum, receipt,
+                              release.review_id(receipt, SEARCH_INDEX), 'success', SEARCH_INDEX)
 
     def test_older_retry_does_not_move_either_alias(self):
         candidate, args = self.candidate('1.2.3-rc.2')
@@ -404,6 +500,37 @@ class SearchManifestTest(TestCase):
     def test_flat_buildx_attestations(self):
         self.assertEqual(self.inspect_search(self.sbom, self.provenance),
                          (SEARCH, self.sbom['SPDX'], self.provenance))
+
+    def test_staged_layout_requires_intact_layers_and_bound_attestations(self):
+        layouts = Path(self.enterContext(TemporaryDirectory()))
+        folder = layouts / 'search'
+        blobs = folder / 'blobs/sha256'
+        blobs.mkdir(parents=True)
+
+        def store(value):
+            data = json.dumps(value).encode()
+            digest = hashlib.sha256(data).hexdigest()
+            (blobs / digest).write_bytes(data)
+            return {'digest': 'sha256:' + digest}
+
+        config = store(dict(os='linux', architecture='amd64', config={'Labels': {'test': 'label'}}))
+        layer = store('image-content')
+        runtime = {**self.runtime, **store(dict(config=config, layers=[layer]))}
+        predicates = [store(dict(predicateType='https://spdx.dev/Document', predicate=self.sbom['SPDX'])),
+                      store(dict(predicateType='https://slsa.dev/provenance/v1', predicate=self.provenance['SLSA']))]
+        attest = {**self.attestation, **store(dict(config=store({}), layers=predicates))}
+        attest['annotations']['vnd.docker.reference.digest'] = runtime['digest']
+        root = store(dict(manifests=[runtime, attest]))
+        (folder / 'index.json').write_text(json.dumps(dict(manifests=[root])))
+        with mock.patch.object(release, 'LAYOUTS', layouts):
+            image = release.local_image('search', release.SEARCH)
+            self.assertEqual(image.runtime, release.SEARCH + '@' + runtime['digest'])
+            self.assertEqual(image.index, release.SEARCH + '@' + root['digest'])
+            self.assertEqual(image.sbom, self.sbom['SPDX'])
+            self.assertEqual(image.provenance, self.provenance)
+            (blobs / layer['digest'][7:]).write_text('changed')
+            with self.assertRaisesRegex(ValueError, 'blob checksum mismatch'):
+                release.local_image('search', release.SEARCH)
 
     def test_platform_keyed_attestations_with_legacy_slsa(self):
         legacy = {'SLSA': {'buildType': 'https://mobyproject.org/buildkit@v1', 'builder': {'id': ''}}}

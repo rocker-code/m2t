@@ -9,8 +9,10 @@ pull requests e execuções manuais:
    memória;
 4. confere que o template das instâncias não publica portas.
 
-Somente pushes de tags `v*`, depois dos testes aprovados, **publicam a imagem no
-GitHub Packages** do repositório. Pushes na `main`, pull requests e execuções
+Somente pushes de tags `v*` iniciam a preparação das imagens. O job `prepare`
+verifica e cifra as imagens locais e o pacote com acesso de leitura ao GHCR.
+O job `publish` exige os scans e a aprovação de composição do candidato exato
+antes de enviar qualquer imagem. Pushes na `main`, pull requests e execuções
 manuais não publicam imagens:
 
 | Tag | Origem |
