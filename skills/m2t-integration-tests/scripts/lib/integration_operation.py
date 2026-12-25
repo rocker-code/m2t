@@ -37,6 +37,10 @@ class ReadinessError(RuntimeError):
     """Explicit PHP/helper capability proof failed, distinct from busy."""
 
 
+class LivenessProbeError(BlockingIOError):
+    """Keep legacy callers blocked while distinguishing a failed probe from activity."""
+
+
 class TerminalReceiptError(ValueError):
     """Missing/invalid terminal authority, never interchangeable with success."""
 
@@ -94,9 +98,11 @@ def runtime(expected, container, image, allow_stopped=False, *, docker=None):
         probe = subprocess.run(["docker", "exec", container, "php", "-r", QUIET],
                                capture_output=True, check=False, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise BlockingIOError("integration operation liveness unverifiable") from error
-    if probe.returncode:
+        raise LivenessProbeError("integration operation liveness unverifiable") from error
+    if probe.returncode == 73:
         raise BlockingIOError("integration operation runtime active or liveness ambiguous")
+    if probe.returncode:
+        raise LivenessProbeError("integration operation liveness probe failed")
 
 
 def runner_ids(expected, docker):

@@ -18,7 +18,7 @@ import logs
 import project
 import search_ownership
 import search_service
-from search_runtime import docker
+from search_runtime import DockerExecutionError, docker
 
 
 class Preserve(Exception):
@@ -304,10 +304,11 @@ def main(selection, explicit, start, *args):
                 status, reason = decide(state, root, selection, identifier, mode == "apply")
         except Preserve as error:
             status, reason = "preserved", str(error)
+        except (integration_operation.LivenessProbeError, DockerExecutionError,
+                RuntimeError, subprocess.SubprocessError):
+            status, reason = "failed", "inspection_failed"
         except BlockingIOError:
             status, reason = "preserved", "busy"
-        except (RuntimeError, subprocess.SubprocessError):
-            status, reason = "failed", "inspection_failed"
         except INSPECTION_ERRORS:
             status, reason = "preserved", "unproven"
         if status in ("preserved", "failed"):

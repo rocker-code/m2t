@@ -108,17 +108,17 @@ JSON
   [ ! -e "$DOCKER_LOG" ]
 }
 
-@test "selected binds final search evidence and never escalates an unconfirmed stop" {
+selected_search() {
   selected_helper
-  python3 -B - "$M2T_HOME/lib" "$(m2t_state_dir)" "$rid" "$eid" <<'PY'
-import hashlib, json, os, subprocess, sys
+  umask 077
+  state=$(m2t_state_dir)
+  owner=$(python3 -B - "$M2T_HOME/lib" "$state" "$rid" <<'PY'
+import hashlib, json, sys
 from pathlib import Path
-from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 import selected_cleanup as gc
-state, rid, eid = Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+state, rid = Path(sys.argv[2]), sys.argv[3]
 root = Path.cwd()
-os.umask(0o077)
 env = gc.environment.identity(root, "integration", "")
 owner = state / "environments-v2" / env["name"]
 run = state / "runs" / rid
@@ -134,7 +134,7 @@ host = dict(version=2, state="ready", token="e"*64, environment=env,
             infrastructure=gc.environment.digest(dict(version=2, state=str(state), daemon="daemon")))
 operation = dict(version=1, state="published", status=0, invocation=rid, owner=host["token"],
                  environment=env["digest"], runtime="f"*64, image=image, nonce="1"*64)
-for name, value in (("ownership", env), ("database", host), ("database-operation", operation)):
+for name, value in (("ownership", env), ("database", host), ("database-operation", operation), ("search-use", use)):
     (owner / (name + ".json")).write_text(json.dumps(value))
 checksum = hashlib.sha256(b"ok").hexdigest()
 artifacts = [dict(name=name, status="present", bytes=2, sha256=checksum, partial=False)
@@ -145,18 +145,133 @@ record = dict(schema="m2t.run", schema_version=1, run_id=rid, kind="integration"
               terminal=True, exit_code=0, verification=dict(source="final-record"), artifacts=artifacts,
               times=dict(created_at="2026-12-25T12:00:00.000Z"), code=dict(worktree=str(root)),
               process=dict(instance=env["name"]), environment=dict(search=search, runner_image_id=image))
+raw = json.dumps(record).encode()
+(run / "run.json").write_bytes(raw)
+(run / "SHA256SUMS").write_text(hashlib.sha256(raw).hexdigest() + "  run.json\n" +
+                                "".join(checksum + "  " + item["name"] + "\n" for item in artifacts))
+labels = {**gc.search_ownership.labels_for(env), "com.docker.compose.service": "runner"}
+runner = dict(Id=operation["runtime"], Image=image, State=dict(Running=True),
+              Config=dict(Labels=labels, Env=["M2T_DB_NAME="+env["database"], "M2T_DB_USER="+env["account"],
+                                             "M2T_DB_HOST=m2t-database"]),
+              Mounts=[dict(Destination="/src", Type="bind", Source=str(root), RW=False),
+                      dict(Destination="/m2t/state", Type="volume", Name=env["name"]+"_state", RW=True)])
+(root / "runner.json").write_text(json.dumps([runner]))
+print(owner)
+PY
+)
+  stub_docker '
+    case $1 in
+      info) echo daemon ;;
+      ps) if [[ $* == *service=runner* ]]; then printf "f%.0s" {1..64}; fi ;;
+      inspect) cat runner.json ;;
+      exec) if [[ $4 == -r ]]; then exit "$quiet"; fi
+            if [[ ${quiet:-} == missing ]]; then rm "$0"; fi ;;
+      *) exit 99 ;;
+    esac'
+}
+
+@test "selected distinguishes runner activity from a failed or unavailable Docker probe" {
+  selected_search
+  export quiet=73
+  run -73 "$M2T_BIN" gc selected --stop-search "$rid" --yes
+  [ "$output" = "apply $rid stop-search preserved busy" ]
+  for quiet in 125 missing; do
+    run -78 "$M2T_BIN" gc selected --stop-search "$rid" --yes
+    [ "$output" = "apply $rid stop-search failed inspection_failed" ]
+  done
+  [ ! -e "$STUB_BIN/docker" ]
+  [ "$(grep -c '^exec .* php -r ' "$DOCKER_LOG")" = 2 ]
+  ! grep -q '^stop ' "$DOCKER_LOG"
+}
+
+@test "selected reports a QUIET timeout without stopping search" {
+  selected_search
+  run -78 python3 -B - "$M2T_HOME/lib" "$rid" <<'PY'
+import subprocess, sys
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import selected_cleanup as gc
+run = subprocess.run
+expired = []
+def timeout(argv, **kwargs):
+    if argv[-1] == gc.integration_operation.QUIET:
+        expired.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+    return run(argv, **kwargs)
+with patch.object(subprocess, "run", timeout):
+    code = gc.main(gc.environment.selection, "0", "", "--stop-search", sys.argv[2], "--yes")
+assert expired == [10]
+sys.exit(code)
+PY
+  [ "$output" = "apply $rid stop-search failed inspection_failed" ]
+  ! grep -q '^stop ' "$DOCKER_LOG"
+}
+
+@test "selected reports missing Docker during daemon inspection" {
+  selected_helper
+  rm "$STUB_BIN/docker"
+  run -78 "$M2T_BIN" gc selected --remove-exec "$eid" --yes
+  [ "$output" = "apply $eid remove-exec failed inspection_failed" ]
+}
+
+@test "selected rejects SQL receipt FIFOs without blocking other targets or retaining locks" {
+  selected_search
+  local base=$owner/sql-invocations token lock file
+  token=$(printf '%064d' 1)
+  mkdir -m 700 "$base"
+  python3 -B - "$owner" "$token" <<'PY'
+import json, sys
+from pathlib import Path
+owner, token = Path(sys.argv[1]), sys.argv[2]
+record = dict(version=1, environment=json.loads((owner / "ownership.json").read_text()), token=token,
+              infrastructure="a"*64, image="sha256:"+"b"*64, state="prepared",
+              name="m2t-shared-"+"a"*24+"-sql-"+token[:16])
+(owner / "sql-invocations" / "receipt").write_text(json.dumps(record))
+PY
+  for file in "$base/$token.json" "$base/$token.cid"; do
+    mkfifo -m 600 "$file"
+    run -78 timeout 4 "$M2T_BIN" gc selected --stop-search "$rid" --remove-exec "$eid" --yes
+    [ "$output" = "apply $rid stop-search preserved unproven"$'\n'"apply $eid remove-exec absent not_found" ]
+    for lock in "$state/runs/$rid/"{lock,update.lock} "$state/locks/"v2-admission-* "$state/locks/${owner##*/}.lock"; do
+      [ -f "$lock" ]
+      flock -n "$lock" -c true
+    done
+    [ -p "$file" ]
+    rm "$file"
+    if [[ $file == *.json ]]; then mv "$base/receipt" "$file"; fi
+  done
+  ! grep -Eq '^(stop|exec|rm) ' "$DOCKER_LOG"
+  printf '%064d\n' 2 >"$base/$token.cid"
+  export quiet=73
+  run -73 "$M2T_BIN" gc selected --stop-search "$rid" --yes
+  grep -q '^exec .* php -r ' "$DOCKER_LOG"
+}
+
+@test "selected binds final search evidence and never escalates an unconfirmed stop" {
+  selected_search
+  python3 -B - "$M2T_HOME/lib" "$owner" "$state/runs/$rid" "$eid" <<'PY'
+import hashlib, json, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+sys.path.insert(0, sys.argv[1])
+import selected_cleanup as gc
+owner, run, eid = Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+rid = run.name
+record = json.loads((run / "run.json").read_text())
+use = json.loads((owner / "search-use.json").read_text())
+cid = use["search"]["container_id"]
+manifest = (run / "SHA256SUMS").read_text().split("\n", 1)[1]
 
 def publish(**changes):
     raw = json.dumps({**record, **changes}).encode()
     (run / "run.json").write_bytes(raw)
-    (run / "SHA256SUMS").write_text(hashlib.sha256(raw).hexdigest() + "  run.json\n" +
-                                    "".join(checksum + "  " + item["name"] + "\n" for item in artifacts))
+    (run / "SHA256SUMS").write_text(hashlib.sha256(raw).hexdigest() + "  run.json\n" + manifest)
 
 def apply():
     return gc.main(gc.environment.selection, "0", "", "--stop-search", rid, "--yes")
 
 with patch.object(gc, "observe", return_value=True) as observe, patch.object(gc, "docker") as action:
-    publish()
+    (owner / "search-use.json").unlink()
     assert apply() == 78  # no publication
     (owner / "search-use.json").write_text(json.dumps(use))
     for change in (dict(terminal=False), dict(kind="graphql"), dict(exit_code=1), dict(state="running")):

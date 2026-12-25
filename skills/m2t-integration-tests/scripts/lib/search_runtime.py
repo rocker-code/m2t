@@ -44,9 +44,16 @@ def recipe_inputs(directory):
     return version, git_object('tree', tree).hex(), checksum
 
 
+class DockerExecutionError(OSError):
+    """Docker could not execute; this is distinct from missing local evidence."""
+
+
 def docker(*args, timeout=None):
-    result = subprocess.run(['docker', *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, check=False, timeout=timeout)
+    try:
+        result = subprocess.run(['docker', *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, check=False, timeout=timeout)
+    except OSError as error:
+        raise DockerExecutionError('Docker search operation unavailable') from error
     if result.returncode:
         raise RuntimeError('Docker search operation failed')
     return result.stdout.strip()

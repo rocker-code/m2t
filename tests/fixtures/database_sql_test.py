@@ -229,6 +229,26 @@ class SQLTests(unittest.TestCase):
         with patch.object(sql.shared, "docker", return_value="unreceipted-helper"):
             with self.assertRaises(BlockingIOError):
                 sql.assert_clients_quiet(self.path, self.expected)
+        for path in (receipt, cidfile):
+            data = path.read_bytes()
+            with self.subTest(path=path.suffix), patch.object(sql.shared, "docker", return_value=""):
+                path.chmod(0o644)
+                with self.assertRaises(ValueError):
+                    sql.assert_clients_quiet(self.path, self.expected)
+                path.chmod(0o600)
+                alias = base / "alias"
+                alias.hardlink_to(path)
+                with self.assertRaises(ValueError):
+                    sql.assert_clients_quiet(self.path, self.expected)
+                alias.unlink()
+                # Whitespace keeps the original JSON and CID parseable.
+                path.write_bytes(data + b" " * (2 * 1024 * 1024))
+                with self.assertRaises(ValueError):
+                    sql.assert_clients_quiet(self.path, self.expected)
+                path.write_bytes(data)
+        receipt.unlink()
+        with patch.object(sql.shared, "docker", return_value=""), self.assertRaises(ValueError):
+            sql.assert_clients_quiet(self.path, self.expected)
 
     def test_unattributed_scoped_sessions_block_preparation_and_deletion_preflight(self):
         class Admin:
