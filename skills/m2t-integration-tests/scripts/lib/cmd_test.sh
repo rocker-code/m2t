@@ -158,7 +158,12 @@ print(d["name"])
     return "$status"
   fi
 
-  local run=(m2t-run)
+  local run=(m2t-run) memory_env=() observe_memory=0
+  if [[ -z $control && -z $held_lock ]] &&
+    m2t_compose exec -T runner rm -f /m2t/out/php-memory 2>/dev/null; then
+    memory_env=(-e M2T_OBSERVE_PHP_MEMORY=1)
+    observe_memory=1
+  fi
   [[ -z $control ]] || run+=(--selection-receipt)
   [[ -z $config ]] || run+=(--config "$config")
   run+=(--junit --timings)
@@ -167,14 +172,15 @@ print(d["name"])
   trap 'm2t_compose exec -T -u root runner m2t-stop >/dev/null 2>&1 || true; exit 130' INT TERM
   m2t_run_reports_eligible
   m2t_run_update running
-  local operation_nonce operation_runtime operation_status=0
+  local operation_nonce operation_runtime operation_status=0 runner_status
   operation_nonce=$(m2t_integration_operation begin) || return "$?"
   [[ $operation_nonce =~ ^[a-f0-9]{64}$ ]] || return "$M2T_EX_CONFIG"
   # Read the already authorized immutable producer, never authorize twice.
   operation_runtime=$(m2t_compose ps -q runner) || return "$M2T_EX_CONFIG"
   m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_DB_OPERATION=$operation_nonce" \
     -e "M2T_OPERATION_RUNTIME=$operation_runtime" -e M2T_INTEGRATION_INSTALL \
-    -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" runner "${run[@]}" || status=$?
+    -e "M2T_PHP_MEMORY_LIMIT=${M2T_PHP_MEMORY_LIMIT:-}" "${memory_env[@]}" runner "${run[@]}" || status=$?
+  runner_status=$status
   m2t_stage_start 'ownership attestation'
   m2t_integration_operation finish --status "$status" || operation_status=$?
   m2t_stage_end "$operation_status"
@@ -190,6 +196,9 @@ print(d["name"])
     [[ $phase == preparation || $phase == phpunit ]] || phase=runner
     m2t_run_update phase "$phase"
     m2t_error "$phase phase failed (status $status)"
+  fi
+  if [[ -z $control && -z $held_lock ]]; then
+    m2t_run_integration_memory "$runner_status" "$observe_memory"
   fi
   if [[ -n $timings ]]; then
     # The runner clears this file before each timed run. Stream from tmpfs.

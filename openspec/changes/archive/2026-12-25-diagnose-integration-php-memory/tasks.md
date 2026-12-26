@@ -1,0 +1,24 @@
+## 1. PHPUnit memory observation
+
+- [x] 1.1 Connect the observer to the real integration launch and generated prepend. Attribute the private result to the main interpreter and keep installation and live progress intact. Prove A1–A3 with real PHP and the locked PHPUnit fixture, exercising the production launch/observer with service preparation isolated.
+
+## 2. Bounded integration result
+
+- [x] 2.1 Enable reporting for direct `m2t test`, validate attribution under the existing lock and add normalized observations to the terminal summary without status or native output changes. Extend the CLI fixtures for A2–A4.
+- [x] 2.2 Run the focused real-PHP/PHPUnit and CLI checks before the full Bats gate. Validate the change strictly and run the repository's applicable runner checks on the candidate. Record the commands, candidate SHA and verification evidence.
+
+## Acceptance and proving tests
+
+| ID | Issue acceptance / preservation | Implementation boundary | Proving evidence planned |
+| --- | --- | --- | --- |
+| A1 | Effective limit of the current main PHPUnit process | Integration launch and prepend observe the resolved runtime value | Real PHPUnit fixture: compare a test/bootstrap-side `ini_get` observation to the result for the runner default, `M2T_PHP_MEMORY_LIMIT=-1`, selected XML, forwarded `-d` and a late bootstrap `ini_set`. Use distinct values and check the expected precedence on the pinned version instead of assuming it. Verify the selected template is unchanged and existing progress/install behavior still works. |
+| A2 | Peak when available; explicit unavailability otherwise | PHP allocator peak; runner publication and host validation | Real allocation with available positive bytes (including actual OOM shutdown when observed); exercise absent observation and malformed or stale data in runner/CLI fixtures, and verify independent availability when only one field is missing. No fallback to default, RSS, or another PHP process. |
+| A3 | Confirm OOM only from this invocation | Main interpreter fatal evidence and observed failing process status | Use real constrained PHP/PHPUnit allocation failure; compare native error and exit to the uninstrumented launch. Negative cases: printed fatal-shaped line with the same exit, an ordinary failing assertion, and a child with a genuine PHP fatal while the parent also fails. Exercise a missing/invalid record; no cause from those cases. |
+| A4 | Short agent diagnosis; keep native error, exit and reports | `cmd_test.sh`, registry finalizer and existing capture/report paths | Extend `tests/cli/progress.bats` for one bounded stderr result with stage/exit/log reference, original streams in the private log, unchanged process/registry status even when ownership attestation also fails, no prior-run evidence after a prep/runner failure, and unchanged requested JUnit/TSV behavior. Run existing batch, GraphQL and unit coverage through the full Bats gate. |
+
+## Planning handoff and test preflight
+
+- Issue [#68](https://github.com/rocker-code/m2t/issues/68); base `8dc3572157c01b1c75e321aacf4b76e773af9d32`. Explore and read-only solution review identified no change to memory defaults, consumer bootstrap/config precedence or shared public contracts. The main compatibility boundaries are the generated integration prepend, direct/batch routing and existing result finalization.
+- Base preflight: disposable Docker container with this checkout mounted read-only at `/code`; cached `m2t-test:dev` reported PHP CLI 8.4.29, Bats 1.11.1 and discovery of 512 runner/CLI cases; its default was `4G`. A separate isolated PHP probe observed `12M` after a runtime override of `48M`, and `E_ERROR` with the exact native allocation-limit form and status 255 on real exhaustion. A printed copy had the same status with no last error; an uncaught lookalike exception had `E_ERROR` with a different message. This is feasibility evidence, not candidate verification.
+- Focused candidate runs: reuse the disposable-container approach in `tests/live/live-progress.sh` and `tests/fixtures/phpunit10` (PHPUnit 10.5.66 in `composer.lock`); confirm Composer/install readiness, installed version, mounted checkout and fixture and cleanup ownership before claiming results. The fixture owns its scratch and uses no consumer DB or Magento project; isolate or serialize builds that use `tests/run.sh`'s shared `:dev` tags. Use focused Bats via `tests/run.sh` before the full suite. No M2T sandbox was selected in planning.
+- Delivery gates: local `tests/run.sh` on exact clean final HEAD and the focused real runner checks; runner smoke, applicable ShellCheck/PHP lint and repository checks in `.github/workflows/runner-image.yml`; hosted `runner-image` on the exact delivery SHA. Planning did not run candidate tests, a live Magento suite, the broad Bats suite or hosted CI. A1–A4 are pending candidate proofs.

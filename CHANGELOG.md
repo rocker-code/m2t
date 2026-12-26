@@ -4,6 +4,7 @@
 
 ### Adicionado
 
+- O resultado de uma execução individual de `m2t test` informa o limite efetivo de memória e o pico de alocação do PHP quando disponíveis. O resumo identifica o esgotamento do limite quando confirmado no processo principal do PHPUnit; o erro nativo permanece no log privado ([#68](https://github.com/rocker-code/m2t/issues/68)).
 - `m2t init --json` detecta o Magento em `src/`, na raiz ou em um subdiretório, cria a configuração de teste sem sobrescrever arquivos e informa quais suítes têm os arquivos necessários. Se houver várias instalações, selecione uma com `--magento-root`.
 - `m2t e2e` prepara uma API Magento em `127.0.0.1` para clientes externos, sem exigir PHPUnit. Com um adaptador versionado e `--sandbox-id`, agentes podem retomar a API, aplicar cenários, restaurar os dados iniciais e encerrar apenas o ambiente selecionado. As cinco ações aceitam `--json` ([#70](https://github.com/rocker-code/m2t/issues/70)).
 - `m2t logs` mostra as últimas 100 linhas do log privado da execução mais recente da worktree. Use `m2t logs <id> --tail 30` para consultar um trecho específico ou `m2t logs -f` em outro terminal para acompanhar novas linhas. Agentes só podem acompanhar o log a pedido explícito do usuário ([#55](https://github.com/rocker-code/m2t/issues/55)).

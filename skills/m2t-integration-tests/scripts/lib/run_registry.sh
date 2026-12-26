@@ -479,7 +479,7 @@ m2t_run_begin_setup() {
 m2t_run_begin() {
   # Do not wrap the test command itself in a conditional or disable errexit
   # globally. Only this telemetry helper runs in a guarded context.
-  unset M2T_RUN_FAILURE_STAGE_STATUS
+  unset M2T_RUN_FAILURE_STAGE_STATUS M2T_RUN_PHP_MEMORY
   if ! m2t_run_begin_setup "$@"; then
     [[ -z ${M2T_RUN_LOCK:-} ]] || { exec {M2T_RUN_LOCK}>&-; }
     unset M2T_RUN_ID M2T_RUN_DIR M2T_RUN_TIMING_FILE M2T_RUN_LOCK
@@ -591,6 +591,33 @@ m2t_run_reports_eligible() {
   ) 2>/dev/null || m2t_warn 'run report attribution unavailable'
 }
 
+# Called only for direct integration, after the runner returned and while the
+# host still owns the instance lock. An old runner can prove it reached
+# PHPUnit with its tuple and phase even if it has no measurement.
+m2t_run_integration_memory() {
+  local status=$1 enabled=$2 tuple phase observation after version limit=- peak=- exhausted=0
+  local -A R=([instance]="$M2T_INSTANCE" [run_id]="$M2T_RUN_ID")
+  tuple=$(m2t_run_tuple) || return 0
+  phase=$(m2t_run_runner_exec head -c 16 /m2t/out/phase 2>/dev/null) || return 0
+  [[ $phase == phpunit ]] || return 0
+  after=$(m2t_run_tuple) || return 0
+  [[ $after == "$tuple" ]] || return 0
+  if ((enabled)); then
+    observation=$(set -o pipefail; m2t_run_runner_exec head -c 128 /m2t/out/php-memory 2>/dev/null |
+      m2t_php_memory_read) || observation=
+    after=$(m2t_run_tuple) || after=
+    if [[ $after == "$tuple" && -n $observation ]]; then
+      IFS=$'\t' read -r version limit peak exhausted <<<"$observation"
+    fi
+  fi
+  case $limit in -1) limit=unlimited ;; -) limit=unavailable ;; *) limit="$limit bytes" ;; esac
+  case $peak in -) peak=unavailable ;; *) peak="$peak bytes" ;; esac
+  M2T_RUN_PHP_MEMORY=" | PHP memory limit $limit | PHP allocation peak $peak"
+  if [[ $exhausted == 1 && $status != 0 ]]; then
+    M2T_RUN_PHP_MEMORY+=" | confirmed PHP memory-limit exhaustion"
+  fi
+}
+
 m2t_run_restore_traps() {
   if [[ -n ${M2T_RUN_DIR:-} ]]; then trap 'exit 130' INT TERM; else trap - INT TERM; fi
 }
@@ -648,22 +675,23 @@ m2t_run_finalize() {
     [[ ${R[duration_ms]:-} =~ ^[0-9]+$ ]] && duration="${R[duration_ms]}ms"
     if [[ ${R[counts]:-} =~ \"tests\":([0-9]+) ]]; then count=${BASH_REMATCH[1]}; fi
     if ((status == 0)); then
-      printf 'M2T: passed | run %s | duration %s | tests %s\n' "$M2T_RUN_ID" "$duration" "$count" >&2
+      printf 'M2T: passed | run %s | duration %s | tests %s%s\n' \
+        "$M2T_RUN_ID" "$duration" "$count" "${M2T_RUN_PHP_MEMORY:-}" >&2
     else
       local stage="${R[phase]:-unknown}"
       if [[ ${M2T_RUN_FAILURE_STAGE_STATUS:-} =~ ^[1-9][0-9]{0,2}$ &&
             ${M2T_RUN_FAILURE_STAGE_STATUS} != "$status" ]]; then
         stage+=" (stage exit $M2T_RUN_FAILURE_STAGE_STATUS)"
       fi
-      printf 'M2T: failed | run %s | stage %s | exit %s | duration %s | log %s\n' \
-        "$M2T_RUN_ID" "$stage" "$status" "$duration" "$dir/output.log" >&2
+      printf 'M2T: failed | run %s | stage %s | exit %s | duration %s%s | log %s\n' \
+        "$M2T_RUN_ID" "$stage" "$status" "$duration" "${M2T_RUN_PHP_MEMORY:-}" "$dir/output.log" >&2
     fi
   else
     m2t_error 'run evidence unavailable; no complete log or verified success can be claimed'
     if ((status == 0)); then status=$M2T_EX_CONFIG; result=$status; fi
   fi
   exec {M2T_RUN_LOCK}>&-
-  unset M2T_RUN_DIR M2T_RUN_TIMING_FILE M2T_RUN_FAILURE_STAGE_STATUS
+  unset M2T_RUN_DIR M2T_RUN_TIMING_FILE M2T_RUN_FAILURE_STAGE_STATUS M2T_RUN_PHP_MEMORY
   return "$result"
 }
 
