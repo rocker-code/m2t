@@ -182,6 +182,8 @@ grep -Fx 'Test Errored (MemoryObservationTest::testRepeatedIsolation)' /tmp/repe
 compare_memory_case body-skip 0 'testProfileParent|testSkipInBody'
 grep -Fx 'Test Skipped (MemoryObservationTest::testSkipInBody)' /tmp/body-skip.stderr
 profile_file="$suite/memory-body.phpt" compare_memory_case phpt 0 'memory-body\.phpt'
+PROFILE_SKIP_PHPT=1 profile_file="$suite/memory-body.phpt" compare_memory_case phpt-skip 64 'memory-body\.phpt'
+grep -Fx 'Test Skipped (/app/src/dev/tests/integration/memory-body.phpt)' /tmp/phpt-skip.stderr
 
 php <<'PHP'
 <?php
@@ -238,13 +240,16 @@ $validRepeated = count($pids) === 2 && $pids[0] !== $pids[1]
     ];
 $phpt = frames('phpt');
 $phptId = '/app/src/dev/tests/integration/memory-body.phpt';
-$validPhpt = is_file('/tmp/profile-phpt') &&
-    $phpt === [['start', 1, $phptId, null], ['unavailable', 1], ['done', 1]];
+$phptSkip = frames('phpt-skip');
+$expectedPhpt = [['start', 1, $phptId, null], ['unavailable', 1], ['done', 1]];
+$validPhpt = is_file('/tmp/profile-phpt') && $phpt === $expectedPhpt && $phptSkip === $expectedPhpt;
 if (!$validRepeated || !$validPhpt) {
-    throw new RuntimeException('invalid occurrence attribution: ' . json_encode(['repeated' => $repeated, 'phpt' => $phpt]));
+    throw new RuntimeException('invalid occurrence attribution: ' .
+        json_encode(['repeated' => $repeated, 'phpt' => $phpt, 'phpt-skip' => $phptSkip]));
 }
 printf("repeated isolated test PIDs %s and %s: two unavailable occurrences, no delta\n", ...$pids);
 printf("PHPT subprocess PID %s: unavailable, no parent allocation attributed\n", file_get_contents('/tmp/profile-phpt'));
+echo "skipped PHPT: one unavailable occurrence, no delta\n";
 
 $bodySkip = frames('body-skip');
 [$pid, $before, $after] = json_decode(file_get_contents('/tmp/profile-body-skip'), true);

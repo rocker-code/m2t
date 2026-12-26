@@ -63,10 +63,14 @@ Facade::instance()->registerTracer(new class($runId) implements Tracer {
             } elseif ($event instanceof PreparationStarted) {
                 $this->close(null);
                 $test = $event->test();
-                // A PHPT test's events describe the parent, not the PHP
-                // process that actually executed its FILE section.
-                $this->open($test->id(), $test instanceof Phpt ? null : $this->bytes($event));
-                $this->preparation = $test;
+                if ($test instanceof Phpt) {
+                    // PHPT publishes fresh parent-side objects for each event.
+                    // Track its ID once, without treating them as test samples.
+                    $this->open($test->id(), null);
+                } else {
+                    $this->open($test->id(), $this->bytes($event));
+                    $this->preparation = $test;
+                }
             } elseif ($event instanceof Prepared || $event instanceof PreparationFailed) {
                 // PHPUnit 10.5 only emits the ordinary Finish if preparation
                 // reached one of these events in this occurrence.

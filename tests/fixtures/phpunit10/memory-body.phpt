@@ -1,5 +1,11 @@
 --TEST--
 Allocation in the PHPT subprocess
+--SKIPIF--
+<?php
+if (getenv('PROFILE_SKIP_PHPT') === '1') {
+    echo 'skip PHPT fixture';
+}
+?>
 --FILE--
 <?php
 $buffer = str_repeat('x', 6 * 1024 * 1024);
