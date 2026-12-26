@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#000" />
+    <title>M2T — Give your AI agent its own Magento environment</title>
+    <meta
+      name="description"
+      content="Your AI coding agent uses M2T to test Magento 2 changes in an isolated Docker environment for each Git worktree."
+    />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="icon" href="logo.svg" />
+  </head>
+  <body id="top">
+    <header>
+      <a href="#top"><img src="logo.svg" width="89" alt="M2T" /></a>
+      <button id="menu" aria-label="Toggle navigation" aria-controls="navigation" aria-expanded="false">
+        <i aria-hidden="true" style="--icon: url(i/menu.svg)"></i>
+      </button>
+      <nav id="navigation">
+        <a href="#agents">AI agents</a>
+        <a href="#workflow">How it works</a>
+        <a href="#features">Features</a>
+        <a href="https://github.com/rocker-code/m2t/wiki">Docs</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="git" href="https://github.com/rocker-code/m2t">
+        <i aria-hidden="true" style="--icon: url(i/github.svg)"></i>
+        GitHub ↗
+      </a>
+    </header>
+    <main>
+      <section class="hero">
+        <div>
+          <h1>
+            Give your AI agent
+            <br />
+            its own Magento
+            <br />
+            environment.
+          </h1>
+          <p>
+            Your coding agent runs tests, investigates failures and validates its own changes in an isolated
+            sandbox, while you keep working in yours.
+          </p>
+          <p class="tagline">You assign the task. Your agent runs M2T.</p>
+          <div class="actions">
+            <a class="btn white" href="#start">
+              Get setup prompt
+              <i aria-hidden="true" style="--icon: url(i/arrow-right.svg)"></i>
+            </a>
+            <a class="btn" href="https://github.com/rocker-code/m2t">
+              <i aria-hidden="true" style="--icon: url(i/github.svg)"></i>
+              View on GitHub
+            </a>
+          </div>
+          <div class="facts">
+            <span>
+              <i aria-hidden="true" style="--icon: url(i/code-xml.svg)"></i>
+              Open source
+            </span>
+            <span>
+              <i aria-hidden="true" style="--icon: url(i/scale.svg)"></i>
+              MIT license
+            </span>
+            <span>
+              <i aria-hidden="true" style="--icon: url(i/container.svg)"></i>
+              Docker powered
+            </span>
+            <span>
+              <i aria-hidden="true" style="--icon: url(i/terminal.svg)"></i>
+              Linux
+            </span>
+          </div>
+        </div>
+        <div
+          class="art"
+          role="img"
+          aria-label="An isolated sandbox enclosing a cube with shopping carts"
+        ></div>
+      </section>
+      <section class="split" id="problem">
+        <div>
+          <small>02 &nbsp;/&nbsp; The problem</small>
+          <h2>
+            Your AI agent can write Magento code.
+            <br />
+            <em>Can it test it?</em>
+          </h2>
+          <p>
+            When an agent shares your Magento setup, even a routine test can interrupt your work. The agent
+            needs its own services, dependencies and test data.
+          </p>
+        </div>
+        <div class="risks">
+          <article>
+            <div class="drawing"></div>
+            <div>
+              <h3>Environment conflicts</h3>
+              <p>An agent’s tests can change the database and generated files you’re using.</p>
+            </div>
+          </article>
+          <article>
+            <div class="drawing"></div>
+            <div>
+              <h3>Setup overhead</h3>
+              <p>The agent has to find the right services, dependencies and commands.</p>
+            </div>
+          </article>
+          <article>
+            <div class="drawing"></div>
+            <div>
+              <h3>Parallel development</h3>
+              <p>Two agents sharing a database can overwrite each other’s test data.</p>
+            </div>
+          </article>
+          <article>
+            <div class="drawing"></div>
+            <div>
+              <h3>Context consumption</h3>
+              <p>Long setup logs leave less room for the code and the failure that matters.</p>
+            </div>
+          </article>
+        </div>
+      </section>
+      <section class="split" id="agents">
+        <div>
+          <small>03 &nbsp;/&nbsp; Built for AI agents</small>
+          <h2>
+            You assign the task.
+            <br />
+            Your agent tests the fix.
+          </h2>
+          <p>
+            Ask your coding agent to implement a change and test it with M2T. The agent writes the code, runs
+            the tests and investigates failures. You review the patch and the test results.
+          </p>
+          <p>Your agent needs terminal access to run M2T in its worktree.</p>
+          <a
+            class="more"
+            href="https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md"
+          >
+            Read the agent skill ↗
+          </a>
+        </div>
+        <div class="story">
+          <div class="storytop">
+            <b>Checkout validation</b>
+            <span class="label">Example task</span>
+          </div>
+          <div class="task">
+            <span class="label">Developer</span>
+            <p>
+              “Reject empty postcodes for US shipping addresses. Add an integration test and verify the change
+              with M2T.”
+            </p>
+          </div>
+          <div class="task">
+            <span class="label">AI agent</span>
+            <ol>
+              <li>Update checkout validation and add a test.</li>
+              <li>Run the integration suite in an M2T sandbox.</li>
+              <li class="fail">One test fails. Spaces still count as a postcode.</li>
+              <li>Trim the input and rerun the affected tests.</li>
+              <li>All affected tests pass. Remove the sandbox.</li>
+            </ol>
+          </div>
+          <div class="task result">
+            <span class="label">Ready for your review</span>
+            <p>
+              “US checkout now rejects empty and whitespace-only postcodes. I’ve included the patch and test
+              results.”
+            </p>
+          </div>
+        </div>
+      </section>
+      <section class="center" id="isolation">
+        <small>04 &nbsp;/&nbsp; Isolation</small>
+        <h2>Your environment is yours.</h2>
+        <p>
+          Keep debugging checkout while two agents test their changes in parallel.
+          <br />
+          Each worktree gets its own sandbox and database.
+        </p>
+        <div class="isolated">
+          <div>
+            <div class="scene"></div>
+            <h3>Developer</h3>
+            <span class="label">Local environment</span>
+          </div>
+          <div>
+            <div class="scene"></div>
+            <h3>Agent 01</h3>
+            <span class="label">Worktree A</span>
+          </div>
+          <div>
+            <div class="scene"></div>
+            <h3>Agent 02</h3>
+            <span class="label">Worktree B</span>
+          </div>
+        </div>
+      </section>
+      <section id="workflow">
+        <small>05 &nbsp;/&nbsp; How it works</small>
+        <h2>One agent. One worktree. One sandbox.</h2>
+        <div class="roles">
+          <article>
+            <span class="label">Developer</span>
+            <h3>Delegate and review</h3>
+            <p>
+              Share the setup prompt with your agent. Then describe the task and review the changes and test
+              results it brings back.
+            </p>
+          </article>
+          <article>
+            <span class="label">AI agent</span>
+            <h3>Implement and verify</h3>
+            <p>
+              Your agent sets up M2T, writes the code, runs tests and fixes failures in its own worktree. It
+              reports what passed and what it couldn’t verify.
+            </p>
+          </article>
+        </div>
+        <div class="journey">
+          <div id="steps" role="tablist" aria-label="Agent workflow">
+            <div class="track" aria-hidden="true"></div>
+          </div>
+          <div id="flow" role="tabpanel" tabindex="0">
+            <div class="diagram" aria-hidden="true"></div>
+            <div class="phase">
+              <div aria-live="polite" aria-atomic="true">
+                <span class="label" id="position"></span>
+                <h3 id="stage"></h3>
+                <p id="detail"></p>
+              </div>
+              <div class="controls">
+                <button id="previous" aria-label="Previous step">
+                  <i style="--icon: url(i/arrow-right.svg)"></i>
+                </button>
+                <button id="next" aria-label="Next step">
+                  <i style="--icon: url(i/arrow-right.svg)"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section id="features">
+        <small>06 &nbsp;/&nbsp; Features</small>
+        <h2>How M2T supports your agent.</h2>
+        <div class="grid">
+          <article>
+            <i aria-hidden="true">
+              <!-- @license lucide-static v1.96.0 - ISC -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <path d="M15 6a9 9 0 0 0-9 9V3" />
+                <circle stroke="var(--accent)" cx="18" cy="6" r="3" />
+                <circle stroke="var(--accent)" cx="6" cy="18" r="3" />
+              </svg>
+            </i>
+            <h3>Worktree isolation</h3>
+            <p>Each agent gets a separate database, generated code and test files in its worktree sandbox.</p>
+          </article>
+          <article>
+            <i aria-hidden="true">
+              <!-- @license lucide-static v1.96.0 - ISC -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <path stroke="var(--accent)" d="M10 11v6" />
+                <path stroke="var(--accent)" d="M14 11v6" />
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                <path d="M3 6h18" />
+                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              </svg>
+            </i>
+            <h3>Disposable environments</h3>
+            <p>The agent can remove its integration environment when the task is done.</p>
+          </article>
+          <article>
+            <i aria-hidden="true">
+              <!-- @license lucide-static v1.96.0 - ISC -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <rect width="20" height="5" x="2" y="3" rx="1" />
+                <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" />
+                <path stroke="var(--accent)" d="M10 12h4" />
+              </svg>
+            </i>
+            <h3>Dependency caching</h3>
+            <p>M2T reuses compatible Composer dependencies across runs and worktrees.</p>
+          </article>
+          <article>
+            <i aria-hidden="true">
+              <!-- @license lucide-static v1.96.0 - ISC -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <path
+                  d="M22 7.7c0-.6-.4-1.2-.8-1.5l-6.3-3.9a1.72 1.72 0 0 0-1.7 0l-10.3 6c-.5.2-.9.8-.9 1.4v6.6c0 .5.4 1.2.8 1.5l6.3 3.9a1.72 1.72 0 0 0 1.7 0l10.3-6c.5-.3.9-1 .9-1.5Z"
+                />
+                <path d="M10 21.9V14L2.1 9.1" />
+                <path stroke="var(--accent)" d="m10 14 11.9-6.9" />
+                <path d="M14 19.8v-8.1" />
+                <path d="M18 17.5V9.4" />
+              </svg>
+            </i>
+            <h3>Docker runtime</h3>
+            <p>M2T runs PHP, Composer and Magento services in containers for the agent.</p>
+          </article>
+          <article>
+            <i aria-hidden="true">
+              <!-- @license lucide-static v1.96.0 - ISC -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <path
+                  d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"
+                />
+                <path stroke="var(--accent)" d="M6.453 15h11.094" />
+                <path d="M8.5 2h7" />
+              </svg>
+            </i>
+            <h3>Native PHPUnit</h3>
+            <p>The agent runs your existing suites and gets the native PHPUnit results.</p>
+          </article>
+          <article>
+            <i aria-hidden="true">
+              <!-- @license lucide-static v1.96.0 - ISC -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1" />
+                <path
+                  stroke="var(--accent)"
+                  d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"
+                />
+              </svg>
+            </i>
+            <h3>Structured output</h3>
+            <p>The agent can read run details and environment status as JSON.</p>
+          </article>
+          <article>
+            <i aria-hidden="true">
+              <!-- @license lucide-static v1.96.0 - ISC -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <path stroke="var(--accent)" d="M15 12h-5" />
+                <path stroke="var(--accent)" d="M15 8h-5" />
+                <path d="M19 17V5a2 2 0 0 0-2-2H4" />
+                <path
+                  d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"
+                />
+              </svg>
+            </i>
+            <h3>Private diagnostics</h3>
+            <p>The agent gets a short summary first and can open detailed logs when a test fails.</p>
+          </article>
+          <article>
+            <i aria-hidden="true">
+              <!-- @license lucide-static v1.96.0 - ISC -->
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+              >
+                <path
+                  d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"
+                />
+                <path
+                  stroke="var(--accent)"
+                  d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"
+                />
+                <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
+              </svg>
+            </i>
+            <h3>Parallel execution</h3>
+            <p>Agents can run tests at the same time in separate worktrees.</p>
+          </article>
+          <article>
+            <i aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 7v10m0-3h5a6 6 0 0 0 6-6V7" />
+                <circle cx="6" cy="5" r="2" />
+                <circle cx="6" cy="19" r="2" />
+                <circle stroke="var(--accent)" cx="17" cy="5" r="2" />
+              </svg>
+            </i>
+            <h3>Git workflow</h3>
+            <p>
+              With <code>m2t git</code>, your agent can inspect changes, stage files, commit with project hooks and push over SSH from
+              its worktree.
+            </p>
+          </article>
+        </div>
+      </section>
+      <section id="commands">
+        <small>07 &nbsp;/&nbsp; Task prompts</small>
+        <h2>What can you ask your agent to do?</h2>
+        <p>Choose a task to get a ready-to-use prompt. Your agent runs M2T and reports back.</p>
+        <div class="demo">
+          <div id="choices" role="group" aria-label="Task prompts"></div>
+          <div>
+            <div id="example" aria-live="polite"></div>
+            <a class="more" href="#start">New to M2T? Get the setup prompt ↓</a>
+          </div>
+        </div>
+      </section>
+      <section id="start">
+        <small>08 &nbsp;/&nbsp; Getting started</small>
+        <h2>Ask your agent to set up M2T.</h2>
+        <div class="setup">
+          <div>
+            <p>
+              Open your Magento project with your coding agent. The setup prompt asks it to install M2T,
+              configure the project and run a first test.
+            </p>
+            <div class="notice">
+              <p>
+                The public installer is still pending validation. You may need a new agent session to load the
+                skill.
+              </p>
+              <a href="https://github.com/rocker-code/m2t/blob/main/README.md">Read the setup guide ↗</a>
+            </div>
+          </div>
+          <div id="prompt"></div>
+        </div>
+      </section>
+      <section id="configuration" class="split" aria-labelledby="configuration-title">
+        <div>
+          <small>09 &nbsp;/&nbsp; Project configuration</small>
+          <h2 id="configuration-title">Point M2T at your Magento project.</h2>
+          <p>
+            Run <code>m2t init --json</code> in your project to generate <code>.m2t/config.json</code>.
+            Review and edit that file to match your project layout.
+          </p>
+          <p>
+            <code>magento_root</code> is relative to the project directory. Each <code>phpunit</code>
+            path is relative to its suite: <code>dev/tests/unit</code>, <code>dev/tests/integration</code>
+            or <code>dev/tests/api-functional</code> inside Magento.
+          </p>
+          <p>
+            For GraphQL,
+            <code>dump</code>
+            points to a synthetic SQL dump, relative to the project directory.
+          </p>
+          <p>
+            Only
+            <code>"version": 1</code>
+            is required. Omitted settings use defaults.
+          </p>
+          <a class="more" href="https://github.com/rocker-code/m2t/blob/main/docs/wiki/Configuracao.md">
+            Read the configuration guide ↗
+          </a>
+        </div>
+        <div class="panel">
+          <div class="bar">.m2t/config.json</div>
+          <pre><code>{
+  "version": 1,
+  "magento_root": "backend/magento",
+  "unit": {
+    "phpunit": "phpunit.xml.dist"
+  },
+  "integration": {
+    "phpunit": "phpunit.xml.dist"
+  },
+  "graphql": {
+    "dump": "db/dump.sql"
+  }
+}</code></pre>
+        </div>
+      </section>
+      <section id="faq" class="split">
+        <div>
+          <small>10 &nbsp;/&nbsp; FAQ</small>
+          <h2>Common questions.</h2>
+        </div>
+        <div>
+          <details>
+            <summary>
+              Do I need to run setup commands?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>
+              Paste the setup prompt into your agent’s chat. The agent needs terminal access on Linux amd64,
+              Docker Engine with Compose v2 and permission to write the project configuration. You may need to
+              approve actions or configure missing credentials locally. Never paste secrets into chat.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Who runs the tests?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>
+              Your coding agent calls the M2T CLI from its worktree. M2T manages the test environment. You
+              choose the task, set permissions and review the results.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Do I need a running Magento store?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>
+              No. M2T starts its own test services in Docker. You need a Magento project with the relevant
+              suite configuration.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Will tests modify my development database?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>
+              Integration tests use a separate database. Keep development credentials out of the sandbox and
+              use synthetic test data.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Do I need PHP or Composer on my machine?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>
+              Both run inside Docker. Commands that need vendor dependencies still require a readable
+              ~/.composer/auth.json on the host.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Can multiple agents run at the same time?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>
+              Yes. Give each agent its own Git worktree. The number of concurrent environments depends on
+              available memory and CPU.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Does it work with an existing Magento project?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>
+              Yes. Magento can live at the repository root, in src/ or in a configured subdirectory. GraphQL
+              tests also need a compatible synthetic dump.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Can I use M2T without an AI agent?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>Yes. You can run every command directly in your terminal.</p>
+          </details>
+          <details>
+            <summary>
+              Where does my code run?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>Tests run in Docker on your machine. Your coding agent has its own data handling policies.</p>
+          </details>
+          <details>
+            <summary>
+              Can I use this to contain untrusted code?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>
+              M2T separates test environments and their mutable state. It does not restrict everything an
+              agent can do on your machine. Only run code you trust.
+            </p>
+          </details>
+          <details>
+            <summary>
+              Is M2T free?
+              <i aria-hidden="true" style="--icon: url(i/plus.svg)"></i>
+            </summary>
+            <p>Yes. M2T is open source under the MIT license.</p>
+          </details>
+        </div>
+      </section>
+      <section class="center community">
+        <small>11 &nbsp;/&nbsp; Open source</small>
+        <h2>Built for the Magento community.</h2>
+        <p>
+          M2T gives coding agents a place to test Magento changes while developers keep working. Share your
+          agent workflow, report a problem or contribute a fix.
+        </p>
+        <div class="actions">
+          <a class="btn white" href="https://github.com/rocker-code/m2t">
+            <i aria-hidden="true" style="--icon: url(i/github.svg)"></i>
+            View on GitHub
+          </a>
+          <a class="btn" href="https://github.com/rocker-code/m2t/issues">Report an issue ↗</a>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div>
+        <a href="#top"><img src="logo.svg" width="88" alt="M2T" /></a>
+        <p>You assign the task. Your agent runs M2T.</p>
+      </div>
+      <div>
+        <b>Project</b>
+        <a href="#features">Features</a>
+        <a href="#workflow">How it works</a>
+        <a href="#start">Get setup prompt</a>
+      </div>
+      <div>
+        <b>Resources</b>
+        <a href="https://github.com/rocker-code/m2t/wiki">Documentation</a>
+        <a href="#commands">Task prompts</a>
+        <a href="#configuration">Configuration</a>
+        <a href="https://github.com/rocker-code/m2t/releases">Releases</a>
+      </div>
+      <div>
+        <b>Community</b>
+        <a href="https://github.com/rocker-code/m2t">GitHub</a>
+        <a href="https://github.com/rocker-code/m2t/issues">Issues</a>
+        <a href="https://github.com/rocker-code/m2t/blob/main/LICENSE">MIT license</a>
+      </div>
+      <aside>
+        © 2026 Rocker Code · M2T is an independent project, unaffiliated with Adobe. Magento is a trademark
+        of Adobe in the United States and/or other countries.
+      </aside>
+    </footer>
+    <template id="request">
+      <div class="panel">
+        <div class="bar">
+          <span></span>
+          <button type="button">
+            <i aria-hidden="true" style="--icon: url(i/copy.svg)"></i>
+            Copy prompt
+          </button>
+        </div>
+        <div class="prompt-body">
+          <p class="prompt-help" role="status">Copy this prompt and paste it into your AI agent’s chat.</p>
+          <p class="message"></p>
+        </div>
+        <div class="outcome">
+          <span class="label">What to expect</span>
+          <p></p>
+        </div>
+      </div>
+    </template>
+    <script src="app.js"></script>
+  </body>
+</html>

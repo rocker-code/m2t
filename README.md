@@ -149,3 +149,23 @@ vendor. Ele não remove bancos nem executa upgrade só para uma ferramenta.
 - [Comandos](https://github.com/rocker-code/m2t/wiki/Comandos), [configuração](https://github.com/rocker-code/m2t/wiki/Configuracao) e [diagnóstico](https://github.com/rocker-code/m2t/wiki/Solucao-de-problemas)
 - [Git no ambiente PHP do m2t](docs/git/README.md)
 - [Skill para agentes](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md) · [Desenvolvimento](https://github.com/rocker-code/m2t/wiki/Desenvolvimento)
+
+## Site do projeto
+
+A [página do M2T](https://rocker-code.github.io/m2t/) apresenta o fluxo de testes
+e os prompts para agentes. Para visualizar o site com o mesmo prefixo `/m2t/`,
+execute na raiz deste repositório e abra <http://127.0.0.1:8000/m2t/>:
+
+```sh
+(
+  preview=$(mktemp -d) || exit 1
+  trap 'unlink "$preview/m2t"; rmdir "$preview"' EXIT
+  ln -s "$PWD/site" "$preview/m2t" || exit 1
+  python3 -m http.server 8000 --bind 127.0.0.1 --directory "$preview"
+)
+```
+
+Encerre com Ctrl+C. Com GitHub Actions selecionado em **Settings → Pages**,
+cada push para `main` aciona o [workflow Pages](.github/workflows/pages.yml).
+Ele publica apenas o conteúdo estático de `site/`, incluindo as licenças, sem
+etapa de compilação. Pull requests e pushes para outras branches não publicam.
