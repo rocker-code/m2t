@@ -30,7 +30,7 @@ m2t_integration_result() {
   local result=$1
   m2t_stage_fail "$result"
   rm -f "$SID_FILE"
-  if [[ -n $memory_scratch ]]; then
+  if [[ -n ${memory_scratch:-} ]]; then
     rm -f -- "$memory_scratch/"{.sample,sample,report} 2>/dev/null || true
     rmdir -- "$memory_scratch" 2>/dev/null || true
   fi
@@ -129,22 +129,19 @@ if [[ ${M2T_OBSERVE_PHP_MEMORY:-} == 1 ]]; then
 fi
 m2t_timing_start
 printf 'phpunit\n' >/m2t/out/phase
-phpunit=("$SRC/vendor/bin/phpunit" -c /m2t/etc/phpunit-integration.xml "${M2T_PHPUNIT_ARGS[@]}")
-if [[ -n $memory_scratch ]]; then
-  # The synchronous child keeps the normal signal/wait behavior. exec preserves
-  # its PID, and the one-shot path is private to this launch.
-  (
+# The synchronous child keeps the normal signal/wait behavior. exec preserves
+# its PID, and the one-shot path is private to this launch.
+(
+  if [[ -n $memory_scratch ]]; then
     export M2T_PHP_MEMORY_OBSERVER="$BASHPID:$memory_scratch"
-    exec php "${php_args[@]}" "${phpunit[@]}"
-  ) || status=$?
-  if [[ -f $memory_scratch/sample && ! -L $memory_scratch/sample ]] &&
-    observation=$(m2t_php_memory_read 2>/dev/null <"$memory_scratch/sample"); then
-    if ((status == 0)); then observation="${observation%$'\t'*}"$'\t0'; fi
-    (umask 077; printf '%s\n' "$observation" >"$memory_scratch/report" &&
-      mv -f -- "$memory_scratch/report" /m2t/out/php-memory) 2>/dev/null || true
   fi
-else
-  php "${php_args[@]}" "${phpunit[@]}" || status=$?
+  exec php "${php_args[@]}" "$SRC/vendor/bin/phpunit" -c /m2t/etc/phpunit-integration.xml "${M2T_PHPUNIT_ARGS[@]}"
+) || status=$?
+if [[ -n $memory_scratch && -f $memory_scratch/sample && ! -L $memory_scratch/sample ]] &&
+  observation=$(m2t_php_memory_read 2>/dev/null <"$memory_scratch/sample"); then
+  if ((status == 0)); then observation="${observation%$'\t'*}"$'\t0'; fi
+  (umask 077; printf '%s\n' "$observation" >"$memory_scratch/report" &&
+    mv -f -- "$memory_scratch/report" /m2t/out/php-memory) 2>/dev/null || true
 fi
 if ((status == 0 && junit == 1)) && ! /m2t/bin/m2t-junit-executable /m2t/out/junit.xml; then
   m2t_error 'PHPUnit discovered zero executable tests; not a successful integration validation'
