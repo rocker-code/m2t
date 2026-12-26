@@ -196,36 +196,56 @@ memory_frame() {
 }
 
 @test "a signalled integration exits 130 and retains previously captured host samples without the runner" {
+  local sample='["sample",1,100,130,30]'
   m2t_run_runner_exec() { return 1; }
   m2t_compose() {
     case " $* " in
       *' m2t-run '*)
         memory_frame "$M2T_RUN_ID" '["start",1,"finished test",100]'
-        memory_frame "$M2T_RUN_ID" '["sample",1,100,130,30]'
+        memory_frame "$M2T_RUN_ID" "$sample"
         memory_frame "$M2T_RUN_ID" '["start",2,"unfinished test",130]'
-        local i
-        for ((i=0; i<200; i++)); do
-          [[ ! -f $BATS_TEST_TMPDIR/signal-sent ]] || break
-          sleep .02
-        done
-        return 99
+        local cli_pid=$BASHPID log="$M2T_RUN_DIR/output.log" expected_frame
+        printf -v expected_frame 'M2T_TEST_MEMORY_V1\t%s\t%s' "$M2T_RUN_ID" "$sample"
+        # Keep the runner call in flight until the real host tee writes the
+        # complete frame. Only then may the mock subprocess signal the CLI.
+        (
+          deadline=$((SECONDS + 20))
+          until grep -Fxq -- "$expected_frame" "$log"; do
+            if ((SECONDS >= deadline)); then
+              printf 'Timed out waiting for the current sample in %s\n' "$log" >"$BATS_TEST_TMPDIR/signal-error"
+              exit 98
+            fi
+            sleep .02
+          done
+          printf '%s\n' "$M2T_RUN_DIR" >"$BATS_TEST_TMPDIR/observed-run"
+          if ! kill -TERM "$cli_pid"; then
+            printf 'Could not send SIGTERM to CLI PID %s\n' "$cli_pid" >"$BATS_TEST_TMPDIR/signal-error"
+            exit 97
+          fi
+          exit 99
+        )
         ;;
       *' m2t-stop '*) touch "$BATS_TEST_TMPDIR/stop" ;;
     esac
   }
-  integration_registry_cli --test-memory >"$BATS_TEST_TMPDIR/stdout" 2>"$BATS_TEST_TMPDIR/stderr" &
-  local cli=$! result=0 log i observed=0
-  for ((i=0; i<200; i++)); do
-    for log in "$(m2t_run_root)"/run-*/output.log; do
-      if grep -Fq '["sample",1,100,130,30]' "$log" 2>/dev/null; then observed=1; break 2; fi
-    done
-    sleep .02
-  done
-  kill -TERM "$cli"
-  touch "$BATS_TEST_TMPDIR/signal-sent"
-  wait "$cli" || result=$?
-  [[ $observed == 1 && $result == 130 && -f $BATS_TEST_TMPDIR/stop ]]
-  local dir=${log%/*}
+  run integration_registry_cli --test-memory
+  if [[ -f $BATS_TEST_TMPDIR/signal-error ]]; then
+    cat "$BATS_TEST_TMPDIR/signal-error" >&2
+    return 1
+  fi
+  local dir
+  if [[ ! -s $BATS_TEST_TMPDIR/observed-run ]] || ! IFS= read -r dir <"$BATS_TEST_TMPDIR/observed-run"; then
+    printf 'No host sample was observed before SIGTERM (CLI status %s)\n%s\n' "$status" "$output" >&2
+    return 1
+  fi
+  if [[ $status != 130 ]]; then
+    printf 'Expected CLI status 130 after SIGTERM, got %s\n%s\n' "$status" "$output" >&2
+    return 1
+  fi
+  if [[ ! -f $BATS_TEST_TMPDIR/stop ]]; then
+    printf 'CLI exited 130 without calling m2t-stop\n%s\n' "$output" >&2
+    return 1
+  fi
   m2t_run_record_read "$dir"
   [[ ${R[state]} == interrupted && ${R[exit_code]} == 130 ]]
   run -0 "$M2T_BIN" logs "${dir##*/}" --tail 30
