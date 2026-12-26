@@ -200,3 +200,12 @@ m2t_timing_record() {
   fi
   M2T_TIMING_STARTED=$now
 }
+
+# Read one bounded, complete observation. Keep empty values explicit; a torn
+# record or extra input is never a source of a confirmed cause.
+m2t_php_memory_read() {
+  local record pattern=$'^v1\t(-|-1|[1-9][0-9]{0,18})\t(-|[1-9][0-9]{0,18})\t[01]\n\\.$'
+  record=$(set -o pipefail; head -c 128 | LC_ALL=C tr '\000' '?' && printf '.') || return 1
+  [[ $record =~ $pattern ]] || return 1
+  printf '%s' "${record%$'\n.'}"
+}

@@ -109,8 +109,133 @@ setup() {
 
 integration_registry_cli() {
   local result=0
-  m2t_main --worktree "$M2T_WORKTREE" test Test.php || result=$?
+  m2t_main --worktree "$M2T_WORKTREE" test Test.php "$@" || result=$?
   exit "$result"
+}
+
+integration_memory_fixture() {
+  local report_dir=$BATS_TEST_TMPDIR
+  m2t_compose() {
+    case "$*" in
+      *'rm -f /m2t/out/php-memory')
+        [[ ${blocked_invalidation:-0} == 0 ]] || return 78
+        rm -f "$BATS_TEST_TMPDIR/runner-memory"
+        ;;
+      *'m2t-run '*)
+        if [[ ${blocked_invalidation:-0} == 1 ]]; then
+          [[ " $* " != *' -e M2T_OBSERVE_PHP_MEMORY=1 '* ]] || return 78
+        else
+          [[ " $* " == *' -e M2T_OBSERVE_PHP_MEMORY=1 '* ]] || return 78
+        fi
+        printf 'native stdout\n'
+        printf 'PHP Fatal error: Allowed memory size of 12582912 bytes exhausted (tried to allocate 33554464 bytes)\n' >&2
+        if [[ -f $BATS_TEST_TMPDIR/next-memory ]]; then
+          cp "$BATS_TEST_TMPDIR/next-memory" "$BATS_TEST_TMPDIR/runner-memory"
+        fi
+        return "$runner_code"
+        ;;
+      *'cat /m2t/out/phase') printf '%s\n' "$runner_phase" ;;
+      *'cat /m2t/out/timings.tsv') printf 'phpunit\t0.8\t%s\n' "$runner_code" ;;
+      *'cat /m2t/out/junit.xml') printf '<testsuite tests="1"/>\n' ;;
+    esac
+  }
+  m2t_run_runner_exec() {
+    case "$*" in
+      'cat /m2t/out/run.tuple')
+        local ticks=100
+        [[ ! -e $BATS_TEST_TMPDIR/tuple-changed ]] || ticks=101
+        printf 'v1\t%s\t12\t%s\n' "${tuple_run:-$M2T_RUN_ID}" "$ticks"
+        ;;
+      'head -c 16 /m2t/out/phase') printf '%s\n' "$runner_phase" ;;
+      'head -c 128 /m2t/out/php-memory')
+        if [[ ${change_tuple:-0} == 1 ]]; then touch "$BATS_TEST_TMPDIR/tuple-changed"; fi
+        head -c 128 "$BATS_TEST_TMPDIR/runner-memory"
+        ;;
+      'cat /m2t/out/timings.tsv'|'cat /m2t/out/junit.xml') m2t_compose "$@" ;;
+      'php -r '*)
+        printf '%s\n' '{"tests":1,"assertions":1,"failures":0,"errors":0,"skipped":0}'
+        ;;
+      *) return 1 ;;
+    esac
+  }
+  runner_code=255
+  runner_phase=phpunit
+  # An attestation failure must not replace the observed PHPUnit failure.
+  m2t_integration_operation() {
+    case $1 in
+      begin) printf '%064d\n' 1 ;;
+      finish) return "${attestation_status:-0}" ;;
+      idle) : ;;
+      *) return 64 ;;
+    esac
+  }
+  printf 'v1\t12582912\t8388608\t1\n' >"$report_dir/runner-memory"
+}
+
+@test "direct integration publishes one bounded memory diagnosis and preserves failed exit, private log and reports" {
+  integration_memory_fixture
+  attestation_status=78
+  cp "$BATS_TEST_TMPDIR/runner-memory" "$BATS_TEST_TMPDIR/next-memory"
+  run --separate-stderr -255 integration_registry_cli --junit "$BATS_TEST_TMPDIR/report.xml" \
+    --timings "$BATS_TEST_TMPDIR/report.tsv"
+  [[ -z $output && ${#stderr} -lt 1024 ]]
+  [[ $(grep -c '^M2T: ' <<<"$stderr") == 1 ]]
+  [[ $stderr == *'stage phpunit'*'exit 255'*'PHP memory limit 12582912 bytes | PHP allocation peak 8388608 bytes | confirmed PHP memory-limit exhaustion'* ]]
+  [[ $stderr != *'Allowed memory size'* && $stderr != *'native stdout'* ]]
+  local log=${stderr##*' | log '}
+  [[ -f $log ]]
+  grep -Fx 'native stdout' "$log"
+  grep -F 'Allowed memory size of 12582912 bytes exhausted' "$log"
+  grep -F 'integration ownership/phase finalization incomplete' "$log"
+  grep -q 'tests="1"' "$BATS_TEST_TMPDIR/report.xml"
+  grep -Fx $'phpunit\t0.8\t255' "$BATS_TEST_TMPDIR/report.tsv"
+  m2t_run_record_read "${log%/*}"
+  [[ ${R[phase]} == phpunit && ${R[exit_code]} == 255 && ${R[state]} == failed && ${R[counts]} == *'"tests":1'* ]]
+  ! grep -q 'PHP memory' "${log%/*}/run.json"
+}
+
+@test "direct integration rejects stale or malformed memory evidence and keeps independently available fields" {
+  integration_memory_fixture
+  run --separate-stderr -255 integration_registry_cli
+  [[ $stderr == *'PHP memory limit unavailable | PHP allocation peak unavailable'* && $stderr != *'confirmed PHP'* ]]
+  printf 'v1\t12582912\t8388608\t1\n' >"$BATS_TEST_TMPDIR/runner-memory"
+  blocked_invalidation=1
+  run --separate-stderr -255 integration_registry_cli
+  [[ $stderr == *'PHP memory limit unavailable | PHP allocation peak unavailable'* && $stderr != *'confirmed PHP'* ]]
+  blocked_invalidation=0
+  local sample
+  for sample in $'v1\t12582912\t8388608\t1' $'v1\t12582912\t8388608\t1\nextra\n' $'v1\t1wrong\t8388608\t1\n'; do
+    printf '%s' "$sample" >"$BATS_TEST_TMPDIR/next-memory"
+    run --separate-stderr -255 integration_registry_cli
+    [[ $stderr == *'PHP memory limit unavailable | PHP allocation peak unavailable'* && $stderr != *'confirmed PHP'* ]]
+  done
+  printf 'v1\t12582912\t8388608\t1\n' >"$BATS_TEST_TMPDIR/next-memory"
+  change_tuple=1
+  run --separate-stderr -255 integration_registry_cli
+  [[ $stderr == *'PHP memory limit unavailable | PHP allocation peak unavailable'* && $stderr != *'confirmed PHP'* ]]
+  rm "$BATS_TEST_TMPDIR/tuple-changed"
+  change_tuple=0
+  printf 'v1\t-\t8388608\t0\n' >"$BATS_TEST_TMPDIR/next-memory"
+  run --separate-stderr -255 integration_registry_cli
+  [[ $stderr == *'PHP memory limit unavailable | PHP allocation peak 8388608 bytes'* && $stderr != *'confirmed PHP'* ]]
+  printf 'v1\t-1\t-\t1\n' >"$BATS_TEST_TMPDIR/next-memory"
+  runner_code=0
+  run --separate-stderr -0 integration_registry_cli
+  [[ -z $output && $stderr == *'M2T: passed'*'PHP memory limit unlimited | PHP allocation peak unavailable'* ]]
+  [[ $stderr != *'confirmed PHP'* ]]
+}
+
+@test "integration preparation or an unattributed runner failure does not reuse previous launch evidence" {
+  integration_memory_fixture
+  cp "$BATS_TEST_TMPDIR/runner-memory" "$BATS_TEST_TMPDIR/next-memory"
+  runner_code=78
+  runner_phase=preparation
+  run --separate-stderr -78 integration_registry_cli
+  [[ $stderr == *'stage preparation'* && $stderr != *'PHP memory'* ]]
+  runner_phase=phpunit
+  tuple_run=run-20260101T000000Z-deadbeef
+  run --separate-stderr -78 integration_registry_cli
+  [[ $stderr == *'exit 78'* && $stderr != *'PHP memory'* ]]
 }
 
 @test "invalid duration clock does not invent a verified duration or change final run status" {

@@ -54,6 +54,9 @@ prepend=$(mktemp /m2t/etc/.prepend.XXXXXXXX)
 cat >"$prepend" <<'PHP'
 <?php
 define('TESTS_INSTALL_CONFIG_FILE', '../../../../../m2t/etc/install-config-mysql.php');
+if (getenv('M2T_PHP_MEMORY_OBSERVER') !== false && is_readable('/m2t/lib/m2t-php-memory.php')) {
+    require '/m2t/lib/m2t-php-memory.php';
+}
 if (is_readable('/m2t/lib/m2t-live-progress.php')) {
     require '/m2t/lib/m2t-live-progress.php';
 } elseif (basename($_SERVER['argv'][0] ?? '') === 'phpunit') {

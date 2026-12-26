@@ -37,7 +37,9 @@ docker run --rm \
   -v "$root/tests/runner/opcache-config.php:/m2t/opcache-config.php:ro" \
   "$image" php /m2t/opcache-config.php || status=1
 docker run --rm "$image" bash -c '
-  test -r /m2t/lib/m2t-live-progress.php && php -l /m2t/lib/m2t-live-progress.php
+  for payload in m2t-live-progress m2t-php-memory; do
+    test -r "/m2t/lib/$payload.php" && php -l "/m2t/lib/$payload.php" || exit 1
+  done
 ' || status=1
 [[ $status -eq 0 ]] && echo "runner image smoke test passed"
 exit "$status"

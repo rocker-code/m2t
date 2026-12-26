@@ -1,11 +1,11 @@
 ## 1. PHPUnit memory observation
 
-- [ ] 1.1 Connect the observer to the real integration launch and generated prepend. Attribute the private result to the main interpreter and keep installation and live progress intact. Prove A1–A3 with real PHP and the locked PHPUnit fixture, exercising the production launch/observer with service preparation isolated.
+- [x] 1.1 Connect the observer to the real integration launch and generated prepend. Attribute the private result to the main interpreter and keep installation and live progress intact. Prove A1–A3 with real PHP and the locked PHPUnit fixture, exercising the production launch/observer with service preparation isolated.
 
 ## 2. Bounded integration result
 
-- [ ] 2.1 Enable reporting for direct `m2t test`, validate attribution under the existing lock and add normalized observations to the terminal summary without status or native output changes. Extend the CLI fixtures for A2–A4.
-- [ ] 2.2 Run the focused real-PHP/PHPUnit and CLI checks before the full Bats gate. Validate the change strictly and run the repository's applicable runner checks on the candidate. Record the commands, candidate SHA and verification evidence.
+- [x] 2.1 Enable reporting for direct `m2t test`, validate attribution under the existing lock and add normalized observations to the terminal summary without status or native output changes. Extend the CLI fixtures for A2–A4.
+- [x] 2.2 Run the focused real-PHP/PHPUnit and CLI checks before the full Bats gate. Validate the change strictly and run the repository's applicable runner checks on the candidate. Record the commands, candidate SHA and verification evidence.
 
 ## Acceptance and proving tests
 
