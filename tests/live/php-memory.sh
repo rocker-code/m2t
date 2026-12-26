@@ -174,6 +174,9 @@ compare_memory_case() {
 }
 
 compare_memory_case testProfile 0 testProfile
+# Preserve the measurements before the body-skip selection runs the parent test again.
+cp /tmp/profile-parent /tmp/testProfile.parent
+cp /tmp/profile-isolated /tmp/testProfile.isolated
 compare_memory_case testAssertionFailure 1 testAssertionFailure
 compare_memory_case testIsolatedAbort 2 testIsolatedAbort
 compare_memory_case repeated 2 testRepeatedIsolation "$suite/MemoryObservationTest.php"
@@ -205,15 +208,16 @@ function frames(string $selection): array
 }
 
 $rows = frames('testProfile');
+$profileRun = file_get_contents('/tmp/testProfile.run');
 foreach (['parent' => 'Parent', 'isolated' => 'Isolated#named data set'] as $name => $method) {
-    [$pids[$name], $before, $after] = json_decode(file_get_contents("/tmp/profile-$name"), true);
+    [$run, $pids[$name], $before, $after] = json_decode(file_get_contents("/tmp/testProfile.$name"), true);
     $occurrence = $name === 'parent' ? 1 : 2;
     $start = ['start', $occurrence, "MemoryObservationTest::testProfile$method", $before];
     $sample = ['sample', $occurrence, $before, $after, $after - $before];
-    if (!in_array($start, $rows, true) || !in_array($sample, $rows, true) || $after <= $before) {
-        throw new RuntimeException("$name allocation mismatch: " . json_encode([$start, $sample, $rows]));
+    if ($run !== $profileRun || !in_array($start, $rows, true) || !in_array($sample, $rows, true) || $after <= $before) {
+        throw new RuntimeException("$name allocation mismatch: " . json_encode([$run, $profileRun, $start, $sample, $rows]));
     }
-    printf("%s pid %d: %d -> %d (%+d bytes)\n", $name, $pids[$name], $before, $after, $after - $before);
+    printf("%s %s pid %d: %d -> %d (%+d bytes)\n", $profileRun, $name, $pids[$name], $before, $after, $after - $before);
 }
 if ($pids['parent'] === $pids['isolated'] || count($rows) !== 5 || end($rows) !== ['done', 2]) {
     throw new RuntimeException('unexpected isolation or completed observations');
@@ -252,13 +256,14 @@ printf("PHPT subprocess PID %s: unavailable, no parent allocation attributed\n",
 echo "skipped PHPT: one unavailable occurrence, no delta\n";
 
 $bodySkip = frames('body-skip');
-[$pid, $before, $after] = json_decode(file_get_contents('/tmp/profile-body-skip'), true);
-if (!in_array(['start', 2, 'MemoryObservationTest::testSkipInBody', $before], $bodySkip, true)
+[$run, $pid, $before, $after] = json_decode(file_get_contents('/tmp/profile-body-skip'), true);
+if ($run !== file_get_contents('/tmp/body-skip.run')
+    || !in_array(['start', 2, 'MemoryObservationTest::testSkipInBody', $before], $bodySkip, true)
     || !in_array(['sample', 2, $before, $after, $after - $before], $bodySkip, true)
     || $after <= $before || end($bodySkip) !== ['done', 2]) {
     throw new RuntimeException('skip with a genuine Finish lost a sample: ' . json_encode($bodySkip));
 }
-printf("skip after preparation PID %d: %d -> %d (%+d bytes)\n", $pid, $before, $after, $after - $before);
+printf("%s skip after preparation PID %d: %d -> %d (%+d bytes)\n", $run, $pid, $before, $after, $after - $before);
 PHP
 echo 'real PHPUnit memory limit, peak, fatal attribution and report preservation passed'
 SH

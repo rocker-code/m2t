@@ -109,7 +109,7 @@ final class MemoryObservationTest extends TestCase
         $before = memory_get_usage(true);
         self::$retained = str_repeat('x', $size * 1024 * 1024);
         $after = memory_get_usage(true);
-        file_put_contents("/tmp/profile-$name", json_encode([getmypid(), $before, $after]));
+        file_put_contents("/tmp/profile-$name", json_encode([getenv('M2T_RUN_ID'), getmypid(), $before, $after]));
         self::assertSame($size * 1024 * 1024, strlen(self::$retained));
     }
 }
