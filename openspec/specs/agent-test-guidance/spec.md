@@ -26,7 +26,8 @@ The skill SHALL assign credential discovery, Docker lifecycle and bounded recove
 
 #### Scenario: Cold vendor preparation
 - **WHEN** a first vendor-dependent run is preparing an image or dependencies without an error
-- **THEN** the agent recognizes that operational detail is retained in a private log, uses bounded stage transitions or read-only run/status information when available, and does not infer a hang from absent live output, reinstall the skill or reset the worktree
+- **THEN** the agent recognizes that operational detail is retained in a private log, uses bounded stage transitions already emitted and follows the normal waiting guidance
+- **AND** it does not infer a hang from absent live output, reinstall the skill or reset the worktree
 
 #### Scenario: Missing Composer prerequisite
 - **WHEN** a vendor-dependent invocation reports absent or invalid fixed-HOME Composer authentication
@@ -47,6 +48,31 @@ The skill SHALL assign credential discovery, Docker lifecycle and bounded recove
 #### Scenario: Scoped state reset
 - **WHEN** diagnostics establish a broken instance or sandbox and the user has authorized discarding its state
 - **THEN** the agent may use the documented scoped public reset/down for the selected worktree, without deleting a different worker's instance or shared caches
+
+### Requirement: Wait for a known execution without polling
+The distributed skill and agent documentation SHALL teach agents to wait for the executor's native completion signal or do independent work while a known execution is healthy. Agents SHALL preserve the execution ID and next expected event across automatic reactivations.
+
+#### Scenario: Healthy execution with automatic reactivation
+- **WHEN** a long execution is still known to be active, including after one or more automatic reactivations
+- **THEN** the agent continues to await the same event for the same ID without repeating investigation, querying progress via run/status, process or service-manager probes, sending count-only updates, or launching the tests again
+
+#### Scenario: Executor without completion notification
+- **WHEN** the executor cannot notify the agent of completion
+- **THEN** the agent uses a bounded wait supported by that executor, or records the limitation if it cannot wait
+- **AND** the agent does not substitute a sleep loop or new model turns just to check progress
+
+### Requirement: Point-in-time diagnosis and verified completion
+The distributed skill and agent documentation SHALL permit focused status lookup when an observation is justified and SHALL require confirmation of the final result, original exit code and applicable evidence integrity before declaring success.
+
+#### Scenario: Status is requested or current evidence is unresolved
+- **WHEN** the user asks for status, a reactivation has an unknown result, the execution fails, or there is a concrete sign of a stall
+- **THEN** the agent can perform a point-in-time check correlated to the same execution ID
+- **AND** if the execution is still active, the agent returns to waiting without claiming success
+
+#### Scenario: Completion signal received
+- **WHEN** the executor reports completion
+- **THEN** the agent checks the final result, original exit code and applicable integrity for that execution before claiming success
+- **AND** active or incomplete state, missing verification, or a failed original result does not establish verified success
 
 ### Requirement: Preserve test outcomes and access boundaries
 The skill SHALL retain the existing selection, bounded summary/error and private operational-log contract for integration, GraphQL and unit tests, hooks, generic exec, durable run evidence and explicit source/Git access. It SHALL distinguish tests that ran and failed from preparation/diagnostic failures without routinely reading successful logs, suppressing available failure evidence or rewriting exit codes. It SHALL NOT instruct a verbose or streaming mode on execution commands.

@@ -23,6 +23,30 @@ Basta pedir naturalmente, por exemplo: *"rode os testes de integração do módu
 *"rode o ExampleTest"*. Vários agentes, cada um na sua worktree, podem fazer isso ao mesmo
 tempo.
 
+## Espera e retomada de uma execução
+
+- Mantenha no contexto da tarefa o ID da execução e o próximo evento esperado.
+  Enquanto ela estiver sabidamente ativa, aguarde a notificação nativa de
+  conclusão do executor ou avance em trabalho independente. Em retomadas
+  automáticas, continue a mesma espera com o mesmo ID. Silêncio por si só não
+  indica travamento. Não repita a investigação, não sonde o histórico, o
+  status, processos ou systemd, não envie mensagens só com contadores e não
+  relance os testes.
+- Se o executor não puder notificar a conclusão, use uma única espera
+  limitada que ele suporte, como uma espera em primeiro plano com timeout.
+  Se não houver essa opção, informe a limitação e mantenha o resultado em
+  aberto. Não use ciclos de `sleep` nem novas chamadas ao modelo só para
+  consultar progresso.
+- Faça uma consulta pontual pelo mesmo ID quando o usuário pedir status,
+  uma retomada tiver resultado desconhecido, a execução falhar ou houver
+  indício concreto de travamento. Se a execução ainda estiver ativa, volte
+  a aguardar.
+- Ao concluir, confirme o estado final, o código de saída original e a
+  integridade aplicável àquele ID antes de relatar sucesso. Veja
+  [Histórico de execuções](Historico-de-execucoes.md) para os comandos de
+  integração individual, GraphQL e lotes de integração, além dos recibos de
+  `unit` e `exec`.
+
 ## Encerramento assíncrono
 
 Guarde a raiz original e os IDs dos resumos de `exec` descartável durante
