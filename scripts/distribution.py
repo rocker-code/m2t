@@ -21,7 +21,7 @@ MAX_EXPANDED = 32 * 1024 * 1024
 MAX_FILE = 2 * 1024 * 1024
 LIBRARIES = """
 autoload_inventory.php batch_manifest.sh cli.sh cmd_batch.sh cmd_db_sql.sh cmd_doctor.sh
-cmd_down.sh cmd_exec.sh cmd_gc.sh cmd_graphql.sh cmd_hooks.sh cmd_reset.sh cmd_runs.sh
+cmd_down.sh cmd_exec.sh cmd_gc.sh cmd_git.sh cmd_graphql.sh cmd_hooks.sh cmd_reset.sh cmd_runs.sh
 cmd_status.sh cmd_test.sh cmd_unit.sh common.sh composer_credentials.py database_lifecycle.py
 database_operation.py database_provision.py database_sql.py dependency_build.sh
 dependency_revision.py dependency_store.py diagnostics_v2.py e2e.py e2e_inputs.py e2e_runtime.py
@@ -36,7 +36,9 @@ scripts/compose/instance.yaml scripts/compose/shared-database.yaml
 scripts/templates/env.php.template search/Dockerfile search/archive.sha512
 search/opensearch.yml search/recipe-version
 """.split()
-MODES = {'LICENSE': 0o644, 'NOTICE': 0o644, 'install.py': 0o755, PREFIX + 'scripts/m2t': 0o755}
+GIT_GUIDE = 'docs/git/README.md'
+MODES = {'LICENSE': 0o644, 'NOTICE': 0o644, GIT_GUIDE: 0o644,
+         'install.py': 0o755, PREFIX + 'scripts/m2t': 0o755}
 MODES.update({PREFIX + name: 0o644 for name in RESOURCES})
 MODES.update({PREFIX + 'scripts/lib/' + name: 0o644 for name in LIBRARIES})
 

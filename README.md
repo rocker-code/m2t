@@ -147,4 +147,5 @@ vendor. Ele não remove bancos nem executa upgrade só para uma ferramenta.
 - [GraphQL e suas limitações](https://github.com/rocker-code/m2t/wiki/GraphQL)
 - [E2E: API Magento em loopback para um cliente independente](https://github.com/rocker-code/m2t/wiki/E2E) — o agente escolhe adaptador, cenário e ID com `m2t e2e`, sem PHPUnit.
 - [Comandos](https://github.com/rocker-code/m2t/wiki/Comandos), [configuração](https://github.com/rocker-code/m2t/wiki/Configuracao) e [diagnóstico](https://github.com/rocker-code/m2t/wiki/Solucao-de-problemas)
+- [Git no ambiente PHP do m2t](docs/git/README.md)
 - [Skill para agentes](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md) · [Desenvolvimento](https://github.com/rocker-code/m2t/wiki/Desenvolvimento)

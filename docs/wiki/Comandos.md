@@ -12,6 +12,7 @@ m2t [--worktree <caminho>] <comando> [opções]
 | `unit [--config <arquivo>] <caminho>... [opções do phpunit]` | Roda testes unitários sem serviços Magento com `unit.phpunit` (padrão `phpunit.xml.dist`), resultado resumido e log privado. |
 | `exec [opções] -- <programa> [args...]` | Executa ferramenta PHP isolada; `--write` e `--git` concedem acessos explícitos. |
 | `logs [<id>] [--tail N] [-f ou --follow]` | Consulta o `output.log` privado de uma execução. Por padrão, retorna as últimas 100 linhas e encerra. |
+| `git <subcomando> [args...]` | Executa Git no checkout selecionado. Veja o [guia de Git](https://github.com/rocker-code/m2t/blob/main/docs/git/README.md). |
 | `db:sql [--scope graphql] [--sandbox-id <id>] [--no-wait] [--] [SQL]` | Executa SQL no banco do sandbox existente e devolve o resultado solicitado em XML. Veja [SQL no sandbox existente](https://github.com/rocker-code/m2t/wiki/SQL-no-sandbox). |
 | `down [--no-wait]` | Remove a instância desta worktree: containers, rede e volumes. O cache de vendor compartilhado fica. |
 | `reset [--no-wait]` | Descarta o banco de integração, o sandbox, o código gerado e os módulos de teste. A próxima execução instala do zero. |

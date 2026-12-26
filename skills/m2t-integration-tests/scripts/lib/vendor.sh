@@ -129,14 +129,17 @@ m2t_ensure_legacy_vendor() {
 # All command types use the same installed-state API. Scope admission is already
 # held by the caller; this shared use descriptor remains open through execution.
 m2t_ensure_dependencies() {
-  local root=$1 directory=$2 scope=$3 job=${4:-} description result key use_lock
-  m2t_vendor_preflight
+  local root=$1 directory=$2 scope=$3 job=${4:-} git_composer_home=${5:-} description result key use_lock
+  [[ -n $git_composer_home ]] || m2t_vendor_preflight
   [[ -f $root/$directory/composer.lock ]] \
     || m2t_die "$M2T_EX_VENDOR" 'selected Composer lock is missing; installed dependencies cannot be prepared'
   description="$M2T_TMP/dependency-identity.json"
   result="$M2T_TMP/dependency-ready.json"
   local arguments=(--state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t"
     --root "$root" --directory "$directory" --image "$M2T_RUNNER_IMAGE_ID" --scope "$scope" --job "$job")
+  if [[ -n $git_composer_home ]]; then
+    arguments+=(--git-composer-home "$git_composer_home")
+  fi
   (umask 077; python3 -I "$M2T_HOME/lib/dependency_store.py" identity "${arguments[@]}" >"$description") || return "$?"
   IFS=$'\t' read -r key use_lock < <(
     python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["digest"]+"\t"+d["use_lock"])' <"$description"

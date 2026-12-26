@@ -1,8 +1,8 @@
 ---
 name: m2t-integration-tests
-description: Run Magento integration/unit tests, generic PHP tools or an agent-managed E2E Magento API with m2t. Tool/unit PHP environments persist with refreshed isolated invocation scratch; explicit --write/--git use authority-specific helpers. Integration, GraphQL and E2E retain separate mutable state.
+description: Run Magento integration/unit tests, generic PHP tools, Git with PHP hooks or an agent-managed E2E Magento API with m2t. Tool/unit PHP environments persist with refreshed isolated invocation scratch; explicit --write/--git use authority-specific helpers. Integration, GraphQL and E2E retain separate mutable state.
 license: MIT
-compatibility: Linux host with Docker Engine and Docker Compose v2; m2t on PATH; Python 3 and fixed Composer credentials for vendor-dependent commands, including warm reuse.
+compatibility: Linux host with Docker Engine and Docker Compose v2; m2t on PATH; host Git and Python 3. Suites and vendor-dependent exec use fixed Composer credentials; m2t git uses the configured global Composer home.
 metadata:
   author: rocker-code
   version: "1.0"
@@ -141,13 +141,31 @@ authorization.
    check network, Docker and release availability. Never ask for GitHub or
    GHCR credentials. Keep raw transfer responses private.
 2. Docker must work for the current user: `docker compose version`.
-3. Vendor-dependent operations require host Python 3 and a readable, valid JSON object
+3. Vendor-dependent tests and `exec` require host Python 3 and a readable, valid JSON object
    at the executor's `$HOME/.composer/auth.json`, even on cache hits. If exit 70
    reports missing, unreadable or invalid credentials, ask the operator to configure
    that fixed path. Preserve exit 70 and keep the diagnostic in the private log.
    Never search other checkouts, inspect, print, copy or export
    credentials per invocation. Doctor presence is not validity. Exact unselected
    `m2t exec -- php -v` needs neither Composer authentication nor a project.
+
+## Git with PHP hooks
+
+Use the installed `m2t` on PATH and select the intended checkout with
+`m2t --worktree /path/to/worktree git <subcommand> [args...]`.
+See the [Git configuration guide](https://github.com/rocker-code/m2t/blob/main/docs/git/README.md).
+
+- Inspect the checkout with `git status` and `git diff` through `m2t`.
+- Use `m2t git add` and `m2t git commit` only when authorized to update
+  the checkout or its index. Confirm the selected worktree first.
+- `m2t git push` publishes refs to an SSH remote. Publication requires
+  its own authorization; permission to stage or commit does not grant it.
+
+Only claim success if Git succeeds. On a hook or configuration failure,
+report the diagnostic and preserve the original result. Do not alter or
+bypass hooks or retry via a hook-bypassing command. For missing or invalid SSH
+inputs, point the operator to the documented `.m2t/config.json` fields.
+Never read, print, copy or request private keys or Composer credentials.
 
 ## E2E Magento API for an independent client
 

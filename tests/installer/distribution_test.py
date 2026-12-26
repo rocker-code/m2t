@@ -742,8 +742,10 @@ sys.exit(2)
         skill.write_bytes(text)
 
         # Recreate the pre-channel Git blob inventory, without new package files.
-        for name in ('LICENSE', 'NOTICE', 'install.py', 'manifest.sha256'):
+        for name in ('LICENSE', 'NOTICE', 'install.py', 'manifest.sha256', dist.GIT_GUIDE):
             (old / name).unlink()
+        (old / dist.GIT_GUIDE).parent.rmdir()
+        (old / 'docs').rmdir()
         legacy = {k: original[k] for k in ('revision', 'image', 'search')}
         legacy['files'] = {}
         for name, info in original['files'].items():

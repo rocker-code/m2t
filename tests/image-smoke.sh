@@ -18,7 +18,7 @@ docker run --rm "$image" bash -c '
   php -r "exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 ? 0 : 1);" || { echo "PHP is not 8.4" >&2; exit 1; }
   [ "$(php -r "echo ini_get(\"memory_limit\");")" = 4G ] || { echo "memory_limit is not 4G" >&2; exit 1; }
   composer --version 2>/dev/null | grep -q "Composer version 2" || { echo "Composer 2 missing" >&2; exit 1; }
-  command -v mariadb rsync tini >/dev/null || { echo "mariadb client, rsync or tini missing" >&2; exit 1; }
+  command -v mariadb rsync tini ssh >/dev/null || { echo "mariadb client, rsync, tini or SSH client missing" >&2; exit 1; }
   [ "$(id -u)" != 0 ] || { echo "runner runs as root" >&2; exit 1; }
 ' || status=1
 docker run --rm -e M2T_OPCACHE_CLI=0 "$image" php -r '

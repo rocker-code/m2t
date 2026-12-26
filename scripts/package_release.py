@@ -17,7 +17,8 @@ def sources(repo, pair):
     revision = pair['revision']
     if git('rev-parse', '--verify', tag + '^{commit}').decode().strip() != revision:
         raise ValueError('tag does not identify the release revision')
-    tree = git('ls-tree', '-rz', revision, '--', 'LICENSE', 'NOTICE', 'scripts/install.py', dist.PREFIX)
+    tree = git('ls-tree', '-rz', revision, '--', 'LICENSE', 'NOTICE', 'scripts/install.py',
+               dist.GIT_GUIDE, dist.PREFIX)
     entries = {}
     for entry in tree.rstrip(b'\0').split(b'\0'):
         metadata, path = entry.decode().split('\t', 1)

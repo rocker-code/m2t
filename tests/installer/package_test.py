@@ -80,6 +80,21 @@ class PackageTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'tag'):
             self.build()
 
+    def test_packaged_git_entry_and_guide(self):
+        self.tag()
+        unpacked = self.root / 'unpacked'
+        with tarfile.open(self.build(), 'r:gz') as tar:
+            tar.extractall(unpacked, filter='data')
+        cli = unpacked / dist.PREFIX / 'scripts/m2t'
+        help_text = subprocess.check_output([cli, '--help'], text=True)
+        self.assertIn('git <subcommand> [args...]', help_text)
+        result = subprocess.run([cli, 'git'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 64)
+        self.assertIn('git requires a direct subcommand', result.stderr)
+        self.assertTrue((unpacked / dist.GIT_GUIDE).is_file())
+        skill = (unpacked / dist.PREFIX / 'SKILL.md').read_text()
+        self.assertIn(f'https://github.com/rocker-code/m2t/blob/main/{dist.GIT_GUIDE}', skill)
+
     def test_private_and_unrelated_tree_entries_are_never_copied(self):
         marker = b'SYNTHETIC_PRIVATE_FIXTURE_98c9'
         for name in ('runner/bin/m2t-run', 'tests/fixtures/private', 'skills/else/SKILL.md',

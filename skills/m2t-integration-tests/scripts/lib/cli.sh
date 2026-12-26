@@ -44,6 +44,10 @@ Commands:
              Each invocation refreshes and discards its own writable source scratch.
              --write, --git and interactive TTY use disposable authority-specific helpers;
              they never widen persistent mounts. Unknown detached liveness blocks reuse.
+  git <subcommand> [args...]
+             Run Git with native output and status on the selected checkout.
+             Uses the global Composer home from .m2t/config.json (default ~/.composer).
+             Commit and push can run existing PHP hooks; only direct push gets SSH access.
   hooks install [--composer-dir <relative-dir>] [--write] [--require-coverage-driver] [--shared]
   hooks uninstall [--shared]
             Opt into a managed pre-commit GrumPHP gate. Never overwrites another hook or
@@ -158,7 +162,7 @@ EOF
   m2t_exit_code_table
   cat <<'EOF'
 
-Credentials: only $HOME/.composer/auth.json is used, even on vendor cache hits.
+Test and exec credentials: only $HOME/.composer/auth.json is used, even on vendor cache hits.
 No environment or project-local credential fallback. Exact unselected exec -- php -v,
 help, status, doctor and lockless exec do not require the file; a selected or
 authorized php -v on a locked project still requires it.
@@ -244,6 +248,7 @@ m2t_main() {
     test) m2t_cmd_test "$@" ;;
     unit) m2t_cmd_unit "$@" ;;
     exec) m2t_cmd_exec "$@" ;;
+    git) m2t_cmd_git "$@" ;;
     hooks) m2t_cmd_hooks "$@" ;;
     graphql) m2t_cmd_graphql "$@" ;;
     db:sql) m2t_cmd_db_sql "$@" ;;
