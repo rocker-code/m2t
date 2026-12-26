@@ -2,9 +2,14 @@
 # Prove memory observations with the rebuilt runner and the locked PHPUnit.
 set -euo pipefail
 image=${1:?usage: tests/live/php-memory.sh <runner-image>}
+mode=${2:-normal}
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 fixture=$root/tests/fixtures/phpunit10
-docker run --rm -i -e COMPOSER_HOME=/tmp/composer \
+mount=()
+if [[ $mode == missing ]]; then
+  mount=(-v /dev/null:/m2t/lib/m2t-test-memory.php:ro)
+fi
+docker run --rm -i -e COMPOSER_HOME=/tmp/composer -e "PROFILE_MODE=$mode" "${mount[@]}" \
   -v "$fixture:/fixture:ro" \
   -v "$fixture/memory-integration-phases.sh:/m2t/bin/m2t-integration-phases.sh:ro" \
   "$image" bash -s <<'SH'
@@ -51,6 +56,8 @@ run_case() {
   export M2T_RUN_ID M2T_DB_OPERATION
   printf -v M2T_RUN_ID 'run-20260101T000000Z-%08x' "$sequence"
   printf -v M2T_DB_OPERATION '%064x' "$sequence"
+  unset M2T_TEST_MEMORY_REQUEST
+  if [[ ${observe_tests:-0} == 1 ]]; then export M2T_TEST_MEMORY_REQUEST=$M2T_RUN_ID; fi
   m2t-run --config "$config" --junit --timings -- "$suite/MemoryObservationTest.php" \
     --filter "$test" "$@" >/tmp/test.stdout 2>/tmp/test.stderr || status=$?
   if [[ $status != "$expected" ]]; then
@@ -60,7 +67,9 @@ run_case() {
   fi
   [[ $(cat /m2t/out/phase) == phpunit ]]
   [[ -s /m2t/out/run.tuple && ! -e /m2t/out/run.sid ]]
-  grep -Eq "^phpunit[[:space:]].*[[:space:]]$expected$" /m2t/out/timings.tsv
+  grep -Eq $'^phpunit\t[0-9]+\\.[0-9]{3}\t'"$expected"'$' /m2t/out/timings.tsv ||
+    { cat /m2t/out/timings.tsv >&2; return 1; }
+  printf '%s: exit %s, PHPUnit timings row verified\n' "$test" "$status"
 }
 
 expect_observation() {
@@ -71,11 +80,26 @@ expect_observation() {
   printf 'case %d: limit %s, PHP allocation peak %s bytes, cause %s\n' "$sequence" "$limit" "$peak" "$cause"
 }
 
+vendor/bin/phpunit --no-configuration --list-tests "$suite/MemoryObservationTest.php" >/tmp/tests
+grep -F 'MemoryObservationTest::testProfileParent' /tmp/tests
+grep -E 'MemoryObservationTest::testProfileIsolated.*named data set' /tmp/tests
+grep -F 'MemoryObservationTest::testIsolatedAbort' /tmp/tests
+if [[ $PROFILE_MODE == missing ]]; then
+  observe_tests=1 EXPECTED_LIMIT=48M run_case testAllocation 0 selected.xml
+  grep -Fx 'Test Passed (MemoryObservationTest::testAllocation)' /tmp/test.stderr
+  grep -q 'tests="1"' /m2t/out/junit.xml
+  if grep -q '^M2T_TEST_MEMORY_V1' /tmp/test.stderr; then exit 1; fi
+  expect_observation 50331648 0
+  echo 'unavailable per-test payload preserves the passing run and run-level observation'
+  exit 0
+fi
+
 EXPECTED_LIMIT=4G run_case testAllocation 0 phpunit.xml.dist
 expect_observation 4294967296 0
 ((peak >= 5 * 1024 * 1024))
 grep -Fx 'Test Passed (MemoryObservationTest::testAllocation)' /tmp/test.stderr
 grep -q 'tests="1"' /m2t/out/junit.xml
+if grep -q '^M2T_TEST_MEMORY_V1' /tmp/test.stderr; then exit 1; fi
 EXPECTED_LIMIT=-1 M2T_PHP_MEMORY_LIMIT=-1 run_case testAllocation 0 phpunit.xml.dist
 expect_observation -1 0
 EXPECTED_LIMIT=48M M2T_PHP_MEMORY_LIMIT=80M run_case testAllocation 0 selected.xml
@@ -93,6 +117,12 @@ BOOTSTRAP_LIMIT=12M run_case testExhaustion 255 selected.xml
 expect_observation 12582912 1
 grep -hE 'Allowed memory size of 12582912 bytes exhausted \(tried to allocate [0-9]+ bytes\)' \
   /tmp/test.stdout /tmp/test.stderr >/tmp/observed-fatal
+observe_tests=1 BOOTSTRAP_LIMIT=12M run_case testExhaustion 255 selected.xml
+expect_observation 12582912 1
+grep -F '["start",1,"MemoryObservationTest::testExhaustion",' /tmp/test.stderr
+if grep -Eq '\["(sample|done)",' /tmp/test.stderr; then exit 1; fi
+grep -hE 'Allowed memory size of 12582912 bytes exhausted \(tried to allocate [0-9]+ bytes\)' \
+  /tmp/test.stdout /tmp/test.stderr | diff /tmp/observed-fatal -
 BOOTSTRAP_LIMIT=12M M2T_OBSERVE_PHP_MEMORY=0 run_case testExhaustion 255 selected.xml
 [[ ! -e /m2t/out/php-memory ]]
 grep -hE 'Allowed memory size of 12582912 bytes exhausted \(tried to allocate [0-9]+ bytes\)' \
@@ -112,5 +142,77 @@ run_case testUnobservableTermination 137 selected.xml
 mkdir /m2t/out/php-memory
 EXPECTED_LIMIT=48M run_case testAllocation 0 selected.xml
 [[ -d /m2t/out/php-memory ]]
+rmdir /m2t/out/php-memory
+
+junit_semantics() {
+  php -r '
+    $xml = simplexml_load_file("/m2t/out/junit.xml");
+    foreach ($xml->xpath("//testsuite|//testcase") as $node) {
+      $attributes = (array) $node->attributes();
+      unset($attributes["@attributes"]["time"]);
+      echo json_encode([$node->getName(), $attributes]), "\n";
+    }
+    foreach ($xml->xpath("//error|//failure") as $node) echo $node->getName(), "\n";
+  '
+}
+
+for scenario in 'testProfile 0' 'testAssertionFailure 1' 'testIsolatedAbort 2'; do
+  read -r selection expected <<<"$scenario"
+  run_case "$selection" "$expected" selected.xml
+  junit_semantics >/tmp/default.junit
+  grep '^Test ' /tmp/test.stderr >/tmp/default.progress
+  if grep -q '^M2T_TEST_MEMORY_V1' /tmp/test.stderr; then exit 1; fi
+  observe_tests=1 run_case "$selection" "$expected" selected.xml
+  junit_semantics | diff /tmp/default.junit -
+  grep '^Test ' /tmp/test.stderr | diff /tmp/default.progress -
+  expect_observation 50331648 0
+  cp /tmp/test.stderr "/tmp/$selection.stderr"
+  printf '%s' "$M2T_RUN_ID" >"/tmp/$selection.run"
+done
+
+php <<'PHP'
+<?php
+function frames(string $selection): array
+{
+    $run = file_get_contents("/tmp/$selection.run");
+    $prefix = "M2T_TEST_MEMORY_V1\t$run\t";
+    $rows = [];
+    foreach (file("/tmp/$selection.stderr", FILE_IGNORE_NEW_LINES) as $line) {
+        if (!str_starts_with($line, "M2T_TEST_MEMORY_V1\t")) {
+            continue;
+        }
+        if (!str_starts_with($line, $prefix)) {
+            throw new RuntimeException("wrong observation run ID: $line");
+        }
+        $rows[] = json_decode(substr($line, strlen($prefix)), true, flags: JSON_THROW_ON_ERROR);
+    }
+    return $rows;
+}
+
+$rows = frames('testProfile');
+foreach (['parent' => 'Parent', 'isolated' => 'Isolated#named data set'] as $name => $method) {
+    [$pids[$name], $before, $after] = json_decode(file_get_contents("/tmp/profile-$name"), true);
+    $occurrence = $name === 'parent' ? 1 : 2;
+    $start = ['start', $occurrence, "MemoryObservationTest::testProfile$method", $before];
+    $sample = ['sample', $occurrence, $before, $after, $after - $before];
+    if (!in_array($start, $rows, true) || !in_array($sample, $rows, true) || $after <= $before) {
+        throw new RuntimeException("$name allocation mismatch: " . json_encode([$start, $sample, $rows]));
+    }
+    printf("%s pid %d: %d -> %d (%+d bytes)\n", $name, $pids[$name], $before, $after, $after - $before);
+}
+if ($pids['parent'] === $pids['isolated'] || count($rows) !== 5 || end($rows) !== ['done', 2]) {
+    throw new RuntimeException('unexpected isolation or completed observations');
+}
+$failure = frames('testAssertionFailure');
+if (($failure[1][0] ?? null) !== 'sample' || ($failure[2] ?? null) !== ['done', 1]) {
+    throw new RuntimeException('assertion failure did not retain a complete measurement');
+}
+$abort = frames('testIsolatedAbort');
+if (!is_file('/tmp/profile-abort') ||
+    $abort !== [['start', 1, 'MemoryObservationTest::testIsolatedAbort', null], ['unavailable', 1], ['done', 1]]) {
+    throw new RuntimeException('aborted child should have no usable samples: ' . json_encode($abort));
+}
+printf("aborted child pid %s: unavailable (no fabricated delta)\n", file_get_contents('/tmp/profile-abort'));
+PHP
 echo 'real PHPUnit memory limit, peak, fatal attribution and report preservation passed'
 SH

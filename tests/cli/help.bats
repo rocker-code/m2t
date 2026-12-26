@@ -31,6 +31,11 @@ setup() {
   [[ $output == *'Skip complete success logs'*'concrete diagnostic need'* ]]
 }
 
+@test "help documents the direct-only private test memory option" {
+  run -0 "$M2T_BIN" help
+  [[ $output == *'--test-memory'*'Direct test only'*'private run log. Pass before --; off by default.'* ]]
+}
+
 @test "doctor help describes read-only context and documented exits" {
   run "$M2T_BIN" --help
   [ "$status" -eq 0 ]

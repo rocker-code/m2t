@@ -622,6 +622,100 @@ m2t_run_restore_traps() {
   if [[ -n ${M2T_RUN_DIR:-} ]]; then trap 'exit 130' INT TERM; else trap - INT TERM; fi
 }
 
+# Runs only after the private log writers have drained. Keep the summarizer in
+# the packaged registry so it runs in source and installed CLIs alike.
+m2t_run_summarize_test_memory() {
+  python3 -IB - "$@" <<'PY'
+import json
+import sys
+
+
+MAX_RECORD = 4096
+RANK_SIZE = 5
+
+
+def frames(stream, prefix):
+    while line := stream.readline(MAX_RECORD + 1):
+        if line.startswith(prefix):
+            yield line[len(prefix):-1] if line.endswith(b"\n") and len(line) <= MAX_RECORD else b""
+        while not line.endswith(b"\n") and len(line) == MAX_RECORD + 1:
+            line = stream.readline(MAX_RECORD + 1)
+
+
+def is_bytes(value):
+    return type(value) is int and 0 <= value <= 2**63 - 1
+
+
+def summarize(stream, run_id, interrupted):
+    prefix = b"M2T_TEST_MEMORY_V1\t" + run_id.encode("ascii") + b"\t"
+    ranking = []
+    pending = None
+    last = measured = 0
+    done = False
+    partial = interrupted
+    for frame in frames(stream, prefix):
+        try:
+            event, number, *fields = json.loads(frame)
+            if not is_bytes(number) or done:
+                raise ValueError
+            if event == "start":
+                test, before = fields
+                if (number <= last or not isinstance(test, str) or not test
+                        or (before is not None and not is_bytes(before))):
+                    raise ValueError
+                partial |= pending is not None or number != last + 1
+                last = number
+                pending = (test, before)
+            elif event == "sample" and pending is not None and number == last:
+                test, start = pending
+                before, after, delta = fields
+                if (start is None or before != start or not is_bytes(before) or not is_bytes(after)
+                        or type(delta) is not int or delta != after - before):
+                    raise ValueError
+                pending = None
+                measured += 1
+                if delta > 0:
+                    ranking.append((-delta, number, test, before, after))
+                    ranking.sort()
+                    del ranking[RANK_SIZE:]
+            elif event == "unavailable" and not fields and pending is not None and number == last:
+                pending = None
+                partial = True
+            elif event == "done" and not fields:
+                partial |= number != last or pending is not None
+                done = True
+            else:
+                raise ValueError
+        except (ValueError, TypeError, RecursionError):
+            pending = None
+            partial = True
+
+    if not measured and not last:
+        state = "unavailable"
+    elif partial or not done:
+        state = "partial"
+    else:
+        state = "complete"
+    return state, measured, ranking
+
+
+path, run_id, interrupted = sys.argv[1:]
+with open(path, "rb") as stream:
+    state, measured, ranking = summarize(stream, run_id, interrupted == "true")
+lines = [f"\nM2T test memory: {state} | measured {measured} | PHP allocation bytes"]
+for negative_delta, occurrence, test, before, after in ranking:
+    lines.append(
+        f"M2T test memory rank: +{-negative_delta} bytes | before {before} | after {after}"
+        f" | occurrence {occurrence} | {json.dumps(test)}"
+    )
+if not ranking and state == "complete":
+    lines.append("M2T test memory: no positive growth")
+with open(path, "a", encoding="ascii") as stream:
+    stream.write("\n".join(lines) + "\n")
+print(state)
+PY
+}
+
 m2t_run_finalize() {
   local status=$1 dir=${M2T_RUN_DIR:-} pid i partial=false capture_failure=false result=0
   [[ -n $dir && ${M2T_RUN_OWNER:-} == "$BASHPID" ]] || return 0
@@ -640,6 +734,16 @@ m2t_run_finalize() {
   fi
   if [[ $capture_failure == true && $status == 0 ]]; then
     status=$M2T_EX_CONFIG; result=$status
+  fi
+  if [[ ${M2T_RUN_TEST_MEMORY_ID:-} == "$M2T_RUN_ID" ]]; then
+    local memory_state=unavailable memory_partial=$partial
+    if [[ $status == 130 || $status == 143 ]]; then memory_partial=true; fi
+    if [[ -f $dir/output.log && ! -L $dir/output.log ]]; then
+      memory_state=$(m2t_run_summarize_test_memory "$dir/output.log" "$M2T_RUN_ID" "$memory_partial" 2>/dev/null) ||
+        memory_state=unavailable
+    fi
+    printf 'm2t: test memory %s | run %s\n' "$memory_state" "$M2T_RUN_ID" >&2
+    unset M2T_RUN_TEST_MEMORY_ID
   fi
   (
     umask 077
