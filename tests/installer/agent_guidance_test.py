@@ -191,6 +191,21 @@ class AgentGuidanceTest(unittest.TestCase):
         self.assertIn('(#wait-for-a-known-execution)', cold_start)
         self.assertNotIn('m2t runs show', cold_start)
 
+    def test_batch_history_is_distinct_from_standalone_run_evidence(self):
+        history = (ROOT / 'docs/wiki/Historico-de-execucoes.md').read_text()
+        for text, run_heading, batch_heading in (
+            (self.skill, '**Standalone integration or GraphQL', '**Integration batch'),
+            (history, '**Integração individual ou GraphQL', '**Lote de integração'),
+        ):
+            with self.subTest(section=batch_heading):
+                run = text.split(run_heading, 1)[1].split('\n- ', 1)[0]
+                batch = ' '.join(text.split(batch_heading, 1)[1].split('\n- ', 1)[0].split())
+                self.assertIn('m2t runs verify <id>', run)
+                for phrase in ('m2t batches show <id> --json', '`batch_id`', '`terminal: true`',
+                               '`state: "passed"`', '`exit_code: 0`'):
+                    self.assertIn(phrase, batch)
+                self.assertNotIn('m2t runs', batch)
+
 
 if __name__ == '__main__':
     unittest.main()

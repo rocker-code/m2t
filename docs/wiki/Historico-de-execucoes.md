@@ -1,6 +1,7 @@
 ## Histórico de execuções
 
-`test` e `graphql` anunciam `m2t: run <id>` no stderr antes da preparação.
+Testes de integração individuais e `graphql` anunciam `m2t: run <id>` no
+stderr antes da preparação. `m2t test --manifest` usa um ID `batch-*`.
 O retorno operacional é limitado: detalhes de preparação, PHPUnit e progresso
 por teste ficam somente no log privado. Em falha, o resumo informa fase,
 código e caminho absoluto do log quando disponível. Não existe modo verboso.
@@ -16,9 +17,10 @@ Após uma falha, consulte só o trecho necessário; não abra o log completo
 automaticamente após sucesso. Veja [Comandos](https://github.com/rocker-code/m2t/wiki/Comandos) para os exemplos.
 
 **Contrato para consumidores (#39 e repositórios dependentes):** não analise
-stdout/stderr operacional como progresso ou resultado de testes. Use o resumo
-`M2T:`, `m2t runs show <id> --json` para dados estruturados, `runs verify` para
-integridade e exporte logs somente com `--include-logs` quando necessário.
+stdout/stderr operacional como progresso ou resultado de testes. Para execuções
+individuais de integração ou GraphQL, use o resumo `M2T:`, `m2t runs show <id> --json`
+para dados estruturados e `runs verify` para integridade. Exporte logs somente
+com `--include-logs` quando necessário.
 Resultados explicitamente solicitados como dados (`db:sql`) não são logs
 operacionais e mantêm seu contrato próprio.
 O registro sempre ativo fica em `$XDG_STATE_HOME/m2t/runs/<id>` (padrão:
@@ -33,16 +35,28 @@ Para [aguardar uma execução conhecida](Agentes.md#espera-e-retomada-de-uma-exe
 preserve o ID e aguarde o próximo evento do executor. Silêncio, inclusive na
 preparação inicial, não justifica consultar o histórico repetidamente.
 
-- **Diagnóstico pontual:** `m2t runs show <id> --json` consulta o estado de
-  integração/GraphQL pelo ID anunciado. Use quando houver pedido de status,
-  resultado desconhecido numa retomada, falha ou indício concreto de
-  travamento. Se ainda estiver ativa, volte a aguardar a mesma execução.
+- **Diagnóstico pontual:** use o comando correspondente ao ID anunciado
+  quando houver pedido de status, resultado desconhecido numa retomada,
+  falha ou indício concreto de travamento. Se ainda estiver ativa, volte a
+  aguardar a mesma execução.
 - **Verificação terminal:** ao receber a conclusão, confirme o estado final
-  e o código de saída original pelo mesmo ID (`runs show` se necessário).
-  Verifique a integridade com `m2t runs verify <id>` antes de declarar sucesso.
+  e o código de saída original pelo mesmo ID e verifique a integridade
+  aplicável antes de declarar sucesso.
   Estado ativo ou incompleto, falha original ou integridade não confirmada
-  não permitem declarar sucesso. Para `unit` e `exec`, confira o retorno
-  limitado do executor e o recibo privado correspondente.
+  não permitem declarar sucesso.
+
+- **Integração individual ou GraphQL (`run-*`):** use `m2t runs show <id> --json`
+  para consultar o estado pontualmente ou confirmar o resultado final. Use
+  `m2t runs verify <id>` para verificar a integridade do registro terminal.
+- **Lote de integração (`batch-*`, `m2t test --manifest`):** use
+  `m2t batches show <id> --json` para consulta pontual ou verificação terminal.
+  O comando verifica a integridade do registro do lote antes de retornar o JSON.
+  Para declarar sucesso, confirme o `batch_id` esperado, `terminal: true`,
+  `state: "passed"` e `exit_code: 0`. O código de saída de `show` é o da consulta;
+  o do lote é o campo `exit_code`. Se a consulta falhar, o resultado fica sem
+  verificação. Um run filho verificado não comprova o resultado do lote.
+- **`unit` e `exec`:** confira o retorno limitado do executor e o recibo privado
+  correspondente.
 
 ```sh
 m2t test --tag issue=12 --tag workflow_run=wf-example app/code/Vendor/Module/Test/Integration

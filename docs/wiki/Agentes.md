@@ -44,7 +44,8 @@ tempo.
 - Ao concluir, confirme o estado final, o código de saída original e a
   integridade aplicável àquele ID antes de relatar sucesso. Veja
   [Histórico de execuções](Historico-de-execucoes.md) para os comandos de
-  integração/GraphQL e os recibos de `unit` e `exec`.
+  integração individual, GraphQL e lotes de integração, além dos recibos de
+  `unit` e `exec`.
 
 ## Encerramento assíncrono
 

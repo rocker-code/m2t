@@ -48,15 +48,25 @@ producer's exit status: reading a partial log cannot prove a test outcome.
   sleep loops or model turns just to check progress.
 - Use a point-in-time check for the same ID when the user asks for status,
   a reactivation has an unknown result, the execution fails, or there is a
-  concrete sign of a stall. For integration/GraphQL, use
-  `m2t runs show <id> --json`. If it is still active, return to waiting.
+  concrete sign of a stall. If it is still active, return to waiting.
 - On completion, confirm the terminal result and original exit code for the
   same ID, and check applicable evidence integrity before reporting success.
-  For integration/GraphQL, use `m2t runs show <id> --json` if the final result
-  or original exit code needs confirmation, and `m2t runs verify <id>` to check
-  integrity. For unit/exec, use the bounded executor results and the
-  private execution receipts, not `m2t.run` records. Active, incomplete,
-  failed or unverified results do not establish success.
+  Active, incomplete, failed or unverified results do not establish success.
+
+Use the evidence for the announced execution:
+
+- **Standalone integration or GraphQL (`run-*`):** use
+  `m2t runs show <id> --json` for a point-in-time check or to confirm the final
+  state and original exit code. Use `m2t runs verify <id>` for terminal integrity.
+- **Integration batch (`batch-*`, `m2t test --manifest`):** use
+  `m2t batches show <id> --json` for a point-in-time check or terminal
+  verification. `show` checks the batch record's integrity before returning
+  JSON. Confirm the matching `batch_id`, `terminal: true`, `state: "passed"`
+  and `exit_code: 0` before reporting success. The `show` process exit code
+  describes the lookup, not the batch result. If the lookup fails, the result
+  remains unverified. A verified child run does not establish the batch outcome.
+- **Unit/exec:** use bounded executor results and
+  private execution receipts, not `m2t.run` records.
 
 ## Initialize a test project
 
@@ -372,8 +382,8 @@ suíte completa continuam sob responsabilidade do projeto consumidor.
 
 ## Durable run evidence
 
-Every validated integration/GraphQL invocation announces `m2t: run <id>` before
-preparation and keeps private host history in `$XDG_STATE_HOME/m2t/runs` (default
+Every validated standalone integration or GraphQL invocation announces
+`m2t: run <id>` before preparation and keeps private host history in `$XDG_STATE_HOME/m2t/runs` (default
 `~/.local/state/m2t/runs`). Output, timings and attributable JUnit are captured
 without report flags; explicit `--junit`/`--timings` keep their existing exports.
 The functional status, locking, readiness and GraphQL restoration/quarantine
@@ -539,8 +549,8 @@ m2t gc --idle 12h   # potentially removes idle instances; operator-approved hous
 
 - After timeout/interruption or a possible orphan, inspect the bounded result
   and indicated private log on demand,
-  read-only `m2t doctor` and `m2t status` for the selected checkout; for
-  integration/GraphQL inspect `m2t runs show <id> --json`. Only a subsequent
+  read-only `m2t doctor` and `m2t status` for the selected checkout; consult
+  the [evidence for the announced ID](#wait-for-a-known-execution). Only a subsequent
   exec may reconcile proven exec volumes. Separate pre-run failures from test
   failures; preserve original logs and status, never claim tests ran on error.
 - Use scoped `m2t reset`/`m2t down` only when a broken selected instance is
