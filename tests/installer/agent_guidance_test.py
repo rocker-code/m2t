@@ -166,6 +166,31 @@ class AgentGuidanceTest(unittest.TestCase):
                 for example in ('`tail -f`', 'm2t logs -f', 'm2t logs <id> --tail 30'):
                     self.assertIn(example, text)
 
+    def test_waiting_diagnosis_and_terminal_verification(self):
+        agents = (ROOT / 'docs/wiki/Agentes.md').read_text()
+        history = (ROOT / 'docs/wiki/Historico-de-execucoes.md').read_text()
+        for text, heading, next_heading, phrases in (
+            (self.skill, '## Wait for a known execution', '## Initialize a test project',
+             ('next expected event', 'native completion notification', 'resume the same wait',
+              'one supported bounded wait', 'leave the result unresolved', 'sleep loops',
+              'point-in-time check', 'original exit code', 'm2t runs verify <id>',
+              'receipts, not `m2t.run` records')),
+            (agents, '## Espera e retomada de uma execução', '## Encerramento assíncrono',
+             ('próximo evento esperado', 'mesma espera com o mesmo ID', 'uma única espera limitada',
+              'ciclos de `sleep`', 'consulta pontual pelo mesmo ID', 'código de saída original',
+              'integridade aplicável')),
+            (history, 'Para [aguardar uma execução conhecida]', '```sh',
+             ('Diagnóstico pontual', 'm2t runs show <id> --json', 'Verificação terminal',
+              'mesmo ID', 'm2t runs verify <id>', 'recibo privado correspondente')),
+        ):
+            passage = ' '.join(text.split(heading, 1)[1].split(next_heading, 1)[0].split())
+            for phrase in phrases:
+                with self.subTest(surface=heading, phrase=phrase):
+                    self.assertIn(phrase, passage)
+        cold_start = self.skill.split('- The first run may pull/build', 1)[1].split('\n-', 1)[0]
+        self.assertIn('(#wait-for-a-known-execution)', cold_start)
+        self.assertNotIn('m2t runs show', cold_start)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -29,8 +29,24 @@ Diretórios são privados (`0700`), arquivos de evidência `0600`. Falhas de gra
 ou finalização não transformam um comando com falha em sucesso nem permitem
 declarar uma execução sem log completo como validada.
 
+Para [aguardar uma execução conhecida](Agentes.md#espera-e-retomada-de-uma-execução),
+preserve o ID e aguarde o próximo evento do executor. Silêncio, inclusive na
+preparação inicial, não justifica consultar o histórico repetidamente.
+
+- **Diagnóstico pontual:** `m2t runs show <id> --json` consulta o estado de
+  integração/GraphQL pelo ID anunciado. Use quando houver pedido de status,
+  resultado desconhecido numa retomada, falha ou indício concreto de
+  travamento. Se ainda estiver ativa, volte a aguardar a mesma execução.
+- **Verificação terminal:** ao receber a conclusão, confirme o estado final
+  e o código de saída original pelo mesmo ID (`runs show` se necessário).
+  Verifique a integridade com `m2t runs verify <id>` antes de declarar sucesso.
+  Estado ativo ou incompleto, falha original ou integridade não confirmada
+  não permitem declarar sucesso. Para `unit` e `exec`, confira o retorno
+  limitado do executor e o recibo privado correspondente.
+
 ```sh
 m2t test --tag issue=12 --tag workflow_run=wf-example app/code/Vendor/Module/Test/Integration
+# Exemplos de consultas pontuais ao histórico, não passos de acompanhamento.
 m2t runs --json --tag issue=12
 m2t runs show run-20261107T040000Z-1234abcd --json
 # Substitua o ID pelo anunciado. Em novos registros GraphQL, confira
@@ -39,6 +55,7 @@ m2t runs show run-20261107T040000Z-1234abcd --json
 m2t runs fingerprint --json
 m2t runs fingerprint --run run-20261107T040000Z-1234abcd
 m2t runs export run-20261107T040000Z-1234abcd /caminho/novo-bundle
+m2t runs verify run-20261107T040000Z-1234abcd
 m2t runs verify /caminho/novo-bundle
 m2t gc --runs-older-than 30d
 ```

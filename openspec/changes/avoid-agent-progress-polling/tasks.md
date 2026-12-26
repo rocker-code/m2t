@@ -2,7 +2,7 @@
 
 ## 1. Align the skill and public guidance
 
-- [ ] 1.1 Add waiting and reactivation guidance to `skills/m2t-integration-tests/SKILL.md` and `docs/wiki/Agentes.md`; align the cold-start passage and distinguish wait, diagnosis and terminal verification in `docs/wiki/Historico-de-execucoes.md`. Extend `tests/installer/agent_guidance_test.py` with a focused check of the changed surfaces. Run `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/installer -p 'agent_guidance_test.py'` and preserve the existing private-log authorization assertions.
+- [x] 1.1 Add waiting and reactivation guidance to `skills/m2t-integration-tests/SKILL.md` and `docs/wiki/Agentes.md`; align the cold-start passage and distinguish wait, diagnosis and terminal verification in `docs/wiki/Historico-de-execucoes.md`. Extend `tests/installer/agent_guidance_test.py` with a focused check of the changed surfaces. Run `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/installer -p 'agent_guidance_test.py'` and preserve the existing private-log authorization assertions.
 
 ## 2. Demonstrate the cross-surface behavior
 
