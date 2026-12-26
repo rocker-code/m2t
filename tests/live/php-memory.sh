@@ -23,7 +23,7 @@ cp /fixture/composer.{json,lock} .
 composer install --no-interaction --no-scripts --no-plugins --no-progress
 [[ $(vendor/bin/phpunit --version) == "PHPUnit 10.5.66 "* ]]
 vendor/bin/phpunit --version
-cp /fixture/MemoryObservationTest.php /fixture/memory-child.php "$suite/"
+cp /fixture/MemoryObservationTest.php /fixture/memory-child.php /fixture/memory-body.phpt "$suite/"
 printf '<?php\n' > app/autoload.php
 printf '<?php\n' > "$suite/framework/autoload.php"
 printf '<?php return [];\n' > "$suite/etc/install-config-mysql.php.dist"
@@ -58,7 +58,7 @@ run_case() {
   printf -v M2T_DB_OPERATION '%064x' "$sequence"
   unset M2T_TEST_MEMORY_REQUEST
   if [[ ${observe_tests:-0} == 1 ]]; then export M2T_TEST_MEMORY_REQUEST=$M2T_RUN_ID; fi
-  m2t-run --config "$config" --junit --timings -- "$suite/MemoryObservationTest.php" \
+  m2t-run --config "$config" --junit --timings -- "${profile_file:-$suite/MemoryObservationTest.php}" \
     --filter "$test" "$@" >/tmp/test.stdout 2>/tmp/test.stderr || status=$?
   if [[ $status != "$expected" ]]; then
     cat /tmp/test.stdout /tmp/test.stderr >&2
@@ -152,23 +152,36 @@ junit_semantics() {
       unset($attributes["@attributes"]["time"]);
       echo json_encode([$node->getName(), $attributes]), "\n";
     }
-    foreach ($xml->xpath("//error|//failure") as $node) echo $node->getName(), "\n";
+    foreach ($xml->xpath("//error|//failure|//skipped") as $node) echo $node->getName(), "\n";
   '
 }
 
-for scenario in 'testProfile 0' 'testAssertionFailure 1' 'testIsolatedAbort 2'; do
-  read -r selection expected <<<"$scenario"
-  run_case "$selection" "$expected" selected.xml
+compare_memory_case() {
+  local label=$1 expected=$2 filter=$3
+  shift 3
+  if [[ $label == repeated ]]; then rm -f /tmp/profile-repeated; fi
+  run_case "$filter" "$expected" selected.xml "$@"
   junit_semantics >/tmp/default.junit
   grep '^Test ' /tmp/test.stderr >/tmp/default.progress
   if grep -q '^M2T_TEST_MEMORY_V1' /tmp/test.stderr; then exit 1; fi
-  observe_tests=1 run_case "$selection" "$expected" selected.xml
+  if [[ $label == repeated ]]; then rm -f /tmp/profile-repeated; fi
+  observe_tests=1 run_case "$filter" "$expected" selected.xml "$@"
   junit_semantics | diff /tmp/default.junit -
   grep '^Test ' /tmp/test.stderr | diff /tmp/default.progress -
   expect_observation 50331648 0
-  cp /tmp/test.stderr "/tmp/$selection.stderr"
-  printf '%s' "$M2T_RUN_ID" >"/tmp/$selection.run"
-done
+  cp /tmp/test.stderr "/tmp/$label.stderr"
+  printf '%s' "$M2T_RUN_ID" >"/tmp/$label.run"
+}
+
+compare_memory_case testProfile 0 testProfile
+compare_memory_case testAssertionFailure 1 testAssertionFailure
+compare_memory_case testIsolatedAbort 2 testIsolatedAbort
+compare_memory_case repeated 2 testRepeatedIsolation "$suite/MemoryObservationTest.php"
+grep -Fx 'Test Skipped (MemoryObservationTest::testRepeatedIsolation)' /tmp/repeated.stderr
+grep -Fx 'Test Errored (MemoryObservationTest::testRepeatedIsolation)' /tmp/repeated.stderr
+compare_memory_case body-skip 0 'testProfileParent|testSkipInBody'
+grep -Fx 'Test Skipped (MemoryObservationTest::testSkipInBody)' /tmp/body-skip.stderr
+profile_file="$suite/memory-body.phpt" compare_memory_case phpt 0 'memory-body\.phpt'
 
 php <<'PHP'
 <?php
@@ -213,6 +226,34 @@ if (!is_file('/tmp/profile-abort') ||
     throw new RuntimeException('aborted child should have no usable samples: ' . json_encode($abort));
 }
 printf("aborted child pid %s: unavailable (no fabricated delta)\n", file_get_contents('/tmp/profile-abort'));
+
+$repeated = frames('repeated');
+$sameId = 'MemoryObservationTest::testRepeatedIsolation';
+$pids = file('/tmp/profile-repeated', FILE_IGNORE_NEW_LINES);
+$validRepeated = count($pids) === 2 && $pids[0] !== $pids[1]
+    && ($repeated[0][0] ?? null) === 'start' && ($repeated[0][1] ?? null) === 1
+    && ($repeated[0][2] ?? null) === $sameId && is_int($repeated[0][3] ?? null)
+    && array_slice($repeated, 1) === [
+        ['unavailable', 1], ['start', 2, $sameId, null], ['unavailable', 2], ['done', 2],
+    ];
+$phpt = frames('phpt');
+$phptId = '/app/src/dev/tests/integration/memory-body.phpt';
+$validPhpt = is_file('/tmp/profile-phpt') &&
+    $phpt === [['start', 1, $phptId, null], ['unavailable', 1], ['done', 1]];
+if (!$validRepeated || !$validPhpt) {
+    throw new RuntimeException('invalid occurrence attribution: ' . json_encode(['repeated' => $repeated, 'phpt' => $phpt]));
+}
+printf("repeated isolated test PIDs %s and %s: two unavailable occurrences, no delta\n", ...$pids);
+printf("PHPT subprocess PID %s: unavailable, no parent allocation attributed\n", file_get_contents('/tmp/profile-phpt'));
+
+$bodySkip = frames('body-skip');
+[$pid, $before, $after] = json_decode(file_get_contents('/tmp/profile-body-skip'), true);
+if (!in_array(['start', 2, 'MemoryObservationTest::testSkipInBody', $before], $bodySkip, true)
+    || !in_array(['sample', 2, $before, $after, $after - $before], $bodySkip, true)
+    || $after <= $before || end($bodySkip) !== ['done', 2]) {
+    throw new RuntimeException('skip with a genuine Finish lost a sample: ' . json_encode($bodySkip));
+}
+printf("skip after preparation PID %d: %d -> %d (%+d bytes)\n", $pid, $before, $after, $after - $before);
 PHP
 echo 'real PHPUnit memory limit, peak, fatal attribution and report preservation passed'
 SH

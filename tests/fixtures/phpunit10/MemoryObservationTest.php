@@ -9,6 +9,20 @@ final class MemoryObservationTest extends TestCase
 {
     private static string $retained = '';
 
+    protected function setUp(): void
+    {
+        if ($this->name() !== 'testRepeatedIsolation') {
+            return;
+        }
+        $path = '/tmp/profile-repeated';
+        $firstOccurrence = !is_file($path);
+        file_put_contents($path, getmypid() . "\n", FILE_APPEND);
+        if ($firstOccurrence) {
+            self::markTestSkipped('first occurrence skipped in setUp');
+        }
+        exit(7);
+    }
+
     public function testAllocation(): void
     {
         self::assertSame(getenv('EXPECTED_LIMIT'), ini_get('memory_limit'));
@@ -73,6 +87,19 @@ final class MemoryObservationTest extends TestCase
     {
         file_put_contents('/tmp/profile-abort', (string) getmypid());
         exit(7);
+    }
+
+    #[RunInSeparateProcess]
+    public function testRepeatedIsolation(): void
+    {
+        self::fail('setUp should skip or abort before running the test body');
+    }
+
+    #[RunInSeparateProcess]
+    public function testSkipInBody(): void
+    {
+        $this->retain('body-skip', 7);
+        self::markTestSkipped('skipped after preparation');
     }
 
     private function retain(string $name, int $size): void

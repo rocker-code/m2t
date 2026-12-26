@@ -125,7 +125,8 @@ se o PHPUnit chegou a executar. Um erro de preparação não prova sucesso nem f
 `--resume`. Use o ID retornado para ver o ranking e seu estado no log privado
 com `m2t logs <run-id> --tail 30`. O ranking mostra os cinco maiores deltas
 positivos disponíveis. Uma execução interrompida pode ter registros e ranking
-parciais; um processo isolado que não devolve seus eventos não tem delta.
+parciais. Um processo isolado que não devolve seus eventos não tem delta. Testes
+`.phpt` também ficam sem delta: os eventos do PHPUnit vêm do processo pai.
 
 A medição usa os eventos do PHPUnit 10.5: bytes alocados pelo PHP antes da
 preparação e ao finalizar o teste no mesmo processo, incluindo setup e teardown
