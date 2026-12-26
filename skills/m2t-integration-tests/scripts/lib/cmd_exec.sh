@@ -95,7 +95,7 @@ m2t_exec_receipt_remove_entry() {
 
 m2t_exec_cleanup() {
   local status=0 volume role created line
-  m2t_stage_start 'exec cleanup'
+  [[ ${M2T_EXEC_NATIVE_OUTPUT:-0} == 1 ]] || m2t_stage_start 'exec cleanup'
   m2t_exec_container_cleanup || status=$M2T_EX_CONFIG
   while IFS=$'\t' read -r role volume created; do
     [[ -n $volume ]] || continue
@@ -122,7 +122,7 @@ m2t_exec_cleanup() {
     fi
     M2T_EXEC_CREATED_VENDOR_DIR=
   fi
-  m2t_stage_end "$status"
+  [[ ${M2T_EXEC_NATIVE_OUTPUT:-0} == 1 ]] || m2t_stage_end "$status"
   ((status == 0)) || m2t_error 'exec cleanup: one or more owned resources could not be removed'
   return "$status"
 }
@@ -220,11 +220,15 @@ m2t_exec_identity_start() {
   trap 'exit 130' INT TERM HUP
 }
 
+m2t_checkout_root() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$1" rev-parse --show-toplevel
+}
+
 m2t_exec_project() {
-  local start=$1 explicit=$2 dir git_root matches
+  local start=$1 explicit=$2 dir git_root
   dir=$(realpath -e -- "$start") || m2t_die "$M2T_EX_USAGE" 'exec project path does not exist'
   [[ -d $dir ]] || dir=$(dirname -- "$dir")
-  git_root=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || git_root=
+  git_root=$(m2t_checkout_root "$dir" 2>/dev/null) || git_root=
   if [[ -n $git_root ]]; then
     M2T_EXEC_PROJECT=$(realpath -e -- "$git_root")
   elif [[ -n $explicit && -n ${M2T_WORKTREE_ARG:-} ]]; then
@@ -244,6 +248,11 @@ m2t_exec_project() {
     done
     M2T_EXEC_PROJECT=$dir
   fi
+  m2t_exec_composer_dir "$explicit"
+}
+
+m2t_exec_composer_dir() {
+  local explicit=$1 optional=${2:-0} dir matches
   if [[ -n $explicit ]]; then
     [[ $explicit != /* ]] || m2t_die "$M2T_EX_USAGE" '--composer-dir must be relative to the project'
     dir=$(realpath -e -- "$M2T_EXEC_PROJECT/$explicit") || m2t_die "$M2T_EX_USAGE" '--composer-dir does not exist'
@@ -258,6 +267,7 @@ m2t_exec_project() {
     # Avoid silently picking one of several packages in a monorepo.
     matches=$(find "$M2T_EXEC_PROJECT" -mindepth 2 -maxdepth 4 -name composer.json -not -path '*/vendor/*' -print -quit)
     [[ -z $matches ]] || m2t_die "$M2T_EX_USAGE" 'exec: ambiguous Composer directory; specify --composer-dir'
+    if [[ $optional == 1 ]]; then return 0; fi
     m2t_die "$M2T_EX_USAGE" 'exec: no composer.json at project root or src; specify --composer-dir'
   fi
   M2T_EXEC_DIR=${dir#"$M2T_EXEC_PROJECT"}
@@ -347,8 +357,8 @@ m2t_exec_volume() {
 }
 
 m2t_exec_git_mounts() {
-  local gitdir common
-  [[ $(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$M2T_EXEC_PROJECT" rev-parse --show-toplevel 2>/dev/null) == "$M2T_EXEC_PROJECT" ]] \
+  local gitdir common layout=${1:-exec}
+  [[ $(m2t_checkout_root "$M2T_EXEC_PROJECT" 2>/dev/null) == "$M2T_EXEC_PROJECT" ]] \
     || m2t_die "$M2T_EX_USAGE" '--git requires the selected project to be a Git top-level'
   gitdir=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$M2T_EXEC_PROJECT" rev-parse --absolute-git-dir) \
     || m2t_die "$M2T_EX_CONFIG" 'exec: cannot resolve Git directory'
@@ -356,16 +366,27 @@ m2t_exec_git_mounts() {
     || m2t_die "$M2T_EX_CONFIG" 'exec: cannot resolve Git common directory'
   gitdir=$(realpath -e -- "$gitdir")
   common=$(realpath -e -- "$common")
+  M2T_EXEC_GIT_DIR=$gitdir
+  M2T_EXEC_COMMON_DIR=$common
+  M2T_EXEC_CONTAINER_GIT_DIR=/m2t/gitdir
+  M2T_EXEC_CONTAINER_COMMON_DIR=/m2t/common
   local access=readonly
   [[ $M2T_EXEC_WRITE == 0 ]] || access=bind-propagation=rprivate
-  M2T_EXEC_MOUNTS+=(--mount "type=bind,src=$gitdir,dst=/m2t/gitdir,$access")
   if [[ $gitdir == "$common" ]]; then
-    M2T_EXEC_ENV+=(-e GIT_COMMON_DIR=/m2t/gitdir)
+    M2T_EXEC_CONTAINER_COMMON_DIR=$M2T_EXEC_CONTAINER_GIT_DIR
+    M2T_EXEC_MOUNTS+=(--mount "type=bind,src=$gitdir,dst=$M2T_EXEC_CONTAINER_GIT_DIR,$access")
+  elif [[ $layout == git && $gitdir == "$common/"* ]]; then
+    # Keep worktrees/<name> under the common Git directory. Git uses this
+    # layout to identify the current worktree when updating its symbolic HEAD.
+    M2T_EXEC_CONTAINER_COMMON_DIR=/m2t/repository/.git
+    M2T_EXEC_CONTAINER_GIT_DIR=$M2T_EXEC_CONTAINER_COMMON_DIR/${gitdir#"$common/"}
+    M2T_EXEC_MOUNTS+=(--mount "type=bind,src=$common,dst=$M2T_EXEC_CONTAINER_COMMON_DIR,$access")
   else
-    M2T_EXEC_MOUNTS+=(--mount "type=bind,src=$common,dst=/m2t/common,$access")
-    M2T_EXEC_ENV+=(-e GIT_COMMON_DIR=/m2t/common)
+    M2T_EXEC_MOUNTS+=(--mount "type=bind,src=$gitdir,dst=$M2T_EXEC_CONTAINER_GIT_DIR,$access"
+      --mount "type=bind,src=$common,dst=$M2T_EXEC_CONTAINER_COMMON_DIR,$access")
   fi
-  M2T_EXEC_ENV+=(-e GIT_DIR=/m2t/gitdir -e GIT_WORK_TREE=/project)
+  M2T_EXEC_ENV+=(-e "GIT_DIR=$M2T_EXEC_CONTAINER_GIT_DIR"
+    -e "GIT_COMMON_DIR=$M2T_EXEC_CONTAINER_COMMON_DIR" -e GIT_WORK_TREE=/project)
   if [[ -v GIT_INDEX_FILE ]]; then
     local index=$GIT_INDEX_FILE parent mapped
     [[ $index == /* && $index != */ && $index != *'/../'* && $index != *'/./'* ]] \
@@ -377,9 +398,9 @@ m2t_exec_git_mounts() {
     [[ ! -e $index || -f $index ]] \
       || m2t_die "$M2T_EX_USAGE" 'exec: GIT_INDEX_FILE must be a regular file'
     if [[ $index == "$gitdir/"* ]]; then
-      mapped=/m2t/gitdir/${index#"$gitdir/"}
+      mapped=$M2T_EXEC_CONTAINER_GIT_DIR/${index#"$gitdir/"}
     elif [[ $index == "$common/"* ]]; then
-      mapped=/m2t/common/${index#"$common/"}
+      mapped=$M2T_EXEC_CONTAINER_COMMON_DIR/${index#"$common/"}
     else
       m2t_die "$M2T_EX_USAGE" 'exec: GIT_INDEX_FILE outside selected Git metadata'
     fi

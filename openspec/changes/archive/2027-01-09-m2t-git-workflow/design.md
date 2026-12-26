@@ -1,0 +1,32 @@
+# Design
+
+## Context
+
+`cmd_exec.sh` already resolves the selected Git top-level and maps its gitdir, common directory and alternate index into an invocation-specific helper. However, the full executor assumes Composer project discovery, starts without network access and retains tool output in its execution log. `cmd_hooks.sh` solves a different workflow: a host-side commit calls a managed hook that delegates GrumPHP to M2T. The new command runs Git itself in the PHP environment while leaving those entry points intact.
+
+`project.py` validates v1 project configuration against known fields and test paths. Existing vendor-dependent commands have a fixed, builder-only `~/.composer/auth.json` contract; the new Git workflow has an explicitly different mount contract.
+
+## Goals / Non-Goals
+
+**Goals:** Reuse existing worktree mapping, dependency preparation, identity and cleanup where applicable. Provide native Git output, an explicit SSH push boundary and a single project configuration for host mount paths.
+
+**Non-Goals:** Install or migrate hooks, mount the entire host home or `.ssh`, expose the Docker socket, implement other network Git commands, or change the credential and output policies of existing commands.
+
+## Decisions
+
+1. **Dedicated Git entry point.** Dispatch to a Git-specific invocation using the existing helper lifecycle, literal argv and worktree mounts with checkout write access. Do not implement this as a blind alias of `exec --write --git`; Git inspection must work without a Composer manifest and produce native stdout/stderr. Run from the selected checkout; when called from one of its subdirectories, preserve that relative working directory. Reuse the host UID/GID and alternate-index validation. Do not stage changes or retry a failed commit/push automatically.
+2. **Use the checkout's hook configuration.** Resolve the effective hooks location for the selected checkout and make it resolve consistently inside the helper. The default Git-owned hook directory and in-checkout custom hooks use the existing mounts. An absolute path within the validated mounts can be mapped for the invocation without editing stored config. For a hook-bearing operation, an explicitly configured but inaccessible location is an error; no host-only hooks directory is imported. A visible hooks directory does not have to contain every optional hook. Run the native Git operation so Git controls hook order and the commit index. For Composer projects, reuse existing Composer-directory selection (root or `src`, with a project-relative override) and vendor preparation for commit/push; inspection and staging do not prepare dependencies. Hooks depending on host-only tooling, automatic editor integration, host signing agents, or nested execution of `m2t` against the host Docker daemon are outside the supported environment. Document these dependencies instead of silently dropping them or substituting hooks.
+3. **Use a single optional `git` configuration object.** Read it from the selected Git top-level's `.m2t/config.json` and accept its absence. Use `git.composer_home` (default `~/.composer`), `git.composer_dir` (optional project-relative directory), `git.ssh_identity` (default `~/.ssh/id_rsa`), and `git.ssh_known_hosts` (default `~/.ssh/known_hosts`). Resolve host mount paths on the host, with `~/` expanded using the invoking user's home; no shell expansion, environment override or alternate config file. Validate types, canonical paths, mount target kinds and overlap before launch. Reject broad roots, including the entire host HOME and `.ssh` as Composer directories; validate SSH settings as individual files, never as directory mounts. Existing suite fields keep their stricter project-path rules. Existing init behavior does not start resolving or creating these Git inputs.
+4. **Mount the entire selected Composer home in Git helpers.** Set the container's global Composer home to the read-only mount and keep writable caches and runtime scratch in M2T-managed space. The project still provides its own `composer.json` and `composer.lock` for dependency preparation. A dependency builder used specifically by `m2t git` uses the same selected Composer home on a cold build; do not pass it through the fixed-auth path of existing commands. Track compatibility with preparation inputs, including supported global Composer settings that affect the installed revision, without storing credential content in receipts or cache material. Do not attach SSH push mounts to the builder. Outside the Git flow, keep the existing builder-only credential policy.
+5. **Opt into network for the direct `push` subcommand.** Classify the command before constructing the helper so local invocations cannot inherit its network or SSH mounts. Run native Git push against the repository's SSH transport with the single selected identity and `known_hosts`, enforcing host verification without updates to those host files. Stage no key copies and leave Git's hook and remote-status handling intact. Diagnose unsupported transports or host-only SSH requirements rather than silently translating them. Use a fixture SSH remote to verify both remote updates and rejection.
+
+## Risks / Trade-offs
+
+- **Hooks can read mounted credentials** → This is a trusted-project workflow. Scope the whole Composer mount to `m2t git`, and the key to push only. The guide explains that read-only mounts prevent modification, not reading; use synthetic credentials in tests and avoid logging credential contents.
+- **A host hook can rely on paths or tools absent in the helper** → Check configured hook paths before mutating Git and preserve native failures for missing runtime prerequisites. Never bypass the hook or quietly substitute host Git.
+- **Linked worktree writes can touch shared Git metadata** → Verify the selected gitdir and common directory and retain existing Git locking. Developer mounts remain read-only; M2T-owned logs and cache retain their normal lifecycle.
+- **A configured Composer directory can change preparation behavior** → Keep the existing fixed-auth entry points unchanged. Do not reuse an installed revision across incompatible preparation inputs.
+
+## Migration Plan
+
+Existing configs do not need new fields. Document and ship the new command, runner requirements, and guide together; only the optional `git` settings opt a checkout into alternate paths. Existing commits, hooks and commands require no migration.

@@ -5,6 +5,7 @@ import base64
 import codecs
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -150,9 +151,10 @@ def snapshot(root, composer, destination, config=None):
 
 
 class Store:
-    def __init__(self, state, daemon=None, reuse_legacy_cache=True):
+    def __init__(self, state, daemon=None, reuse_legacy_cache=True, composer_home=None):
         self.state = state.resolve()
         self.reuse_legacy_cache = reuse_legacy_cache
+        self.composer_home = composer_home
         daemon = daemon or shared.docker("info", "--format", "{{.ID}}")
         if not daemon:
             raise ValueError("Docker daemon identity unavailable")
@@ -191,13 +193,32 @@ class Store:
             return value
         return {"version": 2, "worktree_id": expected["worktree_id"], "generation": 0, "references": {}}
 
+    def revision(self, root, directory, image, expected, generation):
+        value = dependency.revision(root, directory, image, expected["worktree_id"], generation)
+        if self.composer_home is not None:
+            settings = {}
+            for name in ("config.json", "composer.json", "composer.lock"):
+                # Composer home is a distinct trust boundary from project inputs.
+                # Fingerprint settings without persisting their contents.
+                try:
+                    data = magento.read_input(self.composer_home, name, magento.MAX_INPUT)
+                    settings[name] = hashlib.sha256(data).hexdigest()
+                except FileNotFoundError:
+                    settings[name] = None
+            value["inputs"]["git_composer"] = {
+                "settings": settings, "builder": dependency.sha256(Path(__file__)),
+                "home": digest(str(self.composer_home)),
+            }
+            value["digest"] = digest(value["inputs"])
+        return value
+
     def describe(self, root, directory, image, expected):
         if self.state.is_relative_to(root.resolve()):
             raise ValueError("executor state must stay outside source")
         with locked(self.path / "locks" / (expected["worktree_id"] + ".worktree")):
             generation = self.worktree(expected)["generation"]
         try:
-            value = dependency.revision(root, directory, image, expected["worktree_id"], generation)
+            value = self.revision(root, directory, image, expected, generation)
         except PermissionError as error:
             raise dependency.input_error(root.resolve(), error) from None
         key = value["digest"]
@@ -312,7 +333,7 @@ class Store:
                 if canonical_root / config["magento_root"] != composer:
                     raise ValueError("selected application changed")
             snapshot(canonical_root, composer, copied, config)
-            copied_value = dependency.revision(copied, directory, image, expected["worktree_id"], description["generation"])
+            copied_value = self.revision(copied, directory, image, expected, description["generation"])
             if copied_value["digest"] != description["digest"]:
                 raise ValueError("dependency inputs changed during snapshot")
             if self.verify_volume(record):
@@ -324,46 +345,61 @@ class Store:
             if not self.verify_volume(record):
                 raise ValueError("new dependency generation is missing")
             checkpoint("volume")
-            cache = self.cache_volume(image)
             builder = Path(__file__).with_name("dependency_build.sh")
             name = "m2t-v2-build-" + token
             cidfile = staging / "builder.cid"
             env = dict(os.environ)
-            env["COMPOSER_AUTH"] = read_fixed()
-            redact = secret_redactor(env["COMPOSER_AUTH"])
+            uid, gid = 10001, 10001
+            if self.composer_home is None:
+                cache = self.cache_volume(image)
+                env["COMPOSER_AUTH"] = read_fixed()
+                redact = secret_redactor(env["COMPOSER_AUTH"])
+                composer_options = ["-e", "COMPOSER_HOME=/home/builder",
+                            "-e", "COMPOSER_CACHE_DIR=/home/m2t/.composer/cache", "-e", "COMPOSER_AUTH",
+                            "--mount", f"type=volume,src={cache},dst=/home/m2t/.composer/cache"]
+            else:
+                uid, gid = os.getuid(), os.getgid()
+                env.pop("COMPOSER_AUTH", None)
+                redact = None
+                composer_options = ["-u", f"{uid}:{gid}", "-e", "COMPOSER_HOME=/m2t/composer",
+                            "-e", "COMPOSER_CACHE_DIR=/home/builder/cache",
+                            "--mount", f"type=bind,src={self.composer_home},dst=/m2t/composer,readonly"]
+                if uid == 0:
+                    composer_options.extend(("-e", "COMPOSER_ALLOW_SUPERUSER=1"))
             command = [
                 "docker", "run", "--rm", "--name", name, "--cidfile", str(cidfile),
                 "--log-driver", "none", "--label", "m2t.kind=dependency-builder",
                 "--label", "m2t.namespace=" + self.namespace, "--label", "m2t.build=" + token,
-                "--tmpfs", "/build:rw,uid=10001,gid=10001,mode=0700",
-                "--tmpfs", "/home/builder:rw,uid=10001,gid=10001,mode=0700",
-                "-e", "HOME=/home/builder", "-e", "COMPOSER_HOME=/home/builder",
-                "-e", "COMPOSER_CACHE_DIR=/home/m2t/.composer/cache",
-                "-e", "COMPOSER_AUTH", "-e", "COMPOSER_MIRROR_PATH_REPOS=1",
+                "--tmpfs", f"/build:rw,uid={uid},gid={gid},mode=0700",
+                "--tmpfs", f"/home/builder:rw,uid={uid},gid={gid},mode=0700",
+                "-e", "HOME=/home/builder", "-e", "COMPOSER_MIRROR_PATH_REPOS=1", *composer_options,
                 "-e", "M2T_EXEC_COMPOSER_DIR=" + composer.relative_to(canonical_root).as_posix(),
                 "--mount", f"type=bind,src={copied},dst=/project,readonly",
                 "--mount", f"type=bind,src={builder},dst=/m2t/dependency-build.sh,readonly",
-                "--mount", f"type=volume,src={record['volume']},dst=/m2t/vendor-out",
-                "--mount", f"type=volume,src={cache},dst=/home/m2t/.composer/cache",
+                "--mount", f"type=volume,src={record['volume']},dst=/m2t/vendor-out"
+                + (",volume-nocopy" if self.composer_home is not None else ""),
                 "--entrypoint", "bash", image, "/m2t/dependency-build.sh",
             ]
             # New empty volumes are initialized by a separate ephemeral root
             # helper; no chmod/chown targets the original source or another cache.
             shared.docker("run", "--rm", "--network", "none", "-u", "root",
                           "--mount", f"type=volume,src={record['volume']},dst=/vendor",
-                          "--entrypoint", "chown", image, "10001:10001", "/vendor")
+                          "--entrypoint", "chown", image, f"{uid}:{gid}", "/vendor")
             process = None
             try:
-                process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE,
+                process = subprocess.Popen(command, env=env,
+                                           stdout=subprocess.PIPE if redact else subprocess.DEVNULL,
                                            stderr=subprocess.STDOUT)
-                try:
-                    stream_redacted(process.stdout, sys.stderr.write, redact)
-                    status = process.wait()
-                finally:
-                    process.stdout.close()
+                if redact:
+                    with process.stdout:
+                        stream_redacted(process.stdout, sys.stderr.write, redact)
+                status = process.wait()
                 if status:
                     if status == 76:
                         raise PlatformError()
+                    if self.composer_home is not None:
+                        print("m2t: git vendor: Composer install failed; check the project's lockfile "
+                              "and the selected global Composer configuration.", file=sys.stderr)
                     raise RuntimeError("dependency build failed; incomplete generation retained")
             finally:
                 env.pop("COMPOSER_AUTH", None)
@@ -381,8 +417,8 @@ class Store:
                     process.terminate()
                     process.wait(timeout=10)
             checkpoint("built")
-            current = dependency.revision(root, directory, image, expected["worktree_id"], description["generation"])
-            copied_current = dependency.revision(copied, directory, image, expected["worktree_id"], description["generation"])
+            current = self.revision(root, directory, image, expected, description["generation"])
+            copied_current = self.revision(copied, directory, image, expected, description["generation"])
             if current["digest"] != description["digest"] or copied_current["digest"] != description["digest"]:
                 raise ValueError("dependency inputs changed during build")
             checkpoint("inputs-checked")
@@ -390,6 +426,7 @@ class Store:
                 raise ValueError("dependency generation disappeared before publication")
             result = subprocess.run(
                 ["docker", "run", "--rm", "-i", "--network", "none",
+                 *(("-u", f"{uid}:{gid}") if self.composer_home is not None else ()),
                  "--mount", f"type=volume,src={record['volume']},dst=/vendor",
                  "--entrypoint", "sh", image, "-c",
                  "test ! -e /vendor/" + MARKER + " && test ! -L /vendor/" + MARKER
@@ -409,7 +446,8 @@ class Store:
     def prepare(self, root, directory, image, expected, expected_key, checkpoint=lambda stage: None):
         # Validation also applies to direct API callers/cache hits. Values are
         # forwarded to a container only in build(), never to marker consumers.
-        read_fixed()
+        if self.composer_home is None:
+            read_fixed()
         checked_record(self.state / "environments-v2" / expected["name"] / "ownership.json", expected)
         description = self.describe(root, directory, image, expected)
         if description["digest"] != expected_key:
@@ -455,13 +493,14 @@ def main():
     parser.add_argument("--scope", required=True)
     parser.add_argument("--job", default="")
     parser.add_argument("--expected-key")
+    parser.add_argument("--git-composer-home", type=Path)
     args = parser.parse_args()
     try:
         expected = (
             selection(args.root) if args.operation == "reset"
             else identity(args.root, args.scope, args.job, args.directory)
         )
-        store = Store(args.state)
+        store = Store(args.state, composer_home=args.git_composer_home)
         if args.operation == "reset":
             value = store.reset(expected)
         elif args.operation == "identity":
@@ -481,6 +520,9 @@ def main():
         print("m2t: error: " + str(error), file=sys.stderr)
         return 70
     except PlatformError:
+        if args.git_composer_home is not None:
+            print("m2t: git vendor: the runner does not satisfy the platform requirements "
+                  "in the selected composer.lock.", file=sys.stderr)
         return 76
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, magento.Problem, subprocess.SubprocessError):
         print("m2t: error: installed dependency preparation failed; incomplete/foreign generations preserved, no reuse success published", file=sys.stderr)

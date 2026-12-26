@@ -14,6 +14,11 @@ import xml.etree.ElementTree as ET
 
 
 CONFIG = ".m2t/config.json"
+GIT_MOUNTS = {
+    "composer_home": "~/.composer",
+    "ssh_identity": "~/.ssh/id_rsa",
+    "ssh_known_hosts": "~/.ssh/known_hosts",
+}
 DEFAULTS = {
     "version": 1,
     "magento_root": "src",
@@ -260,9 +265,66 @@ def settings(project):
         value = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
         if not isinstance(value, dict) or value.get("version") != 1:
             raise ValueError
-        return complete(value, DEFAULTS)
+        git = value.pop("git", {})
+        config = complete(value, DEFAULTS)
+        config["git"] = git_settings(git)
+        return config
     except (ValueError, RecursionError):
         raise Problem("invalid_config", "Check .m2t/config.json against the version 1 schema.")
+
+
+def git_settings(value):
+    if not isinstance(value, dict) or value.keys() - (GIT_MOUNTS.keys() | {"composer_dir"}):
+        raise Problem("invalid_config", "Check the git object in .m2t/config.json.")
+    for field, name in value.items():
+        guidance = f"Check git.{field} in .m2t/config.json."
+        if not isinstance(name, str) or not name.isprintable() or not name or ',' in name or '"' in name:
+            raise Problem("invalid_config", guidance)
+        if field == "composer_dir":
+            try:
+                if name != ".":
+                    relative(name)
+            except Problem:
+                raise Problem("invalid_config", guidance) from None
+            continue
+        path = name[2:] if name.startswith("~/") else name
+        if (not path or (not name.startswith("~/") and not name.startswith("/"))
+                or (name.startswith("~/") and path.startswith("/"))
+                or str(Path(path)) != path or ".." in Path(path).parts):
+            raise Problem("invalid_config", guidance)
+    return {**GIT_MOUNTS, **value}
+
+
+def git_mount_paths(project, mode, protected):
+    config = settings(project)["git"] if present(project, CONFIG) else GIT_MOUNTS.copy()
+    home = Path.home().resolve(strict=True)
+    mounted = [project, *protected]
+    fields = ["composer_home"]
+    if mode == "push":
+        fields.extend(("ssh_identity", "ssh_known_hosts"))
+    for field in fields:
+        name = config[field]
+        path = home / name[2:] if name.startswith("~/") else Path(name)
+        directory = field == "composer_home"
+        try:
+            kind = stat.S_ISDIR if directory else stat.S_ISREG
+            if path.resolve(strict=True) != path or not kind(path.stat().st_mode):
+                raise ValueError
+            if not os.access(path, os.R_OK | (os.X_OK if directory else 0)):
+                raise ValueError
+            if any(path.is_relative_to(other) or other.is_relative_to(path) for other in mounted):
+                raise ValueError
+            if directory and (home.is_relative_to(path) or path.is_relative_to(home / ".ssh")):
+                raise ValueError
+            if not str(path).isprintable() or any(c in str(path) for c in ',"'):
+                raise ValueError
+        except (OSError, RuntimeError, ValueError):
+            raise Problem("invalid_config",
+                          f"git.{field}: {name!r} must be an accessible canonical "
+                          f"{'directory' if directory else 'regular file'} that does not overlap other mounts.") from None
+        mounted.append(path)
+        config[field] = str(path)
+    return config
 
 
 def resolve(project, initialized, selected=None):
@@ -513,6 +575,14 @@ def init_command(start, args):
 def main(action, start, *args):
     if action == "init":
         init_command(start, args)
+        return
+    if action == "git":
+        mode, *protected = args
+        config = git_mount_paths(Path(start), mode, [Path(path) for path in protected])
+        fields = [config["composer_home"], config.get("composer_dir", "")]
+        if mode == "push":
+            fields.extend((config["ssh_identity"], config["ssh_known_hosts"]))
+        print("\n".join(fields))
         return
     project, initialized = locate(start)
     if action == "batch":

@@ -37,8 +37,13 @@ Init SHALL produce `.m2t/config.json` with integer `version: 1`, the selected `m
 - **AND** resolving omitted suite fields yields the same values even if files with former M2T names exist
 
 #### Scenario: Untrusted paths
-- **WHEN** a field or selected input would access an excluded runtime file, symlink, device, absolute path or location outside its permitted directory
+- **WHEN** a Magento or test suite field or selected input would access an excluded runtime file, symlink, device, absolute path or location outside its permitted directory
 - **THEN** the command rejects it without reading that target, modifying it or falling back to another configuration
+
+#### Scenario: Git settings coexist with tests
+- **WHEN** a valid v1 document contains a `git` section with an external Composer directory permitted for `m2t git`
+- **THEN** init and suite selection accept the recognized `git` settings without accessing external Git mount inputs, and init preserves the existing document
+- **AND** an installation using a v1 document without `git` retains the same suite defaults
 
 ### Requirement: Direct suite source selection
 The configured XML and installation paths SHALL select the original files in `dev/tests/unit`, `dev/tests/integration` or `dev/tests/api-functional`. On first init, `--unit-config`, `--integration-config` and `--graphql-config` SHALL record reviewed XML filenames directly in the corresponding `phpunit` fields. Selection, bootstrap, filters, extensions and relative references MUST survive except for required private sandbox settings.
