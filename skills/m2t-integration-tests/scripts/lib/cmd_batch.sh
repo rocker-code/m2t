@@ -456,6 +456,7 @@ m2t_cmd_batch() {
         shift ;;
       --manifest=*) [[ -z $manifest ]] || m2t_batch_invalid 'duplicate manifest'; manifest=${1#*=} ;;
       --resume=*) [[ -z $resume ]] || m2t_batch_invalid 'duplicate resume'; resume=${1#*=} ;;
+      --test-memory) m2t_batch_invalid '--test-memory is only supported by direct m2t test runs' ;;
       --no-wait) no_wait=1 ;;
       --tag=*) m2t_run_tag "${1#*=}"; tags+=("$1") ;;
       *) m2t_batch_invalid 'group mode accepts only --manifest, --resume, --no-wait and --tag' ;;

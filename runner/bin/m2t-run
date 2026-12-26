@@ -23,7 +23,8 @@ if [[ ${M2T_IN_SESSION:-} != 1 ]]; then
 fi
 echo $$ >"$SID_FILE"
 memory_scratch=
-unset M2T_PHP_MEMORY_OBSERVER
+test_memory_request=${M2T_TEST_MEMORY_REQUEST:-}
+unset M2T_PHP_MEMORY_OBSERVER M2T_TEST_MEMORY_REQUEST M2T_TEST_MEMORY_OBSERVER
 # Invoked indirectly by the EXIT trap below.
 # shellcheck disable=SC2329
 m2t_integration_result() {
@@ -134,6 +135,9 @@ printf 'phpunit\n' >/m2t/out/phase
 (
   if [[ -n $memory_scratch ]]; then
     export M2T_PHP_MEMORY_OBSERVER="$BASHPID:$memory_scratch"
+  fi
+  if [[ $test_memory_request == "$M2T_RUN_ID" ]]; then
+    export M2T_TEST_MEMORY_OBSERVER="$BASHPID:$M2T_RUN_ID"
   fi
   exec php "${php_args[@]}" "$SRC/vendor/bin/phpunit" -c /m2t/etc/phpunit-integration.xml "${M2T_PHPUNIT_ARGS[@]}"
 ) || status=$?

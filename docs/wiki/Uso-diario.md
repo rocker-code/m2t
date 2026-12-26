@@ -100,6 +100,9 @@ m2t test --no-wait app/code/Vendor/Module/Test/Integration
 
 # Suíte inteira num só processo: o PHP pode precisar de mais memória que os 4G padrão
 M2T_PHP_MEMORY_LIMIT=6G m2t test 'app/code/Vendor/*/Test/Integration'
+
+# Medir a variação de memória PHP por teste nesta execução direta
+m2t test --test-memory -- app/code/Vendor/Module/Test/Integration
 ```
 
 Dicas:
@@ -117,6 +120,20 @@ Dicas:
 
 Em falha, consulte o estágio e, se necessário, um trecho do log para verificar
 se o PHPUnit chegou a executar. Um erro de preparação não prova sucesso nem falha dos testes.
+
+`--test-memory` fica desligado por padrão e não se aplica a `--manifest` ou
+`--resume`. Use o ID retornado para ver o ranking e seu estado no log privado
+com `m2t logs <run-id> --tail 30`. O ranking mostra os cinco maiores deltas
+positivos disponíveis. Uma execução interrompida pode ter registros e ranking
+parciais. Um processo isolado que não devolve seus eventos não tem delta. Testes
+`.phpt` também ficam sem delta: os eventos do PHPUnit vêm do processo pai.
+
+A medição usa os eventos do PHPUnit 10.5: bytes alocados pelo PHP antes da
+preparação e ao finalizar o teste no mesmo processo, incluindo setup e teardown
+quando o ciclo chega a essas etapas. A diferença também pode ser zero ou
+negativa. A granularidade do alocador afeta esses valores; eles não medem RSS,
+pico por teste ou vazamento. O diagnóstico de limite e pico da execução
+continua independente.
 
 ### Lotes de integração / integration batches
 

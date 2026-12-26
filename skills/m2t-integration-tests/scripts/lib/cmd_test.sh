@@ -15,13 +15,14 @@ m2t_cmd_test() {
 m2t_test_single() {
   local held_lock=$1 control=$2
   shift 2
-  local no_wait=0 config='' junit='' timings='' args=() status=0
+  local no_wait=0 config='' junit='' timings='' args=() status=0 test_memory=0
   M2T_RUN_TAGS=()
   while [[ $# -gt 0 ]]; do
     case $1 in
       --tag) [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" '--tag needs key=value'; m2t_run_tag "$2"; shift ;;
       --tag=*) m2t_run_tag "${1#*=}" ;;
       --no-wait) no_wait=1 ;;
+      --test-memory) test_memory=1 ;;
       --config)
         [[ $# -ge 2 && -n $2 && $2 != -* ]] || m2t_die "$M2T_EX_USAGE" "--config needs a file"
         config=$2
@@ -93,6 +94,7 @@ print(d["name"])
 ' "$M2T_WORKTREE" <<<"$M2T_ENVIRONMENT") || return "$M2T_EX_CONFIG"
   fi
   m2t_run_begin integration "$config" '' "$junit" "$timings" "${args[@]}"
+  if ((test_memory)); then M2T_RUN_TEST_MEMORY_ID=$M2T_RUN_ID; fi
   m2t_log "integration tests (config $config) | selection: $(m2t_selection "${args[@]}")"
   M2T_INSTANCE=$legacy_selection
   m2t_vendor_preflight
@@ -164,6 +166,7 @@ print(d["name"])
     memory_env=(-e M2T_OBSERVE_PHP_MEMORY=1)
     observe_memory=1
   fi
+  if ((test_memory)); then memory_env+=(-e "M2T_TEST_MEMORY_REQUEST=$M2T_RUN_ID"); fi
   [[ -z $control ]] || run+=(--selection-receipt)
   [[ -z $config ]] || run+=(--config "$config")
   run+=(--junit --timings)

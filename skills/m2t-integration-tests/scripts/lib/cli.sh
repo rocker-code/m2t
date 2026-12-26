@@ -18,7 +18,7 @@ Commands:
             record reviewed suite XML filenames directly (default: Magento distributions).
             JSON v1: created, preserved and per-suite missing paths. configured reports
             file presence only. No prompts, Docker, PHP, dump generation or test execution.
-  test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] <path>... [phpunit options]
+  test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] [--test-memory] <path>... [phpunit options]
             Run integration tests. Quote globs and use paths relative to magento_root
             in .m2t/config.json. Supported PHPUnit options retain their values.
   test --manifest <json> [--resume <batch-id>] [--no-wait] [--tag key=value]
@@ -125,6 +125,8 @@ Test options:
                       optional config uses the same base and precedence.
   --junit <path>      Write a JUnit XML report to <path> on the host.
   --timings <path>    Write phase timings (TSV) to <path> on the host.
+  --test-memory      Direct test only: record per-test PHP allocation changes in the
+                      private run log. Pass before --; off by default.
   --tag key=value    Correlate runs: workflow_run, issue, stage (repeatable).
 
 Examples for an initialized project:

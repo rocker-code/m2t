@@ -31,6 +31,7 @@ COPY LICENSE NOTICE /m2t/
 COPY skills/m2t-integration-tests/scripts/lib/common.sh /m2t/lib/common.sh
 COPY runner/php/m2t-live-progress.php /m2t/lib/m2t-live-progress.php
 COPY runner/php/m2t-php-memory.php /m2t/lib/m2t-php-memory.php
+COPY runner/php/m2t-test-memory.php /m2t/lib/m2t-test-memory.php
 
 ENV M2T_OPCACHE_CLI=1 \
     PATH=/m2t/bin:$PATH \

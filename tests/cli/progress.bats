@@ -113,6 +113,147 @@ integration_registry_cli() {
   exit "$result"
 }
 
+@test "direct test memory enables one runner launch without consuming forwarded arguments or changing run memory" {
+  m2t_compose() {
+    case "$*" in
+      *'m2t-run '*) printf '%s\n' "$@" >>"$BATS_TEST_TMPDIR/launch" ;;
+    esac
+  }
+  m2t_run_runner_exec() { return 1; }
+  run -0 integration_registry_cli
+  [[ $(grep -cF 'M2T_TEST_MEMORY_REQUEST=' "$BATS_TEST_TMPDIR/launch") == 0 ]]
+  grep -Fx 'M2T_OBSERVE_PHP_MEMORY=1' "$BATS_TEST_TMPDIR/launch"
+  [[ $output != *'test memory'* ]]
+  : >"$BATS_TEST_TMPDIR/launch"
+  run -0 integration_registry_cli -- --filter 'two words' --test-memory
+  [[ $(grep -cF 'M2T_TEST_MEMORY_REQUEST=' "$BATS_TEST_TMPDIR/launch") == 0 ]]
+  grep -Fx -- '--test-memory' "$BATS_TEST_TMPDIR/launch"
+  grep -Fx 'two words' "$BATS_TEST_TMPDIR/launch"
+  : >"$BATS_TEST_TMPDIR/launch"
+  run -0 integration_registry_cli --test-memory -- --filter 'two words'
+  id=$(sed -n 's/^m2t: run //p' <<<"$output")
+  grep -Fx "M2T_TEST_MEMORY_REQUEST=$id" "$BATS_TEST_TMPDIR/launch"
+  grep -Fx 'M2T_OBSERVE_PHP_MEMORY=1' "$BATS_TEST_TMPDIR/launch"
+  grep -Fx 'two words' "$BATS_TEST_TMPDIR/launch"
+  [[ $(grep -c '^m2t-run$' "$BATS_TEST_TMPDIR/launch") == 1 ]]
+  [[ $(grep -cFx -- '--test-memory' "$BATS_TEST_TMPDIR/launch") == 0 ]]
+  [[ $output == *'test memory unavailable'*'M2T: passed'* ]]
+}
+
+memory_frame() {
+  printf '\nM2T_TEST_MEMORY_V1\t%s\t%s\n' "$1" "$2" >&2
+}
+
+@test "private test memory ranking validates sample pairs and bounds positive growth in stable order" {
+  m2t_compose() {
+    if [[ " $* " == *' m2t-run '* ]]; then
+      local n delta
+      printf 'native unterminated progress' >&2
+      memory_frame run-20260101T000000Z-deadbeef '["start",1,"stale",1]'
+      memory_frame run-20260101T000000Z-deadbeef '["sample",1,1,999999,999998]'
+      for n in {1..8}; do
+        delta=$((n * 10))
+        case $n in 1) delta=-10 ;; 2) delta=0 ;; 8) delta=70 ;; esac
+        memory_frame "$M2T_RUN_ID" "[\"start\",$n,\"PrivateTest::testRepeated\",100]"
+        memory_frame "$M2T_RUN_ID" "[\"sample\",$n,100,$((100 + delta)),$delta]"
+      done
+      memory_frame "$M2T_RUN_ID" '["start",9,"incomplete child",null]'
+      memory_frame "$M2T_RUN_ID" '["unavailable",9]'
+      memory_frame "$M2T_RUN_ID" '["start",10,"bad delta",1]'
+      memory_frame "$M2T_RUN_ID" '["sample",10,1,999,9999]'
+      memory_frame "$M2T_RUN_ID" '["start",11,"torn",5]'
+      printf 'M2T_TEST_MEMORY_V1\t%s\t["sample",11,5,99999\n' "$M2T_RUN_ID" >&2
+      memory_frame "$M2T_RUN_ID" '["done",11]'
+    fi
+  }
+  m2t_run_runner_exec() { return 1; }
+  run -0 integration_registry_cli --test-memory
+  id=$(sed -n 's/^m2t: run //p' <<<"$output")
+  [[ $output == *'test memory partial'* && $output != *'PrivateTest'* ]]
+  dir=$(m2t_run_root)/$id
+  run -0 "$M2T_BIN" logs "$id" --tail 100
+  [[ $output == *'"sample",1,100,90,-10'* && $output == *'"sample",2,100,100,0'* ]]
+  [[ $output == *'M2T test memory: partial | measured 8'* ]]
+  [[ $(sed -n 's/^M2T test memory rank: .* | occurrence \([0-9]*\) | .*/\1/p' <<<"$output") == $'7\n8\n6\n5\n4' ]]
+  [[ $(stat -c '%a' "$dir/output.log") == 600 ]]
+  [[ $(grep -c 'PrivateTest' "$dir/run.json") == 0 ]]
+}
+
+@test "complete test memory with only a zero delta reports no positive growth" {
+  m2t_compose() {
+    if [[ " $* " == *' m2t-run '* ]]; then
+      memory_frame "$M2T_RUN_ID" '["start",1,"no allocation growth",100]'
+      memory_frame "$M2T_RUN_ID" '["sample",1,100,100,0]'
+      memory_frame "$M2T_RUN_ID" '["done",1]'
+    fi
+  }
+  m2t_run_runner_exec() { return 1; }
+  run -0 integration_registry_cli --test-memory
+  id=$(sed -n 's/^m2t: run //p' <<<"$output")
+  run -0 "$M2T_BIN" logs "$id" --tail 30
+  [[ $output == *'M2T test memory: complete | measured 1'*'M2T test memory: no positive growth'* ]]
+  [[ $output != *'M2T test memory rank:'* ]]
+}
+
+@test "a signalled integration exits 130 and retains previously captured host samples without the runner" {
+  local sample='["sample",1,100,130,30]'
+  m2t_run_runner_exec() { return 1; }
+  m2t_compose() {
+    case " $* " in
+      *' m2t-run '*)
+        memory_frame "$M2T_RUN_ID" '["start",1,"finished test",100]'
+        memory_frame "$M2T_RUN_ID" "$sample"
+        memory_frame "$M2T_RUN_ID" '["start",2,"unfinished test",130]'
+        local cli_pid=$BASHPID log="$M2T_RUN_DIR/output.log" expected_frame
+        printf -v expected_frame 'M2T_TEST_MEMORY_V1\t%s\t%s' "$M2T_RUN_ID" "$sample"
+        # Keep the runner call in flight until the real host tee writes the
+        # complete frame. Only then may the mock subprocess signal the CLI.
+        (
+          deadline=$((SECONDS + 20))
+          until grep -Fxq -- "$expected_frame" "$log"; do
+            if ((SECONDS >= deadline)); then
+              printf 'Timed out waiting for the current sample in %s\n' "$log" >"$BATS_TEST_TMPDIR/signal-error"
+              exit 98
+            fi
+            sleep .02
+          done
+          printf '%s\n' "$M2T_RUN_DIR" >"$BATS_TEST_TMPDIR/observed-run"
+          if ! kill -TERM "$cli_pid"; then
+            printf 'Could not send SIGTERM to CLI PID %s\n' "$cli_pid" >"$BATS_TEST_TMPDIR/signal-error"
+            exit 97
+          fi
+          exit 99
+        )
+        ;;
+      *' m2t-stop '*) touch "$BATS_TEST_TMPDIR/stop" ;;
+    esac
+  }
+  run integration_registry_cli --test-memory
+  if [[ -f $BATS_TEST_TMPDIR/signal-error ]]; then
+    cat "$BATS_TEST_TMPDIR/signal-error" >&2
+    return 1
+  fi
+  local dir
+  if [[ ! -s $BATS_TEST_TMPDIR/observed-run ]] || ! IFS= read -r dir <"$BATS_TEST_TMPDIR/observed-run"; then
+    printf 'No host sample was observed before SIGTERM (CLI status %s)\n%s\n' "$status" "$output" >&2
+    return 1
+  fi
+  if [[ $status != 130 ]]; then
+    printf 'Expected CLI status 130 after SIGTERM, got %s\n%s\n' "$status" "$output" >&2
+    return 1
+  fi
+  if [[ ! -f $BATS_TEST_TMPDIR/stop ]]; then
+    printf 'CLI exited 130 without calling m2t-stop\n%s\n' "$output" >&2
+    return 1
+  fi
+  m2t_run_record_read "$dir"
+  [[ ${R[state]} == interrupted && ${R[exit_code]} == 130 ]]
+  run -0 "$M2T_BIN" logs "${dir##*/}" --tail 30
+  [[ $output == *'unfinished test'*'M2T test memory: partial | measured 1'* ]]
+  [[ $output == *'rank: +30 bytes | before 100 | after 130 | occurrence 1 | "finished test"'* ]]
+  [[ $(grep -c 'M2T test memory rank:' <<<"$output") == 1 ]]
+}
+
 integration_memory_fixture() {
   local report_dir=$BATS_TEST_TMPDIR
   m2t_compose() {

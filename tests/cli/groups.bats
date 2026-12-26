@@ -38,6 +38,14 @@ teardown() {
   done
 }
 
+@test "manifest and resume reject test memory before executing groups" {
+  run -64 "$M2T_BIN" --worktree "$M2T_WORKTREE" test --test-memory --manifest "$manifest"
+  [[ $output == *'--test-memory is only supported by direct m2t test runs'* ]]
+  run -64 "$M2T_BIN" --worktree "$M2T_WORKTREE" test --manifest "$manifest" --resume batch-20261113T000000Z-12345678 --test-memory
+  [[ $output == *'--test-memory is only supported by direct m2t test runs'* ]]
+  [[ ! -e $DOCKER_LOG && ! -e $XDG_STATE_HOME/m2t/batches && ! -e $XDG_STATE_HOME/m2t/runs ]]
+}
+
 @test "manifest resolves independent sorted selection and ordered partition with literal spaces" {
   m2t_batch_manifest "$manifest"
   [ "${B_SELECTED[0]}" = 'tests/A Test.php' ]

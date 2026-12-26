@@ -57,10 +57,28 @@ define('TESTS_INSTALL_CONFIG_FILE', '../../../../../m2t/etc/install-config-mysql
 if (getenv('M2T_PHP_MEMORY_OBSERVER') !== false && is_readable('/m2t/lib/m2t-php-memory.php')) {
     require '/m2t/lib/m2t-php-memory.php';
 }
-if (is_readable('/m2t/lib/m2t-live-progress.php')) {
-    require '/m2t/lib/m2t-live-progress.php';
-} elseif (basename($_SERVER['argv'][0] ?? '') === 'phpunit') {
-    fwrite(STDERR, "m2t: warning: per-test progress disabled (payload unavailable)\n");
-}
+(static function (): void {
+    $launch = getenv('M2T_TEST_MEMORY_OBSERVER');
+    if ($launch !== false) {
+        putenv('M2T_TEST_MEMORY_OBSERVER');
+        unset($_SERVER['M2T_TEST_MEMORY_OBSERVER'], $_ENV['M2T_TEST_MEMORY_OBSERVER']);
+    }
+    if (is_readable('/m2t/lib/m2t-live-progress.php')) {
+        require '/m2t/lib/m2t-live-progress.php';
+    } elseif (basename($_SERVER['argv'][0] ?? '') === 'phpunit') {
+        fwrite(STDERR, "m2t: warning: per-test progress disabled (payload unavailable)\n");
+    }
+    if ($launch !== false && is_readable('/m2t/lib/m2t-test-memory.php') &&
+        basename($_SERVER['argv'][0] ?? '') === 'phpunit' &&
+        preg_match('/^([1-9][0-9]*):(run-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8})\z/', $launch, $match) &&
+        $match[1] === (string) getmypid()) {
+        try {
+            $runId = $match[2];
+            require '/m2t/lib/m2t-test-memory.php';
+        } catch (\Throwable $ignored) {
+            // No observations is diagnostic; PHPUnit still owns execution.
+        }
+    }
+})();
 PHP
 mv -f "$prepend" /m2t/etc/prepend.php
