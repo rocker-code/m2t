@@ -4,6 +4,9 @@ Execute testes de integração, unitários e GraphQL em Docker, com banco e sand
 isolados por worktree. O Magento pode estar em `src/`, na raiz ou em um subdiretório; PHP e Composer no host são
 dispensáveis. Ferramentas PHP genéricas também funcionam com outros layouts.
 
+[Veja o fluxo de testes e os prompts para agentes de IA](https://rocker-code.github.io/m2t/)
+(em inglês).
+
 ## Instalar e atualizar
 
 **Canal público pendente de validação.** Os comandos abaixo descrevem o canal
