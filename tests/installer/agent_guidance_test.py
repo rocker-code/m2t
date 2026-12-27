@@ -34,6 +34,24 @@ class AgentGuidanceTest(unittest.TestCase):
                 self.assertIn(phrase, text)
         self.assertIn('explicit permission to create project files', self.skill)
 
+    def test_readme_setup_prompt(self):
+        setup, config = self.readme.split('## Project configuration\n', 1)
+        setup = setup.split('## Getting started\n', 1)[1]
+        for phrase in ('configure this project and run one existing unit test',
+                       'Ask before installing anything or creating project files',
+                       'command -v m2t', 'm2t --help', '#project-configuration',
+                       '$HOME/.composer/auth.json', 'magento_root', 'test count', 'private log'):
+            self.assertIn(phrase, setup)
+        unit = setup.index('m2t unit app/code/Vendor/Module/Test/Unit/')
+        self.assertLess(setup.index('capabilities.unit.missing'), unit)
+        self.assertLess(unit, setup.index('m2t test '))
+        self.assertLess(config.index('explicit permission to create project files'),
+                        config.index('m2t init --json'))
+        for phrase in ('.m2t/config.json', '.m2t/templates/env.php.template',
+                       'project-specific test key', 'capabilities.unit.missing',
+                       '#run-your-first-unit-test', 'guidance'):
+            self.assertIn(phrase, config)
+
     def test_selected_closeout(self):
         guide = self.skill.split('### Asynchronous delivery cleanup')[1].split('###')[0]
         for phrase in ('bounded summaries', 'confirmed delivery', 'nonempty', 'closeout subagent',
