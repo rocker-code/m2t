@@ -14,12 +14,12 @@ jobs:
     env:
       SANDBOX: ${{ github.run_id }}-api-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: m2t
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: rocker-code/rancho-das-figueiras-magento2
           ref: 4262823d4b9887d59a69fcae0de34fdaa92cf97c
