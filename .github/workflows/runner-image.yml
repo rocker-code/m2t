@@ -74,6 +74,7 @@ jobs:
   prepare:
     needs: test
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -150,6 +151,7 @@ jobs:
   publish:
     needs: prepare
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: blacksmith-4vcpu-ubuntu-2404
     concurrency:
       group: m2t-immutable-image-publication
@@ -209,6 +211,7 @@ jobs:
   prove-consumer:
     needs: publish
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -264,6 +267,7 @@ jobs:
   promote:
     needs: [publish, prove-consumer]
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: blacksmith-4vcpu-ubuntu-2404
     concurrency:
       group: m2t-runner-alias-promotion
