@@ -29,6 +29,7 @@ Funciona com qualquer projeto Magento 2.4.8+ com esse layout.
 
 ## Sumário
 
+- [Testes em CI com GitHub Actions (validação pendente)](https://github.com/rocker-code/m2t/blob/main/docs/wiki/CI.md)
 - [Requisitos](https://github.com/rocker-code/m2t/wiki/Requisitos#requisitos)
 - [Instalação](https://github.com/rocker-code/m2t/wiki/Instalacao#instalação)
   - [Opção A: pela skill (skills.sh)](https://github.com/rocker-code/m2t/wiki/Instalacao#opção-a-pela-skill-skillssh)

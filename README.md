@@ -49,6 +49,7 @@ Each integration sandbox has its own database and generated files. M2T can reuse
 | Task | What M2T provides |
 | --- | --- |
 | Run Magento tests | Existing PHPUnit suites for [unit and integration](https://github.com/rocker-code/m2t/wiki/Uso-diario) and [GraphQL](docs/wiki/GraphQL.md) |
+| Test trusted pushes | [GitHub Actions guide](docs/wiki/CI.md) and [consumer workflow](examples/github-actions/m2t.yml) — hosted validation pending |
 | Test an external client | A local [E2E backend](docs/wiki/E2E.md) with a verified API endpoint |
 | Check PHP and Composer | [Containerized tools and hooks](docs/wiki/Ferramentas-PHP-e-hooks.md), including `m2t exec -- php -v` |
 | Investigate failures | Private logs, JSON status, [run history](docs/wiki/Historico-de-execucoes.md) and [sandbox SQL](docs/wiki/SQL-no-sandbox.md) |

@@ -1,0 +1,92 @@
+name: Magento unit tests
+
+"on":
+  push:
+    branches: [main] # Replace with your protected, reviewed branch.
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Create private home
+        run: |
+          umask 077
+          home=$(mktemp -d "$RUNNER_TEMP/m2t.XXXXXXXXXX")
+          trap 'rmdir "$home"' ERR
+          identity=$(stat -c '%d:%i' "$home")
+          {
+            echo "HOME=$home"
+            echo "M2T_HOME_ID=$identity"
+            echo "XDG_DATA_HOME=$home/.local/share"
+            echo "XDG_CONFIG_HOME=$home/.config"
+            echo "XDG_STATE_HOME=$home/.local/state"
+            echo "XDG_CACHE_HOME=$home/.cache"
+          } >> "$GITHUB_ENV"
+
+      - name: Install verified M2T release
+        env:
+          M2T_VERSION: '' # REQUIRED: approved exact version without v; hosted validation pending.
+        run: |
+          : "${M2T_VERSION:?Set an approved M2T release version}"
+          code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 \
+            -o "$HOME/install.sh" -w '%{http_code}' https://m2t.run/install.sh)
+          if [[ $code != 200 || $(tail -n 2 "$HOME/install.sh") != $'# m2t-install-complete\n}' ]]; then
+            echo 'Incomplete M2T installer' >&2
+            exit 1
+          fi
+          sh "$HOME/install.sh" --version "$M2T_VERSION" | tee "$HOME/install.log"
+          export PATH="$HOME/.local/bin:$PATH"
+          active="$HOME/.local/share/m2t/active"
+          target=$(realpath -e "$active/skills/m2t-integration-tests/scripts/m2t")
+          [[ $(realpath -e "$(command -v m2t)") == "$target" ]]
+          [[ $(realpath -e "$HOME/.local/bin/m2t") == "$target" ]]
+          revision=$(jq -er --arg v "$M2T_VERSION" \
+            'select(.version == $v) | .revision | select(test("^[0-9a-f]{40}$"))' "$active/manifest.json")
+          grep -Fxq "m2t: install complete; version $M2T_VERSION; revision $revision" "$HOME/install.log"
+          m2t --help >/dev/null
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare Composer credentials
+        env:
+          COMPOSER_AUTH_JSON: ${{ secrets.COMPOSER_AUTH_JSON }}
+        run: |
+          set +x
+          umask 077
+          python3 -I - <<'PY'
+          import json, os, pathlib, sys
+          raw = os.environ.get("COMPOSER_AUTH_JSON", "")
+          try:
+              if not isinstance(json.loads(raw), dict):
+                  raise ValueError
+          except ValueError:
+              sys.exit("Set COMPOSER_AUTH_JSON to a valid Composer JSON object")
+          directory = pathlib.Path.home() / ".composer"
+          directory.mkdir()
+          with (directory / "auth.json").open("x") as auth:
+              auth.write(raw)
+          PY
+
+      - name: Run existing unit tests
+        # Replace the path relative to magento_root.
+        run: m2t unit app/code/Vendor/Module/Test/Unit
+
+      - name: Remove private home
+        if: always()
+        run: |
+          [[ -n ${M2T_HOME_ID:-} ]] || exit 0
+          if [[ ${HOME%/*} != "$RUNNER_TEMP" || ${HOME##*/} != m2t.?????????? ||
+                -L $HOME || ! -O $HOME || $(stat -c '%d:%i' "$HOME") != "$M2T_HOME_ID" ]]; then
+            echo 'Refusing to remove an unexpected home' >&2
+            exit 1
+          fi
+          rm -rf -- "$HOME"

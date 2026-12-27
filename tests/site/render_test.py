@@ -26,6 +26,26 @@ class Page(HTMLParser):
 
 
 class RenderTest(unittest.TestCase):
+    def test_ci_links(self):
+        guide = 'docs/wiki/CI.md'
+        workflow = 'examples/github-actions/m2t.yml'
+        base = 'https://github.com/rocker-code/m2t/blob/main/'
+        self.assertIn(base + guide, (ROOT / 'docs/wiki/Home.md').read_text())
+        self.assertIn(base + workflow, (ROOT / guide).read_text())
+        for key, destination in [('ci_guide', guide), ('ci_yaml', workflow)]:
+            self.assertTrue((ROOT / destination).is_file())
+            self.assertIn(f']({destination})', (ROOT / 'README.md').read_text())
+            labels = set()
+            for lang, route in SITE['LOCALES'].items():
+                html = (ROOT / 'site' / route.lstrip('/') / 'index.html').read_text()
+                features = html.split('<section id="features">')[1].split('</section>')[0]
+                text = SITE['catalog'](lang)
+                label = escape(text[key])
+                labels.add(label)
+                self.assertIn(escape(text['ci_text']), features)
+                self.assertIn(f'href="{base}{destination}">{label}</a>', features)
+            self.assertEqual(len(labels), 3)
+
     def test_translations_are_complete_before_fallback(self):
         english = SITE['catalog']('en')
         for lang in SITE['LOCALES']:
