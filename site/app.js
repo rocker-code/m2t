@@ -67,9 +67,9 @@ document.addEventListener("focusin", event => {
 });
 document.addEventListener("click", event => {
   if (menu.contains(event.target)) return;
+  menu.ariaExpanded = "false";
   if (language.contains(event.target) && !event.target.closest("a")) return;
   language.open = false;
-  menu.ariaExpanded = "false";
 });
 
 function numberedButton(label, index, numberClass) {
@@ -116,9 +116,10 @@ function selectStep(index) {
 
 tablist.addEventListener("keydown", event => {
   const count = steps.length;
+  const right = document.documentElement.dir === "rtl" ? -1 : 1;
   const target = {
-    ArrowRight: (current + 1) % count,
-    ArrowLeft: (current + count - 1) % count,
+    ArrowRight: (current + count + right) % count,
+    ArrowLeft: (current + count - right) % count,
     Home: 0,
     End: count - 1,
   }[event.key];
