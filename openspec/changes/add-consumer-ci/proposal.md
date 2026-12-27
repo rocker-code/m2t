@@ -6,9 +6,10 @@
 
 ## What Changes
 
-- Provide one copyable workflow for trusted pushes with exact official installation, private Composer setup, synchronous unit testing and scoped cleanup.
-- Link the Wiki guide and example from project documentation and localized feature sections. Identify prerequisites and distinguish verified outcomes from pending variants.
-- Require real clean-runner evidence before claiming support; keep local verification independent of release availability.
+- Provide one copyable workflow for trusted pushes. Check Linux amd64, Docker, Compose v2 and Python 3, install a pinned public release and supply private Composer credentials even with a warm vendor cache.
+- Run an existing unit selection synchronously without a GraphQL dump. Report a positive executed count on success, preserve failures through cleanup and demonstrate exit 64 for empty and skipped-only selections.
+- Deliver the English Wiki guide, Wiki index and README links and a static resource block in all 16 site languages together. Use one YAML source and distinguish tested suites from documented alternatives.
+- Keep support conditional on real clean-runner evidence for anonymous installation, image pulls, successful tests and failures. Retain local checks while distribution is unavailable.
 
 ## Capabilities
 
@@ -20,4 +21,4 @@
 
 ## Impact
 
-Touches `examples/`, README, `docs/wiki/`, `scripts/site/`, generated `site/` and tests. Reuses #77/#93 distribution and #91 localization. No publishing changes, custom Action, new provider or CLI interface.
+Touches `examples/github-actions/m2t.yml`, README, `docs/wiki/`, `scripts/site/`, generated `site/` and tests. Reuses #77/#93 distribution, existing CLI semantics and #115 localization. No publishing changes, custom Action, additional provider or new CLI command. Limit any runtime fix to a reproduced CI blocker.
