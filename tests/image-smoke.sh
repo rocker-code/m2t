@@ -18,8 +18,37 @@ docker run --rm "$image" bash -c '
   php -r "exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 ? 0 : 1);" || { echo "PHP is not 8.4" >&2; exit 1; }
   [ "$(php -r "echo ini_get(\"memory_limit\");")" = 4G ] || { echo "memory_limit is not 4G" >&2; exit 1; }
   composer --version 2>/dev/null | grep -q "Composer version 2" || { echo "Composer 2 missing" >&2; exit 1; }
-  command -v mariadb rsync tini ssh >/dev/null || { echo "mariadb client, rsync, tini or SSH client missing" >&2; exit 1; }
+  for tool in bash mariadb mariadb-dump rsync tar tini ps pgrep git ssh unzip curl; do
+    command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 1; }
+  done
   [ "$(id -u)" != 0 ] || { echo "runner runs as root" >&2; exit 1; }
+  packages=$(dpkg-query -W -f="\${Package}\n")
+  if grep -E "(-dev|^gcc(-[0-9]+)?|^g\+\+(-[0-9]+)?|^make|^autoconf)$" <<<"$packages"; then
+    echo "build packages present" >&2
+    exit 1
+  fi
+  for tool in install-php-extensions phpize php-config cc c++ make; do
+    if command -v "$tool"; then echo "build tool present: $tool" >&2; exit 1; fi
+  done
+  test -z "$(find /usr -name "*.h" -print -quit)"
+  for notice in /m2t/LICENSE /m2t/NOTICE /usr/share/doc/git/copyright \
+    /usr/local/share/doc/php/{LICENSE,Zend/LICENSE,redis/LICENSE,redis/liblzf/LICENSE}; do
+    test -s "$notice" || { echo "missing notice: $notice" >&2; exit 1; }
+  done
+' || status=1
+docker run --rm "$image" php -r '
+  Phar::loadPhar("/usr/local/bin/composer", "composer.phar");
+  $zip = new ZipArchive();
+  exit(getenv("PHP_INI_DIR") === "/usr/local/etc/php"
+    && file_get_contents("phar://composer.phar/LICENSE")
+    && phpversion("redis") === "6.4.0"
+    && openssl_x509_read("file:///etc/ssl/certs/ca-certificates.crt")
+    && imagepng(imagecreatetruecolor(1, 1), "/tmp/test.png")
+    && Normalizer::normalize("e\u{301}") === "é"
+    && (string) simplexml_load_string("<test>ok</test>") === "ok"
+    && in_array("mysql", PDO::getAvailableDrivers(), true)
+    && $zip->open("/tmp/test.zip", ZipArchive::CREATE) === true
+    && $zip->addFromString("test", "ok") && $zip->close() ? 0 : 1);
 ' || status=1
 docker run --rm -e M2T_OPCACHE_CLI=0 "$image" php -r '
   exit(extension_loaded("Zend OPcache") && ini_get("opcache.enable_cli") === "0" ? 0 : 1);

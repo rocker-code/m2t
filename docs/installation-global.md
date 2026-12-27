@@ -128,7 +128,7 @@ runner local a partir das fontes; o pacote instalado não contém `runner/`.
 Os dois assets de `v<versão>` são:
 
 * `m2t-<versão>.tar.gz`: arquivos regulares `install.py`, `LICENSE`, `NOTICE`,
-  `skills/m2t-integration-tests/` e `distribution.json`. O JSON contém
+  `docs/git/README.md`, `skills/m2t-integration-tests/` e `distribution.json`. O JSON contém
   `schema: 1`, `version` sem `v`, `revision` (commit completo), `runner` e
   `search` (referências GHCR por digest), `recipe` e `files`. Cada chave de
   `files` é o caminho de outro arquivo com `size` em bytes, `mode` inteiro
@@ -153,7 +153,7 @@ Revisão dos arquivos de origem e dos dois Dockerfiles:
 | Artefato | Conteúdo e verificações para cada release |
 | --- | --- |
 | Pacote do host | Instalador Python, CLI, skill, bibliotecas próprias, YAML Compose, template com dados de teste e receita de busca. Usa ferramentas do host. Nenhum binário de terceiros identificado no pacote. Verifique o inventário positivo e exclua caches, credenciais, dumps, fixtures, fontes do runner e outras skills. |
-| Runner | `php:8.4-cli-bookworm` (Debian), extensões PHP e PhpRedis, instalador de extensões de mlocati, Composer 2, cliente MariaDB, procps, rsync, Git, unzip, tini, curl e dependências. Confira os termos de PHP, extensões, Composer e dependências empacotadas, inclusive executáveis copiados de outras imagens. Preserve licenças, atribuições e avisos na imagem. |
+| Runner | Debian Bookworm slim, PHP 8.4 CLI com OPcache, extensões Magento e PhpRedis 6.4.0, Composer 2, certificados, cliente MariaDB, procps, rsync, Git, OpenSSH, tar, unzip, tini, curl, file, patch, xz, bzip2 e dependências. Confira `/usr/local/share/doc/php/` (inclusive `Zend/`, `redis/` e `redis/liblzf/`), `LICENSE` dentro do PHAR do Composer e as atribuições das bibliotecas incorporadas. |
 | Busca | Ubuntu 24.04, certificados e curl, OpenSearch Minimum 3.10.0 (Apache-2.0), bibliotecas e JDK incluído. Preserve `LICENSE.txt`, `NOTICE.txt` e `jdk/legal/`. Registre alterações de `jvm.options` e `opensearch.yml`. Confira a distribuição exata do JDK, inclusive GPL, exceções Classpath aplicáveis e componentes de terceiros. |
 
 **Bloqueios de publicação:** falta conferir, para os digests candidatos, as
@@ -164,6 +164,61 @@ permitida, para cada obrigação GPL/LGPL; registre o meio de acesso e os prazos
 Confirme também os direitos sobre contribuições e a ausência de dados privados
 nas camadas e nos arquivos. Qualquer pendência impede a aprovação. Registre a
 revisão por revisão Git, SHA-256 do pacote e digests das duas imagens.
+
+### Roteiro privado de revisão
+
+Use os arquivos decifrados da [entrega ao operador](#entrega-ao-operador-de-release).
+Mantenha os registros e achados em ambiente privado conforme a
+[política de segurança](../SECURITY.md). Para cada tentativa:
+
+1. Registre run, tentativa, IDs e SHA-256 dos artefatos conferidos com a API,
+   tag, commit completo e `pair.json`. Confira o hash do pacote **comprimido**
+   original e compare arquivos, modos e conteúdo com a árvore Git e o
+   inventário v1. Não substitua o pacote por uma nova compactação.
+2. Em cada `index.json`, siga o descritor do índice em `blobs/sha256/`.
+   Recalcule tamanhos e digests do grafo, inclusive camadas, configurações e
+   atestados. Registre os dois índices e seus manifestos Linux amd64. Confira
+   os rótulos, a árvore da receita e o vínculo do runner com o manifesto de
+   busca. Compare o digest de configuração de cada manifesto com
+   `Metadata.ImageID` do respectivo scan.
+3. Para cada manifesto de atestados confira `vnd.docker.reference.type`
+   (`attestation-manifest`) e `vnd.docker.reference.digest` (manifesto amd64).
+   Abra as declarações originais nas camadas: tanto SPDX quanto SLSA precisam
+   de `subject` não vazio, com nome em cada entrada e `digest.sha256` igual
+   ao hash desse manifesto, sem `sha256:`. Uma divergência invalida a imagem
+   mesmo se outra declaração conferir. Os predicados extraídos perdem esse
+   vínculo. Um `builder.id` vazio limita a atribuição; o digest não autentica
+   o construtor. Confira a origem e os insumos do build separadamente.
+4. Inspecione **todas** as camadas, inclusive arquivos removidos depois.
+   Concilie SPDX, SLSA e scans com os pacotes instalados (binário e fonte,
+   versões exatas), arquivos copiados e respectivas licenças e alterações.
+   `php:8.4-cli-bookworm` e o instalador de mlocati servem à compilação.
+   Verifique a ausência do instalador, compiladores e cabeçalhos no runner;
+   registre a exclusão dos cabeçalhos Perl e confira as bibliotecas ligadas.
+   Investigue lacunas para PHP, extensões, dependências do PHAR, JARs e JDK
+   exato. Confira avisos e trate licenças `restricted` e `unknown` uma a uma.
+5. Para cada achado ou grupo justificado, registre componente, severidade,
+   aplicabilidade segundo o fornecedor, versão corrigida, ação ou risco
+   residual, evidência e revisor responsável. Compare inventários e scans
+   com versões e bases de dados comparáveis. Diferencie cabeçalhos do kernel
+   do host e confirme a compatibilidade de qualquer correção sugerida.
+   Sucesso do scanner não encerra a análise.
+6. Para cada obrigação de fornecer fontes, identifique fontes correspondentes,
+   patches, instruções e materiais de compilação com checksums. Registre canal,
+   instruções ao destinatário, teste de obtenção e conferência do conteúdo,
+   prazos, retenção e responsável. Uma oferta escrita requer permissão da
+   licença e capacidade comprovada de cumpri-la. Links genéricos e artefatos
+   privados do CI não demonstram acesso do destinatário.
+
+Exemplo **fictício** de registro, vinculado ao manifesto e à tentativa acima:
+
+| Binário e aviso | Fonte e alterações | Entrega e decisão |
+| --- | --- | --- |
+| `libexemplo1` 1.2-3 amd64, LGPL, `/usr/share/doc/libexemplo1/copyright` | `exemplo` 1.2-3: tar 1.2, revisão Debian 3, patch `01-fix` e receita; conferir SHA-256 de cada arquivo | Responsável: mantenedor da distribuição. Faltam checksums, canal, teste como destinatário e prazo de retenção. **Bloqueado** mesmo com scan concluído. |
+
+Enquanto houver pendências, inclusive de privacidade ou autoria, não registre
+`M2T_COMPOSITION_REVIEW`. Qualquer mudança nos bytes exige nova revisão.
+Os registros privados não integram os dois assets públicos.
 
 ## Receita da imagem OpenSearch Minimum
 

@@ -144,3 +144,35 @@ ativado ou PCOV habilitado. A imagem padrão **não** traz esses drivers. Config
 driver habilitado), sem remover tarefas/limiares de cobertura. O preflight falha
 antes do gate se não houver driver; passar no preflight não prova que todas as
 regras de um projeto específico rodarão nesta imagem.
+
+### Imagem personalizada com PCOV
+
+O runner não inclui compilador, cabeçalhos do PHP nem `install-php-extensions`.
+Se o seu Dockerfile compilava extensões no runner, mova a compilação para um
+estágio com a mesma arquitetura, distribuição e ABI do PHP (8.4 CLI, NTS,
+Bookworm). Exemplo para um runner local em `$runner`:
+
+```dockerfile
+ARG RUNNER_IMAGE
+FROM php:8.4-cli-bookworm AS coverage
+COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/
+RUN install-php-extensions pcov \
+    && cp "$(php-config --extension-dir)/pcov.so" /pcov.so \
+    && printf 'extension=/usr/local/lib/php/pcov.so\npcov.enabled=1\n' > /pcov.ini
+FROM ${RUNNER_IMAGE}
+COPY --from=coverage /pcov.so /usr/local/lib/php/pcov.so
+COPY --from=coverage /pcov.ini /usr/local/etc/php/conf.d/zz-pcov.ini
+```
+
+Salve como `Dockerfile.pcov`. Compile sem enviar o projeto ao builder, valide
+o módulo e exporte a referência também no ambiente em que o Git chama o hook:
+
+```sh
+docker build --build-arg RUNNER_IMAGE="$runner" -t meu-runner:pcov - < Dockerfile.pcov
+export M2T_RUNNER_IMAGE=meu-runner:pcov
+docker run --rm "$M2T_RUNNER_IMAGE" php --ri pcov
+m2t exec --require-coverage-driver -- php -v
+```
+
+Recompile ao trocar de runner. Confira as dependências, licenças e avisos do
+driver antes de redistribuir a imagem personalizada.

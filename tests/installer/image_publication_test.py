@@ -119,11 +119,14 @@ class ImagePublicationTest(TestCase):
         self.assertIn('release-images.py prepare', self.prepare)
         self.assertNotIn('release-images.py publish', self.prepare)
         with mock.patch.object(release.subprocess, 'run') as run:
-            release.stage('runner', None, '.', 'runner/Dockerfile', {})
-            build = run.call_args.args[0]
-            self.assertIn('type=oci,dest=release-images/runner,tar=false', build)
-            self.assertNotIn('push', ' '.join(build))
-            release.stage('search', SEARCH_INDEX, '.', 'Dockerfile', {})
+            for kind, tag in [('runner', release.RUNNER + ':1.2.3'), ('search', release.SEARCH + ':3.10.0-m2t.1')]:
+                release.stage(kind, None, '.', 'Dockerfile', {}, tag)
+                build = run.call_args.args[0]
+                self.assertIn(f'type=oci,dest=release-images/{kind},tar=false', build)
+                self.assertEqual(build[build.index('--tag') + 1], tag)
+                self.assertNotIn('push', ' '.join(build))
+                self.assertNotIn('--load', build)
+            release.stage('search', SEARCH_INDEX, '.', 'Dockerfile', {}, release.SEARCH + ':3.10.0-m2t.1')
             run.assert_called_with(['skopeo', 'copy', '--all', '--preserve-digests',
                                     'docker://' + SEARCH_INDEX, 'oci:release-images/search'], check=True)
 
@@ -501,11 +504,9 @@ class SearchManifestTest(TestCase):
         self.assertEqual(self.inspect_search(self.sbom, self.provenance),
                          (SEARCH, self.sbom['SPDX'], self.provenance))
 
-    def test_staged_layout_requires_intact_layers_and_bound_attestations(self):
-        layouts = Path(self.enterContext(TemporaryDirectory()))
-        folder = layouts / 'search'
+    def layout(self, folder, repository, invalid=None, subjects=None):
         blobs = folder / 'blobs/sha256'
-        blobs.mkdir(parents=True)
+        blobs.mkdir(parents=True, exist_ok=True)
 
         def store(value):
             data = json.dumps(value).encode()
@@ -514,23 +515,67 @@ class SearchManifestTest(TestCase):
             return {'digest': 'sha256:' + digest}
 
         config = store(dict(os='linux', architecture='amd64', config={'Labels': {'test': 'label'}}))
-        layer = store('image-content')
+        layer = store(repository)
         runtime = {**self.runtime, **store(dict(config=config, layers=[layer]))}
-        predicates = [store(dict(predicateType='https://spdx.dev/Document', predicate=self.sbom['SPDX'])),
-                      store(dict(predicateType='https://slsa.dev/provenance/v1', predicate=self.provenance['SLSA']))]
+        subject = {'name': 'pkg:docker/' + repository + '@test?platform=linux%2Famd64',
+                   'digest': {'sha256': runtime['digest'][7:]}}
+        predicates = []
+        for name, uri, predicate in [('SPDX', 'https://spdx.dev/Document', self.sbom['SPDX']),
+                                     ('SLSA', 'https://slsa.dev/provenance/v1', self.provenance['SLSA'])]:
+            statement = dict(predicateType=uri, predicate=predicate)
+            if name == invalid:
+                bad = dict(statement)
+                if subjects is not None:
+                    bad['subject'] = subjects(subject)
+                predicates.append(store(bad))  # A later valid statement cannot repair this one.
+            predicates.append(store(dict(statement, subject=[subject])))
         attest = {**self.attestation, **store(dict(config=store({}), layers=predicates))}
-        attest['annotations']['vnd.docker.reference.digest'] = runtime['digest']
+        attest['annotations'] = {**attest['annotations'], 'vnd.docker.reference.digest': runtime['digest']}
         root = store(dict(manifests=[runtime, attest]))
         (folder / 'index.json').write_text(json.dumps(dict(manifests=[root])))
-        with mock.patch.object(release, 'LAYOUTS', layouts):
-            image = release.local_image('search', release.SEARCH)
-            self.assertEqual(image.runtime, release.SEARCH + '@' + runtime['digest'])
-            self.assertEqual(image.index, release.SEARCH + '@' + root['digest'])
-            self.assertEqual(image.sbom, self.sbom['SPDX'])
-            self.assertEqual(image.provenance, self.provenance)
-            (blobs / layer['digest'][7:]).write_text('changed')
-            with self.assertRaisesRegex(ValueError, 'blob checksum mismatch'):
-                release.local_image('search', release.SEARCH)
+        return repository + '@' + root['digest'], repository + '@' + runtime['digest'], blobs / layer['digest'][7:]
+
+    def test_staged_layout_requires_intact_layers_and_bound_attestations(self):
+        layouts = Path(self.enterContext(TemporaryDirectory()))
+        for kind, repository in [('runner', release.RUNNER), ('search', release.SEARCH)]:
+            with self.subTest(kind=kind), mock.patch.object(release, 'LAYOUTS', layouts):
+                index, runtime, layer = self.layout(layouts / kind, repository)
+                image = release.local_image(kind, repository)
+                self.assertEqual(image.runtime, runtime)
+                self.assertEqual(image.index, index)
+                self.assertEqual(image.sbom, self.sbom['SPDX'])
+                self.assertEqual(image.provenance, self.provenance)
+                layer.write_text('changed')
+                with self.assertRaisesRegex(ValueError, 'blob checksum mismatch'):
+                    release.local_image(kind, repository)
+
+    def test_invalid_subject_blocks_recovered_pair_before_registry_access(self):
+        layouts = Path(self.enterContext(TemporaryDirectory()))
+        wrong = {'name': 'other', 'digest': {'sha256': '0' * 64}}
+        cases = {'missing': None, 'empty': lambda s: [], 'object': lambda s: s,
+                 'unnamed': lambda s: [dict(s, name=' ')], 'malformed': lambda s: [None],
+                 'bad digest': lambda s: [dict(s, digest=None)], 'wrong': lambda s: [wrong],
+                 'mixed': lambda s: [s, wrong]}
+        for kind in ('runner', 'search'):
+            for predicate in ('SPDX', 'SLSA'):
+                for case, subjects in cases.items():
+                    runner, _, _ = self.layout(layouts / 'runner', release.RUNNER,
+                                               predicate if kind == 'runner' else None, subjects)
+                    index, search, _ = self.layout(layouts / 'search', release.SEARCH,
+                                                   predicate if kind == 'search' else None, subjects)
+                    review = release.review_id(release.proof(SHA, runner, search, CHECKSUM), index)
+                    with self.subTest(kind=kind, predicate=predicate, case=case), \
+                            mock.patch.dict(os.environ, RELEASE_RUNNER=runner, RELEASE_SEARCH=search,
+                                            RELEASE_SEARCH_INDEX=index, RELEASE_PACKAGE_SHA256=CHECKSUM,
+                                            SCAN_RESULT='success', COMPOSITION_REVIEW=review), \
+                            mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
+                            mock.patch.object(release, 'candidate', return_value=(b'', {})), \
+                            mock.patch.object(release.dist, 'verify', return_value=(None, {'recipe': 'test'})), \
+                            mock.patch.object(release, 'LAYOUTS', layouts), \
+                            mock.patch.object(release.subprocess, 'run') as registry:
+                        with self.assertRaisesRegex(ValueError, 'subject'):
+                            release.publish()
+                        registry.assert_not_called()
 
     def test_platform_keyed_attestations_with_legacy_slsa(self):
         legacy = {'SLSA': {'buildType': 'https://mobyproject.org/buildkit@v1', 'builder': {'id': ''}}}

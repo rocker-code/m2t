@@ -98,7 +98,7 @@ def check_labels(ref, wanted):
     return labels
 
 
-def stage(kind, existing, context, dockerfile, labels):
+def stage(kind, existing, context, dockerfile, labels, tag):
     # The preparation job has read-only registry access. Retain the entire
     # index, including attestations, across review and retries. Never rebuild
     # after approval: even an identical recipe can yield a different digest.
@@ -107,10 +107,11 @@ def stage(kind, existing, context, dockerfile, labels):
         subprocess.run(['skopeo', 'copy', '--all', '--preserve-digests',
                         'docker://' + existing, f'oci:{layout}'], check=True)
     else:
+        # BuildKit derives statement subjects from the name, even for local OCI output.
         options = [option for name, value in labels.items() for option in ('--label', f'{name}={value}')]
         subprocess.run(
             ['docker', 'buildx', 'build', '--platform', 'linux/amd64',
-             '--file', str(dockerfile), '--output', f'type=oci,dest={layout},tar=false',
+             '--file', str(dockerfile), '--tag', tag, '--output', f'type=oci,dest={layout},tar=false',
              '--provenance=mode=max', '--sbom=true', *options, str(context)],
             check=True,
         )
@@ -189,6 +190,17 @@ def check_attestations(sbom, provenance):
         raise ValueError('image SBOM or provenance unavailable')
 
 
+def check_subjects(statement, runtime_digest):
+    subjects = statement.get('subject')
+    if not isinstance(subjects, list) or not subjects:
+        raise ValueError('missing attestation subjects')
+    for subject in subjects:
+        if (not isinstance(subject, dict) or not isinstance(subject.get('name'), str)
+                or not subject['name'].strip() or not isinstance(subject.get('digest'), dict)
+                or subject['digest'].get('sha256') != runtime_digest.removeprefix('sha256:')):
+            raise ValueError('attestation subject does not identify the runtime manifest')
+
+
 def search_manifest(root):
     ref = digest_reference(SEARCH, runtime_descriptor(inspect(root, 'Manifest')))
     sbom = amd64_attestation(inspect(root, 'SBOM')).get('SPDX')
@@ -239,8 +251,10 @@ def local_image(kind, repository):
         for layer in attestation['layers']:
             statement = blob(layer)
             if statement['predicateType'] == 'https://spdx.dev/Document':
+                check_subjects(statement, runtime['digest'])
                 sbom = statement['predicate']
             elif statement['predicateType'].startswith('https://slsa.dev/provenance/'):
+                check_subjects(statement, runtime['digest'])
                 provenance['SLSA'] = statement['predicate']
     check_attestations(sbom, provenance)
     return Image(digest_reference(repository, root), digest_reference(repository, runtime),
@@ -267,7 +281,7 @@ def prepare():
     search_tag = f'{SEARCH}:{recipe_version}'
     previous = resolve(search_tag)
     stage('search', previous, RECIPE, RECIPE / 'Dockerfile',
-          dict(search_labels, **{'org.opencontainers.image.revision': revision}))
+          dict(search_labels, **{'org.opencontainers.image.revision': revision}), search_tag)
     search = local_image('search', SEARCH)
     if (previous and previous != search.index) or not search_labels.items() <= search.labels.items():
         raise ValueError('conflicting Minimum candidate')
@@ -290,7 +304,7 @@ def prepare():
     existing = {ref for tag in runner_tags if (ref := resolve(tag))}
     if len(existing) > 1:
         raise ValueError('immutable runner tags disagree')
-    stage('runner', next(iter(existing), None), Path('.'), Path('runner/Dockerfile'), runner_labels)
+    stage('runner', next(iter(existing), None), Path('.'), Path('runner/Dockerfile'), runner_labels, runner_tags[0])
     runner = local_image('runner', RUNNER)
     if (existing and runner.index not in existing) or not runner_labels.items() <= runner.labels.items():
         raise ValueError('conflicting runner candidate')
