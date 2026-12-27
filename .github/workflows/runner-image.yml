@@ -93,7 +93,7 @@ jobs:
       - name: Ensure Skopeo is available for digest-preserving copies
         run: command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -191,7 +191,7 @@ jobs:
       - name: Ensure Skopeo is available for digest-preserving copies
         run: command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -288,7 +288,7 @@ jobs:
           M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
         run: bash scripts/release-evidence.sh candidate
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
