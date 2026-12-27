@@ -26,6 +26,7 @@ jobs:
           identity=$(stat -c '%d:%i' "$home")
           {
             echo "HOME=$home"
+            echo "DOCKER_CONFIG=$home/.docker"
             echo "M2T_HOME_ID=$identity"
             echo "XDG_DATA_HOME=$home/.local/share"
             echo "XDG_CONFIG_HOME=$home/.config"
@@ -33,11 +34,24 @@ jobs:
             echo "XDG_CACHE_HOME=$home/.cache"
           } >> "$GITHUB_ENV"
 
+      - name: Check runner prerequisites
+        run: |
+          fail() { echo "$1" >&2; exit 1; }
+          [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] ||
+            fail 'Use a Linux amd64 runner'
+          docker info >/dev/null 2>&1 || fail 'Check access to the Docker daemon'
+          if ! compose=$(docker compose version --short 2>/dev/null) || [[ ! $compose =~ ^v?2\.[0-9]+\. ]]; then
+            fail 'Use Docker Compose v2'
+          fi
+          python3 -I -c 'import sys; sys.exit(sys.version_info.major != 3)' >/dev/null 2>&1 ||
+            fail 'Use a runner with Python 3'
+
       - name: Install verified M2T release
         env:
           M2T_VERSION: '' # REQUIRED: approved exact version without v; hosted validation pending.
         run: |
           : "${M2T_VERSION:?Set an approved M2T release version}"
+          trap 'echo "M2T installation failed: check release assets, network and public image access" >&2' ERR
           code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 \
             -o "$HOME/install.sh" -w '%{http_code}' https://m2t.run/install.sh)
           if [[ $code != 200 || $(tail -n 2 "$HOME/install.sh") != $'# m2t-install-complete\n}' ]]; then
@@ -45,6 +59,7 @@ jobs:
             exit 1
           fi
           sh "$HOME/install.sh" --version "$M2T_VERSION" | tee "$HOME/install.log"
+          trap 'echo "Check the installed M2T path, version and completion message" >&2' ERR
           export PATH="$HOME/.local/bin:$PATH"
           active="$HOME/.local/share/m2t/active"
           target=$(realpath -e "$active/skills/m2t-integration-tests/scripts/m2t")
@@ -64,11 +79,15 @@ jobs:
           umask 077
           python3 -I - <<'PY'
           import json, os, pathlib, sys
+
+          def reject_constant(value):
+              raise ValueError
+
           raw = os.environ.get("COMPOSER_AUTH_JSON", "")
           try:
-              if not isinstance(json.loads(raw), dict):
+              if not isinstance(json.loads(raw, parse_constant=reject_constant), dict):
                   raise ValueError
-          except ValueError:
+          except (ValueError, RecursionError):
               sys.exit("Set COMPOSER_AUTH_JSON to a valid Composer JSON object")
           directory = pathlib.Path.home() / ".composer"
           directory.mkdir()
@@ -78,7 +97,40 @@ jobs:
 
       - name: Run existing unit tests
         # Replace the path relative to magento_root.
-        run: m2t unit app/code/Vendor/Module/Test/Unit
+        run: |
+          umask 077
+          report="$HOME/unit.xml"
+          status=0
+          m2t unit --junit "$report" app/code/Vendor/Module/Test/Unit >/dev/null 2>&1 || status=$?
+          if (( status != 0 )); then
+            case $status in
+              1)  reason='check failing assertions locally' ;;
+              64) reason='check arguments, filter and skipped tests' ;;
+              70) reason='check Composer credentials and dependencies' ;;
+              78) reason='check project configuration and suite inputs' ;;
+              *)  reason='reproduce the failing selection locally' ;;
+            esac
+            echo "m2t unit failed (exit $status): $reason" >&2
+            exit "$status"
+          fi
+          python3 -I - "$report" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          try:
+              root = ET.parse(sys.argv[1]).getroot()
+              if root.tag not in ("testsuites", "testsuite"):
+                  raise ValueError
+          except (OSError, ET.ParseError, ValueError, LookupError):
+              sys.exit("m2t unit exited 0 but JUnit is missing or invalid; check report export")
+          if root.find(".//failure") is not None or root.find(".//error") is not None:
+              sys.exit("m2t unit exited 0 but JUnit reports failures; rerun the selection locally")
+          count = sum(not any(child.tag in ("skipped", "incomplete") for child in case)
+                      for case in root.iter("testcase"))
+          if not count:
+              sys.exit("m2t unit exited 0 but no tests executed; check the selection")
+          print(f"m2t unit: {count} tests executed (exit 0)")
+          PY
 
       - name: Remove private home
         if: always()

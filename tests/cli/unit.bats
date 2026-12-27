@@ -31,6 +31,18 @@ setup() {
   [[ $output == *'Empty/skipped-only selections exit 64'* ]]
 }
 
+@test "unit requires the fixed Composer file before even a simulated vendor cache hit" {
+  rm "$HOME/.composer/auth.json"
+  export COMPOSER_AUTH='SENTINEL_LEGACY'
+  stub_docker 'exit 1'
+  run -70 "$M2T_BIN" unit app/code
+  [[ $output != *SENTINEL* && $output != *auth.json* ]]
+  [ ! -e "$DOCKER_LOG" ]
+  [ ! -e "$BATS_TEST_TMPDIR/dependency-use.lock" ]
+  grep -Fq '$HOME/.composer/auth.json' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
+  ! grep -Rq SENTINEL "$XDG_STATE_HOME/m2t/executions"
+}
+
 @test "unit value options remain argv and no service stack is invoked" {
   echo '<phpunit/>' >'src/dev/tests/unit/custom suite.xml.dist'
   stub_docker '

@@ -47,19 +47,24 @@ class RenderTest(unittest.TestCase):
         base = 'https://github.com/rocker-code/m2t/blob/main/'
         self.assertIn(base + guide, (ROOT / 'docs/wiki/Home.md').read_text())
         self.assertIn(base + workflow, (ROOT / guide).read_text())
-        for key, destination in [('ci_guide', guide), ('ci_yaml', workflow)]:
+        for destination in (guide, workflow):
             self.assertTrue((ROOT / destination).is_file())
             self.assertIn(f']({destination})', (ROOT / 'README.md').read_text())
-            labels = set()
-            for lang, route in SITE['LOCALES'].items():
+        for lang, route in ROUTES.items():
+            with self.subTest(lang=lang):
                 html = (ROOT / 'site' / route.lstrip('/') / 'index.html').read_text()
                 features = html.split('<section id="features">')[1].split('</section>')[0]
                 text = SITE['catalog'](lang)
-                label = escape(text[key])
-                labels.add(label)
-                self.assertIn(escape(text['ci_text']), features)
-                self.assertIn(f'href="{base}{destination}">{label}</a>', features)
-            self.assertEqual(len(labels), 3)
+                if direction(lang) == 'rtl':
+                    for literal in ('Magento', 'GitHub Actions', 'YAML'):
+                        self.assertIn(f'<bdi dir="ltr">{literal}</bdi>', features)
+                features = without_isolates(features)
+                self.assertIn(f"<h3>{escape(text['ci_title'])}</h3>", features)
+                self.assertIn(f"<p>{escape(text['ci_text'])}</p>", features)
+                for key, destination in [('ci_guide', guide), ('ci_yaml', workflow)]:
+                    label = escape(text[key])
+                    self.assertEqual(features.count(f'href="{base}{destination}"'), 1)
+                    self.assertIn(f'href="{base}{destination}"><span>{label}</span></a>', features)
 
     def test_locale_coverage(self):
         self.assertEqual({k: v.route for k, v in SITE['LOCALES'].items()}, ROUTES)

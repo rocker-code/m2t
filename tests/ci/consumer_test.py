@@ -11,7 +11,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = yaml.safe_load((ROOT / 'examples/github-actions/m2t.yml').read_text())
 JOB = WORKFLOW['jobs']['unit']
-CHECKOUT, CREATE, INSTALL, AUTH, UNIT, CLEAN = JOB['steps']
+CHECKOUT, CREATE, PREFLIGHT, INSTALL, AUTH, UNIT, CLEAN = JOB['steps']
 SECRET = json.dumps({'http-basic': {'example.org': {'password': 'sentinel-$(id)'}}})
 
 # Supply only the network and installed-program boundaries. The runner below
@@ -36,16 +36,43 @@ cat > "$cli" <<'CLI'
 #!/bin/bash
 set -eu
 [[ $1 != --help ]] || exit 0
-[[ $* == 'unit app/code/Vendor/Module/Test/Unit' ]]
+[[ $* == "unit --junit $HOME/unit.xml app/code/Vendor/Module/Test/Unit" ]]
 [[ -z ${COMPOSER_AUTH_JSON+x} && ! -e db/dump.sql ]]
+[[ ! -e $3 && -f $HOME/.composer/auth.json ]]
 touch tested
-if [[ $MODE == assertion ]]; then echo 'Assertion failed'; exit 9; fi
-echo '3 passed'
+echo 'sentinel private stdout'
+echo 'sentinel private stderr' >&2
+case $MODE in
+  assertion|inconsistent)
+    echo '<testsuite><testcase><failure>sentinel</failure></testcase></testsuite>' > "$3"
+    if [[ $MODE == assertion ]]; then exit 9; fi
+    exit 0 ;;
+  empty) echo '<testsuites/>' > "$3"; exit 64 ;;
+  skipped) echo '<testsuite><testcase><skipped/></testcase></testsuite>' > "$3"; exit 64 ;;
+  missing) exit 0 ;;
+  malformed) echo '<sentinel' > "$3"; exit 0 ;;
+  unrelated) echo '<other><testcase/></other>' > "$3"; exit 0 ;;
+  zero) echo '<testsuite tests="2"><testcase><skipped/></testcase><testcase><incomplete/></testcase></testsuite>' > "$3"; exit 0 ;;
+esac
+cat > "$3" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="unit" tests="3">
+    <testsuite name="sentinel" tests="3">
+      <testcase name="first" assertions="2" time="0.001"/>
+      <testcase name="second"><system-out>sentinel</system-out></testcase>
+      <testcase name="third"><skipped/></testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+XML
 CLI
 chmod +x "$cli"
 ln -s "$cli" "$HOME/.local/bin/m2t"
 revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-echo "{\"version\":\"$2\",\"revision\":\"$revision\"}" > "$active/manifest.json"
+version=$2
+if [ "$MODE" = wrong_version ]; then version=0.0.1-fixture; fi
+echo "{\"version\":\"$version\",\"revision\":\"$revision\"}" > "$active/manifest.json"
 if [ "$MODE" = mismatch ]; then revision=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; fi
 if [ "$MODE" != silent ]; then echo "m2t: install complete; version $2; revision $revision"; fi
 # m2t-install-complete
@@ -65,21 +92,40 @@ class ConsumerTest(unittest.TestCase):
         self.assertEqual(AUTH['env'], {'COMPOSER_AUTH_JSON': '${{ secrets.COMPOSER_AUTH_JSON }}'})
         self.assertEqual(str(WORKFLOW).count('secrets.'), 1)
         self.assertNotIn('continue-on-error', str(WORKFLOW))
+        for step in JOB['steps'][:-1]:
+            self.assertNotIn('if', step)
         self.assertEqual(CLEAN['if'], 'always()')
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        curl = self.root / 'curl'
-        curl.write_text(CURL)
-        curl.chmod(0o700)
+        self.stub('curl', CURL)
+        self.stub('uname', '''#!/bin/bash
+case "$1" in
+  -s) echo "${OS:-Linux}" ;;
+  -m) echo "${ARCH:-x86_64}" ;;
+esac
+''')
+        self.stub('docker', '''#!/bin/bash
+[[ $DOCKER_CONFIG == "$HOME/.docker" ]] || exit 1
+case "$*" in
+  info) [[ $MODE != offline ]] ;;
+  "compose version --short") echo "${COMPOSE:-2.39.4}"; [[ $MODE != missing ]] ;;
+  *) exit 1 ;;
+esac
+''')
         self.foreign = self.root / 'm2t.0123456789'
         self.foreign.mkdir()
         (self.foreign / 'keep').touch()
         self.env = dict(PATH=f'{self.root}:/usr/bin:/bin', RUNNER_TEMP=tmp.name,
                         GITHUB_ENV=str(self.root / 'env'), GITHUB_PATH=str(self.root / 'path'),
                         MODE='success')
+
+    def stub(self, name, script):
+        path = self.root / name
+        path.write_text(script)
+        path.chmod(0o700)
 
     def step(self, step, code=0, **extra):
         result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step['run']],
@@ -101,6 +147,7 @@ class ConsumerTest(unittest.TestCase):
 
     def install(self, mode='success', code=0):
         self.create()
+        self.step(PREFLIGHT)
         self.step(INSTALL, code, MODE=mode, M2T_VERSION='0.0.0-fixture')
         if not code:
             self.env['PATH'] = (self.root / 'path').read_text().strip() + ':' + self.env['PATH']
@@ -110,6 +157,25 @@ class ConsumerTest(unittest.TestCase):
         self.assertFalse(self.home.exists())
         self.assertTrue((self.foreign / 'keep').exists())
 
+    def test_runner_prerequisites(self):
+        self.create()
+        self.step(PREFLIGHT, COMPOSE='v2.39.4')
+        self.stub('python3', '#!/bin/bash\n[[ $MODE != no_python ]]\n')
+        for env, diagnostic in [
+            ({'OS': 'Darwin'}, 'Linux amd64'),
+            ({'ARCH': 'aarch64'}, 'Linux amd64'),
+            ({'MODE': 'offline'}, 'Docker daemon'),
+            ({'MODE': 'missing'}, 'Compose v2'),
+            ({'COMPOSE': '5.8.1'}, 'Compose v2'),
+            ({'MODE': 'no_python'}, 'Python 3'),
+        ]:
+            with self.subTest(env=env):
+                self.assertIn(diagnostic, self.step(PREFLIGHT, 1, **env))
+                for path in ('requested', 'tested'):
+                    self.assertFalse((self.root / path).exists())
+                self.assertFalse((self.home / '.composer').exists())
+        self.cleanup()
+
     def test_required_pin(self):
         self.create()
         self.step(INSTALL, 1, M2T_VERSION='')
@@ -117,22 +183,34 @@ class ConsumerTest(unittest.TestCase):
         self.cleanup()
 
     def test_install_failures(self):
-        for mode, code in [('unavailable', 17), ('silent', 1), ('mismatch', 1), ('truncated', 1)]:
+        for mode, code in [('unavailable', 17), ('silent', 1), ('mismatch', 1),
+                           ('wrong_version', 4), ('truncated', 1)]:
             with self.subTest(mode=mode):
                 self.install(mode, code)
                 self.assertFalse((self.root / 'path').exists())
                 self.cleanup()
 
     def test_invalid_credentials(self):
-        for raw in ('', '{sentinel', '[]'):
+        for raw in ('', '{sentinel', '[]', '{"x":NaN}', '{"x":Infinity}', '{"x":-Infinity}'):
             with self.subTest(raw=raw):
                 self.install()
                 self.assertIn('COMPOSER_AUTH_JSON', self.step(AUTH, 1, COMPOSER_AUTH_JSON=raw))
                 self.assertFalse((self.home / '.composer/auth.json').exists())
+                self.assertFalse((self.root / 'tested').exists())
                 self.cleanup()
 
     def test_unit_and_cleanup(self):
-        for mode, code, summary in [('success', 0, '3 passed'), ('assertion', 9, 'Assertion failed')]:
+        for mode, code, summary in [
+            ('success', 0, 'm2t unit: 2 tests executed (exit 0)'),
+            ('assertion', 9, 'm2t unit failed (exit 9)'),
+            ('empty', 64, 'm2t unit failed (exit 64)'),
+            ('skipped', 64, 'm2t unit failed (exit 64)'),
+            ('missing', 1, 'JUnit is missing or invalid'),
+            ('malformed', 1, 'JUnit is missing or invalid'),
+            ('unrelated', 1, 'JUnit is missing or invalid'),
+            ('inconsistent', 1, 'JUnit reports failures'),
+            ('zero', 1, 'no tests executed'),
+        ]:
             with self.subTest(mode=mode):
                 self.install()
                 self.step(AUTH, COMPOSER_AUTH_JSON=SECRET)
@@ -140,16 +218,22 @@ class ConsumerTest(unittest.TestCase):
                 self.assertEqual(auth.read_text(), SECRET)
                 self.assertEqual(auth.parent.stat().st_mode & 0o777, 0o700)
                 self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
-                self.assertIn(summary, self.step(UNIT, code, MODE=mode))
+                output = self.step(UNIT, code, MODE=mode)
+                self.assertIn(summary, output)
+                self.assertEqual(len(output.splitlines()), 1)
+                if mode == 'success':
+                    self.assertEqual((self.home / 'unit.xml').stat().st_mode & 0o777, 0o600)
                 self.assertTrue((self.root / 'tested').exists())
                 self.cleanup()
 
-    def test_cleanup_refuses_foreign_home_after_failure(self):
-        self.install()
-        self.step(AUTH, COMPOSER_AUTH_JSON=SECRET)
-        self.step(UNIT, 9, MODE='assertion')
-        self.assertIn('Refusing', self.step(CLEAN, 1, HOME=str(self.foreign)))
-        self.cleanup()
+    def test_cleanup_refuses_foreign_home(self):
+        for mode, code in [('success', 0), ('assertion', 9)]:
+            with self.subTest(mode=mode):
+                self.install()
+                self.step(AUTH, COMPOSER_AUTH_JSON=SECRET)
+                self.step(UNIT, code, MODE=mode)
+                self.assertIn('Refusing', self.step(CLEAN, 1, HOME=str(self.foreign)))
+                self.cleanup()
 
 
 if __name__ == '__main__':

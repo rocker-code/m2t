@@ -66,7 +66,7 @@
   "features": "Features",
   "features_title": "How M2T supports your agent.",
   "ci_title": "Testing in CI",
-  "ci_text": "Run Magento tests on trusted pushes with GitHub Actions. Hosted validation is pending.",
+  "ci_text": "Run Magento tests on each push to a protected branch with GitHub Actions. Hosted validation is pending.",
   "ci_guide": "Read the CI guide",
   "ci_yaml": "Open the YAML example",
   "worktrees": "Worktree isolation",
