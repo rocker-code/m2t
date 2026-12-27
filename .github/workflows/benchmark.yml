@@ -34,7 +34,7 @@ jobs:
       M2T_OPCACHE_CLI: ${{ inputs.opcache_cli }}
       M2T_BENCHMARK_REPOSITORY: ${{ vars.M2T_BENCHMARK_REPOSITORY }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Prepare private Composer credentials
         shell: bash
@@ -59,7 +59,7 @@ jobs:
           printf '%s' "$COMPOSER_AUTH" > "$HOME/.composer/auth.json"
 
       # Read-only checkout: the consumer's pipeline and repository stay unchanged.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ env.M2T_BENCHMARK_REPOSITORY }}
           ref: ${{ inputs.fixture_ref }}
