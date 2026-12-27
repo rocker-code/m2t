@@ -1,5 +1,6 @@
 """Check the linked agent-facing surfaces without pretending to run an agent."""
 import json
+import re
 from pathlib import Path
 import unittest
 
@@ -37,8 +38,23 @@ class AgentGuidanceTest(unittest.TestCase):
     def test_readme_setup_prompt(self):
         setup, config = self.readme.split('## Project configuration\n', 1)
         setup = setup.split('## Getting started\n', 1)[1]
-        for phrase in ('configure this project and run one existing unit test',
-                       'Ask before installing anything or creating project files',
+        blocks = re.findall(r'```(?:text|sh)\n(.*?)\n```', setup.split('### Run your first')[0], re.S)
+        self.assertEqual(len(blocks), 4)
+        for prompt in blocks[:2]:
+            self.assertTrue(prompt.startswith('Follow https://github.com/rocker-code/m2t/blob/main/README.md'))
+        for phrase in ('check whether', 'ask my permission', 'without updating'):
+            self.assertIn(phrase, blocks[0])
+        for phrase in ('latest approved stable', 'previous and final versions', 'blocked'):
+            self.assertIn(phrase, blocks[1])
+        self.assertEqual(blocks[2:], [f'curl -fsSL https://m2t.run/{mode}.sh | sh'
+                                     for mode in ('install', 'update')])
+        for text in (setup, self.skill):
+            for phrase in ('manifest.json', 'm2t/active', 'skills/m2t-integration-tests/scripts/m2t',
+                           'pipefail', 'fresh', 'm2t: install complete', 'm2t: update complete',
+                           'revision', 'expected release', 'optional', 'before creating project files'):
+                self.assertIn(phrase, text)
+        for phrase in ('Install only if absent', 'with permission', 'verified download',
+                       'docs/installation-global.md', 'Linux amd64', 'Compose v2',
                        'command -v m2t', 'm2t --help', '#project-configuration',
                        '$HOME/.composer/auth.json', 'magento_root', 'test count', 'private log'):
             self.assertIn(phrase, setup)

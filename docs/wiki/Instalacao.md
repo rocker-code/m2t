@@ -1,6 +1,6 @@
 ## Instalação
 
-### Caminho padrão: instalação global via curl
+### Instalação global
 
 **Canal público pendente de validação.** Os comandos abaixo descrevem o canal
 planejado. A prova anônima real de instalação e atualização ainda está pendente.
@@ -10,51 +10,35 @@ Compose v2, Bash, Python 3, Git, curl, `flock` e coreutils (`mktemp`, `tail`,
 `readlink`, `realpath`, `sha256sum`, `timeout`). A distribuição dispensa
 GitHub CLI, tokens, login no registro e credenciais Composer.
 
-Instalar a CLI e a skill para OpenCode e Codex:
+No OpenCode ou Codex, use os [prompts de instalação e atualização](https://github.com/rocker-code/m2t/blob/main/README.md#getting-started).
+Confira `command -v m2t` e `$HOME/.local/bin/m2t` antes de agir. Se já estiver
+instalado, informe a versão sem atualizar. Peça autorização para instalar se
+estiver ausente. Atualize apenas a pedido e informe as versões anterior e final.
+
+Instalar pelo terminal:
 
 ```sh
-(
-  umask 077
-  d=$(mktemp -d) || exit 1
-  trap 'rm -rf "$d"' EXIT
-  trap 'exit 1' HUP INT TERM
-  code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/install.sh) || {
-    status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
-  }
-  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-install-complete' ] || {
-    echo 'm2t: incomplete script; retry later' >&2; exit 1
-  }
-  sh "$d/script"
-)
+curl -fsSL https://m2t.run/install.sh | sh
 ```
 
-Atualizar explicitamente pelo script externo:
+Atualizar pelo terminal:
 
 ```sh
-(
-  umask 077
-  d=$(mktemp -d) || exit 1
-  trap 'rm -rf "$d"' EXIT
-  trap 'exit 1' HUP INT TERM
-  code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/update.sh) || {
-    status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
-  }
-  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-update-complete' ] || {
-    echo 'm2t: incomplete script; retry later' >&2; exit 1
-  }
-  sh "$d/script"
-)
+curl -fsSL https://m2t.run/update.sh | sh
 ```
 
-Por padrão, os dois comandos selecionam a release estável aprovada mais recente
-no GitHub. Para fixar uma versão, troque a última linha `sh "$d/script"` por
-`sh "$d/script" --version 1.2.0` ou `sh "$d/script" --version 1.3.0-rc.1`.
-Pré-releases exigem versão explícita. Releases antigas sem pacote são incompatíveis.
+Sem `pipefail`, um download vazio pode retornar zero. Exija saída com sucesso,
+`m2t: install complete` ou `m2t: update complete` desta execução e `m2t --help`
+funcional. Confira se os dois caminhos resolvem para `skills/m2t-integration-tests/scripts/m2t`
+sob `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active`. Compare versão e revisão
+do `manifest.json` ativo com a mensagem e a release esperada. Em caso de conflito,
+link quebrado ou versão desconhecida, pare e consulte a recuperação. Se faltar
+confirmação, confira a disponibilidade e use o download verificado antes de executar.
+Abra uma nova sessão do agente. Configurar o Magento e executar um teste unitário
+existente são opcionais; peça autorização antes de criar arquivos no projeto.
 
-O instalador verifica o pacote, o runner e o OpenSearch por digest antes de
-ativar a versão. Se falhar, confira rede e disponibilidade da release e repita
-o comando. Se necessário, use `export PATH="$HOME/.local/bin:$PATH"`, execute
-`m2t --help` e abra uma nova sessão do agente. Não há atualização automática.
+A seleção padrão é a release estável aprovada mais recente. Para fixar uma versão
+como `--version 1.3.0-rc.1`, use o download verificado do guia:
 
 [Guia de instalação e recuperação](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md).
 

@@ -277,6 +277,11 @@ small::before { content: ""; width: 30px; height: 3px; background: var(--accent)
 .choice[aria-pressed=true] { color: white; border-color: var(--accent); background: linear-gradient(90deg, #ffffff08, transparent); }
 .num { font-size: 15px; }
 .setup p:first-child { margin-top: 0; }
+#prompt { display: grid; gap: 16px; }
+#prompt h3 { margin: 16px 0 0; }
+#prompt .prompt-body { padding: 16px 20px; }
+#prompt .prompt-help { margin-bottom: 10px; }
+#prompt code { display: block; font-size: 15px; }
 .notice { margin-top: 35px; border-top: 1px solid var(--line); padding-top: 24px; }
 .notice p, .notice a { font-size: 15px; display: block; margin-top: 12px; }
 .panel { border: 1px solid #494949; border-radius: 9px; background: #080808; }

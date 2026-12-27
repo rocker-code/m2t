@@ -20,6 +20,11 @@ class BootstrapTest(unittest.TestCase):
         curl = self.root / 'curl'
         curl.write_text('''#!/bin/sh
 touch "$HOME/requested"
+if [ "$1" = -fsSL ]; then
+    printf '%s' "$BODY"
+    [ "$STATUS" = 0 ] || echo "HTTP $HTTP_CODE" >&2
+    exit "$STATUS"
+fi
 while [ "$1" != -o ]; do shift; done
 printf '%s' "$BODY" > "$2"
 printf '%s' "$HTTP_CODE"
@@ -41,15 +46,6 @@ exit "$STATUS"
                     self.assertIn(b'--version', result.stderr)
                     self.assertFalse((self.root / 'requested').exists())
 
-    def checked_readme_command(self, mode):
-        start = f'**{mode.title()}**\n\n```sh\n'
-        command = README.split(start, 1)[1].split('\n```', 1)[0]
-        # Only the outer parentheses and the opening braces need special separators.
-        lines = COMMAND.splitlines()[1:-1]
-        one_line = '(' + '; '.join(line.strip() for line in lines).replace('{; ', '{ ') + ')'
-        self.assertEqual(command, one_line.replace('MODE', mode))
-        return command
-
     def test_documented_transfers(self):
         warning = README.index('Public installer pending validation')
         self.assertIn('latest approved stable release', README)
@@ -60,38 +56,59 @@ exit "$STATUS"
             command = COMMAND.replace('MODE', mode)
             self.assertLess(warning, README.index(f'https://m2t.run/{mode}.sh'))
             self.assertEqual(README.count(f'https://m2t.run/{mode}.sh'), 1)
-            self.checked_readme_command(mode)
+            self.assertIn('```sh\n' + command + '\n```', (ROOT / GUIDES[1]).read_text())
+            pipe = f'curl -fsSL https://m2t.run/{mode}.sh | sh'
+            self.assertIn('```sh\n' + pipe + '\n```', README)
             for guide in GUIDES:
                 text = (ROOT / guide).read_text()
-                self.assertIn('```sh\n' + command + '\n```', text)
+                self.assertIn('```sh\n' + pipe + '\n```', text)
                 self.assertIn('--version 1.3.0-rc.1', text)
                 self.assertIn('pendente de validação', text)
                 self.assertNotIn('gh auth', text)
 
     def test_initial_transfer(self):
+        # Observe dispatch before any Python (including release selection) can run.
+        python = self.root / 'python3'
+        python.write_text('''#!/bin/sh
+printf '%s' "$*" > "$HOME/ran"
+exit 17
+''')
+        python.chmod(0o755)
+        destinations = ('.local/bin/m2t', '.local/share/m2t/active',
+                        '.config/opencode/skills/m2t-integration-tests', '.codex/skills/m2t-integration-tests')
+        for name in destinations:
+            path = self.root / name
+            path.parent.mkdir(parents=True)
+            path.symlink_to('previous')
+        ran = self.root / 'ran'
         for mode in ('install', 'update'):
             other = 'update' if mode == 'install' else 'install'
-            script = 'touch "$HOME/ran"\n'
-            complete = script + f'# m2t-{mode}-complete'
-            cases = (
-                # Response body, curl status, HTTP code, expected exit, executed
-                (complete, 0, 200, 0, True),
-                (script + f'exit 17\n# m2t-{mode}-complete', 0, 200, 17, True),
-                (complete, 22, 200, 22, False),
-                ('', 0, 200, 1, False),
-                (script, 0, 200, 1, False),
-                (script + f'# m2t-{other}-complete', 0, 200, 1, False),
-                (complete, 0, 206, 1, False),
-            )
-            for command in (COMMAND.replace('MODE', mode), self.checked_readme_command(mode)):
-                for shell in ('sh', 'dash'):
-                    for body, status, code, expected, executed in cases:
-                        with self.subTest(mode=mode, shell=shell, multiline='\n' in command,
-                                          body=body, status=status, code=code):
-                            ran = self.root / 'ran'
-                            ran.unlink(missing_ok=True)
-                            env = dict(self.env, BODY=body, STATUS=str(status), HTTP_CODE=str(code))
-                            result = subprocess.run([shell, '-c', command], env=env, capture_output=True)
-                            self.assertEqual(result.returncode, expected, result.stderr)
-                            self.assertEqual(ran.exists(), executed)
-                            self.assertFalse(any(p.is_dir() for p in self.root.iterdir()))
+            script = (ROOT / f'scripts/{mode}.sh').read_text()
+            wrong = (ROOT / f'scripts/{other}.sh').read_text()
+            checked = COMMAND.replace('MODE', mode)
+            pin = checked.replace('sh "$d/script"', 'sh "$d/script" --version 1.3.0-rc.1')
+            cuts = [len(script) // 2, *range(script.rindex('m2t_bootstrap'), len(script))]
+            for shell in ('sh', 'dash'):
+                pipe = f'curl -fsSL https://m2t.run/{mode}.sh | {shell}'
+                cases = [(pipe, '', 22, 404, 0), (pipe, '', 0, 200, 0),
+                         (checked, '', 0, 200, 1), (checked, script, 22, 200, 22),
+                         (checked, script, 0, 206, 1), (checked, wrong, 0, 200, 1),
+                         (checked, script[:-1], 0, 200, 1), (pipe, script, 0, 200, 17),
+                         (checked, script, 0, 200, 17), (pin, script, 0, 200, 17)]
+                cases.extend((pipe, script[:cut], 0, 200, 2) for cut in cuts)
+                for command, body, status, code, expected in cases:
+                    with self.subTest(mode=mode, shell=shell, size=len(body), status=status, code=code):
+                        ran.unlink(missing_ok=True)
+                        env = dict(self.env, BODY=body, STATUS=str(status), HTTP_CODE=str(code))
+                        result = subprocess.run([shell, '-c', command], env=env, capture_output=True)
+                        self.assertEqual(result.returncode, expected, result.stderr)
+                        if expected == 17:
+                            suffix = ' --version 1.3.0-rc.1' if command == pin else ''
+                            self.assertEqual(ran.read_text(), f'-IB - {mode}' + suffix)
+                        else:
+                            self.assertFalse(ran.exists())
+                            if body or status:
+                                self.assertTrue(result.stderr)
+                        for name in destinations:
+                            self.assertEqual((self.root / name).readlink(), Path('previous'))
+                        self.assertFalse(list(self.root.glob('tmp.*')))

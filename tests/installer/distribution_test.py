@@ -46,11 +46,27 @@ args = sys.argv[1:]
 url = args[-1]
 with (root / 'requests').open('a') as log:
     print(url, file=log)
+if args == ['-fsSL', url] and url in ('https://m2t.run/install.sh', 'https://m2t.run/update.sh'):
+    path = root / url.split('/')[-1]
+    if path.name == 'update.sh':
+        first = pathlib.Path.home() / 'update-seen'
+        if first.exists() and (root / 'empty-repeat').exists():
+            print('SENSITIVE_RESPONSE', file=sys.stderr)
+            sys.exit(22)
+        first.touch()
+        if (root / 'update-stream').exists():
+            path = root / 'update-stream'
+    sys.stdout.buffer.write(path.read_bytes())
+    sys.exit()
 assert args[0].startswith('-q') and '-L' not in args and '--location' not in args
 assert not any('authorization' in arg.lower() for arg in args)
 if url.startswith('https://m2t.run/'):
     path = url.split('/')[-1]
-    code = '200'
+    assert path in ('install.sh', 'update.sh')
+    assert args[args.index('--proto')+1] == '=https'
+    assert args[args.index('--max-filesize')+1] == '131072'
+    assert not any(key.startswith(('GH_', 'GITHUB_', 'COMPOSER_', 'M2T_')) for key in os.environ)
+    code = (root / 'http').read_text() if (root / 'http').exists() else '200'
 else:
     routes = json.loads((root / 'routes').read_text())
     path, code = routes[url]
@@ -303,7 +319,7 @@ if args[0] == 'pull':
         import signal
         os.kill(os.getppid(), signal.SIGTERM)
         sys.exit()
-    if os.environ.get('FAIL_PULL') in ('1', args[-1]):
+    if os.environ.get('FAIL_PULL') in ('1', args[-1]) or (root / 'fail-pull').exists():
         print('SENSITIVE_RESPONSE docker login', file=sys.stderr)
         sys.exit(1)
     time.sleep(float(os.environ.get('PULL_DELAY', '0')))
@@ -379,7 +395,9 @@ sys.exit(2)
             self.assertIn(b'--integration-config custom.xml', destination.read_bytes())
             for phrase in (b'https://m2t.run/install.sh', b'https://m2t.run/update.sh',
                            b'diagnose PATH', b'Never update automatically', b'$HOME/.composer/auth.json',
-                           b'Never search other checkouts', b'Preserve exit 70'):
+                           b'Never search other checkouts', b'Preserve exit 70', b'manifest.json',
+                           b'ask permission', b'without updating', b'pipefail', b'm2t --help',
+                           b'm2t: install complete', b'm2t: update complete'):
                 self.assertIn(phrase, destination.read_bytes())
             for payload in ('lib/e2e.py', 'lib/e2e_inputs.py', 'lib/e2e_runtime.py', 'compose/e2e.yaml',
                             'lib/project.py', 'lib/logs.py', 'templates/env.php.template'):
@@ -475,6 +493,37 @@ sys.exit(2)
         archive.write_bytes(self.data + b'changed')
         self.assertNotEqual(subprocess.run(command, cwd=self.root, env=env, capture_output=True).returncode, 0)
 
+    def test_public_scripts_without_docker_or_releases(self):
+        (self.bin / 'docker').unlink()
+        for mode in ('install', 'update'):
+            shutil.copy(ROOT / f'scripts/{mode}.sh', self.root)
+
+        def check():
+            return subprocess.run(['python3', '-IB', ROOT / 'scripts/smoke-public.py', '--scripts-only'],
+                                  env=dict(self.env, GH_TOKEN='SENSITIVE_RESPONSE'),
+                                  cwd=self.root, capture_output=True)
+
+        result = check()
+        self.success(result)
+        self.assertEqual(self.log.read_text().splitlines(),
+                         ['https://m2t.run/install.sh', 'https://m2t.run/update.sh'])
+        for event in json.loads(result.stdout):
+            self.assertEqual(event['http'], 200)
+            self.assertTrue(event['matched'])
+            self.assertEqual(event['sha256'], dist.sha256((self.root / event['script'].split('/')[-1]).read_bytes()))
+        update = self.root / 'update.sh'
+        original = update.read_bytes()
+        for code, body in [('302', original), ('404', original), ('200', b'<html>SENSITIVE_RESPONSE'),
+                           ('200', (self.root / 'install.sh').read_bytes()), ('200', original + b'\n')]:
+            with self.subTest(code=code, size=len(body)):
+                update.write_bytes(body)
+                (self.root / 'http').write_text(code)
+                failed = check()
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn(b'script comparison', failed.stderr)
+                self.assertNotIn(b'SENSITIVE_RESPONSE', failed.stdout + failed.stderr)
+                self.assertNotIn('matched', json.loads(failed.stdout)[-1])
+
     def test_anonymous_smoke_with_simulated_endpoints(self):
         for mode in ('install', 'update'):
             shutil.copy(ROOT / f'scripts/{mode}.sh', self.root)
@@ -490,7 +539,8 @@ sys.exit(2)
 
         def check():
             return subprocess.run(['python3', '-IB', ROOT / 'scripts/smoke-public.py',
-                                   '--version', '1.3.0-rc.1'], env=env, cwd=self.root, capture_output=True)
+                                   '--expect-stable', VERSION, '--version', '1.3.0-rc.1'],
+                                  env=env, cwd=self.root, capture_output=True)
 
         (self.root / 'cached').touch()
         rejected = check()
@@ -501,12 +551,20 @@ sys.exit(2)
         result = check()
         self.success(result)
         self.assertNotRegex(result.stdout + result.stderr, b'SENSITIVE_RESPONSE|signature|token|private')
-        store, *events = json.loads(result.stdout)
+        store, install, update, *events = json.loads(result.stdout)
+        self.assertTrue(install['matched'] and update['matched'])
         self.assertTrue(store['empty'])
         self.assertEqual([e['version'] for e in events], [VERSION, '1.3.0-rc.1', VERSION, VERSION])
         for e, mode in zip(events, ['install', 'install', 'update', 'update']):
             self.assertEqual(e['script'], f'https://m2t.run/{mode}.sh')
             self.assertIn(e['script'], e['command'])
+            if e['action'] == 'pin':
+                self.assertIn('sh "$d/script" --version 1.3.0-rc.1', e['command'])
+            else:
+                self.assertEqual(e['command'], f'curl -fsSL https://m2t.run/{mode}.sh | sh')
+            self.assertEqual(e['stage'], 'verified')
+            self.assertEqual(e['completion'], f"m2t: {mode} complete; version {e['version']}; revision {e['revision']}")
+            self.assertEqual((e['runner_status'], e['search_status']), (0, 0))
             self.assertEqual((e['status'], e['help_status']), (0, 0))
             self.assertEqual(e['help_command'], 'm2t --help')
             self.assertEqual(len(e['sources']), 3)
@@ -516,8 +574,15 @@ sys.exit(2)
             self.assertRegex(e['revision'], '^[a-f0-9]{40}$')
             self.assertRegex(e['sha256'], '^[a-f0-9]{64}$')
 
+        (self.root / 'fail-pull').touch()
+        failed = check()
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b'public runner pull failed', failed.stderr)
+        self.assertNotRegex(failed.stdout + failed.stderr, b'SENSITIVE_RESPONSE|login')
+
     def test_smoke_requires_a_distinct_pin_and_return_to_original_stable(self):
         shutil.copy(ROOT / 'scripts/install.sh', self.root)
+        shutil.copy(ROOT / 'scripts/update.sh', self.root)
         first = self.images.copy()
         self.release('1.2.1', 'b'*40, dist.RUNNER + '@sha256:' + '1'*64, asset_id=20)
         self.images.update(first)
@@ -525,17 +590,32 @@ sys.exit(2)
         (self.root / 'routes').write_text(json.dumps(self.routes))
         source = (ROOT / 'scripts/update.sh').read_text()
 
-        def check(pin, update):
-            (self.root / 'update.sh').write_text(update)
-            return subprocess.run(['python3', '-IB', ROOT / 'scripts/smoke-public.py', '--version', pin],
+        def check(pin, update, expected='1.2.1'):
+            (self.root / 'update-stream').write_text(update)
+            return subprocess.run(['python3', '-IB', ROOT / 'scripts/smoke-public.py', '--version', pin,
+                                   '--expect-stable', expected],
                                   env=self.env, cwd=self.root, capture_output=True)
 
         self.assertNotEqual(check('1.2.1', source).returncode, 0)
+        wrong = check(VERSION, source, expected='1.2.2')
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertEqual(json.loads(wrong.stdout)[-1]['action'], 'install')
         stale = source.replace('m2t_bootstrap "$@"', 'm2t_bootstrap --version ' + VERSION)
         failed = check(VERSION, stale)
         self.assertNotEqual(failed.returncode, 0)
-        self.assertEqual([e['version'] for e in json.loads(failed.stdout)[1:]], ['1.2.1', VERSION, VERSION])
+        self.assertEqual([e['version'] for e in json.loads(failed.stdout)[3:]], ['1.2.1', VERSION, VERSION])
+        self.assertIn(b'release identity', failed.stderr)
+        wrong_mode = check(VERSION, (ROOT / 'scripts/install.sh').read_text())
+        self.assertNotEqual(wrong_mode.returncode, 0)
+        self.assertIn(b'completion', wrong_mode.stderr)
         self.success(check(VERSION, source))
+        (self.root / 'empty-repeat').touch()
+        empty = check(VERSION, source)
+        self.assertNotEqual(empty.returncode, 0)
+        last = json.loads(empty.stdout)[-1]
+        self.assertEqual((last['action'], last['stage'], last['status']), ('repeat', 'completion', 0))
+        self.assertNotRegex(empty.stdout + empty.stderr, b'SENSITIVE_RESPONSE|Traceback')
+        self.assertIn(b'retry', empty.stderr)
 
     def test_installed_init_and_update_require_resources(self):
         self.success(self.invoke())
@@ -675,6 +755,20 @@ sys.exit(2)
         before = snapshot()
         next_runner = dist.RUNNER + '@sha256:' + '7'*64
         self.release('1.2.1', '2'*40, next_runner)
+
+        shutil.copy(ROOT / 'scripts/update.sh', self.root)
+        (self.root / 'routes').write_text(json.dumps(self.routes))
+        asset = self.root / self.routes[self.meta['assets'][0]['url']][0]
+        asset.write_bytes(b'SENSITIVE_RESPONSE')
+        for failure, message in (({}, b'release verification failed'), ({'FAIL_PULL': SEARCH}, b'public search pull failed')):
+            result = subprocess.run(['sh', '-c', 'curl -fsSL https://m2t.run/update.sh | sh'],
+                                    env=dict(self.env, **failure), cwd=self.root, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertIn(b'retry', result.stderr)
+            self.assertNotRegex(result.stdout + result.stderr, b'SENSITIVE_RESPONSE|Traceback|login')
+            self.assertEqual(snapshot(), before)
+            asset.write_bytes(self.data)
 
         def fail(**env):
             result = self.invoke('update', **env)

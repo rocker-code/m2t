@@ -1,10 +1,9 @@
 # m2t: testes de integração Magento 2 isolados por worktree
 
 Para novos usuários, o caminho principal é a
-[instalação global via curl](https://github.com/rocker-code/m2t/wiki/Instalacao#caminho-padrão-instalação-global-via-curl).
-Skill e clone permanecem alternativas documentadas. O bootstrap usa também
-Git, curl, GitHub CLI autenticado e Python 3; a garantia abaixo sobre Docker se
-refere à execução do PHP/Composer e dos serviços Magento em containers.
+[instalação global](https://github.com/rocker-code/m2t/wiki/Instalacao#instalação-global)
+com OpenCode, Codex ou pelo terminal. O canal público está pendente de validação.
+Skill e clone permanecem alternativas documentadas.
 
 O `m2t` roda a suíte de testes de integração de um projeto Magento 2
 (`dev/tests/integration` na raiz Magento configurada) dentro do Docker. Cada git worktree ganha **sua própria
@@ -18,7 +17,7 @@ Garantias:
   `install-config-mysql.php`, e não muda dono nem permissões de arquivos. A worktree é montada
   como somente leitura, e cada execução testa uma cópia atualizada dela.
 - **PHP, Composer e ferramentas Magento são dispensáveis no host.** O bootstrap
-  requer GitHub CLI autenticado, Git, curl, Python 3 e utilitários Linux; operações
+  requer Git, curl, Python 3 e utilitários Linux, sem login GitHub ou GHCR; operações
   com vendor exigem também `$HOME/.composer/auth.json` legível.
 - **Nenhuma porta é publicada no host.** As instâncias não colidem entre si nem com a stack de
   desenvolvimento do projeto.

@@ -2,6 +2,7 @@
 from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
+import re
 import runpy
 import unittest
 from xml.etree import ElementTree
@@ -80,7 +81,35 @@ class RenderTest(unittest.TestCase):
                 for link in page.find('a'):
                     if link['href'].startswith('#'):
                         self.assertIn(link['href'][1:], ids)
-                self.assertEqual(len(page.find('p', **{'class': 'message'})), 10)
+                self.assertEqual(len(page.find('p', **{'class': 'message'})), 11)
+                self.assertEqual(len([a for _, a in page.tags if 'data-task' in a]), 9)
                 for key, value in text.items():
                     if key.endswith(('_prompt', '_outcome', '_detail', '_title')):
                         self.assertIn(escape(value), html, key)
+
+    def test_setup_without_javascript(self):
+        for lang, route in SITE['LOCALES'].items():
+            with self.subTest(lang=lang):
+                html = (ROOT / 'site' / route.lstrip('/') / 'index.html').read_text()
+                setup = html.split('<section id="start">')[1].split('</section>')[0]
+                text = SITE['catalog'](lang)
+                prompts = [text[mode + '_prompt'] for mode in ('install', 'update')]
+                for prompt in prompts:
+                    self.assertIn('https://github.com/rocker-code/m2t/blob/main/README.md', prompt)
+                    if lang == 'en':
+                        self.assertIn(f'```text\n{prompt}\n```', (ROOT / 'README.md').read_text())
+                commands = [f'curl -fsSL https://m2t.run/{mode}.sh | sh' for mode in ('install', 'update')]
+                self.assertEqual(re.findall(r'class="message">([^<]*)<', setup),
+                                 [escape(item) for item in prompts + commands])
+                self.assertIn('https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md', setup)
+                for key in ('notice', 'requirements', 'optional', 'prefer_terminal'):
+                    self.assertIn(escape(text[key]), setup)
+                page = Page(setup)
+                labels = [button['aria-label'] for button in page.find('button')]
+                self.assertEqual(len(set(labels)), 4)
+                self.assertEqual(len(page.find('p', role='status')), 4)
+                for prefix in ('', 'command_'):
+                    for mode in ('install', 'update'):
+                        self.assertIn(text[prefix + 'copy'] + ': ' + text[prefix + mode + '_label'], labels)
+                    for key in ('help', 'copied', 'manual'):
+                        self.assertEqual(setup.count(escape(text[prefix + key])), 2)

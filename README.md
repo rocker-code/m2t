@@ -72,35 +72,49 @@ By default, `m2t exec` runs project tools on a disposable copy without Git metad
 
 ## Getting started
 
-Open your Magento worktree in OpenCode or Codex. You can give your agent this prompt:
+Paste one prompt into OpenCode or Codex.
 
-> Check whether M2T is installed. Follow this README to set it up, configure this project and run one existing unit test. Ask before installing anything or creating project files. Report the test result or tell me exactly which step needs my help.
+**Install with your agent (recommended)**
 
-### Install or update
+```text
+Follow https://github.com/rocker-code/m2t/blob/main/README.md to check whether M2T is installed. If missing, ask my permission and install it. If already installed, report its version without updating.
+```
 
-You'll need Linux amd64, access to Docker Engine with Compose v2, Bash, Python 3, Git, curl, `flock` and coreutils. [Check all requirements](docs/installation-global.md).
+**Update with your agent**
 
-Check `command -v m2t` and `$HOME/.local/bin/m2t` first. If M2T is already installed, skip to [your first unit test](#run-your-first-unit-test) unless you explicitly want to update.
+```text
+Follow https://github.com/rocker-code/m2t/blob/main/README.md to update M2T to the latest approved stable release. Report the previous and final versions or explain what blocked the update and what to do next.
+```
 
-> **Public installer pending validation.** Anonymous installation and update have yet to be verified. If the download fails, stop and check the [recovery guide](docs/installation-global.md#falhas-migração-e-recuperação).
+> **Public installer pending validation.** Anonymous installation and update have yet to be verified. Check the [recovery guide](docs/installation-global.md#falhas-migração-e-recuperação) if a download fails.
+
+### Prefer the terminal?
+
+You'll need Linux amd64, access to Docker Engine with Compose v2, Bash, Python 3, Git, curl, `flock` and coreutils. No GitHub or GHCR login is required.
 
 **Install**
 
 ```sh
-(umask 077; d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT; trap 'exit 1' HUP INT TERM; code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/install.sh) || { status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"; }; [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-install-complete' ] || { echo 'm2t: incomplete script; retry later' >&2; exit 1; }; sh "$d/script")
+curl -fsSL https://m2t.run/install.sh | sh
 ```
 
 **Update**
 
 ```sh
-(umask 077; d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT; trap 'exit 1' HUP INT TERM; code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/update.sh) || { status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"; }; [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-update-complete' ] || { echo 'm2t: incomplete script; retry later' >&2; exit 1; }; sh "$d/script")
+curl -fsSL https://m2t.run/update.sh | sh
 ```
 
-Both select the latest approved stable release. Updates are manual. See the [installation guide](docs/installation-global.md) for version pinning and prereleases such as `--version 1.3.0-rc.1`.
+Both select the latest approved stable release. Updates are manual. For recovery, a verified download before execution or an exact installer selection such as `--version 1.3.0-rc.1`, see the [installation guide](docs/installation-global.md).
 
-After installation, check `m2t --help`. If needed, add `$HOME/.local/bin` to `PATH` and start a fresh agent session to load the [M2T skill](skills/m2t-integration-tests/SKILL.md).
+### Check the installation
+
+1. **Before either action**, check `command -v m2t` and `$HOME/.local/bin/m2t`. If needed, add `$HOME/.local/bin` to `PATH` and check again. Both must resolve to `skills/m2t-integration-tests/scripts/m2t` under `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active`. Read `version` and `revision` from that directory’s `manifest.json`. For a shadowed command, broken link, legacy installation or unknown version, stop and report the conflict. Follow the recovery guide before replacing anything.
+2. **Install only if absent**, with permission. Report an existing version without updating. Update only on explicit request and record the previous version first.
+3. **Verify each action.** Without `pipefail`, an empty download can leave the pipe status at zero. Require a successful exit and a fresh `m2t: install complete; version …; revision …` or `m2t: update complete; version …; revision …` from this run. Check the paths again, match the active version and revision to that line and the expected release, and run `m2t --help`. An old command can still work after failure. Report the final version or the failed stage and next action. If confirmation is missing, check availability and retry with the verified download. Open a new agent session to load the [M2T skill](skills/m2t-integration-tests/SKILL.md).
 
 ### Run your first unit test
+
+Project configuration and testing are optional. Ask before creating project files.
 
 1. In the target worktree, follow [Project configuration](#project-configuration) if the project is new or reports `project_not_initialized`. Resolve any inputs listed in `capabilities.unit.missing` before running the test.
 2. Configure `$HOME/.composer/auth.json` locally for commands that need Composer dependencies, even on cache hits. Keep credentials out of the repository and chat.
@@ -199,5 +213,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 Open <http://127.0.0.1:8000/>, <http://127.0.0.1:8000/pt-br/> or <http://127.0.0.1:8000/es/>. The root follows your saved choice or browser preferences. Choose English in the language menu to stay at the root.
 
 Stop the server with Ctrl+C. Commit the generated files with their sources. With GitHub Actions selected in **Settings → Pages**, the [Pages workflow](.github/workflows/pages.yml) publishes the static files and licenses in `site/` on pushes to `main`. Pull requests and pushes to other branches do not deploy the site.
+
+The local preview omits `/install.sh` and `/update.sh`. Run `python3 scripts/render-bootstrap.py` after changing the bootstrap and commit both outputs under `scripts/`. Pages regenerates them, rejects differences and copies them to the domain root when packaging. Keep those copies out of `site/` in Git.
 
 </details>

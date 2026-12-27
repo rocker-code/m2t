@@ -43,6 +43,20 @@ def render(lang, translations):
             message=text[task + '_prompt'], outcome=text[task + '_outcome'],
         ).rstrip()
 
+    setup = Template((SOURCE / 'setup.html').read_text(encoding='utf-8'))
+
+    def choices(terminal=False):
+        prefix = 'command_' if terminal else ''
+        items = []
+        for mode in ('install', 'update'):
+            message = f'curl -fsSL {ORIGIN}/{mode}.sh | sh' if terminal else text[mode + '_prompt']
+            items.append(setup.substitute(
+                label=text[prefix + mode + '_label'], tag='code' if terminal else 'p',
+                message=message, action=text[prefix + 'copy'], help=text[prefix + 'help'],
+                copied=text[prefix + 'copied'], manual=text[prefix + 'manual'],
+            ).rstrip())
+        return indent('\n'.join(items), ' ' * 12)
+
     layout = Template((SOURCE / 'index.html').read_text(encoding='utf-8'))
     alternatives = {**LOCALES, 'x-default': LOCALES['en']}
     links = []
@@ -58,7 +72,7 @@ def render(lang, translations):
         ),
         stages=indent('\n'.join(stages), ' ' * 16),
         examples=indent('\n'.join(map(prompt, TASKS)), ' ' * 14),
-        setup=indent(prompt('setup'), ' ' * 12),
+        setup_prompts=choices(), commands=choices(terminal=True),
     )
 
 
