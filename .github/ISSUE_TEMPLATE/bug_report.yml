@@ -1,0 +1,41 @@
+name: Bug report
+description: Report unexpected behavior in M2T, its documentation or the website.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. [Report vulnerabilities privately](https://github.com/rocker-code/m2t/security/advisories/new).
+        Use synthetic data. Omit credentials, private paths, customer data, configuration files and full logs.
+  - type: input
+    id: version
+    attributes:
+      label: M2T version, revision or page URL
+      placeholder: "Release tag, commit, affected page or unknown"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include relevant OS, Docker and Magento versions, or browser, language and assistive tools for site issues.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Share the smallest example, including a sanitized command or navigation steps.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Actual behavior
+      description: Include only a short redacted error excerpt if helpful.
+    validations:
+      required: true

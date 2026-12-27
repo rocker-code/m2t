@@ -195,7 +195,11 @@ Check `m2t status` first. When you're ready to discard the current worktree's in
 
 ## Open source
 
-M2T is [MIT licensed](LICENSE). If a test behaves differently in your project, [open an issue](https://github.com/rocker-code/m2t/issues) with the command, expected result and a sanitized summary.
+M2T is [MIT licensed](LICENSE). See [NOTICE](NOTICE) for third-party terms and the [changelog](CHANGELOG.md) for release history.
+
+[Ask a question](https://github.com/rocker-code/m2t/discussions) · [Report a bug or suggest a feature](https://github.com/rocker-code/m2t/issues/new/choose) · [Report a vulnerability privately](SECURITY.md)
+
+[Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Accessibility](ACCESSIBILITY.md)
 
 [Development](docs/wiki/Desenvolvimento.md) · [Command reference](docs/wiki/Comandos.md) · [Troubleshooting](docs/wiki/Solucao-de-problemas.md)
 
