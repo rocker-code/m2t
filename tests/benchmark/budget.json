@@ -7,7 +7,7 @@
   "metric": "repeat.phpunit.seconds",
   "limit_seconds": 30,
   "opcache_cli": "1",
-  "configured_runner": "blacksmith-4vcpu-ubuntu-2404",
+  "configured_runner": "ubuntu-24.04",
   "reference": {
     "runs": [
       {"id": 42528505540, "attempt": 1, "repeat_seconds": 19.170},
