@@ -44,6 +44,9 @@ jobs:
       - name: Benchmark report tests
         run: python3 -m unittest discover -s tests/benchmark -p "*_test.py"
 
+      - name: Check site translations and published files
+        run: python3 -B -m unittest discover -s tests/site -p "*_test.py"
+
       - name: Bats suites (runner and CLI)
         run: tests/run.sh
 

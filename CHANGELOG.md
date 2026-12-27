@@ -4,6 +4,7 @@
 
 ### Adicionado
 
+- O [site do M2T](https://m2t.run/) agora oferece 16 idiomas, com leitura da direita para a esquerda em árabe e hebraico. O globo ao lado do GitHub permite trocar de idioma mesmo com o menu de navegação fechado no celular ([#111](https://github.com/rocker-code/m2t/issues/111)).
 - O [site do M2T](https://m2t.run/) ganhou versões em português do Brasil e espanhol, incluindo os prompts para agentes. O seletor de idioma mantém a seção aberta e lembra a escolha quando o navegador permite ([#91](https://github.com/rocker-code/m2t/issues/91)).
 - A página do M2T em inglês mostra como testar mudanças em uma worktree isolada, traz um exemplo de `.m2t/config.json` e oferece prompts copiáveis para configurar o projeto, executar testes e revisar mudanças no Git ([#88](https://github.com/rocker-code/m2t/issues/88)).
 - `m2t test --test-memory` mede a variação de alocação PHP por teste, inclusive em processos isolados do PHPUnit 10.5. O log privado guarda as amostras e lista os cinco maiores aumentos disponíveis, indicando quando a medição é parcial ou indisponível ([#69](https://github.com/rocker-code/m2t/issues/69)).

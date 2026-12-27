@@ -2,14 +2,39 @@
 from html import escape
 import json
 from pathlib import Path
+import re
 from string import Template
 from textwrap import indent
+from typing import NamedTuple
+
+
+class Locale(NamedTuple):
+    route: str
+    name: str
+    direction: str = 'ltr'
+
 
 SOURCE = Path(__file__).resolve().parent
 SITE = SOURCE.parents[1] / 'site'
 ORIGIN = 'https://m2t.run'
-LOCALES = {'en': '/', 'pt-BR': '/pt-br/', 'es': '/es/'}
-NAMES = {'en': 'English', 'pt-BR': 'Português (Brasil)', 'es': 'Español'}
+LOCALES = {
+    'en': Locale('/', 'English'),
+    'pt-BR': Locale('/pt-br/', 'Português (Brasil)'),
+    'es': Locale('/es/', 'Español'),
+    'de': Locale('/de/', 'Deutsch'),
+    'fr': Locale('/fr/', 'Français'),
+    'it': Locale('/it/', 'Italiano'),
+    'nl': Locale('/nl/', 'Nederlands'),
+    'pl': Locale('/pl/', 'Polski'),
+    'uk': Locale('/uk/', 'Українська'),
+    'he': Locale('/he/', 'עברית', 'rtl'),
+    'ja': Locale('/ja/', '日本語'),
+    'ko': Locale('/ko/', '한국어'),
+    'zh-Hans': Locale('/zh-hans/', '简体中文'),
+    'ar': Locale('/ar/', 'العربية', 'rtl'),
+    'ru': Locale('/ru/', 'Русский'),
+    'hi': Locale('/hi/', 'हिन्दी'),
+}
 STEPS = ('prepare', 'run', 'iterate', 'dispose')
 TASKS = ('unit', 'integration', 'api', 'e2e', 'php', 'changes', 'status', 'history', 'cleanup')
 
@@ -19,12 +44,21 @@ def catalog(lang):
 
 
 def render(lang, translations):
+    locale = LOCALES[lang]
     text = {}
     for key, original in catalog('en').items():
         if not original.strip():
             raise ValueError(f'Empty English source: {key}')
         value = translations.get(key, '')
         text[key] = escape(value if value.strip() else original)
+
+    if locale.direction == 'rtl':
+        # Isolate punctuation in inline literals without adding clipboard characters.
+        for key in ('install_prompt', 'update_prompt', 'changes_prompt', 'notice', 'answer_5', 'answer_7'):
+            text[key] = re.sub(
+                r'https://[a-zA-Z0-9./-]+|m2t git (?:status|diff(?: --cached)?)|m2t --help|~/\.composer/auth\.json|src/',
+                r'<bdi dir="ltr">\g<0></bdi>', text[key],
+            )
 
     stages = []
     for index, step in enumerate(STEPS, 1):
@@ -60,15 +94,16 @@ def render(lang, translations):
     layout = Template((SOURCE / 'index.html').read_text(encoding='utf-8'))
     alternatives = {**LOCALES, 'x-default': LOCALES['en']}
     links = []
-    for code, route in LOCALES.items():
+    for code, option in LOCALES.items():
         current = ' aria-current="page"' if code == lang else ''
-        links.append(f'<a href="{route}" lang="{code}" hreflang="{code}"{current}>{NAMES[code]}</a>')
+        links.append(f'<a href="{option.route}" lang="{code}" hreflang="{code}" '
+                     f'dir="{option.direction}"{current}>{option.name}</a>')
     return layout.substitute(
-        text, lang=lang, origin=ORIGIN, canonical=ORIGIN + LOCALES[lang],
-        current=NAMES[lang], languages=indent('\n'.join(links), ' ' * 12),
+        text, lang=lang, direction=locale.direction, origin=ORIGIN, canonical=ORIGIN + locale.route,
+        current=locale.name, languages=indent('\n'.join(links), ' ' * 10),
         alternates='\n'.join(
-            f'    <link rel="alternate" hreflang="{code}" href="{ORIGIN}{route}" />'
-            for code, route in alternatives.items()
+            f'    <link rel="alternate" hreflang="{code}" href="{ORIGIN}{option.route}" />'
+            for code, option in alternatives.items()
         ),
         stages=indent('\n'.join(stages), ' ' * 16),
         examples=indent('\n'.join(map(prompt, TASKS)), ' ' * 14),
@@ -77,9 +112,9 @@ def render(lang, translations):
 
 
 def pages():
-    for lang, route in LOCALES.items():
-        yield SITE / route.lstrip('/') / 'index.html', render(lang, catalog(lang))
-    locations = '\n'.join(f'  <url><loc>{ORIGIN}{path}</loc></url>' for path in LOCALES.values())
+    for lang, locale in LOCALES.items():
+        yield SITE / locale.route.lstrip('/') / 'index.html', render(lang, catalog(lang))
+    locations = '\n'.join(f'  <url><loc>{ORIGIN}{locale.route}</loc></url>' for locale in LOCALES.values())
     yield SITE / 'sitemap.xml', f'''<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 {locations}
