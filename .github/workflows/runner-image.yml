@@ -19,6 +19,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Ensure PyYAML is available for policy tests and scans
+        run: python3 -c 'import yaml' || (sudo apt-get update && sudo apt-get install -y python3-yaml)
 
       - name: ShellCheck
         run: |
@@ -61,6 +66,10 @@ jobs:
 
       - name: Compose template renders without host ports
         run: bash tests/compose-config.sh m2t-runner:dev
+
+      - name: Scan checkout and local images with Trivy
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
+        run: python3 scripts/trivy_ci.py
 
   prepare:
     needs: test

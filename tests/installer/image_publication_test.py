@@ -9,7 +9,9 @@ import secrets
 import subprocess
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main, mock
+import yaml
 from package_test import resources
+from scripts import trivy_ci
 
 ROOT = Path(__file__).resolve().parents[2]
 loader = importlib.util.spec_from_file_location("release_images", ROOT / "scripts/release-images.py")
@@ -64,6 +66,24 @@ class ImagePublicationTest(TestCase):
         self.assertIn('tests/search-image-smoke.sh --checksum-failure', self.tests)
         for write in ('packages: write', 'push: true', 'docker/login-action', 'secrets.', 'docker push '):
             self.assertNotIn(write, self.tests)
+
+    def test_trivy_follows_existing_builds_only_on_pr_and_main(self):
+        job = yaml.safe_load(self.workflow)["jobs"]["test"]
+        self.assertEqual(job["permissions"], {"contents": "read"})
+        steps = job["steps"]
+        self.assertIs(steps[0]["with"]["persist-credentials"], False)
+        self.assertIn("python3-yaml", self.tests)
+        self.assertEqual(self.tests.count("docker build "), 1)
+        self.assertEqual(self.tests.count("run: tests/run.sh"), 1)
+        self.assertIn("tests/compose-config.sh", steps[-2]["run"])
+        self.assertEqual(steps[-1]["run"], "python3 scripts/trivy_ci.py")
+        self.assertEqual(steps[-1]["if"], "${{ !cancelled() && (github.event_name == 'pull_request' || "
+                         "(github.event_name == 'push' && github.ref == 'refs/heads/main')) }}")
+        self.assertNotIn("continue-on-error", self.tests)
+        self.assertIn(trivy_ci.TRIVY, self.prepare)
+        self.assertIn("image --input /layout --scanners vuln,license", self.prepare)
+        self.assertIn(".Metadata.ImageID == $id", self.prepare)
+        self.assertIn("length > 0", self.prepare)
 
     def test_release_permissions_and_order(self):
         gate = ("    if: github.repository == 'rocker-code/m2t' && github.event_name == 'push'"
