@@ -16,33 +16,82 @@ The site SHALL follow the approved English design from [#88](https://github.com/
 - **AND** documentation, repository and releases links lead to the corresponding `rocker-code/m2t` resources
 
 ### Requirement: Accessible responsive interaction
-The site SHALL retain the desktop and mobile compositions without clipping or horizontal scrolling, provide visible keyboard focus and respect reduced motion.
+The site SHALL retain the desktop and mobile compositions in all three languages without clipping or horizontal scrolling, provide visible keyboard focus and respect reduced motion. The language selector SHALL identify the current language and preserve the section when switching by keyboard or touch.
 
 #### Scenario: Navigate the walkthrough
 - **WHEN** a visitor uses the keyboard at 1440 × 900 or 390 × 844
-- **THEN** they can follow section links, select Prepare, Run, Iterate and Dispose with matching descriptions and illustrations, and expand and collapse FAQ answers
+- **THEN** they can follow section links, select the localized Prepare, Run, Iterate and Dispose steps with matching descriptions and illustrations, and expand and collapse FAQ answers
 - **AND** mobile navigation opens and closes above stacked content
 - **AND** with reduced motion enabled, scrolling and step changes avoid animation
 
+#### Scenario: Select a language from navigation
+- **WHEN** the visitor uses the desktop selector between navigation links and GitHub or opens the mobile menu
+- **THEN** English, Português (Brasil) and Español are available with the current option visibly and accessibly marked
+- **AND** switching from `#commands` takes the visitor to `#commands` in the selected language
+
 ### Requirement: Copyable agent prompts
-Visitors SHALL be able to choose each task by keyboard and copy only the displayed task or setup prompt, excluding labels, instructions and expected outcomes.
+Visitors SHALL be able to choose each task by keyboard and copy only the displayed localized task or setup prompt, excluding labels, instructions and expected outcomes. Translations SHALL retain the original safety instructions and technical literals. Copy feedback SHALL use the page language.
 
 #### Scenario: Review Git changes
-- **WHEN** a visitor chooses Git workflow and successfully copies the prompt
-- **THEN** the page confirms copying and the clipboard contains exactly the displayed request to inspect `m2t git status`, `diff` and `diff --cached`, suggest files and a commit message, and preserve files and staging
+- **WHEN** a visitor chooses Git workflow and successfully copies the prompt in Brazilian Portuguese
+- **THEN** the page confirms copying in Portuguese and the clipboard contains exactly the displayed request to inspect `m2t git status`, `m2t git diff` and `m2t git diff --cached`, suggest files and a commit message, and preserve files and staging
 - **AND** Features separately describes the Git workflow capabilities
 
 #### Scenario: Clipboard unavailable or denied
 - **WHEN** copying a prompt fails or clipboard access is unavailable
-- **THEN** the page selects only that prompt and explains manual copying without announcing success
+- **THEN** the page selects only that prompt and explains manual copying in the current language without announcing success
+
+#### Scenario: Review translated instructions
+- **WHEN** readers compare setup and the nine tasks across languages
+- **THEN** setup still points to the same README and requests configuration and one existing unit test
+- **AND** the relevant tasks still protect code and staging, require isolated or synthetic data as applicable, keep the API on loopback, forbid reset or removal during status inspection, withhold secrets and raw logs, and require approval before cleanup
 
 ### Requirement: Project site publication
-Only pushes to `main` SHALL publish the dedicated static site and its required assets and licenses to GitHub Pages. The repository SHALL document local preview and publication.
+Only pushes to `main` SHALL publish the dedicated static site and its required assets and licenses to GitHub Pages. The README SHALL document local preview at the server root and publication at `https://m2t.run/`.
 
 #### Scenario: Visit the deployed project
-- **WHEN** a visitor opens `https://rocker-code.github.io/m2t/` after deployment
-- **THEN** CSS, JavaScript, images and fonts load under `/m2t/` and the visitor can reach the configuration example
+- **WHEN** a visitor opens `/`, `/pt-br/` or `/es/` on the official domain after deployment or follows the local preview instructions
+- **THEN** CSS, JavaScript, images, icons and fonts load without a `/m2t/` prefix and the visitor can reach the configuration example via its section link
 
 #### Scenario: Review before merge
 - **WHEN** a pull request or a push outside `main` is processed
 - **THEN** the Pages workflow performs no deployment
+
+### Requirement: Localized walkthrough
+The site SHALL serve the complete English walkthrough at `/`, its Brazilian Portuguese translation at `/pt-br/` and its Spanish translation at `/es/` as static HTML. Each version SHALL preserve the section order, anchors, proper names, commands, paths, external URLs and JSON example.
+
+#### Scenario: Read the site without scripts
+- **WHEN** a reader requests any of the three pages without running JavaScript
+- **THEN** the HTML contains the corresponding navigation, all sections through the footer, FAQ, alternative text and accessible names in that language
+- **AND** the four workflow steps, setup prompt, nine task prompts and expected outcomes are present in that language
+- **AND** the setup guidance, installation status, configuration example and project links match the English walkthrough
+
+#### Scenario: Missing translation
+- **WHEN** a localized text is missing or blank
+- **THEN** the corresponding English text appears in its place without exposing an internal key or empty label
+
+### Requirement: Language selection
+The site SHALL honor direct localized paths. At the root it SHALL prefer a valid saved manual choice, then the first supported browser language in preference order, then English. Only an explicit selector action SHALL change the saved preference.
+
+#### Scenario: Resolve a first visit
+- **WHEN** a visitor opens `/` without a saved choice
+- **THEN** the first supported primary language `pt`, `es` or `en` selects `/pt-br/`, `/es/` or `/` respectively, including regional variants
+- **AND** an unsupported list leaves the visitor at `/` in English and no detection result is saved
+
+#### Scenario: Return to English and follow a shared link
+- **WHEN** a visitor with a Brazilian Portuguese browser selects English and reloads the root
+- **THEN** the page stays in English
+- **AND** opening `/es/#faq` shows the Spanish FAQ and opening `/pt-br/` shows Portuguese, without replacing the saved English choice
+
+#### Scenario: Switch with storage blocked
+- **WHEN** reading or saving preferences fails and the visitor chooses another language, including English on a Portuguese browser
+- **THEN** the requested page opens at the same section without bouncing back or entering a redirect loop
+
+### Requirement: Localized page discovery
+Each page SHALL include its own canonical HTTPS URL, localized title, description and sharing metadata, and reciprocal language alternatives in the initial HTML. The sitemap SHALL list the three canonical pages.
+
+#### Scenario: Inspect discovery information
+- **WHEN** a client reads the three HTML responses and `/sitemap.xml` without executing scripts
+- **THEN** `lang` and each page's canonical match `en` → `https://m2t.run/`, `pt-BR` → `https://m2t.run/pt-br/` and `es` → `https://m2t.run/es/`
+- **AND** each page includes this complete `hreflang` set including itself and `x-default` → `https://m2t.run/`
+- **AND** sharing titles and descriptions match the page language, sharing URLs match the canonical and the sitemap contains exactly those three absolute URLs

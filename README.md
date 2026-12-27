@@ -11,7 +11,7 @@
 
 Keep debugging checkout while your agent runs Magento 2 tests in a separate Docker sandbox. Each Git worktree gets its own test data, so you can both work at the same time.
 
-[Getting started](#getting-started) · [Task prompts](#task-prompts) · [Configuration](#project-configuration) · [Agent walkthrough](https://rocker-code.github.io/m2t/) · [Wiki](https://github.com/rocker-code/m2t/wiki/Home)
+[Getting started](#getting-started) · [Task prompts](#task-prompts) · [Configuration](#project-configuration) · [Agent walkthrough](https://m2t.run/) · [Wiki](https://github.com/rocker-code/m2t/wiki/Home)
 
 `Linux amd64` · `Docker` · `OpenCode` · `Codex` · [MIT](LICENSE)
 
@@ -188,17 +188,16 @@ M2T is [MIT licensed](LICENSE). If a test behaves differently in your project, [
 <details>
 <summary>Preview and publish the project site</summary>
 
-To preview the [agent walkthrough](https://rocker-code.github.io/m2t/) under the same `/m2t/` path, run this from the repository root and open <http://127.0.0.1:8000/m2t/>:
+The [agent walkthrough](https://m2t.run/) is available in English, Brazilian Portuguese and Spanish. Edit the HTML templates and JSON translations in `scripts/site/`. From the repository root, regenerate the pages and sitemap, check them, and serve `site/` locally:
 
 ```sh
-(
-  preview=$(mktemp -d) || exit 1
-  trap 'unlink "$preview/m2t"; rmdir "$preview"' EXIT
-  ln -s "$PWD/site" "$preview/m2t" || exit 1
-  python3 -m http.server 8000 --bind 127.0.0.1 --directory "$preview"
-)
+python3 scripts/site/render.py
+python3 -m unittest discover -s tests/site -p '*_test.py'
+python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 ```
 
-Stop the server with Ctrl+C. With GitHub Actions selected in **Settings → Pages**, the [Pages workflow](.github/workflows/pages.yml) publishes the static files and licenses in `site/` on pushes to `main`. Pull requests and pushes to other branches do not deploy the site.
+Open <http://127.0.0.1:8000/>, <http://127.0.0.1:8000/pt-br/> or <http://127.0.0.1:8000/es/>. The root follows your saved choice or browser preferences. Choose English in the language menu to stay at the root.
+
+Stop the server with Ctrl+C. Commit the generated files with their sources. With GitHub Actions selected in **Settings → Pages**, the [Pages workflow](.github/workflows/pages.yml) publishes the static files and licenses in `site/` on pushes to `main`. Pull requests and pushes to other branches do not deploy the site.
 
 </details>
