@@ -39,6 +39,19 @@ class ReportTest(TestCase):
             self.assertEqual(ci.parse_report(raw, "checkout"), [])
         self.assertEqual(ci.parse_report(json.dumps(IMAGE), "runner", "sha256:abc"), [])
 
+    def test_misconfiguration_summary_matches_each_result(self):
+        clean = {"Target": "a", "MisconfSummary": {"Failures": 0, "Successes": 1}}
+        failed = {"Target": "b", "MisconfSummary": {"Failures": 1}, "Misconfigurations": [CONFIG]}
+        self.assertEqual(ci.parse_report(report(clean), "checkout"), [])
+        finding, = ci.parse_report(report(clean, failed), "checkout")
+        self.assertEqual(finding.scope.identifier, CONFIG["ID"])
+        for summary in (None, [], {}, {"Failures": True}, {"Failures": 1.0}, {"Failures": 0}):
+            with self.subTest(summary=summary), self.assertRaises(ValueError):
+                ci.parse_report(report(dict(failed, MisconfSummary=summary)), "checkout")
+        with self.assertRaises(ValueError):
+            ci.parse_report(report(dict(clean, MisconfSummary={"Failures": 1}),
+                                   dict(failed, MisconfSummary={"Failures": 0})), "checkout")
+
     def test_invalid_or_wrong_target(self):
         for raw in ("", "null", "[]", '{"Results":[],"Results":[],' + json.dumps(FS)[1:],
                     json.dumps(dict(FS, SchemaVersion=1)), json.dumps(dict(FS, ArtifactName="wrong")),
@@ -221,6 +234,8 @@ class CollectionTest(TestCase):
             self.scans.append((self.target, args))
             digest = "sha256:" + hashlib.sha256(self.target.encode()).hexdigest()
             raw = json.dumps(FS if self.target == "checkout" else dict(IMAGE, Metadata={"ImageID": digest})).encode()
+            if self.target == "checkout" and self.failure == "incomplete":
+                raw = report({"Target": "Dockerfile", "MisconfSummary": {"Failures": 1}}).encode()
             if self.target == "runner":
                 if self.failure == "scanner":
                     raise subprocess.CalledProcessError(1, args, output=raw, stderr=b"private")
@@ -265,6 +280,13 @@ class CollectionTest(TestCase):
                 self.assertEqual(args[args.index("--input") + 1], "/image.tar")
                 self.assertEqual(scanners, "vuln,secret,license")
         self.assertEqual(len(caches), 1)
+
+    def test_missing_misconfigurations_are_an_operational_error(self):
+        self.collect(1, "incomplete")
+        summary = self.summary.read_text()
+        self.assertIn("checkout | - | - | - | - | Operational error", summary)
+        for target in ("runner", "search"):
+            self.assertIn(f"{target} | 0 | 0 | 0 | 0 | Pass", summary)
 
     def test_target_errors_do_not_stop_collection(self):
         for failure in ("missing", "scanner", "empty", "invalid", "wrong"):

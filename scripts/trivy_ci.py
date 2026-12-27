@@ -155,6 +155,12 @@ def parse_report(raw, target, image_id=None):
                 fixed = item.get("FixedVersion", "")
                 require(all(isinstance(value, str) for value in (package, path, fixed)))
                 findings.append(Finding(Scope(target, category, identifier, package, path), fixed))
+        if "MisconfSummary" in result:
+            summary = result["MisconfSummary"]
+            require(isinstance(summary, dict))
+            failures = summary.get("Failures")
+            # Without --include-non-failures, Trivy lists only failed checks.
+            require(type(failures) is int and failures == len(result.get("Misconfigurations", [])))
     return findings
 
 
