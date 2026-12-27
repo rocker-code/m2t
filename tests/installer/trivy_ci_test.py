@@ -139,7 +139,7 @@ class SummaryTest(TestCase):
         self.policy = self.root / ".trivyignore.yaml"
         self.policy.write_text("{}")
         self.outcomes = {target: [] for target in ci.TARGETS}
-        env = mock.patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary))
+        env = mock.patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary), GITHUB_ACTIONS="false")
         env.start()
         self.addCleanup(env.stop)
 
@@ -191,6 +191,29 @@ class SummaryTest(TestCase):
         self.summary.mkdir()
         with redirect_stderr(io.StringIO()):
             self.assertEqual(ci.decide(self.outcomes, self.root), 1)
+
+    @mock.patch.dict(os.environ, GITHUB_ACTIONS="true")
+    def test_actions_log_contains_only_totals_and_status(self):
+        self.outcomes["checkout"] = ci.parse_report(report({
+            "Target": "private-path", "Secrets": [dict(SECRET, Match="private-match")],
+            "Vulnerabilities": [dict(VULN, FixedVersion="1.2.3")], "Licenses": [LICENSE]}), "checkout")
+        self.outcomes["runner"] = None
+        expected = [
+            "Target | Unresolved vulnerabilities | Secrets | Misconfigurations | License warnings | Status",
+            "--- | ---: | ---: | ---: | ---: | ---",
+            "checkout | 1 | 1 | 0 | 1 | Blocked",
+            "runner | - | - | - | - | Operational error: check image, scanner and report",
+            "search | 0 | 0 | 0 | 0 | Pass",
+        ]
+        invalid = ["", "**Invalid, expired or unavailable policy. No exceptions applied.**"]
+        for policy, suffix in (("{}", []), ("private-invalid-policy", invalid)):
+            self.summary.unlink(missing_ok=True)
+            self.policy.write_text(policy)
+            stream = io.StringIO()
+            with redirect_stdout(stream), redirect_stderr(stream):
+                self.assertEqual(ci.decide(self.outcomes, self.root), 1)
+            self.assertEqual(stream.getvalue().splitlines(), expected + suffix)
+            self.assertIn("github-pat", self.summary.read_text())
 
     def test_missing_outcome_does_not_hide_other_targets(self):
         del self.outcomes["runner"]
@@ -249,7 +272,7 @@ class CollectionTest(TestCase):
         self.failure = failure
         self.summary.unlink(missing_ok=True)
         stream = io.StringIO()
-        with mock.patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary)), \
+        with mock.patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.summary), GITHUB_ACTIONS="false"), \
                 mock.patch.object(subprocess, "run", side_effect=self.docker), \
                 redirect_stdout(stream), redirect_stderr(stream):
             self.assertEqual(ci.main(self.root), expected)

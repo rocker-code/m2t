@@ -179,17 +179,16 @@ def example(finding):
     return result
 
 
-def summarize(outcomes, rules):
+def summarize(outcomes, rules, *, log_totals=False):
     failed = rules is None
-    lines = ["## Trivy candidate scans", "",
-             "Target | Unresolved vulnerabilities | Secrets | Misconfigurations | License warnings | Status",
+    table = ["Target | Unresolved vulnerabilities | Secrets | Misconfigurations | License warnings | Status",
              "--- | ---: | ---: | ---: | ---: | ---"]
     examples = []
     applied = {}
     for target in TARGETS:
         findings = outcomes.get(target)
         if findings is None:
-            lines.append(f"{target} | - | - | - | - | Operational error: check image, scanner and report")
+            table.append(f"{target} | - | - | - | - | Operational error: check image, scanner and report")
             failed = True
             continue
         counts = Counter()
@@ -208,13 +207,17 @@ def summarize(outcomes, rules):
                 samples[scope.category].append(example(finding))
         failed |= blocked
         totals = " | ".join(str(counts[key]) for key in IDENTIFIERS)
-        lines.append(f"{target} | {totals} | {'Blocked' if blocked else 'Pass'}")
+        table.append(f"{target} | {totals} | {'Blocked' if blocked else 'Pass'}")
         for category, items in samples.items():
             if items:
                 examples.append(f"- {target} / {category}: {', '.join(items)}")
 
     if rules is None:
-        lines.extend(["", "**Invalid, expired or unavailable policy. No exceptions applied.**"])
+        table.extend(["", "**Invalid, expired or unavailable policy. No exceptions applied.**"])
+    if log_totals:
+        print("\n".join(table))
+
+    lines = ["## Trivy candidate scans", "", *table]
     if examples:
         lines.extend(["", "### Unresolved findings and license warnings (examples)", *examples, "",
                       "Update affected packages, rotate exposed credentials and correct infrastructure settings. "
@@ -245,7 +248,7 @@ def decide(outcomes, root):
         rules = parse_policy(policy.read_text(), datetime.now(timezone.utc))
     except (OSError, ValueError, yaml.YAMLError, RecursionError):
         rules = None
-    summary, status = summarize(outcomes, rules)
+    summary, status = summarize(outcomes, rules, log_totals=os.environ.get("GITHUB_ACTIONS") == "true")
     try:
         with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
             output.write(summary)
