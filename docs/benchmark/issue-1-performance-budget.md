@@ -11,7 +11,7 @@ the tested application's pipeline, runtime, cleanup or isolation.
   `dev/tests/integration/testsuite/M2tBenchmark/EnvironmentTest.php`.
 - Scenario SHA-256: `e58c79135007f91507693564b17d94b14b7a176d81111d09f6aa74295d78c0db`.
 - Fixture/default: `ef8cdede65028640094c534202baf8d237681074`; OPcache CLI **1**.
-- Configured runner: `blacksmith-4vcpu-ubuntu-2404`, descriptive, not a CPU gate.
+- Configured runner: `ubuntu-24.04`, descriptive, not a CPU gate.
 - Metric: **`repeat.phpunit.seconds`**, the `phpunit` row of `repeat.tsv`.
   Both first and repeat commands must succeed with complete valid reports.
   The first execution is diagnostic, not another budget. Image/vendor/services
@@ -28,7 +28,8 @@ Measured bootstrap OPcache is checked as well.
 
 ## Reference and transparent margin
 
-Existing runs (all attempt 1):
+These historical runs used Blacksmith (all attempt 1). The 30-second limit
+remains in force on GitHub-hosted runners pending new measurements.
 
 | Run | Repeat PHPUnit seconds |
 |---|---:|

@@ -2,6 +2,32 @@
 # Real PHP inventory/receipts/generated-file validation; explicit fake Magento,
 # SQL and search boundaries. This is not real Magento positive-test evidence.
 
+@test "GraphQL accepts applied patches only when setup_module was read and is empty" {
+  dbsql() {
+    case "${*: -1}" in
+      'SELECT COUNT(*) FROM setup_module') printf '%s\n' "$mock_modules"; return "$module_status" ;;
+      'SELECT COUNT(patch_name) FROM patch_list') printf '%s\n' "$mock_patches"; return "$patch_status" ;;
+      *) return 1 ;;
+    esac
+  }
+  local mock_modules=222 mock_patches=0 module_status=0 patch_status=1
+  m2t_graphql_setup_present
+  mock_modules=0 mock_patches=190 patch_status=0
+  m2t_graphql_setup_present
+  mock_patches=0
+  run m2t_graphql_setup_present
+  [ "$status" -eq 1 ]
+  mock_patches=190 patch_status=1
+  run m2t_graphql_setup_present
+  [ "$status" -eq 1 ]
+  module_status=1 patch_status=0
+  run m2t_graphql_setup_present
+  [ "$status" -eq 1 ]
+  module_status=0 mock_modules=''
+  run m2t_graphql_setup_present
+  [ "$status" -eq 1 ]
+}
+
 setup() {
   source /m2t/bin/m2t-lib.sh
   source /m2t/bin/m2t-phase-lib.sh

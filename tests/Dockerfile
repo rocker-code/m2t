@@ -1,7 +1,7 @@
 # Test image: the runner image plus bats-core. Runner tests run here natively; host CLI tests
 # run here too, against a stubbed `docker`, with the same GNU coreutils/util-linux as Linux hosts.
 ARG RUNNER_IMAGE=m2t-runner:dev
-FROM bats/bats:1.11.1 AS bats
+FROM bats/bats:1.14.0 AS bats
 FROM ${RUNNER_IMAGE}
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends python3 \
