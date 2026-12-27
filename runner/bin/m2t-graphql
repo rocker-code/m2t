@@ -54,10 +54,9 @@ flush() {
     || { m2t_error 'Valkey flush failed'; return "$M2T_EX_SERVICE"; }
   magento cache:flush || { m2t_error 'Magento cache flush failed'; return "$M2T_EX_SERVICE"; }
 }
-tables() { sql -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$db'"; }
+tables() { dbsql -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$db'"; }
 installed() {
-  [[ $(tables) -gt 100 ]] &&
-    [[ $(dbsql -N -B -e 'SELECT COUNT(*) FROM setup_module' 2>/dev/null) -gt 0 ]]
+  [[ $(tables) -gt 100 ]] && m2t_graphql_setup_present
 }
 clean_state() {
   # READY is only a promise about the last check. Verify the live database and
