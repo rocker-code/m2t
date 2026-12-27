@@ -1,6 +1,6 @@
 # m2t runner: PHP 8.4 CLI with Magento extensions, Composer 2, the MariaDB
 # client and rsync for the per-run worktree snapshot.
-FROM php:8.4-cli-bookworm
+FROM php:8.6-cli-bookworm
 
 COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
