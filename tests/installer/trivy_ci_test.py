@@ -39,6 +39,19 @@ class ReportTest(TestCase):
             self.assertEqual(ci.parse_report(raw, "checkout"), [])
         self.assertEqual(ci.parse_report(json.dumps(IMAGE), "runner", "sha256:abc"), [])
 
+    def test_repository_requires_the_mounted_checkout_and_its_commit(self):
+        head = "a" * 40
+        repo = dict(FS, ArtifactType="repository", Metadata={"Commit": head})
+        raw = report({"Target": "Dockerfile", "Misconfigurations": [CONFIG]}, base=repo)
+        finding, = ci.parse_report(raw, "checkout", checkout_commit=head)
+        self.assertEqual(finding.scope.identifier, CONFIG["ID"])
+        with self.assertRaises(ValueError):
+            ci.parse_report(raw, "checkout")
+        for wrong in (FS, dict(repo, ArtifactName="/other"), dict(repo, Metadata={}),
+                      dict(repo, Metadata={"Commit": "b" * 40})):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                ci.parse_report(json.dumps(wrong), "checkout", checkout_commit=head)
+
     def test_misconfiguration_summary_matches_each_result(self):
         clean = {"Target": "a", "MisconfSummary": {"Failures": 0, "Successes": 1}}
         failed = {"Target": "b", "MisconfSummary": {"Failures": 1}, "Misconfigurations": [CONFIG]}
@@ -197,12 +210,12 @@ class SummaryTest(TestCase):
         self.outcomes["checkout"] = ci.parse_report(report({
             "Target": "private-path", "Secrets": [dict(SECRET, Match="private-match")],
             "Vulnerabilities": [dict(VULN, FixedVersion="1.2.3")], "Licenses": [LICENSE]}), "checkout")
-        self.outcomes["runner"] = None
+        self.outcomes["runner"] = ci.ScanError.SCANNER
         expected = [
             "Target | Unresolved vulnerabilities | Secrets | Misconfigurations | License warnings | Status",
             "--- | ---: | ---: | ---: | ---: | ---",
             "checkout | 1 | 1 | 0 | 1 | Blocked",
-            "runner | - | - | - | - | Operational error: check image, scanner and report",
+            "runner | - | - | - | - | Operational error: scanner failed",
             "search | 0 | 0 | 0 | 0 | Pass",
         ]
         invalid = ["", "**Invalid, expired or unavailable policy. No exceptions applied.**"]
@@ -304,19 +317,33 @@ class CollectionTest(TestCase):
                 self.assertEqual(scanners, "vuln,secret,license")
         self.assertEqual(len(caches), 1)
 
+    def test_checkout_uses_local_head_for_a_git_directory(self):
+        (self.root / ".git").mkdir()
+        head = "a" * 40
+        raw = json.dumps(dict(FS, ArtifactType="repository", Metadata={"Commit": head}))
+        with mock.patch.object(ci, "docker", return_value=raw), \
+                mock.patch.object(subprocess, "check_output", return_value=head.encode()) as git:
+            self.assertEqual(ci.scan("checkout", self.root, self.root / "cache"), [])
+            git.assert_called_once_with(["git", "rev-parse", "--verify", "HEAD"],
+                                        cwd=self.root, stderr=subprocess.DEVNULL)
+            git.return_value = b"b" * 40
+            self.assertIs(ci.scan("checkout", self.root, self.root / "cache"), ci.ScanError.REPORT)
+
     def test_missing_misconfigurations_are_an_operational_error(self):
         self.collect(1, "incomplete")
         summary = self.summary.read_text()
-        self.assertIn("checkout | - | - | - | - | Operational error", summary)
+        self.assertIn("checkout | - | - | - | - | Operational error: invalid report", summary)
         for target in ("runner", "search"):
             self.assertIn(f"{target} | 0 | 0 | 0 | 0 | Pass", summary)
 
     def test_target_errors_do_not_stop_collection(self):
-        for failure in ("missing", "scanner", "empty", "invalid", "wrong"):
+        for failure, reason in (("missing", "target preparation failed"), ("scanner", "scanner failed"),
+                                ("empty", "invalid report"), ("invalid", "invalid report"),
+                                ("wrong", "invalid report")):
             with self.subTest(failure=failure):
                 self.collect(1, failure)
                 summary = self.summary.read_text()
-                self.assertIn("runner | - | - | - | - | Operational error", summary)
+                self.assertIn(f"runner | - | - | - | - | Operational error: {reason}", summary)
                 self.assertIn("search | 0 | 0 | 0 | 0 | Pass", summary)
 
     def test_inline_suppression_fails_policy(self):

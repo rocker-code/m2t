@@ -2,6 +2,7 @@
 
 from collections import Counter
 from datetime import date, datetime, timezone
+from enum import Enum
 import hashlib
 import json
 import os
@@ -24,6 +25,12 @@ IDENTIFIERS = {
     "Misconfigurations": "ID",
     "Licenses": "Name",
 }
+
+
+class ScanError(Enum):
+    PREPARATION = "target preparation failed"
+    SCANNER = "scanner failed"
+    REPORT = "invalid report"
 
 
 class Scope(NamedTuple):
@@ -125,13 +132,18 @@ def records(obj, key):
         yield item
 
 
-def parse_report(raw, target, image_id=None):
+def parse_report(raw, target, image_id=None, *, checkout_commit=None):
     report = json.loads(raw, object_pairs_hook=unique, parse_constant=lambda _: require(False))
     require(isinstance(report, dict) and report.get("SchemaVersion") == 2)
+    metadata = report.get("Metadata")
     if target == "checkout":
-        require(report.get("ArtifactType") == "filesystem" and report.get("ArtifactName") == "/checkout")
+        require(report.get("ArtifactName") == "/checkout")
+        if checkout_commit is None:
+            require(report.get("ArtifactType") == "filesystem")
+        else:
+            require(report.get("ArtifactType") == "repository" and isinstance(metadata, dict))
+            require(metadata.get("Commit") == checkout_commit)
     else:
-        metadata = report.get("Metadata")
         require(report.get("ArtifactType") == "container_image" and isinstance(metadata, dict))
         require(image_id and metadata.get("ImageID") == image_id)
 
@@ -187,8 +199,9 @@ def summarize(outcomes, rules, *, log_totals=False):
     applied = {}
     for target in TARGETS:
         findings = outcomes.get(target)
-        if findings is None:
-            table.append(f"{target} | - | - | - | - | Operational error: check image, scanner and report")
+        if findings is None or isinstance(findings, ScanError):
+            reason = findings.value if findings is not None else "missing outcome"
+            table.append(f"{target} | - | - | - | - | Operational error: {reason}")
             failed = True
             continue
         counts = Counter()
@@ -277,6 +290,7 @@ def export_image(tag, archive):
 def scan(target, root, cache):
     with TemporaryDirectory(dir=cache.parent) as work:
         tag = TARGETS[target]
+        checkout_commit = None
         if tag:
             source = Path(work) / "image.tar"
             image_id = export_image(tag, source)
@@ -284,13 +298,25 @@ def scan(target, root, cache):
             command = ["image", "--input", mount, "--scanners", "vuln,secret,license"]
         else:
             source, mount, image_id = root, "/checkout", None
+            # Trivy fs detects Git repositories. A linked worktree's gitdir is outside the mount.
+            if (root / ".git").is_dir():
+                checkout_commit = subprocess.check_output(
+                    ["git", "rev-parse", "--verify", "HEAD"], cwd=root, stderr=subprocess.DEVNULL,
+                ).decode().strip()
+                require(re.fullmatch(r"[0-9a-f]{40}", checkout_commit))
             command = ["fs", "--scanners", "vuln,secret,misconfig,license", "--include-dev-deps", mount]
-        raw = docker("run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
-                     "--mount", f"type=bind,src={source},dst={mount},readonly",
-                     "--mount", f"type=bind,src={cache},dst=/cache",
-                     TRIVY, "--cache-dir", "/cache", *command, "--disable-telemetry",
-                     "--license-full", "--ignorefile", "/dev/null", "--format", "json", "--exit-code", "0")
-        return parse_report(raw, target, image_id)
+        try:
+            raw = docker("run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
+                         "--mount", f"type=bind,src={source},dst={mount},readonly",
+                         "--mount", f"type=bind,src={cache},dst=/cache",
+                         TRIVY, "--cache-dir", "/cache", *command, "--disable-telemetry",
+                         "--license-full", "--ignorefile", "/dev/null", "--format", "json", "--exit-code", "0")
+        except (OSError, subprocess.CalledProcessError):
+            return ScanError.SCANNER
+        try:
+            return parse_report(raw, target, image_id, checkout_commit=checkout_commit)
+        except (ValueError, TypeError, RecursionError):
+            return ScanError.REPORT
 
 
 def main(root):
@@ -304,7 +330,7 @@ def main(root):
             except (OSError, subprocess.CalledProcessError, tarfile.TarError, KeyError,
                     ValueError, TypeError, RecursionError):
                 # Never forward Docker diagnostics, parser messages or partial reports.
-                outcomes[target] = None
+                outcomes[target] = ScanError.PREPARATION
     return decide(outcomes, root)
 
 
