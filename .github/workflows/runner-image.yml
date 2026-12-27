@@ -18,7 +18,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: ShellCheck
         run: |
@@ -65,6 +65,7 @@ jobs:
   prepare:
     needs: test
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: blacksmith-4vcpu-ubuntu-2404
     permissions:
       contents: read
@@ -80,7 +81,7 @@ jobs:
       artifact: ${{ steps.candidate.outputs.artifact-id }}
       images: ${{ steps.images.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Existing write-once search recipes can come from an earlier release.
           fetch-depth: 0
@@ -141,6 +142,7 @@ jobs:
   publish:
     needs: prepare
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: blacksmith-4vcpu-ubuntu-2404
     concurrency:
       group: m2t-immutable-image-publication
@@ -172,7 +174,7 @@ jobs:
             echo 'Review the encrypted candidate and approve its exact composition before retrying publish.' >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -200,6 +202,7 @@ jobs:
   prove-consumer:
     needs: publish
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -214,7 +217,7 @@ jobs:
     outputs:
       receipt: ${{ steps.consumer.outputs.receipt }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -229,7 +232,7 @@ jobs:
       - name: Require an authorized initialized fixture
         run: |
           [[ "$M2T_FIXTURE_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$M2T_FIXTURE_REVISION" =~ ^[a-f0-9]{40}$ ]]
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ env.M2T_FIXTURE_REPOSITORY }}
           ref: ${{ env.M2T_FIXTURE_REVISION }}
@@ -255,6 +258,7 @@ jobs:
   promote:
     needs: [publish, prove-consumer]
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: blacksmith-4vcpu-ubuntu-2404
     concurrency:
       group: m2t-runner-alias-promotion
@@ -271,7 +275,7 @@ jobs:
       SCAN_RESULT: ${{ needs.publish.outputs.scan }}
       COMPOSITION_REVIEW: ${{ vars.M2T_COMPOSITION_REVIEW }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
