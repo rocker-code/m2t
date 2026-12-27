@@ -1,163 +1,194 @@
-# m2t — testes Magento 2 por worktree
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/logo.svg">
+    <img src="site/hero.png" width="170" alt="M2T">
+  </picture>
+</p>
 
-Execute testes de integração, unitários e GraphQL em Docker, com banco e sandbox
-isolados por worktree. O Magento pode estar em `src/`, na raiz ou em um subdiretório; PHP e Composer no host são
-dispensáveis. Ferramentas PHP genéricas também funcionam com outros layouts.
+# M2T
 
-[Veja o fluxo de testes e os prompts para agentes de IA](https://rocker-code.github.io/m2t/)
-(em inglês).
+**Give your AI agent its own Magento environment.**
 
-## Instalar e atualizar
+Keep debugging checkout while your agent runs Magento 2 tests in a separate Docker sandbox. Each Git worktree gets its own test data, so you can both work at the same time.
 
-**Canal público pendente de validação.** Os comandos abaixo descrevem o canal
-planejado. A prova anônima real de instalação e atualização ainda está pendente.
+[Getting started](#getting-started) · [Task prompts](#task-prompts) · [Configuration](#project-configuration) · [Agent walkthrough](https://rocker-code.github.io/m2t/) · [Wiki](https://github.com/rocker-code/m2t/wiki/Home)
 
-Use Linux com Docker Engine Linux amd64, permissão para o daemon, plugin
-Compose v2, Bash, Python 3, Git, curl, `flock` e coreutils (`mktemp`, `tail`,
-`readlink`, `realpath`, `sha256sum`, `timeout`). A distribuição dispensa
-GitHub CLI, tokens, login no registro e credenciais Composer.
+`Linux amd64` · `Docker` · `OpenCode` · `Codex` · [MIT](LICENSE)
 
-Instalar a CLI e a skill para OpenCode e Codex:
+## The problem
+
+Checkout accepts a postcode made entirely of spaces. You have the customer's cart open in your browser. To reproduce the bug, your agent needs to change a shipping address and rerun the test. If you share a database, the agent could change the very cart you're inspecting.
+
+## Built for AI agents
+
+Give your agent a worktree and a task:
+
+> Find out why checkout accepts a blank postcode. Add a regression test, show that it fails, then fix the validation and rerun the test. Tell me what changed and what you couldn't verify.
+
+The agent chooses the tests. M2T prepares the environment and returns a short result. If a test fails, the agent can inspect the private log and report what went wrong.
+
+## Isolation
+
+![A developer's store and two agent sandboxes, each connected to a separate database](site/isolation.png)
+
+| You · Local store | Agent A · Worktree A | Agent B · Worktree B |
+| --- | --- | --- |
+| Inspect the customer's cart | Test postcode validation | Test a new shipping rate |
+
+Each integration sandbox has its own database and generated files. M2T can reuse compatible Composer dependencies across runs.
+
+## How it works
+
+1. **Prepare.** The agent locates Magento and checks which suites have the files they need.
+2. **Run.** It runs the shipping address test in its worktree and confirms that a blank postcode slips through.
+3. **Iterate.** It fixes the validator and reruns the test with both blank and valid postcodes.
+4. **Dispose.** It reports the results and, with your approval, removes its integration instance. Compatible dependencies remain available.
+
+## Features
+
+| Task | What M2T provides |
+| --- | --- |
+| Run Magento tests | Existing PHPUnit suites for [unit and integration](https://github.com/rocker-code/m2t/wiki/Uso-diario) and [GraphQL](docs/wiki/GraphQL.md) |
+| Test an external client | A local [E2E backend](docs/wiki/E2E.md) with a verified API endpoint |
+| Check PHP and Composer | [Containerized tools and hooks](docs/wiki/Ferramentas-PHP-e-hooks.md), including `m2t exec -- php -v` |
+| Investigate failures | Private logs, JSON status, [run history](docs/wiki/Historico-de-execucoes.md) and [sandbox SQL](docs/wiki/SQL-no-sandbox.md) |
+| Review changes | [Git commands](docs/git/README.md) in the selected worktree, with project hooks |
+
+By default, `m2t exec` runs project tools on a disposable copy without Git metadata. `--write` lets a tool read and edit your checkout, including local secrets. `--git` grants read-only access to Git metadata unless you also pass `--write`. Combine them only if you authorize changes to both files and Git state.
+
+## Task prompts
+
+**Check a change**
+
+> Use M2T to run the unit tests affected by my changes in this worktree. Report the test count, failures and anything you couldn't run. Leave the code unchanged.
+
+**Investigate a failure**
+
+> Review the last five M2T integration runs. Find the latest failure and explain whether it happened during setup or in a test. Summarize the evidence without pasting raw logs.
+
+**Check GraphQL**
+
+> Check whether this worktree has the synthetic data needed for GraphQL. If it does, test the cart operations I changed. Otherwise, tell me what's missing.
+
+## Getting started
+
+Open your Magento worktree in OpenCode or Codex. You can give your agent this prompt:
+
+> Check whether M2T is installed. Follow this README to set it up, configure this project and run one existing unit test. Ask before installing anything or creating project files. Report the test result or tell me exactly which step needs my help.
+
+### Install or update
+
+You'll need Linux amd64, access to Docker Engine with Compose v2, Bash, Python 3, Git, curl, `flock` and coreutils. [Check all requirements](docs/installation-global.md).
+
+Check `command -v m2t` and `$HOME/.local/bin/m2t` first. If M2T is already installed, skip to [your first unit test](#run-your-first-unit-test) unless you explicitly want to update.
+
+> **Public installer pending validation.** Anonymous installation and update have yet to be verified. If the download fails, stop and check the [recovery guide](docs/installation-global.md#falhas-migração-e-recuperação).
+
+**Install**
 
 ```sh
-(
-  umask 077
-  d=$(mktemp -d) || exit 1
-  trap 'rm -rf "$d"' EXIT
-  trap 'exit 1' HUP INT TERM
-  code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/install.sh) || {
-    status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
-  }
-  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-install-complete' ] || {
-    echo 'm2t: incomplete script; retry later' >&2; exit 1
-  }
-  sh "$d/script"
-)
+(umask 077; d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT; trap 'exit 1' HUP INT TERM; code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/install.sh) || { status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"; }; [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-install-complete' ] || { echo 'm2t: incomplete script; retry later' >&2; exit 1; }; sh "$d/script")
 ```
 
-Atualizar explicitamente pelo script externo:
+**Update**
 
 ```sh
-(
-  umask 077
-  d=$(mktemp -d) || exit 1
-  trap 'rm -rf "$d"' EXIT
-  trap 'exit 1' HUP INT TERM
-  code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/update.sh) || {
-    status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
-  }
-  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-update-complete' ] || {
-    echo 'm2t: incomplete script; retry later' >&2; exit 1
-  }
-  sh "$d/script"
-)
+(umask 077; d=$(mktemp -d) || exit 1; trap 'rm -rf "$d"' EXIT; trap 'exit 1' HUP INT TERM; code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/update.sh) || { status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"; }; [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-update-complete' ] || { echo 'm2t: incomplete script; retry later' >&2; exit 1; }; sh "$d/script")
 ```
 
-Por padrão, os dois comandos selecionam a release estável aprovada mais recente
-no GitHub. Para fixar uma versão, troque a última linha `sh "$d/script"` por
-`sh "$d/script" --version 1.2.0` ou `sh "$d/script" --version 1.3.0-rc.1`.
-Pré-releases exigem versão explícita. Releases antigas sem pacote são incompatíveis.
+Both select the latest approved stable release. Updates are manual. See the [installation guide](docs/installation-global.md) for version pinning and prereleases such as `--version 1.3.0-rc.1`.
 
-O instalador verifica o pacote, o runner e o OpenSearch por digest antes de
-ativar a versão. Se falhar, confira rede e disponibilidade da release e repita
-o comando. Se necessário, use `export PATH="$HOME/.local/bin:$PATH"`, execute
-`m2t --help` e abra uma nova sessão do agente. Não há atualização automática.
+After installation, check `m2t --help`. If needed, add `$HOME/.local/bin` to `PATH` and start a fresh agent session to load the [M2T skill](skills/m2t-integration-tests/SKILL.md).
 
-[Guia de instalação e recuperação](docs/installation-global.md).
+### Run your first unit test
 
-## Inicializar o projeto
-
-Para `unit`, `test` e `graphql`, use um projeto inicializado. Se receber
-`project_not_initialized` (78), só execute `m2t init --json` com autorização
-para criar arquivos no checkout. O comando dispensa Docker e credenciais.
-Exemplos alternativos para um projeto novo:
+1. In the target worktree, follow [Project configuration](#project-configuration) if the project is new or reports `project_not_initialized`. Resolve any inputs listed in `capabilities.unit.missing` before running the test.
+2. Configure `$HOME/.composer/auth.json` locally for commands that need Composer dependencies, even on cache hits. Keep credentials out of the repository and chat.
+3. Pick an existing unit test. Replace the example path below with its path relative to `magento_root`.
 
 ```sh
-m2t --worktree /caminho/da/worktree init --json
-m2t --worktree /caminho/da/worktree init --magento-root backend/magento --integration-config custom.xml --json
+m2t unit app/code/Vendor/Module/Test/Unit/Model/PostcodeValidatorTest.php
 ```
 
-Em caso de `ambiguous_magento_root`, confirme a aplicação com o responsável.
-Na primeira inicialização, `--unit-config`, `--integration-config` e
-`--graphql-config` gravam diretamente o nome do XML revisado de cada suíte.
-Por padrão, o m2t lê `phpunit.xml.dist` (unit e integração) e
-`phpunit_graphql.xml.dist` (GraphQL). Consulte [Configuração](docs/wiki/Configuracao.md).
+Report which test ran, the result and the test count. The first run can take longer while M2T prepares dependencies. If preparation fails, use the reported stage and private log to [diagnose the problem](docs/wiki/Solucao-de-problemas.md).
 
-Confira `exit_code`, `result` e `capabilities` no JSON. `configured` indica
-presença dos arquivos; confira `missing` antes de executar a suíte. Em caso de
-falha, veja `error_code`, `guidance`, `created` e `preserved` antes de repetir.
-O comando preserva edições. Restaure do Git um modelo perdido após inicialização.
+<details>
+<summary>Try integration and GraphQL tests</summary>
 
-Só dois arquivos são criados: `.m2t/config.json` e `.m2t/templates/env.php.template`.
-Revise ambos e versione com autorização para outras worktrees e CI. O modelo contém
-uma chave pública de teste fixa. Use apenas dados sintéticos compatíveis; o
-comando nunca cria `db/dump.sql`. Nunca importe credenciais de desenvolvimento.
-As próximas execuções leem as fontes de `dev/tests` da worktree, sem criar cópias ali.
-Sem o dump, ainda é possível rodar unit e integração. O `init` não executa testes.
-
-## Primeiro teste
-
-Configure `$HOME/.composer/auth.json` como JSON legível e Python 3 no host antes
-de operações dependentes de vendor, mesmo com cache pronto. Não adicione
-credenciais ao projeto nem exporte overrides:
+Choose paths that exist in your project and check the selected suite's `missing` list first. For [GraphQL](docs/wiki/GraphQL.md), track the selected XML, installation configuration, reviewed template and a compatible synthetic SQL dump. `init` never creates the dump. Without it, unit and integration tests can still run.
 
 ```sh
-cd /caminho/da/worktree
-m2t test app/code/Vendor/Module/Test/Integration --filter NomeDoTeste
-```
-
-Os caminhos de teste são relativos a `magento_root`. A primeira execução prepara a
-imagem, vendor e serviços; aguarde a preparação. A limpeza/reinstalação segue a
-configuração da suíte do projeto, preservando o resultado nativo do PHPUnit.
-O terminal retorna um resumo; estágios, progresso e diagnósticos ficam no log
-privado da execução. Consulte o ID com `m2t runs show <id> --json`.
-
-```sh
-m2t unit app/code/Vendor/Module/Test/Unit
-m2t exec -- php -v
-m2t --worktree /caminho/da/worktree reset --scope vendor
-m2t runs --limit 5
-m2t status
-m2t down
-```
-
-Para GraphQL, remova `--adapter` e a variável `M2T_GRAPHQL_ADAPTER`. Versione a
-configuração, o XML e a instalação selecionados, o dump sintético e o template com a chave de teste
-compatível. `capabilities.graphql.configured` indica presença dos arquivos.
-Confirme o resultado da execução e a contagem de testes. O adaptador de E2E continua independente.
-
-```sh
+m2t test app/code/Vendor/Module/Test/Integration --filter Postcode
 m2t graphql app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
-m2t down --scope graphql --dry-run
 ```
 
-`down` remove a instância de integração da worktree atual e conserva o cache compartilhado de
-vendor. `exec --write` e `--git` concedem acessos explícitos: leia os limites
-antes de executar ferramentas que alteram arquivos ou Git.
+For either suite, inspect a recorded run with `m2t runs show <id> --json`.
 
-Dependências v2 têm semântica de **ambiente instalado**, não de clean install
-equivalente a cada comando. Exec/unit/test/GraphQL reutilizam a mesma revisão
-compatível, inclusive com plugins Magento. Inputs reconhecidos e pacotes `path`
-invalidam a revisão; mudanças customizadas opacas exigem o reset explícito de
-vendor. Ele não remove bancos nem executa upgrade só para uma ferramenta.
+For an external client, use [E2E](docs/wiki/E2E.md) with its own adapter and loopback URL. PHPUnit GraphQL tests run separately and take no adapter.
 
-## Documentação
+</details>
 
-- [Wiki e requisitos](https://github.com/rocker-code/m2t/wiki/Home)
-- [Uso diário e lotes](https://github.com/rocker-code/m2t/wiki/Uso-diario)
-- [Ferramentas PHP e hooks](https://github.com/rocker-code/m2t/wiki/Ferramentas-PHP-e-hooks)
-- [SQL no sandbox existente](https://github.com/rocker-code/m2t/wiki/SQL-no-sandbox)
-- [GraphQL e suas limitações](https://github.com/rocker-code/m2t/wiki/GraphQL)
-- [E2E: API Magento em loopback para um cliente independente](https://github.com/rocker-code/m2t/wiki/E2E) — o agente escolhe adaptador, cenário e ID com `m2t e2e`, sem PHPUnit.
-- [Comandos](https://github.com/rocker-code/m2t/wiki/Comandos), [configuração](https://github.com/rocker-code/m2t/wiki/Configuracao) e [diagnóstico](https://github.com/rocker-code/m2t/wiki/Solucao-de-problemas)
-- [Git no ambiente PHP do m2t](docs/git/README.md)
-- [Skill para agentes](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md) · [Desenvolvimento](https://github.com/rocker-code/m2t/wiki/Desenvolvimento)
+## Project configuration
 
-## Site do projeto
+With explicit permission to create project files, run this in the target worktree:
 
-A [página do M2T](https://rocker-code.github.io/m2t/) apresenta o fluxo de testes
-e os prompts para agentes. Para visualizar o site com o mesmo prefixo `/m2t/`,
-execute na raiz deste repositório e abra <http://127.0.0.1:8000/m2t/>:
+```sh
+m2t init --json
+```
+
+Review the two generated files before sharing them through version control:
+
+- `.m2t/config.json` selects the Magento root and suite inputs.
+- `.m2t/templates/env.php.template` contains a project-specific test key. Keep the same reviewed template across worktrees and CI. If lost, restore it from version control.
+
+Look for `result: success` and `exit_code: 0`. Each suite's `configured` flag reports file availability. Check `capabilities.unit.missing`, then [run your first unit test](#run-your-first-unit-test). Initialization alone runs no tests.
+
+For example, if Magento lives in `backend/magento`, this minimal configuration uses the default suite paths:
+
+```json
+{
+  "version": 1,
+  "magento_root": "backend/magento"
+}
+```
+
+<details>
+<summary>Multiple Magento roots, custom suites or missing inputs?</summary>
+
+For `ambiguous_magento_root`, confirm the intended application before selecting it with `--magento-root`. On first setup, `--unit-config`, `--integration-config` and `--graphql-config` select reviewed XML files relative to their suites under `dev/tests`.
+
+On failure, check `error_code`, `guidance`, `created` and `preserved` before retrying. Repeating `init` preserves existing settings. See the [configuration guide](docs/wiki/Configuracao.md) for suite defaults and custom paths.
+
+</details>
+
+## FAQ
+
+**Do I need a running Magento store?**
+
+No. M2T starts the services required for the selected test in Docker.
+
+**Do I need PHP or Composer on my machine?**
+
+Both run in containers. You can check PHP with `m2t exec -- php -v` before configuring a project.
+
+**Can two agents work at once?**
+
+Yes. Give each agent its own Git worktree and allow enough CPU and memory for both environments.
+
+**How do I clean up?**
+
+Check `m2t status` first. When you're ready to discard the current worktree's integration instance, use `m2t down`. See [daily use](docs/wiki/Uso-diario.md) for other scopes.
+
+## Open source
+
+M2T is [MIT licensed](LICENSE). If a test behaves differently in your project, [open an issue](https://github.com/rocker-code/m2t/issues) with the command, expected result and a sanitized summary.
+
+[Development](docs/wiki/Desenvolvimento.md) · [Command reference](docs/wiki/Comandos.md) · [Troubleshooting](docs/wiki/Solucao-de-problemas.md)
+
+<details>
+<summary>Preview and publish the project site</summary>
+
+To preview the [agent walkthrough](https://rocker-code.github.io/m2t/) under the same `/m2t/` path, run this from the repository root and open <http://127.0.0.1:8000/m2t/>:
 
 ```sh
 (
@@ -168,7 +199,6 @@ execute na raiz deste repositório e abra <http://127.0.0.1:8000/m2t/>:
 )
 ```
 
-Encerre com Ctrl+C. Com GitHub Actions selecionado em **Settings → Pages**,
-cada push para `main` aciona o [workflow Pages](.github/workflows/pages.yml).
-Ele publica apenas o conteúdo estático de `site/`, incluindo as licenças, sem
-etapa de compilação. Pull requests e pushes para outras branches não publicam.
+Stop the server with Ctrl+C. With GitHub Actions selected in **Settings → Pages**, the [Pages workflow](.github/workflows/pages.yml) publishes the static files and licenses in `site/` on pushes to `main`. Pull requests and pushes to other branches do not deploy the site.
+
+</details>
