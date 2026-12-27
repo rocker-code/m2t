@@ -8,6 +8,17 @@ readonly -a M2T_GRAPHQL_REALTIME_INDEXERS=(
   catalog_product_attribute inventory catalog_product_price catalogsearch_fulltext
 )
 
+m2t_graphql_setup_present() {
+  local modules patches
+  modules=$(dbsql -N -B -e 'SELECT COUNT(*) FROM setup_module' 2>/dev/null) || return 1
+  [[ $modules =~ ^[1-9][0-9]*$ ]] && return 0
+  # Declarative installs such as Magento Open Source 2.4.9 keep setup_module
+  # empty. Only a successful empty result permits checking applied patches.
+  [[ $modules == 0 ]] || return 1
+  patches=$(dbsql -N -B -e 'SELECT COUNT(patch_name) FROM patch_list' 2>/dev/null) || return 1
+  [[ $patches =~ ^[1-9][0-9]*$ ]]
+}
+
 m2t_graphql_policy() {
   local policy=(realtime-v1 "${M2T_GRAPHQL_REALTIME_INDEXERS[@]}")
   if [[ ${M2T_SCOPE:-} == graphql ]]; then
