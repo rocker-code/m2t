@@ -30,7 +30,7 @@ The site SHALL retain the desktop and mobile compositions in all three languages
 - **AND** switching from `#commands` takes the visitor to `#commands` in the selected language
 
 ### Requirement: Copyable agent prompts
-Visitors SHALL be able to choose each task by keyboard and copy only the displayed localized task or setup prompt, excluding labels, instructions and expected outcomes. Translations SHALL retain the original safety instructions and technical literals. Copy feedback SHALL use the page language.
+Visitors SHALL be able to choose each task by keyboard and copy only the displayed localized task prompt, setup prompt or terminal command, excluding labels, instructions and expected outcomes. Translations SHALL retain safety instructions and technical literals. Copy actions, accessible names and feedback SHALL use the page language and identify the intended destination.
 
 #### Scenario: Review Git changes
 - **WHEN** a visitor chooses Git workflow and successfully copies the prompt in Brazilian Portuguese
@@ -38,20 +38,31 @@ Visitors SHALL be able to choose each task by keyboard and copy only the display
 - **AND** Features separately describes the Git workflow capabilities
 
 #### Scenario: Clipboard unavailable or denied
-- **WHEN** copying a prompt fails or clipboard access is unavailable
-- **THEN** the page selects only that prompt and explains manual copying in the current language without announcing success
+- **WHEN** copying a prompt or command fails or clipboard access is unavailable
+- **THEN** the page selects only that item and explains manual copying in the current language without announcing success
 
 #### Scenario: Review translated instructions
 - **WHEN** readers compare setup and the nine tasks across languages
-- **THEN** setup still points to the same README and requests configuration and one existing unit test
+- **THEN** setup offers the recommended install prompt and separate update prompt first, both pointing to `https://github.com/rocker-code/m2t/blob/main/README.md`
+- **AND** installation checks first, asks before installing if absent and reports an existing version without updating; explicit update targets the latest approved stable and reports before/after versions or the blocker
+- **AND** configuration and one existing unit test are optional follow-ups
 - **AND** the relevant tasks still protect code and staging, require isolated or synthetic data as applicable, keep the API on loopback, forbid reset or removal during status inspection, withhold secrets and raw logs, and require approval before cleanup
 
+#### Scenario: Prefer the terminal
+- **WHEN** a visitor reads the alternatives in English, Brazilian Portuguese or Spanish
+- **THEN** each action copies exactly `curl -fsSL https://m2t.run/install.sh | sh` or `curl -fsSL https://m2t.run/update.sh | sh` as one line
+- **AND** setup summarizes prerequisites, retains the pending warning until proven and links to `docs/installation-global.md` for version selection, recovery and download verification before execution
+
 ### Requirement: Project site publication
-Only pushes to `main` SHALL publish the dedicated static site and its required assets and licenses to GitHub Pages. The README SHALL document local preview at the server root and publication at `https://m2t.run/`.
+Only pushes to `main` SHALL publish the dedicated static site, its required assets and licenses and the two generated shell scripts to GitHub Pages. The README SHALL document local preview at the server root and publication at `https://m2t.run/`.
 
 #### Scenario: Visit the deployed project
 - **WHEN** a visitor opens `/`, `/pt-br/` or `/es/` on the official domain after deployment or follows the local preview instructions
 - **THEN** CSS, JavaScript, images, icons and fonts load without a `/m2t/` prefix and the visitor can reach the configuration example via its section link
+
+#### Scenario: Retrieve the generated scripts
+- **WHEN** an anonymous client sends HTTPS GET requests for `/install.sh` and `/update.sh` on `m2t.run` after deployment
+- **THEN** each returns 200 directly with the exact bytes generated for its mode at the deployed revision, independent of language preferences, without HTML or redirects
 
 #### Scenario: Review before merge
 - **WHEN** a pull request or a push outside `main` is processed
@@ -63,7 +74,7 @@ The site SHALL serve the complete English walkthrough at `/`, its Brazilian Port
 #### Scenario: Read the site without scripts
 - **WHEN** a reader requests any of the three pages without running JavaScript
 - **THEN** the HTML contains the corresponding navigation, all sections through the footer, FAQ, alternative text and accessible names in that language
-- **AND** the four workflow steps, setup prompt, nine task prompts and expected outcomes are present in that language
+- **AND** the four workflow steps, both setup prompts, both terminal commands, nine task prompts and expected outcomes are present in that language
 - **AND** the setup guidance, installation status, configuration example and project links match the English walkthrough
 
 #### Scenario: Missing translation
