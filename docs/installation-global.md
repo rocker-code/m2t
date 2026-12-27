@@ -11,6 +11,35 @@ Compose v2, Bash, Python 3, Git, curl, `flock` e coreutils (`mktemp`, `tail`,
 `readlink`, `realpath`, `sha256sum`, `timeout`). A distribuição dispensa
 GitHub CLI, tokens, login no registro e credenciais Composer.
 
+No OpenCode ou Codex, use os [prompts de instalação e atualização](https://github.com/rocker-code/m2t/blob/main/README.md#getting-started).
+Confira `command -v m2t` e `$HOME/.local/bin/m2t` antes de agir. Se já estiver
+instalado, informe a versão sem atualizar. Peça autorização para instalar se
+estiver ausente. Atualize apenas a pedido e informe as versões anterior e final.
+
+Instalar pelo terminal:
+
+```sh
+curl -fsSL https://m2t.run/install.sh | sh
+```
+
+Atualizar pelo terminal:
+
+```sh
+curl -fsSL https://m2t.run/update.sh | sh
+```
+
+Sem `pipefail`, um download vazio pode retornar zero. Exija saída com sucesso,
+`m2t: install complete` ou `m2t: update complete` desta execução e `m2t --help`
+funcional. Confira se os dois caminhos resolvem para `skills/m2t-integration-tests/scripts/m2t`
+sob `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active`. Compare versão e revisão
+do `manifest.json` ativo com a mensagem e a release esperada. Em caso de conflito,
+link quebrado ou versão desconhecida, pare e consulte a recuperação. Se faltar
+confirmação, confira a disponibilidade e use o download verificado antes de executar.
+Abra uma nova sessão do agente. Configurar o Magento e executar um teste unitário
+existente são opcionais; peça autorização antes de criar arquivos no projeto.
+
+## Download verificado antes da execução
+
 Instalar a CLI e a skill para OpenCode e Codex:
 
 ```sh
@@ -22,7 +51,8 @@ Instalar a CLI e a skill para OpenCode e Codex:
   code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/install.sh) || {
     status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
   }
-  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-install-complete' ] || {
+  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 2 "$d/script")" = '# m2t-install-complete
+}' ] || {
     echo 'm2t: incomplete script; retry later' >&2; exit 1
   }
   sh "$d/script"
@@ -40,7 +70,8 @@ Atualizar explicitamente pelo script externo:
   code=$(curl -qfs --proto '=https' --max-time 60 --max-filesize 131072 -o "$d/script" -w '%{http_code}' https://m2t.run/update.sh) || {
     status=$?; echo 'm2t: download failed; check network and retry later' >&2; exit "$status"
   }
-  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 1 "$d/script")" = '# m2t-update-complete' ] || {
+  [ "$code" = 200 ] && [ -s "$d/script" ] && [ "$(tail -n 2 "$d/script")" = '# m2t-update-complete
+}' ] || {
     echo 'm2t: incomplete script; retry later' >&2; exit 1
   }
   sh "$d/script"
@@ -58,8 +89,10 @@ o comando. Se necessário, use `export PATH="$HOME/.local/bin:$PATH"`, execute
 `m2t --help` e abra uma nova sessão do agente. Não há atualização automática.
 
 
-O download inicial usa HTTPS e um diretório privado. A marca final detecta
-truncamento, sem autenticar o autor. Não execute o script durante o download.
+Nesta alternativa o download usa HTTPS e um diretório privado. A marca final e
+a chave de fechamento detectam truncamento, sem autenticar o autor. Nos pipes
+curtos, o shell só pode chamar o instalador ao receber essa última chave.
+Em ambos os casos é preciso confiar no domínio e em quem publica o script.
 Após a transferência o script consulta uma única release de `rocker-code/m2t`,
 resolve a tag até o commit e confere a aprovação e o pacote pelos IDs dos
 assets. Só segue redirecionamentos HTTPS para os servidores de assets do GitHub.
@@ -293,41 +326,73 @@ runner Blacksmith configurado. Os testes locais das imagens e das definições
 Compose também passaram. Nenhum job de tag, scan das imagens de release,
 prova autenticada do candidato ou publicação foi executado nesta verificação.
 
+### Conferência do Pages (pendente)
+
+Após a implantação, confirme o SHA do job Pages e use uma cópia limpa dessa
+revisão. Registre o SHA, o status de saída e o JSON de
+`python3 -IB scripts/smoke-public.py --scripts-only`. Sem Docker ou releases,
+esse modo compara os bytes de cada GET HTTPS anônimo com a geração local.
+Exija as duas URLs diretas, HTTP 200, `matched: true` e os dois SHA-256.
+Em caso de divergência, confira o pacote publicado antes de prosseguir.
+Essa comparação não autentica outra resposta recebida depois pelo pipe.
+
 ### Prova anônima (pendente)
 
 Após autorização e disponibilização, use uma VM Linux amd64 descartável com
 daemon Docker local novo, Compose instalado no sistema e as ferramentas
 listadas acima. Não monte checkouts de consumidores, fixtures, credenciais,
-configurações do usuário ou helpers. Confira a versão estável esperada e
-escolha outra versão aprovada para a seleção explícita. A partir dos scripts
-revisados, substitua o exemplo pela versão disponível:
+configurações do usuário ou helpers. Sem tokens ou login GitHub/GHCR, confira
+independentemente a release **Latest**, a aprovação, a tag e a revisão esperada.
+Escolha outra versão aprovada com os dois assets e ambas as imagens disponíveis
+para a seleção explícita. Na revisão implantada, substitua os dois exemplos:
 
 ```sh
-python3 -IB scripts/smoke-public.py --version 1.2.0 > prova-anonima.json
+python3 -IB scripts/smoke-public.py --expect-stable 1.2.1 --version 1.2.0 > prova-anonima.json
 ```
 
 O procedimento exige `docker image ls -a -q` vazio, sem limpar o daemon.
 Cria HOME, XDG e configuração Docker temporários e restringe PATH às ferramentas
-necessárias. Executa a instalação padrão, a seleção exata, a atualização e sua
-repetição fora do checkout. As duas atualizações devem retornar à identidade
+necessárias. Confere os dois scripts publicados. Fora do checkout, executa o
+pipe de instalação, o download verificado com `--version`, o pipe de atualização
+e o mesmo pipe novamente. As duas atualizações devem retornar à identidade
 estável inicial, incluindo o pacote, as imagens e o diretório ativo. Se a
 release estável mudar durante a prova, repita-a em uma VM nova.
-Confira o status final e os registros JSON:
-comandos, URLs dos scripts e da API por ID, versão, revisão, SHA-256, digests,
-status do `m2t --help` e os dois destinos. Compare com os metadados esperados
-antes de registrar a prova. Descarte a VM. Uma simulação ou um resultado parcial
-não confirma a disponibilidade.
+Exija status final zero, as duas comparações e quatro ações com `stage: verified`.
+Registre o SHA implantado, comandos, URLs diretas e URLs canônicas da API por
+ID, status, confirmação nova de cada ação, versões esperada e obtida, revisão,
+SHA-256, destino ativo, digests e resultados das inspeções, `m2t --help` e
+links das duas skills. Compare com os metadados revisados. Se falhar, registre
+ação, etapa, status disponível e próxima ação, sem respostas brutas, URLs
+assinadas, credenciais ou logs privados. Confira rede, publicação e daemon
+antes de repetir em VM nova. O smoke remove o HOME temporário ao sair.
+
+### Descoberta em sessões novas (pendente)
+
+Em outra VM descartável nas mesmas condições, faça a sequência manualmente com
+um usuário novo, HOME, XDG e configuração Docker limpos. Mantenha os mesmos
+diretórios, PATH e usuário até terminar todas as sessões. Trabalhe fora de
+checkouts e sem skills locais. Após o pipe de instalação, abra separadamente
+uma sessão nova do OpenCode e outra do Codex. Confira o caminho global da
+skill descoberta em cada uma, peça ao agente para usar o comando público
+`m2t --help` e registre o resultado. Experimente em sessões novas os prompts
+de instalação em inglês, português e espanhol: devem informar a versão atual,
+sem executar instalação ou atualização nem criar arquivos de projeto.
+
+Selecione a outra versão pelo download verificado, execute o pipe de atualização
+e repita a descoberta e o uso em novas sessões dos dois agentes. Repita a
+atualização, confirme novamente a identidade e só então descarte a VM.
+Registre por etapa e por agente a versão do agente, versão e revisão ativas,
+caminho descoberto, comando, status, idioma e resultado do prompt ou impedimento.
 
 As simulações locais usam `sh`/`dash`, API e Docker simulados e HOME/XDG
 isolados. Registre separadamente a prova autenticada do candidato, a prova
 anônima do canal público e a descoberta em sessões novas do OpenCode e do Codex.
 As provas reais continuam pendentes.
 
-| Agente | Descoberta e uso em sessão nova fora do checkout |
-| --- | --- |
-| OpenCode | Pendente |
-| Codex | Pendente |
+| Agente | Após instalação | Após atualização |
+| --- | --- | --- |
+| OpenCode | Pendente | Pendente |
+| Codex | Pendente | Pendente |
 
-Depois da instalação e da atualização anônimas, registre para cada agente a
-versão testada, o caminho global descoberto e o comando público `m2t` escolhido.
 O teste dos links e do texto instalado cobre apenas a entrega dos arquivos.
+Mantenha o aviso público até comprovar instalação e atualização anônimas reais.

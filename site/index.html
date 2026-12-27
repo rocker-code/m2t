@@ -66,7 +66,7 @@
           <p class="tagline">You assign the task. Your agent runs M2T.</p>
           <div class="actions">
             <a class="btn white" href="#start">
-              Get setup prompt
+              Get installation prompt
               <i aria-hidden="true" style="--icon: url(/i/arrow-right.svg)"></i>
             </a>
             <a class="btn" href="https://github.com/rocker-code/m2t">
@@ -224,7 +224,7 @@
             <span class="label">Developer</span>
             <h3>Delegate and review</h3>
             <p>
-              Share the setup prompt with your agent. Then describe the task and review the changes and test results it brings back.
+              Share the installation prompt with your agent. Then describe the task and review the changes and test results it brings back.
             </p>
           </article>
           <article>
@@ -635,41 +635,79 @@
                 </div>
               </div>
             </div>
-            <a class="more" href="#start">New to M2T? Get the setup prompt ↓</a>
+            <a class="more" href="#start">New to M2T? Get the installation prompt ↓</a>
           </div>
         </div>
       </section>
       <section id="start">
         <small>08 &nbsp;/&nbsp; Getting started</small>
-        <h2>Ask your agent to set up M2T.</h2>
+        <h2>Install or update M2T.</h2>
         <div class="setup">
           <div>
             <p>
-              Open your Magento project with your coding agent. The setup prompt asks it to install M2T, configure the project and run a first test.
+              Paste a prompt into OpenCode or Codex, or use your terminal.
             </p>
+            <p>Requires Linux amd64, Docker Engine access, Compose v2, Bash, Python 3, Git, curl, flock and coreutils.</p>
             <div class="notice">
               <p>
-                The public installer is still pending validation. You may need a new agent session to load the skill.
+                Public installation and update are pending validation. Check for a new completion message, the expected version and working m2t --help. An empty pipe can return zero.
               </p>
-              <a href="https://github.com/rocker-code/m2t/blob/main/README.md">Read the setup guide ↗</a>
+              <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">Versions, recovery and verified download before execution ↗</a>
+              <p>Start a new agent session to load the skill. Optional: configure Magento with permission and run one existing unit test.</p>
             </div>
           </div>
           <div id="prompt">
-            <div class="panel" data-task="Setup">
+            <div class="panel" data-copied="Copied. Paste it into your agent’s chat and send it." data-manual="Copy the selected text manually, then paste it into your agent’s chat.">
               <div class="bar">
-                <span>Setup prompt</span>
-                <button hidden type="button">
+                <span>Install with your agent (recommended)</span>
+                <button hidden type="button" aria-label="Copy prompt: Install with your agent (recommended)">
                   <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                   Copy prompt
                 </button>
               </div>
               <div class="prompt-body">
                 <p class="prompt-help" role="status">Copy this prompt and paste it into your AI agent’s chat.</p>
-                <p class="message">Follow https://github.com/rocker-code/m2t/blob/main/README.md to install M2T, configure this project and run one existing unit test. Ask before installing anything or creating project files.</p>
+                <p class="message">Follow https://github.com/rocker-code/m2t/blob/main/README.md to check whether M2T is installed. If missing, ask my permission and install it. If already installed, report its version without updating.</p>
               </div>
-              <div class="outcome">
-                <span class="label">What to expect</span>
-                <p>A setup summary and test result, or the exact step that needs your help.</p>
+            </div>
+            <div class="panel" data-copied="Copied. Paste it into your agent’s chat and send it." data-manual="Copy the selected text manually, then paste it into your agent’s chat.">
+              <div class="bar">
+                <span>Update with your agent</span>
+                <button hidden type="button" aria-label="Copy prompt: Update with your agent">
+                  <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
+                  Copy prompt
+                </button>
+              </div>
+              <div class="prompt-body">
+                <p class="prompt-help" role="status">Copy this prompt and paste it into your AI agent’s chat.</p>
+                <p class="message">Follow https://github.com/rocker-code/m2t/blob/main/README.md to update M2T to the latest approved stable release. Report the previous and final versions or explain what blocked the update and what to do next.</p>
+              </div>
+            </div>
+            <h3>Prefer the terminal?</h3>
+            <div class="panel" data-copied="Command copied. Paste it into your terminal." data-manual="Copy the selected command manually and paste it into your terminal.">
+              <div class="bar">
+                <span>Install</span>
+                <button hidden type="button" aria-label="Copy command: Install">
+                  <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
+                  Copy command
+                </button>
+              </div>
+              <div class="prompt-body">
+                <p class="prompt-help" role="status">Paste this command into your terminal.</p>
+                <code class="message">curl -fsSL https://m2t.run/install.sh | sh</code>
+              </div>
+            </div>
+            <div class="panel" data-copied="Command copied. Paste it into your terminal." data-manual="Copy the selected command manually and paste it into your terminal.">
+              <div class="bar">
+                <span>Update</span>
+                <button hidden type="button" aria-label="Copy command: Update">
+                  <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
+                  Copy command
+                </button>
+              </div>
+              <div class="prompt-body">
+                <p class="prompt-help" role="status">Paste this command into your terminal.</p>
+                <code class="message">curl -fsSL https://m2t.run/update.sh | sh</code>
               </div>
             </div>
           </div>
@@ -680,7 +718,7 @@
           <small>09 &nbsp;/&nbsp; Project configuration</small>
           <h2 id="configuration-title">Point M2T at your Magento project.</h2>
           <p>
-            Run <code>m2t init --json</code> in your project to generate <code>.m2t/config.json</code>. Review and edit that file to match your project layout.
+            With permission, run <code>m2t init --json</code> in your project to generate <code>.m2t/config.json</code>. Review and edit that file to match your project layout.
           </p>
           <p>
             <code>magento_root</code> is relative to the project directory. Each <code>phpunit</code> path is relative to its suite: <code>dev/tests/unit</code>, <code>dev/tests/integration</code> or <code>dev/tests/api-functional</code> inside Magento.
@@ -724,7 +762,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              Paste the setup prompt into your agent’s chat. The agent needs terminal access on Linux amd64, Docker Engine with Compose v2 and permission to write the project configuration. You may need to approve actions or configure missing credentials locally. Never paste secrets into chat.
+              Use an agent prompt or the terminal. The agent needs terminal access. Ask before creating project files. Never paste secrets into chat.
             </p>
           </details>
           <details>
@@ -837,7 +875,7 @@
         <b>Project</b>
         <a href="#features">Features</a>
         <a href="#workflow">How it works</a>
-        <a href="#start">Get setup prompt</a>
+        <a href="#start">Get installation prompt</a>
       </div>
       <div>
         <b>Resources</b>

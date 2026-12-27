@@ -144,11 +144,11 @@ function enableCopy(panel) {
     help.textContent = "";
     try {
       await navigator.clipboard.writeText(message.textContent);
-      help.textContent = document.body.dataset.copied;
+      help.textContent = panel.dataset.copied || document.body.dataset.copied;
     } catch {
       if (!message.isConnected) return;
       window.getSelection().selectAllChildren(message);
-      help.textContent = document.body.dataset.manual;
+      help.textContent = panel.dataset.manual || document.body.dataset.manual;
     }
   });
 }
@@ -170,4 +170,4 @@ tasks.forEach((task, index) => {
 });
 choices.hidden = false;
 selectTask(tasks[0], choices.firstElementChild);
-enableCopy(document.querySelector("#prompt"));
+document.querySelectorAll("#prompt .panel").forEach(enableCopy);

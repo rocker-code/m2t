@@ -133,10 +133,24 @@ authorization.
    diagnose PATH with `command -v m2t` and check `$HOME/.local/bin/m2t`.
    Suggest refreshing PATH and opening a new agent session. Never launch a
    bundled script or change the consumer checkout to recover the command.
-   For installation (`https://m2t.run/install.sh`) or an explicit external
-   update (`https://m2t.run/update.sh`), point the operator to the
+   For setup, follow the [README](https://github.com/rocker-code/m2t/blob/main/README.md).
+   Before either action, check for an existing installation. If present,
+   confirm both paths resolve to `skills/m2t-integration-tests/scripts/m2t`
+   under `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active`. Read `version` and `revision`
+   from its `manifest.json`. Stop on shadowing, broken links, legacy installs or
+   unknown versions and report the conflict with recovery guidance.
+   Report an existing version without updating. If absent, ask permission before
+   installing (`curl -fsSL https://m2t.run/install.sh | sh`). For an explicit
+   update (`curl -fsSL https://m2t.run/update.sh | sh`), report the previous
+   and final versions. Without `pipefail`, an empty download can return zero.
+   Require success and a fresh `m2t: install complete` or `m2t: update complete`
+   for this action, match version and revision to the active executable and
+   expected release, then verify `m2t --help`. Project configuration and a
+   first unit test are optional; ask before creating project files.
+   Public installation and update are pending validation. If confirmation
+   is missing, check availability and retry with the
    [verified download commands](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md)
-   and the channel's validation status. Never update automatically. Report
+   when authorized. Never update automatically. Report
    the failed stage and status for public package, runner or search failures;
    check network, Docker and release availability. Never ask for GitHub or
    GHCR credentials. Keep raw transfer responses private.

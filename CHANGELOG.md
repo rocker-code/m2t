@@ -15,6 +15,7 @@
 
 ### Alterado
 
+- O README e o site separam os prompts de instalação e atualização para OpenCode e Codex e oferecem um comando de terminal por ação. Downloads truncados dos scripts não iniciam o instalador. Quem usa os comandos antigos de verificação deve copiar os novos exemplos do [guia de instalação](docs/installation-global.md). A instalação e a atualização anônimas ainda aguardam validação pública ([#93](https://github.com/rocker-code/m2t/issues/93)).
 - A skill e a documentação orientam agentes a aguardar execuções longas do M2T sem consultas repetidas de progresso, a manter o mesmo ID ao retomar e a verificar o resultado final antes de declarar sucesso ([#67](https://github.com/rocker-code/m2t/issues/67)).
 - **Mudança incompatível:** os scripts de instalação e atualização passam a exigir uma release aprovada com o novo pacote da CLI e da skill. A seleção padrão usa a versão estável; `--version` fixa uma versão exata. Os scripts verificam o runner e o OpenSearch por digest antes da ativação. A [distribuição sem login no GitHub ou GHCR](docs/installation-global.md) ainda aguarda validação pública. As credenciais Composer do Magento continuam obrigatórias para operações que usam dependências privadas ([#77](https://github.com/rocker-code/m2t/issues/77)).
 - A seleção do projeto faz menos consultas ao sistema de arquivos ao preparar os testes. `m2t db:sql` e `m2t reset` deixam de percorrer a árvore da aplicação para calcular exclusões do snapshot.

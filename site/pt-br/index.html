@@ -66,7 +66,7 @@
           <p class="tagline">Você define a tarefa. Seu agente usa o M2T.</p>
           <div class="actions">
             <a class="btn white" href="#start">
-              Ver prompt inicial
+              Ver prompt de instalação
               <i aria-hidden="true" style="--icon: url(/i/arrow-right.svg)"></i>
             </a>
             <a class="btn" href="https://github.com/rocker-code/m2t">
@@ -224,7 +224,7 @@
             <span class="label">Desenvolvedor</span>
             <h3>Delegue e revise</h3>
             <p>
-              Envie o prompt de configuração ao agente. Depois, descreva a tarefa e revise as alterações e os resultados dos testes que ele apresentar.
+              Envie o prompt de instalação ao agente. Depois, descreva a tarefa e revise as alterações e os resultados dos testes que ele apresentar.
             </p>
           </article>
           <article>
@@ -635,41 +635,79 @@
                 </div>
               </div>
             </div>
-            <a class="more" href="#start">Primeira vez com o M2T? Veja o prompt de configuração ↓</a>
+            <a class="more" href="#start">Primeira vez com o M2T? Veja o prompt de instalação ↓</a>
           </div>
         </div>
       </section>
       <section id="start">
         <small>08 &nbsp;/&nbsp; Primeiros passos</small>
-        <h2>Peça ao seu agente que configure o M2T.</h2>
+        <h2>Instale ou atualize o M2T.</h2>
         <div class="setup">
           <div>
             <p>
-              Abra o projeto Magento com seu agente de programação. O prompt de configuração pede que ele instale o M2T, configure o projeto e execute o primeiro teste.
+              Cole um prompt no OpenCode ou Codex ou use o terminal.
             </p>
+            <p>Requisitos: Linux amd64, acesso ao Docker Engine, Compose v2, Bash, Python 3, Git, curl, flock e coreutils.</p>
             <div class="notice">
               <p>
-                O instalador público ainda aguarda validação. Talvez você precise iniciar uma nova sessão do agente para carregar a skill.
+                Instalação e atualização públicas pendentes de validação. Confira a nova mensagem de conclusão, a versão esperada e m2t --help. Um pipe vazio pode retornar zero.
               </p>
-              <a href="https://github.com/rocker-code/m2t/blob/main/README.md">Ler o guia de configuração inicial ↗</a>
+              <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">Versões, recuperação e download verificado antes da execução ↗</a>
+              <p>Abra uma nova sessão do agente para carregar a skill. Opcional: configure o Magento com autorização e execute um teste unitário existente.</p>
             </div>
           </div>
           <div id="prompt">
-            <div class="panel" data-task="Configuração">
+            <div class="panel" data-copied="Prompt copiado. Cole no chat do agente e envie." data-manual="Copie o texto selecionado manualmente e cole no chat do agente.">
               <div class="bar">
-                <span>Prompt: Configuração</span>
-                <button hidden type="button">
+                <span>Instalar com seu agente (recomendado)</span>
+                <button hidden type="button" aria-label="Copiar prompt: Instalar com seu agente (recomendado)">
                   <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                   Copiar prompt
                 </button>
               </div>
               <div class="prompt-body">
                 <p class="prompt-help" role="status">Copie este prompt e cole no chat do seu agente de IA.</p>
-                <p class="message">Siga https://github.com/rocker-code/m2t/blob/main/README.md para instalar o M2T, configurar este projeto e executar um teste unitário existente. Peça minha autorização antes de instalar qualquer coisa ou criar arquivos no projeto.</p>
+                <p class="message">Siga https://github.com/rocker-code/m2t/blob/main/README.md para verificar se o M2T já está instalado. Se faltar, peça autorização e instale. Se já existir, informe a versão sem atualizar.</p>
               </div>
-              <div class="outcome">
-                <span class="label">O que esperar</span>
-                <p>Resumo da configuração e resultado do teste ou a etapa exata em que o agente precisa da sua ajuda.</p>
+            </div>
+            <div class="panel" data-copied="Prompt copiado. Cole no chat do agente e envie." data-manual="Copie o texto selecionado manualmente e cole no chat do agente.">
+              <div class="bar">
+                <span>Atualizar com seu agente</span>
+                <button hidden type="button" aria-label="Copiar prompt: Atualizar com seu agente">
+                  <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
+                  Copiar prompt
+                </button>
+              </div>
+              <div class="prompt-body">
+                <p class="prompt-help" role="status">Copie este prompt e cole no chat do seu agente de IA.</p>
+                <p class="message">Siga https://github.com/rocker-code/m2t/blob/main/README.md para atualizar o M2T para a versão estável aprovada mais recente. Informe a versão anterior e a final ou explique o que impediu a atualização e como prosseguir.</p>
+              </div>
+            </div>
+            <h3>Prefere o terminal?</h3>
+            <div class="panel" data-copied="Comando copiado. Cole no terminal." data-manual="Copie o comando selecionado manualmente e cole no terminal.">
+              <div class="bar">
+                <span>Instalar</span>
+                <button hidden type="button" aria-label="Copiar comando: Instalar">
+                  <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
+                  Copiar comando
+                </button>
+              </div>
+              <div class="prompt-body">
+                <p class="prompt-help" role="status">Cole este comando no terminal.</p>
+                <code class="message">curl -fsSL https://m2t.run/install.sh | sh</code>
+              </div>
+            </div>
+            <div class="panel" data-copied="Comando copiado. Cole no terminal." data-manual="Copie o comando selecionado manualmente e cole no terminal.">
+              <div class="bar">
+                <span>Atualizar</span>
+                <button hidden type="button" aria-label="Copiar comando: Atualizar">
+                  <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
+                  Copiar comando
+                </button>
+              </div>
+              <div class="prompt-body">
+                <p class="prompt-help" role="status">Cole este comando no terminal.</p>
+                <code class="message">curl -fsSL https://m2t.run/update.sh | sh</code>
               </div>
             </div>
           </div>
@@ -680,7 +718,7 @@
           <small>09 &nbsp;/&nbsp; Configuração do projeto</small>
           <h2 id="configuration-title">Indique ao M2T onde está seu projeto Magento.</h2>
           <p>
-            Execute <code>m2t init --json</code> no projeto para gerar <code>.m2t/config.json</code>. Revise e ajuste o arquivo de acordo com a estrutura do projeto.
+            Com autorização, execute <code>m2t init --json</code> no projeto para gerar <code>.m2t/config.json</code>. Revise e ajuste o arquivo de acordo com a estrutura do projeto.
           </p>
           <p>
             <code>magento_root</code> é relativo ao diretório do projeto. Cada caminho de <code>phpunit</code> é relativo à respectiva suíte: <code>dev/tests/unit</code>, <code>dev/tests/integration</code> ou <code>dev/tests/api-functional</code> dentro do Magento.
@@ -724,7 +762,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              Cole o prompt de configuração no chat do agente. Ele precisa de acesso ao terminal no Linux amd64, do Docker Engine com Compose v2 e de permissão para gravar a configuração do projeto. Talvez você precise aprovar ações ou configurar localmente as credenciais que faltam. Nunca cole segredos no chat.
+              Use um prompt ou o terminal. O agente precisa de acesso ao terminal. Peça autorização antes de criar arquivos no projeto. Nunca cole segredos no chat.
             </p>
           </details>
           <details>
@@ -837,7 +875,7 @@
         <b>Projeto</b>
         <a href="#features">Recursos</a>
         <a href="#workflow">Como funciona</a>
-        <a href="#start">Ver prompt inicial</a>
+        <a href="#start">Ver prompt de instalação</a>
       </div>
       <div>
         <b>Materiais</b>
