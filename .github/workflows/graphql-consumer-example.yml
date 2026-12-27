@@ -21,13 +21,13 @@ jobs:
       contents: read
       packages: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: m2t
       - name: Require an authorized initialized fixture
         run: |
           [[ "$M2T_FIXTURE_REPOSITORY" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$M2T_FIXTURE_REVISION" =~ ^[a-f0-9]{40}$ ]]
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ env.M2T_FIXTURE_REPOSITORY }}
           ref: ${{ env.M2T_FIXTURE_REVISION }}
