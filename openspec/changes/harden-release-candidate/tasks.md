@@ -14,7 +14,7 @@
 ## 3. Candidate evidence binding (A)
 
 - [x] 3.1 Extend `tests/installer/image_publication_test.py` with realistic subject-bearing layouts for both images. Exercise accepted new/reused layouts and missing, empty, malformed, mixed or mismatched subjects in either predicate, including a later valid statement. Prove rejection before any registry write.
-- [ ] 3.2 Update local export naming and validation in `scripts/release-images.py`. Run the focused publication tests and check real named local OCI output plus digest-preserved reuse against `local_image()` without invoking tag jobs. Verify subjects against manifests, unchanged index/scan safeguards and no write flags.
+- [x] 3.2 Update local export naming and validation in `scripts/release-images.py`. Run the focused publication tests and check real named local OCI output plus digest-preserved reuse against `local_image()` without invoking tag jobs. Verify subjects against manifests, unchanged index/scan safeguards and no write flags.
 
 ## 4. Operator review and local integration (E, R, A, S)
 
