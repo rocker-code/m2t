@@ -92,8 +92,8 @@ jobs:
         run: bash scripts/release-evidence.sh check
       - name: Ensure Skopeo is available for digest-preserving copies
         run: command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -125,13 +125,13 @@ jobs:
         run: |
           bash scripts/release-evidence.sh seal-release
           bash scripts/release-evidence.sh seal-images
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: candidate
         with:
           name: release-pair-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-evidence.tar.gz.gpg
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: images
         with:
           name: release-images-${{ github.run_id }}-${{ github.run_attempt }}
@@ -190,8 +190,8 @@ jobs:
           bash scripts/release-evidence.sh images
       - name: Ensure Skopeo is available for digest-preserving copies
         run: command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -249,7 +249,7 @@ jobs:
         env:
           M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
         run: bash scripts/release-evidence.sh seal-consumer
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-consumer-${{ github.run_id }}-${{ github.run_attempt }}
           path: consumer-evidence.tar.gz.gpg
@@ -287,8 +287,8 @@ jobs:
         env:
           M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
         run: bash scripts/release-evidence.sh candidate
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -296,7 +296,7 @@ jobs:
       - name: Promote only the verified runner aliases
         run: python3 scripts/release-images.py promote "$RELEASE_RUNNER" "$RELEASE_SEARCH" "$RELEASE_PACKAGE_SHA256" "$CONSUMER_RECEIPT"
       - name: Prepare reviewed files for the release operator
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: operator-handoff-${{ github.run_id }}-${{ github.run_attempt }}
           path: operator-handoff/
