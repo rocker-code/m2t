@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 
-cli, directory, competitor = sys.argv[1:]
+cli, directory, competitor, logs_py = sys.argv[1:]
 directory = Path(directory)
 log = directory / "output.log"
 assert directory.parent == Path(os.environ["BATS_TEST_TMPDIR"]) / "state/m2t/executions"
@@ -35,7 +35,7 @@ def ready(reader):
     assert directory.name.encode() in receive(reader.stderr)
 
 
-def follow(initial, flag, count, expected):
+def follow(case, initial, flag, count, expected):
     log.write_bytes(initial)
     newer = directory.parent / competitor
     with process(sys.executable, "-IB", "-c", """
@@ -56,7 +56,8 @@ with open(sys.argv[1], 'ab', buffering=0) as dest:
         assert receive(producer.stdout) == b"written\n"
         assert receive(reader.stdout) == b"new\n"
         reader.send_signal(signal.SIGINT)
-        assert reader.wait(timeout=3) == 130
+        status = reader.wait(timeout=3)
+        assert status == 130, f"{case}: expected 130, got {status}"
         assert reader.stdout.read() == reader.stderr.read() == b""
         producer.stdin.write(b"after\n")
         assert receive(producer.stdout) == b"written\n"
@@ -68,9 +69,43 @@ with open(sys.argv[1], 'ab', buffering=0) as dest:
         newer.rmdir()
 
 
-follow(b"", "-f", "100", b"")
-follow(b"old\n", "--follow", "0", b"")
-follow(b"old\nlast\n", "-f", "1", b"last\n")
+# Interrupt the first directory handoff after forwarding the append.
+log.write_bytes(b"")
+with process(sys.executable, "-IB", "-c", """
+import os, runpy, signal, stat, sys
+from pathlib import Path
+
+write, close = os.write, os.close
+
+def interrupt(fd):
+    os.close = close
+    assert stat.S_ISDIR(os.fstat(fd).st_mode)
+    close(fd)
+    Path("closed").touch()
+    signal.raise_signal(signal.SIGINT)
+
+def forward(fd, data):
+    size = write(fd, data)
+    if fd == sys.stdout.fileno() and size:
+        os.close = interrupt
+    return size
+
+os.write = forward
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+""", logs_py, "0", "", directory.name, "-f") as reader:
+    ready(reader)
+    with log.open("ab") as dest:
+        dest.write(b"new\n")
+    stdout, stderr = reader.communicate(timeout=3)
+    assert stdout == b"new\n"
+    assert Path("closed").exists(), "post-write directory close did not fire"
+    assert reader.returncode == 130, f"post-write close: expected 130, got {reader.returncode}"
+    assert stderr == b""
+
+follow("empty", b"", "-f", "100", b"")
+follow("zero-tail", b"old\n", "--follow", "0", b"")
+follow("populated", b"old\nlast\n", "-f", "1", b"last\n")
 
 # The stderr identification follows the initial EOF snapshot. Append while
 # stdout is full and verify a finite request never consumes the new bytes.

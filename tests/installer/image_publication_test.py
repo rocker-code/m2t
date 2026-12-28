@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,10 @@ SEARCH = release.SEARCH + '@sha256:' + '2' * 64
 OTHER = release.RUNNER + '@sha256:' + '3' * 64
 SEARCH_INDEX = release.SEARCH + '@sha256:' + '4' * 64
 CHECKSUM = '5' * 64
+RC = '0.3.0-rc.3'
+STABLE = '0.3.0'
+MINOR = release.RUNNER + ':0.3'
+LATEST = release.RUNNER + ':latest'
 MANIFEST_TYPE = 'application/vnd.oci.image.manifest.v1+json'
 
 
@@ -119,11 +124,14 @@ class ImagePublicationTest(TestCase):
         self.assertIn('release-images.py prepare', self.prepare)
         self.assertNotIn('release-images.py publish', self.prepare)
         with mock.patch.object(release.subprocess, 'run') as run:
-            release.stage('runner', None, '.', 'runner/Dockerfile', {})
-            build = run.call_args.args[0]
-            self.assertIn('type=oci,dest=release-images/runner,tar=false', build)
-            self.assertNotIn('push', ' '.join(build))
-            release.stage('search', SEARCH_INDEX, '.', 'Dockerfile', {})
+            for kind, tag in [('runner', release.RUNNER + ':1.2.3'), ('search', release.SEARCH + ':3.10.0-m2t.1')]:
+                release.stage(kind, None, '.', 'Dockerfile', {}, tag)
+                build = run.call_args.args[0]
+                self.assertIn(f'type=oci,dest=release-images/{kind},tar=false', build)
+                self.assertEqual(build[build.index('--tag') + 1], tag)
+                self.assertNotIn('push', ' '.join(build))
+                self.assertNotIn('--load', build)
+            release.stage('search', SEARCH_INDEX, '.', 'Dockerfile', {}, release.SEARCH + ':3.10.0-m2t.1')
             run.assert_called_with(['skopeo', 'copy', '--all', '--preserve-digests',
                                     'docker://' + SEARCH_INDEX, 'oci:release-images/search'], check=True)
 
@@ -256,12 +264,13 @@ class ImagePublicationTest(TestCase):
                     release.check_labels(RUNNER, labels)
 
     def test_missing_and_mismatched_consumer_proof_leave_aliases_untouched(self):
-        for receipt in ('', release.proof(SHA, OTHER, SEARCH, CHECKSUM),
-                        release.proof('b'*40, RUNNER, SEARCH, CHECKSUM),
-                        release.proof(SHA, RUNNER, SEARCH_INDEX, CHECKSUM),
-                        release.proof(SHA, RUNNER, SEARCH, '9'*64)):
-            with self.subTest(receipt=receipt), \
-                    mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
+        receipts = ('', release.proof(SHA, OTHER, SEARCH, CHECKSUM),
+                    release.proof('b'*40, RUNNER, SEARCH, CHECKSUM),
+                    release.proof(SHA, RUNNER, SEARCH_INDEX, CHECKSUM),
+                    release.proof(SHA, RUNNER, SEARCH, '9'*64))
+        for version, receipt in product((STABLE, RC), receipts):
+            with self.subTest(version=version, receipt=receipt), \
+                    mock.patch.object(release, 'current_release', return_value=(version, SHA)), \
                     mock.patch.object(release, 'resolve') as resolve, \
                     mock.patch.object(release.subprocess, 'run') as write:
                 with self.assertRaisesRegex(ValueError, 'proof missing or mismatched'):
@@ -279,14 +288,16 @@ class ImagePublicationTest(TestCase):
         self.assertIn('COMPOSITION_REVIEW: ${{ vars.M2T_COMPOSITION_REVIEW }}', self.promote)
         receipt = release.proof(SHA, RUNNER, SEARCH, CHECKSUM)
         review = release.review_id(receipt, SEARCH_INDEX)
-        for approval, scan in (('', 'success'), (receipt, 'success'), (review, 'skipped'),
-                               (review, 'failure'), (review, ''), (review, 'success')):
-            with self.subTest(approval=approval, scan=scan), \
-                    mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
+        cases = (('', 'success'), (receipt, 'success'), (review, 'skipped'),
+                 (review, 'failure'), (review, ''), (review, 'success'))
+        for version, (approval, scan) in product((STABLE, RC), cases):
+            with self.subTest(version=version, approval=approval, scan=scan), \
+                    mock.patch.object(release, 'current_release', return_value=(version, SHA)), \
                     mock.patch.object(release, 'candidate', return_value=(b'changed bytes', {})), \
                     mock.patch.object(release, 'resolve') as resolve, \
                     mock.patch.object(release.subprocess, 'run') as write:
-                with self.assertRaises(ValueError):
+                error = 'inconsistent distribution' if (approval, scan) == (review, 'success') else 'scans or exact'
+                with self.assertRaisesRegex(ValueError, error):
                     release.promote(RUNNER, SEARCH, CHECKSUM, receipt, approval, scan, SEARCH_INDEX)
                 resolve.assert_not_called()
                 write.assert_not_called()
@@ -299,38 +310,81 @@ class ImagePublicationTest(TestCase):
         return (data, pair), (RUNNER, SEARCH, checksum, receipt,
                               release.review_id(receipt, SEARCH_INDEX), 'success', SEARCH_INDEX)
 
-    def test_older_retry_does_not_move_either_alias(self):
-        candidate, args = self.candidate('1.2.3-rc.2')
-        channels = {release.RUNNER + ':1.2.3-rc.2': RUNNER, release.RUNNER + ':sha-aaaaaaa': RUNNER,
-                    release.RUNNER + ':latest': OTHER, release.RUNNER + ':1.2': OTHER}
-        with mock.patch.object(release, 'current_release', return_value=('1.2.3-rc.2', SHA)), \
-                mock.patch.object(release, 'candidate', return_value=candidate), \
-                mock.patch.object(release, 'resolve', side_effect=channels.get), \
-                mock.patch.object(release, 'check_labels'), \
-                mock.patch.object(release, 'image_labels', return_value={'org.opencontainers.image.version': '1.2.3'}), \
-                mock.patch.object(release.subprocess, 'run') as write:
-            with self.assertRaisesRegex(ValueError, 'newer or conflicting alias'):
+    def promotion(self, version, latest='0.2.2'):
+        candidate, args = self.candidate(version)
+        self.immutable = [release.RUNNER + ':' + version, release.RUNNER + ':sha-aaaaaaa']
+        self.tags = {**dict.fromkeys(self.immutable, RUNNER), LATEST: OTHER}
+        recipe = (ROOT / release.RECIPE / 'recipe-version').read_text().strip()
+        self.labels = {'org.opencontainers.image.version': version, 'org.opencontainers.image.revision': SHA,
+                       'm2t.search.image': SEARCH, 'm2t.search.recipe': recipe}
+        images = {RUNNER: self.labels, OTHER: {'org.opencontainers.image.version': latest}}
+        self.enterContext(mock.patch.object(release, 'current_release', return_value=(version, SHA)))
+        self.enterContext(mock.patch.object(release, 'candidate', return_value=candidate))
+        self.enterContext(mock.patch.object(release, 'image_labels', side_effect=images.__getitem__))
+        self.resolve = self.enterContext(mock.patch.object(release, 'resolve', side_effect=self.tags.get))
+        self.write = self.enterContext(mock.patch.object(release.subprocess, 'run'))
+        self.write.side_effect = lambda cmd, check: self.tags.update({cmd[-2]: cmd[-1]})
+        return candidate, args
+
+    def test_prerelease_requires_both_immutable_tags_and_all_labels(self):
+        _, args = self.promotion(RC)
+        for mapping, keys, error in ((self.tags, self.immutable, 'immutable runner tags'),
+                                     (self.labels, list(self.labels), 'conflicting content')):
+            for key in keys:
+                with self.subTest(key=key), mock.patch.dict(mapping, {key: OTHER}):
+                    with self.assertRaisesRegex(ValueError, error):
+                        release.promote(*args)
+        self.write.assert_not_called()
+
+    def test_conflicting_stable_latest_blocks_both_writes(self):
+        for latest in (STABLE, '0.3.1'):
+            with self.subTest(latest=latest):
+                _, args = self.promotion(STABLE, latest)
+                with self.assertRaisesRegex(ValueError, 'newer or conflicting alias'):
+                    release.promote(*args)
+                self.write.assert_not_called()
+
+    def test_stable_creates_minor_advances_latest_and_retries_without_writes(self):
+        _, args = self.promotion(STABLE)
+        result = release.promote(*args)
+        self.assertEqual(self.write.call_args_list, [
+            mock.call(['docker', 'buildx', 'imagetools', 'create', '-t', alias, RUNNER], check=True)
+            for alias in (MINOR, LATEST)])
+        self.write.reset_mock()
+        self.assertEqual(release.promote(*args), result)
+        self.write.assert_not_called()
+
+    def test_stable_requires_alias_readback(self):
+        _, args = self.promotion(STABLE)
+        self.write.side_effect = None
+        for alias in (MINOR, LATEST):
+            with self.subTest(alias=alias), self.assertRaisesRegex(ValueError, 'alias does not resolve.*' + alias):
                 release.promote(*args)
-            write.assert_not_called()
+            self.tags[alias] = RUNNER
 
     def test_only_proved_archive_and_public_record_in_handoff(self):
-        candidate, args = self.candidate('1.2.3')
+        for version in (STABLE, RC, '0.3.0-beta.1'):
+            with self.subTest(version=version):
+                self.check_handoff(version)
+
+    def check_handoff(self, version):
+        candidate, args = self.promotion(version)
+        if version == STABLE:
+            self.tags.update({MINOR: RUNNER, LATEST: RUNNER})
         root = Path(self.enterContext(TemporaryDirectory()))
         (root / 'consumer-evidence').mkdir()
         (root / 'consumer-evidence/proof.json').write_text('PRIVATE_FIXTURE')
-        with mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
-                mock.patch.object(release, 'candidate', return_value=candidate), \
-                mock.patch.object(release, 'resolve', return_value=RUNNER), \
-                mock.patch.object(release, 'check_labels'), \
-                mock.patch.object(release, 'Path', side_effect=lambda name: root / name), \
-                mock.patch.object(release.subprocess, 'run') as write:
+        with mock.patch.object(release, 'Path', side_effect=lambda name: root / name):
             release.handoff(*release.promote(*args))
-            write.assert_not_called()
+        if version != STABLE:
+            self.assertEqual(self.resolve.call_args_list, [mock.call(tag) for tag in self.immutable])
+        self.write.assert_not_called()
         handoff = root / 'operator-handoff'
-        self.assertCountEqual([p.name for p in handoff.iterdir()], ['m2t-1.2.3.tar.gz', 'm2t-release.json'])
-        self.assertEqual((handoff / 'm2t-1.2.3.tar.gz').read_bytes(), candidate[0])
+        package = f'm2t-{version}.tar.gz'
+        self.assertCountEqual([p.name for p in handoff.iterdir()], [package, 'm2t-release.json'])
+        self.assertEqual((handoff / package).read_bytes(), candidate[0])
         record = (handoff / 'm2t-release.json').read_bytes()
-        self.assertEqual(release.dist.approved_pair(record, '1.2.3', SHA, len(candidate[0]), args[2]), candidate[1])
+        self.assertEqual(release.dist.approved_pair(record, version, SHA, len(candidate[0]), args[2]), candidate[1])
         self.assertNotIn(b'PRIVATE_FIXTURE', record)
 
 
@@ -501,11 +555,9 @@ class SearchManifestTest(TestCase):
         self.assertEqual(self.inspect_search(self.sbom, self.provenance),
                          (SEARCH, self.sbom['SPDX'], self.provenance))
 
-    def test_staged_layout_requires_intact_layers_and_bound_attestations(self):
-        layouts = Path(self.enterContext(TemporaryDirectory()))
-        folder = layouts / 'search'
+    def layout(self, folder, repository, invalid=None, subjects=None):
         blobs = folder / 'blobs/sha256'
-        blobs.mkdir(parents=True)
+        blobs.mkdir(parents=True, exist_ok=True)
 
         def store(value):
             data = json.dumps(value).encode()
@@ -514,23 +566,67 @@ class SearchManifestTest(TestCase):
             return {'digest': 'sha256:' + digest}
 
         config = store(dict(os='linux', architecture='amd64', config={'Labels': {'test': 'label'}}))
-        layer = store('image-content')
+        layer = store(repository)
         runtime = {**self.runtime, **store(dict(config=config, layers=[layer]))}
-        predicates = [store(dict(predicateType='https://spdx.dev/Document', predicate=self.sbom['SPDX'])),
-                      store(dict(predicateType='https://slsa.dev/provenance/v1', predicate=self.provenance['SLSA']))]
+        subject = {'name': 'pkg:docker/' + repository + '@test?platform=linux%2Famd64',
+                   'digest': {'sha256': runtime['digest'][7:]}}
+        predicates = []
+        for name, uri, predicate in [('SPDX', 'https://spdx.dev/Document', self.sbom['SPDX']),
+                                     ('SLSA', 'https://slsa.dev/provenance/v1', self.provenance['SLSA'])]:
+            statement = dict(predicateType=uri, predicate=predicate)
+            if name == invalid:
+                bad = dict(statement)
+                if subjects is not None:
+                    bad['subject'] = subjects(subject)
+                predicates.append(store(bad))  # A later valid statement cannot repair this one.
+            predicates.append(store(dict(statement, subject=[subject])))
         attest = {**self.attestation, **store(dict(config=store({}), layers=predicates))}
-        attest['annotations']['vnd.docker.reference.digest'] = runtime['digest']
+        attest['annotations'] = {**attest['annotations'], 'vnd.docker.reference.digest': runtime['digest']}
         root = store(dict(manifests=[runtime, attest]))
         (folder / 'index.json').write_text(json.dumps(dict(manifests=[root])))
-        with mock.patch.object(release, 'LAYOUTS', layouts):
-            image = release.local_image('search', release.SEARCH)
-            self.assertEqual(image.runtime, release.SEARCH + '@' + runtime['digest'])
-            self.assertEqual(image.index, release.SEARCH + '@' + root['digest'])
-            self.assertEqual(image.sbom, self.sbom['SPDX'])
-            self.assertEqual(image.provenance, self.provenance)
-            (blobs / layer['digest'][7:]).write_text('changed')
-            with self.assertRaisesRegex(ValueError, 'blob checksum mismatch'):
-                release.local_image('search', release.SEARCH)
+        return repository + '@' + root['digest'], repository + '@' + runtime['digest'], blobs / layer['digest'][7:]
+
+    def test_staged_layout_requires_intact_layers_and_bound_attestations(self):
+        layouts = Path(self.enterContext(TemporaryDirectory()))
+        for kind, repository in [('runner', release.RUNNER), ('search', release.SEARCH)]:
+            with self.subTest(kind=kind), mock.patch.object(release, 'LAYOUTS', layouts):
+                index, runtime, layer = self.layout(layouts / kind, repository)
+                image = release.local_image(kind, repository)
+                self.assertEqual(image.runtime, runtime)
+                self.assertEqual(image.index, index)
+                self.assertEqual(image.sbom, self.sbom['SPDX'])
+                self.assertEqual(image.provenance, self.provenance)
+                layer.write_text('changed')
+                with self.assertRaisesRegex(ValueError, 'blob checksum mismatch'):
+                    release.local_image(kind, repository)
+
+    def test_invalid_subject_blocks_recovered_pair_before_registry_access(self):
+        layouts = Path(self.enterContext(TemporaryDirectory()))
+        wrong = {'name': 'other', 'digest': {'sha256': '0' * 64}}
+        cases = {'missing': None, 'empty': lambda s: [], 'object': lambda s: s,
+                 'unnamed': lambda s: [dict(s, name=' ')], 'malformed': lambda s: [None],
+                 'bad digest': lambda s: [dict(s, digest=None)], 'wrong': lambda s: [wrong],
+                 'mixed': lambda s: [s, wrong]}
+        for kind in ('runner', 'search'):
+            for predicate in ('SPDX', 'SLSA'):
+                for case, subjects in cases.items():
+                    runner, _, _ = self.layout(layouts / 'runner', release.RUNNER,
+                                               predicate if kind == 'runner' else None, subjects)
+                    index, search, _ = self.layout(layouts / 'search', release.SEARCH,
+                                                   predicate if kind == 'search' else None, subjects)
+                    review = release.review_id(release.proof(SHA, runner, search, CHECKSUM), index)
+                    with self.subTest(kind=kind, predicate=predicate, case=case), \
+                            mock.patch.dict(os.environ, RELEASE_RUNNER=runner, RELEASE_SEARCH=search,
+                                            RELEASE_SEARCH_INDEX=index, RELEASE_PACKAGE_SHA256=CHECKSUM,
+                                            SCAN_RESULT='success', COMPOSITION_REVIEW=review), \
+                            mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
+                            mock.patch.object(release, 'candidate', return_value=(b'', {})), \
+                            mock.patch.object(release.dist, 'verify', return_value=(None, {'recipe': 'test'})), \
+                            mock.patch.object(release, 'LAYOUTS', layouts), \
+                            mock.patch.object(release.subprocess, 'run') as registry:
+                        with self.assertRaisesRegex(ValueError, 'subject'):
+                            release.publish()
+                        registry.assert_not_called()
 
     def test_platform_keyed_attestations_with_legacy_slsa(self):
         legacy = {'SLSA': {'buildType': 'https://mobyproject.org/buildkit@v1', 'builder': {'id': ''}}}
