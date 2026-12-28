@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import sys
 import time
@@ -84,9 +85,8 @@ def directory(state, store, identifier=None, *, sealed_state=False):
             if sealed_state and depth == len(state.parts):
                 parent = os.fstat(fd)
                 private_parent = parent.st_uid == os.getuid() and not parent.st_mode & 0o077
-            child = os.open(component, flags, dir_fd=fd)
-            os.close(fd)
-            fd = child
+            previous, fd = fd, os.open(component, flags, dir_fd=fd)
+            os.close(previous)
             if depth >= len(state.parts):
                 info = os.fstat(fd)
                 forbidden = 0o077 if component == identifier else 0o022
@@ -251,6 +251,10 @@ def display(path):
 
 def main(explicit, start, *args):
     identifier, lines, follow = arguments(args)
+    if follow:
+        # This dedicated reader writes unbuffered bytes. Exit before descriptor
+        # cleanup can mask Ctrl+C with an access error.
+        signal.signal(signal.SIGINT, lambda signum, frame: os._exit(130))
     automatic = identifier is None
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     if not state.is_absolute() or ".." in state.parts:

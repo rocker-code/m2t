@@ -244,5 +244,6 @@ reject() {
 
 @test "bounded synthetic follow: pinned bytes, Ctrl+C, concurrent appends and target loss" {
   execution "$unit" "$PWD" 1767225600123
-  timeout -k 2 40 python3 -IB "$BATS_TEST_DIRNAME/logs_follow.py" "$M2T_BIN" "$dir" "$tool"
+  timeout -k 2 40 python3 -IB "$BATS_TEST_DIRNAME/logs_follow.py" \
+    "$M2T_BIN" "$dir" "$tool" "$M2T_SCRIPTS/lib/logs.py"
 }
