@@ -4,6 +4,7 @@
 
 ### Adicionado
 
+- O [guia de CI](docs/wiki/CI.md) traz um [workflow de GitHub Actions](examples/github-actions/m2t.yml) para executar testes unitários do Magento a cada push em uma branch protegida. O exemplo informa quantos testes rodaram e falha se nenhum for executado. Use a pré-release experimental `0.3.0-rc.4` apenas em ambientes descartáveis com código e dependências confiáveis ([#94](https://github.com/rocker-code/m2t/issues/94)).
 - O [site do M2T](https://m2t.run/) mostra ao lado do logotipo a versão estável aprovada, com um link para as notas da versão. O site consulta o GitHub a cada hora e omite o número quando não consegue confirmar a versão ([#96](https://github.com/rocker-code/m2t/issues/96)).
 - O [site do M2T](https://m2t.run/) agora oferece 16 idiomas, com leitura da direita para a esquerda em árabe e hebraico. O globo ao lado do GitHub permite trocar de idioma mesmo com o menu de navegação fechado no celular ([#111](https://github.com/rocker-code/m2t/issues/111)).
 - O [site do M2T](https://m2t.run/) ganhou versões em português do Brasil e espanhol, incluindo os prompts para agentes. O seletor de idioma mantém a seção aberta e lembra a escolha quando o navegador permite ([#91](https://github.com/rocker-code/m2t/issues/91)).

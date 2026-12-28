@@ -3,8 +3,8 @@
 A distribuição é por usuário Linux. Instala CLI, scripts, Compose e a skill própria
 uma vez para todos os projetos; cada worktree mantém o isolamento já existente.
 
-**Canal público pendente de validação.** Os comandos abaixo descrevem o canal
-planejado. A prova anônima real de instalação e atualização ainda está pendente.
+**Canal público pendente de validação.** Ainda falta verificar a instalação e
+a atualização anônimas pelo canal estável padrão.
 
 Use Linux com Docker Engine Linux amd64, permissão para o daemon, plugin
 Compose v2, Bash, Python 3, Git, curl, `flock` e coreutils (`mktemp`, `tail`,
@@ -79,9 +79,16 @@ Atualizar explicitamente pelo script externo:
 ```
 
 Por padrão, os dois comandos selecionam a release estável aprovada mais recente
-no GitHub. Para fixar uma versão, troque a última linha `sh "$d/script"` por
-`sh "$d/script" --version 1.2.0` ou `sh "$d/script" --version 1.3.0-rc.1`.
-Pré-releases exigem versão explícita. Releases antigas sem pacote são incompatíveis.
+no GitHub. Pré-releases exigem versão explícita. Releases antigas sem pacote
+são incompatíveis.
+
+Para instalar a [pré-release experimental 0.3.0-rc.4](https://github.com/rocker-code/m2t/releases/tag/v0.3.0-rc.4),
+troque `sh "$d/script"` no bloco de instalação por
+`sh "$d/script" --version 0.3.0-rc.4`. Use apenas ambientes descartáveis de
+desenvolvimento e teste, com projetos revisados e dependências confiáveis.
+No [exemplo de CI](wiki/CI.md), o instalador obteve essa versão e as duas
+imagens sem autenticação em um runner limpo do GitHub. A verificação do
+canal estável é independente.
 
 O instalador verifica o pacote, o runner e o OpenSearch por digest antes de
 ativar a versão. Se falhar, confira rede e disponibilidade da release e repita

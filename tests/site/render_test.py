@@ -41,6 +41,32 @@ class Page(HTMLParser):
 
 
 class RenderTest(unittest.TestCase):
+    def test_ci_links(self):
+        guide = 'docs/wiki/CI.md'
+        workflow = 'examples/github-actions/m2t.yml'
+        base = 'https://github.com/rocker-code/m2t/blob/main/'
+        self.assertIn(base + guide, (ROOT / 'docs/wiki/Home.md').read_text())
+        self.assertIn(base + workflow, (ROOT / guide).read_text())
+        for destination in (guide, workflow):
+            self.assertTrue((ROOT / destination).is_file())
+            self.assertIn(f']({destination})', (ROOT / 'README.md').read_text())
+        for lang, route in ROUTES.items():
+            with self.subTest(lang=lang):
+                html = (ROOT / 'site' / route.lstrip('/') / 'index.html').read_text()
+                features = html.split('<section id="features">')[1].split('</section>')[0]
+                text = SITE['catalog'](lang)
+                self.assertIn('RC4', text['ci_text'])
+                if direction(lang) == 'rtl':
+                    for literal in ('Magento', 'GitHub Actions', 'RC4', 'YAML'):
+                        self.assertIn(f'<bdi dir="ltr">{literal}</bdi>', features)
+                features = without_isolates(features)
+                self.assertIn(f"<h3>{escape(text['ci_title'])}</h3>", features)
+                self.assertIn(f"<p>{escape(text['ci_text'])}</p>", features)
+                for key, destination in [('ci_guide', guide), ('ci_yaml', workflow)]:
+                    label = escape(text[key])
+                    self.assertEqual(features.count(f'href="{base}{destination}"'), 1)
+                    self.assertIn(f'href="{base}{destination}"><span>{label}</span></a>', features)
+
     def test_locale_coverage(self):
         self.assertEqual({k: v.route for k, v in SITE['LOCALES'].items()}, ROUTES)
         self.assertCountEqual([p.stem for p in SITE['SOURCE'].glob('*.json')], NAMES)

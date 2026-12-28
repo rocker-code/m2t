@@ -49,6 +49,7 @@ Each integration sandbox has its own database and generated files. M2T can reuse
 | Task | What M2T provides |
 | --- | --- |
 | Run Magento tests | Existing PHPUnit suites for [unit and integration](https://github.com/rocker-code/m2t/wiki/Uso-diario) and [GraphQL](docs/wiki/GraphQL.md) |
+| Test trusted pushes | [GitHub Actions guide](docs/wiki/CI.md) and [consumer workflow](examples/github-actions/m2t.yml) tested with Magento 2.4.9 unit tests on a clean GitHub-hosted runner. |
 | Test an external client | A local [E2E backend](docs/wiki/E2E.md) with a verified API endpoint |
 | Check PHP and Composer | [Containerized tools and hooks](docs/wiki/Ferramentas-PHP-e-hooks.md), including `m2t exec -- php -v` |
 | Investigate failures | Private logs, JSON status, [run history](docs/wiki/Historico-de-execucoes.md) and [sandbox SQL](docs/wiki/SQL-no-sandbox.md) |
@@ -86,7 +87,7 @@ Follow https://github.com/rocker-code/m2t/blob/main/README.md to check whether M
 Follow https://github.com/rocker-code/m2t/blob/main/README.md to update M2T to the latest approved stable release. Report the previous and final versions or explain what blocked the update and what to do next.
 ```
 
-> **Public installer pending validation.** Anonymous installation and update have yet to be verified. Check the [recovery guide](docs/installation-global.md#falhas-migração-e-recuperação) if a download fails.
+> **Public installer pending validation.** Anonymous installation and update on the default stable channel still need verification. Check the [recovery guide](docs/installation-global.md#falhas-migração-e-recuperação) if a download fails.
 
 ### Prefer the terminal?
 
@@ -104,7 +105,9 @@ curl -fsSL https://m2t.run/install.sh | sh
 curl -fsSL https://m2t.run/update.sh | sh
 ```
 
-Both select the latest approved stable release. Updates are manual. For recovery, a verified download before execution or an exact installer selection such as `--version 1.3.0-rc.1`, see the [installation guide](docs/installation-global.md).
+Both select the latest approved stable release. Updates are manual.
+
+The [CI example](docs/wiki/CI.md) pins **experimental prerelease `0.3.0-rc.4`**. Use it only in disposable development and test environments with trusted code and dependencies. To try it locally, follow the [verified download instructions](docs/installation-global.md#download-verificado-antes-da-execução) and install with `--version 0.3.0-rc.4`.
 
 ### Check the installation
 
