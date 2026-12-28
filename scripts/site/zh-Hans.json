@@ -67,7 +67,7 @@
   "features": "功能",
   "features_title": "M2T 如何帮助你的智能体。",
   "ci_title": "在 CI 中运行测试",
-  "ci_text": "每次向受保护的分支推送代码时，通过 GitHub Actions 运行 Magento 测试。尚未在 GitHub 托管的运行器上完成验证。",
+  "ci_text": "每次向受保护的分支推送代码时，通过 GitHub Actions 运行 Magento 单元测试。实验版 RC4 仅限在用后即销毁的环境中使用，且代码和依赖项必须可信。",
   "ci_guide": "阅读 CI 指南",
   "ci_yaml": "查看 YAML 示例",
   "worktrees": "工作树隔离",

@@ -70,7 +70,7 @@ def render(lang, translations, tag=None):
 
     if locale.direction == 'rtl':
         for key in ('ci_text', 'ci_yaml'):
-            text[key] = re.sub(r'GitHub Actions|Magento|YAML', r'<bdi dir="ltr">\g<0></bdi>', text[key])
+            text[key] = re.sub(r'GitHub Actions|Magento|RC4|YAML', r'<bdi dir="ltr">\g<0></bdi>', text[key])
         # Isolate punctuation in inline literals without adding clipboard characters.
         for key in ('install_prompt', 'update_prompt', 'changes_prompt', 'notice', 'answer_5', 'answer_7'):
             text[key] = re.sub(

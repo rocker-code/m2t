@@ -41,7 +41,7 @@ A seleção padrão é a release estável aprovada mais recente. Para experiment
 a pré-release usada no [exemplo de CI](https://github.com/rocker-code/m2t/blob/main/docs/wiki/CI.md),
 siga o [guia de download verificado](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#download-verificado-antes-da-execução)
 e instale com `--version 0.3.0-rc.4`. Use essa versão experimental apenas em
-ambientes descartáveis de desenvolvimento e teste.
+ambientes descartáveis de desenvolvimento e teste, com código e dependências confiáveis.
 
 A instalação global usa `${XDG_DATA_HOME:-$HOME/.local/share}/m2t`, com versões
 imutáveis e symlink de versão ativa, e o comando `~/.local/bin/m2t`. As skills

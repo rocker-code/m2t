@@ -1,11 +1,10 @@
 # Run Magento unit tests in GitHub Actions
 
-**Hosted validation pending.** The [workflow YAML](https://github.com/rocker-code/m2t/blob/main/examples/github-actions/m2t.yml)
-pins [M2T 0.3.0-rc.4](https://github.com/rocker-code/m2t/releases/tag/v0.3.0-rc.4),
-an experimental prerelease for disposable development and test environments only.
-Use reviewed Magento code and trusted dependencies. Anonymous installation, both
-image pulls and the consumer workflow’s success and failure cases still need
-verification on a clean GitHub-hosted runner.
+Copy the [workflow YAML](https://github.com/rocker-code/m2t/blob/main/examples/github-actions/m2t.yml)
+to run an existing Magento unit test on each push to a protected branch.
+The example pins [M2T 0.3.0-rc.4](https://github.com/rocker-code/m2t/releases/tag/v0.3.0-rc.4).
+**Use this experimental prerelease only in disposable development and test
+environments with trusted code and dependencies.**
 
 ## Prepare the project once
 
@@ -65,8 +64,7 @@ idle instance, plus memory for the running tests.
 - **Unit tests:** The step waits for `m2t unit --junit "$report" app/code/Vendor/Module/Test/Unit`.
   A nonzero CLI exit fails the step with the same code. After exit 0, the step
   counts JUnit test cases, excluding skipped and incomplete cases. Missing,
-  malformed or empty evidence fails the step. Example output:
-  `m2t unit: 2 tests executed (exit 0)`.
+  malformed or empty evidence fails the step.
 - **Cleanup:** The final step runs even after failure. It checks the temporary
   home’s identity before removing it, including credentials, private logs and
   XML. Cleanup failure fails the job and leaves earlier step results visible.
@@ -74,33 +72,29 @@ idle instance, plus memory for the running tests.
   including after abrupt termination. Avoid global cleanup, debug tracing and
   uploads or caches of private files.
 
-### What has been tested
+## Verified results
 
-**Local installation:** Anonymous installation on Linux succeeded for `0.3.0-rc.4`
-at revision `11eb08a24b0470edf9af65883657ec349f0b8e6b`. The official installer
-verified both image digests. The check used fresh `HOME` and `DOCKER_CONFIG`
-directories with existing Docker storage. Cold image pulls and the default
-stable install and update paths remain unverified.
+The [Magento 2.4.9 fixture](https://github.com/rocker-code/m2t-magento-fixture/tree/6b1d1ae30ddd9117764ea36a6ceccfc9606c65e2)
+ran on clean GitHub-hosted Ubuntu 24.04 amd64 runners without a GraphQL dump.
+The official installer fetched RC4 (revision `11eb08a24b0470edf9af65883657ec349f0b8e6b`)
+and pulled both images anonymously by digest. The successful job reported
+`m2t unit: 6 tests executed (exit 0)`.
 
-A **local source CLI** run at `f7f2fa0` used Magento 2.4.9 and PHPUnit 12.5.14
-without a GraphQL dump. These observations apply to that fixture:
+| GitHub Actions job | Observed result |
+| --- | --- |
+| [Store `InitialConfigSourceTest.php`](https://github.com/rocker-code/m2t-magento-fixture/actions/runs/52394687789/job/162067765470) | Passed, CLI exit 0. |
+| [Failed assertion](https://github.com/rocker-code/m2t-magento-fixture/actions/runs/52394687832/job/162070562558) | Failed, CLI exit 1. Rerun the selection locally. |
+| [Unmatched filter](https://github.com/rocker-code/m2t-magento-fixture/actions/runs/52394687832/job/162070510447) | Failed, CLI exit 64. Check the filter. |
+| [Skipped-only selection](https://github.com/rocker-code/m2t-magento-fixture/actions/runs/52394687832/job/162070512458) | Failed, CLI exit 64. Check skip conditions. |
+| [Missing secret](https://github.com/rocker-code/m2t-magento-fixture/actions/runs/52394687832/job/162070592874) | Credential setup failed with exit 1. PHPUnit never started. |
 
-| Unit selection or setup | CLI exit | What to check |
-| --- | --- | --- |
-| Six tests passed | 0 | Require a positive count and successful cleanup in CI. |
-| Failed assertion | 1 | Rerun the same selection locally and inspect the failure privately. |
-| Unmatched filter or skipped-only selection | 64 | Check the path, filter and skip conditions. Invalid arguments can also return 64. |
-| Fixed auth file missing, cold and warm | 70 | Restore the file before retrying. Other vendor failures can also return 70. |
+Cleanup succeeded in all five jobs. Two negative checks needed a rerun on
+the same commit after a public download failed. The cause is unknown.
 
-**Offline workflow simulation:** `python3 -B tests/ci/consumer_test.py` uses
-PyYAML, Bash, jq and stand-ins for Docker, the download and the CLI. It checks
-the illustrative success above, injected exits 9 and 64, and setup exit 1 for
-an absent or malformed secret. A setup exit is separate from the CLI status.
-
-For hosted validation, record the runner and resources, release and revision,
-both anonymous pulls, selection, count, stage, exit, cleanup and job conclusion.
-Keep sanitized run links for success without a dump, a failed assertion and a
-cold missing-secret run.
+**Local credential check:** With the installed RC4 CLI, removing
+`$HOME/.composer/auth.json` caused exit 70 before vendor lookup or PHPUnit,
+both with a cold cache and after a confirmed cache hit. Restore the file
+before retrying. The hosted checks above cover this pinned prerelease only.
 
 ## Other suites (untested in this workflow)
 

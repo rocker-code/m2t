@@ -67,7 +67,7 @@
   "features": "Fonctionnalités",
   "features_title": "Comment M2T aide votre agent.",
   "ci_title": "Tests en intégration continue",
-  "ci_text": "Lancez les tests Magento avec GitHub Actions à chaque push sur une branche protégée. La validation sur un runner hébergé reste à faire.",
+  "ci_text": "Lancez les tests unitaires Magento avec GitHub Actions à chaque push sur une branche protégée. Réservez la version expérimentale RC4 aux environnements jetables avec du code et des dépendances de confiance.",
   "ci_guide": "Lire le guide d’intégration continue",
   "ci_yaml": "Voir l’exemple YAML",
   "worktrees": "Worktrees isolés",

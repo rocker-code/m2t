@@ -45,7 +45,7 @@ A seleção padrão é a release estável aprovada mais recente. Para experiment
 a pré-release usada no [exemplo de CI](wiki/CI.md), siga o
 [guia de download verificado](installation-global.md#download-verificado-antes-da-execução)
 e instale com `--version 0.3.0-rc.4`. Use essa versão experimental apenas em
-ambientes descartáveis de desenvolvimento e teste.
+ambientes descartáveis de desenvolvimento e teste, com código e dependências confiáveis.
 
 ## OpenSearch no sandbox
 

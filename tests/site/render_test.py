@@ -55,8 +55,9 @@ class RenderTest(unittest.TestCase):
                 html = (ROOT / 'site' / route.lstrip('/') / 'index.html').read_text()
                 features = html.split('<section id="features">')[1].split('</section>')[0]
                 text = SITE['catalog'](lang)
+                self.assertIn('RC4', text['ci_text'])
                 if direction(lang) == 'rtl':
-                    for literal in ('Magento', 'GitHub Actions', 'YAML'):
+                    for literal in ('Magento', 'GitHub Actions', 'RC4', 'YAML'):
                         self.assertIn(f'<bdi dir="ltr">{literal}</bdi>', features)
                 features = without_isolates(features)
                 self.assertIn(f"<h3>{escape(text['ci_title'])}</h3>", features)

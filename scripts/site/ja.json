@@ -67,7 +67,7 @@
   "features": "機能",
   "features_title": "M2T がエージェントを支援する仕組み。",
   "ci_title": "CI でのテスト",
-  "ci_text": "保護されたブランチにプッシュするたびに、GitHub Actions で Magento のテストを実行します。GitHub ホステッドランナーでの検証はまだ完了していません。",
+  "ci_text": "保護されたブランチにプッシュするたびに、GitHub Actions で Magento の単体テストを実行します。実験版 RC4 は実行ごとに破棄する環境でのみ使用し、信頼できるコードと依存関係に限定してください。",
   "ci_guide": "CI ガイドを読む",
   "ci_yaml": "YAML の例を見る",
   "worktrees": "作業ツリーの分離",

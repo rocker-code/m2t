@@ -67,7 +67,7 @@
   "features": "Funktionen",
   "features_title": "So unterstützt M2T deinen Agenten.",
   "ci_title": "Tests in der CI",
-  "ci_text": "Führe bei jedem Push auf einen geschützten Branch Magento-Tests mit GitHub Actions aus. Die Prüfung auf einem gehosteten Runner steht noch aus.",
+  "ci_text": "Starte bei jedem Push auf einen geschützten Branch Magento-Unit-Tests mit GitHub Actions. Nutze die experimentelle RC4 nur auf Einweg-Runnern mit vertrauenswürdigem Code und vertrauenswürdigen Abhängigkeiten.",
   "ci_guide": "CI-Anleitung lesen",
   "ci_yaml": "YAML-Beispiel öffnen",
   "worktrees": "Isolierte Worktrees",

@@ -86,8 +86,9 @@ Para instalar a [pré-release experimental 0.3.0-rc.4](https://github.com/rocker
 troque `sh "$d/script"` no bloco de instalação por
 `sh "$d/script" --version 0.3.0-rc.4`. Use apenas ambientes descartáveis de
 desenvolvimento e teste, com projetos revisados e dependências confiáveis.
-A instalação anônima local passou com armazenamento Docker já existente.
-A validação do [exemplo de CI](wiki/CI.md) em runner hospedado ainda está pendente.
+No [exemplo de CI](wiki/CI.md), o instalador obteve essa versão e as duas
+imagens sem autenticação em um runner limpo do GitHub. A verificação do
+canal estável é independente.
 
 O instalador verifica o pacote, o runner e o OpenSearch por digest antes de
 ativar a versão. Se falhar, confira rede e disponibilidade da release e repita
