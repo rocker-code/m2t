@@ -1,18 +1,41 @@
 # m2t runner: PHP 8.4 CLI with Magento extensions, Composer 2, the MariaDB
 # client and rsync for the per-run worktree snapshot.
-FROM php:8.4-cli-bookworm
+FROM php:8.4-cli-bookworm AS php-build
 
 COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/
-COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 
 # Redis 6.4 adds a phpser prompt. Keep the installer's answers aligned with the downloaded release.
-RUN install-php-extensions \
+RUN IPE_PROCESSOR_COUNT=2 install-php-extensions \
         bcmath ctype curl dom fileinfo ftp gd iconv intl mbstring openssl pcntl pdo_mysql \
-        simplexml soap sockets sodium xsl zip xmlwriter redis-6.4.0 opcache \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends mariadb-client procps rsync git openssh-client unzip tini curl \
+        simplexml soap sockets sodium xsl zip xmlwriter redis-6.4.0 opcache
+
+# Resolve both /lib and /usr/lib spellings in the Bookworm package database.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN ldd /usr/local/bin/php /usr/local/lib/php/extensions/*/*.so \
+    | awk '$2 == "=>" { print $3 }' | sort -u | sed -E 's,^/(usr/)?,*,' \
+    | xargs dpkg-query -S | cut -d: -f1 | sort -u > /php-packages
+RUN mkdir /php-notices \
+    && tar -xJf /usr/src/php.tar.xz -C /php-notices --strip-components=1 \
+        --wildcards '*/LICENSE*' '*/NOTICE' '*/CREDITS' \
+    && cp -r /usr/local/lib/php/doc/redis /php-notices/
+
+FROM debian:bookworm-slim
+ENV PHP_INI_DIR=/usr/local/etc/php
+# Git needs Perl, whose runtime packages also include C headers for XS builds.
+RUN --mount=type=bind,from=php-build,source=/php-packages,target=/php-packages \
+    apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
+        -o 'Dpkg::Options::=--path-exclude=/usr/lib/*/perl/*/CORE/*.h' \
+        -o 'Dpkg::Options::=--path-exclude=/usr/share/perl/*/Encode/*.h' \
+        $(cat /php-packages) ca-certificates mariadb-client procps rsync git openssh-client \
+        unzip tini curl file patch xz-utils bzip2 \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=php-build /usr/local/bin/php /usr/local/bin/php
+COPY --from=php-build /usr/local/lib/php/extensions/ /usr/local/lib/php/extensions/
+COPY --from=php-build /usr/local/etc/php/conf.d/ /usr/local/etc/php/conf.d/
+COPY --from=php-build /php-notices/ /usr/local/share/doc/php/
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 COPY runner/php/m2t.ini /usr/local/etc/php/conf.d/zz-m2t.ini
 COPY runner/php/m2t-opcache-blacklist.txt /usr/local/etc/php/m2t-opcache-blacklist.txt
 
