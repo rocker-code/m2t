@@ -48,7 +48,7 @@ jobs:
 
       - name: Install verified M2T release
         env:
-          M2T_VERSION: '' # REQUIRED: approved exact version without v; hosted validation pending.
+          M2T_VERSION: '0.3.0-rc.4' # Exact approved release without v.
         run: |
           : "${M2T_VERSION:?Set an approved M2T release version}"
           trap 'echo "M2T installation failed: check release assets, network and public image access" >&2' ERR

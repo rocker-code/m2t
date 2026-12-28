@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GUIDES = ('docs/README.quickstart.md', 'docs/installation-global.md', 'docs/wiki/Instalacao.md')
 COMMAND = runpy.run_path(str(ROOT / 'scripts/smoke-public.py'))['COMMAND']
 README = (ROOT / 'README.md').read_text()
+PIN = '--version 0.3.0-rc.4'
 
 
 class BootstrapTest(unittest.TestCase):
@@ -50,7 +51,7 @@ exit "$STATUS"
         warning = README.index('Public installer pending validation')
         self.assertIn('latest approved stable release', README)
         self.assertIn('Updates are manual', README)
-        self.assertIn('--version 1.3.0-rc.1', README)
+        self.assertIn(PIN, README)
         self.assertNotIn('gh auth', README)
         for mode in ('install', 'update'):
             command = COMMAND.replace('MODE', mode)
@@ -62,7 +63,7 @@ exit "$STATUS"
             for guide in GUIDES:
                 text = (ROOT / guide).read_text()
                 self.assertIn('```sh\n' + pipe + '\n```', text)
-                self.assertIn('--version 1.3.0-rc.1', text)
+                self.assertIn(PIN, text)
                 self.assertIn('pendente de validação', text)
                 self.assertNotIn('gh auth', text)
 
@@ -86,7 +87,7 @@ exit 17
             script = (ROOT / f'scripts/{mode}.sh').read_text()
             wrong = (ROOT / f'scripts/{other}.sh').read_text()
             checked = COMMAND.replace('MODE', mode)
-            pin = checked.replace('sh "$d/script"', 'sh "$d/script" --version 1.3.0-rc.1')
+            pin = checked.replace('sh "$d/script"', f'sh "$d/script" {PIN}')
             cuts = [len(script) // 2, *range(script.rindex('m2t_bootstrap'), len(script))]
             for shell in ('sh', 'dash'):
                 pipe = f'curl -fsSL https://m2t.run/{mode}.sh | {shell}'
@@ -103,7 +104,7 @@ exit 17
                         result = subprocess.run([shell, '-c', command], env=env, capture_output=True)
                         self.assertEqual(result.returncode, expected, result.stderr)
                         if expected == 17:
-                            suffix = ' --version 1.3.0-rc.1' if command == pin else ''
+                            suffix = f' {PIN}' if command == pin else ''
                             self.assertEqual(ran.read_text(), f'-IB - {mode}' + suffix)
                         else:
                             self.assertFalse(ran.exists())

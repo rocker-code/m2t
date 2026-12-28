@@ -1,10 +1,11 @@
 # Run Magento unit tests in GitHub Actions
 
 **Hosted validation pending.** The [workflow YAML](https://github.com/rocker-code/m2t/blob/main/examples/github-actions/m2t.yml)
-is for a Magento repository. `M2T_VERSION` is intentionally empty: installation
-stops before download until an approved public package and its approval record
-are available. Anonymous installation, both image pulls and the test runs on
-GitHub-hosted runners still need verification.
+pins [M2T 0.3.0-rc.4](https://github.com/rocker-code/m2t/releases/tag/v0.3.0-rc.4),
+an experimental prerelease for disposable development and test environments only.
+Use reviewed Magento code and trusted dependencies. Anonymous installation, both
+image pulls and the consumer workflow’s success and failure cases still need
+verification on a clean GitHub-hosted runner.
 
 ## Prepare the project once
 
@@ -29,12 +30,13 @@ GitHub-hosted runners still need verification.
 ## Copy the workflow
 
 Save the linked YAML as `.github/workflows/m2t.yml` in the Magento repository.
-Replace these three values before pushing:
+Keep `M2T_VERSION: '0.3.0-rc.4'` and the installer’s `--version` argument.
+The version must be exact, quoted and without a leading `v`. An empty value
+stops the job before download. Adapt these two project settings before pushing:
 
 | Value | Replacement |
 | --- | --- |
 | `main` | Your protected branch. Keep the push trigger, read-only checkout and `persist-credentials: false`. |
-| `M2T_VERSION: ''` | The quoted, exact approved release version without `v`. Keep `--version`. |
 | `app/code/Vendor/Module/Test/Unit` | An existing unit directory or file relative to `magento_root`. For `src/app/code/...` with the default root, omit `src/`. |
 
 Use a fresh, disposable GitHub-hosted VM for each job. The example checks Linux
@@ -73,6 +75,12 @@ idle instance, plus memory for the running tests.
   uploads or caches of private files.
 
 ### What has been tested
+
+**Local installation:** Anonymous installation on Linux succeeded for `0.3.0-rc.4`
+at revision `11eb08a24b0470edf9af65883657ec349f0b8e6b`. The official installer
+verified both image digests. The check used fresh `HOME` and `DOCKER_CONFIG`
+directories with existing Docker storage. Cold image pulls and the default
+stable install and update paths remain unverified.
 
 A **local source CLI** run at `f7f2fa0` used Magento 2.4.9 and PHPUnit 12.5.14
 without a GraphQL dump. These observations apply to that fixture:

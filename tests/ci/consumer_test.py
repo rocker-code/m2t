@@ -89,6 +89,7 @@ class ConsumerTest(unittest.TestCase):
         self.assertNotIn('permissions', JOB)
         self.assertEqual(JOB['defaults']['run']['shell'], 'bash')
         self.assertEqual(CHECKOUT, {'uses': 'actions/checkout@v6', 'with': {'persist-credentials': False}})
+        self.assertEqual(INSTALL['env']['M2T_VERSION'], '0.3.0-rc.4')
         self.assertEqual(AUTH['env'], {'COMPOSER_AUTH_JSON': '${{ secrets.COMPOSER_AUTH_JSON }}'})
         self.assertEqual(str(WORKFLOW).count('secrets.'), 1)
         self.assertNotIn('continue-on-error', str(WORKFLOW))
@@ -148,7 +149,7 @@ esac
     def install(self, mode='success', code=0):
         self.create()
         self.step(PREFLIGHT)
-        self.step(INSTALL, code, MODE=mode, M2T_VERSION='0.0.0-fixture')
+        self.step(INSTALL, code, MODE=mode)
         if not code:
             self.env['PATH'] = (self.root / 'path').read_text().strip() + ':' + self.env['PATH']
 
@@ -177,6 +178,8 @@ esac
         self.cleanup()
 
     def test_required_pin(self):
+        version = INSTALL['env']['M2T_VERSION']
+        self.assertIn(f"M2T_VERSION: '{version}'", (ROOT / 'docs/wiki/CI.md').read_text())
         self.create()
         self.step(INSTALL, 1, M2T_VERSION='')
         self.assertFalse((self.root / 'requested').exists())

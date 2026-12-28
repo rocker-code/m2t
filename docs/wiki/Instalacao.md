@@ -2,8 +2,8 @@
 
 ### Instalação global
 
-**Canal público pendente de validação.** Os comandos abaixo descrevem o canal
-planejado. A prova anônima real de instalação e atualização ainda está pendente.
+**Canal público pendente de validação.** Ainda falta verificar a instalação e
+a atualização anônimas pelo canal estável padrão.
 
 Use Linux com Docker Engine Linux amd64, permissão para o daemon, plugin
 Compose v2, Bash, Python 3, Git, curl, `flock` e coreutils (`mktemp`, `tail`,
@@ -37,10 +37,11 @@ confirmação, confira a disponibilidade e use o download verificado antes de ex
 Abra uma nova sessão do agente. Configurar o Magento e executar um teste unitário
 existente são opcionais; peça autorização antes de criar arquivos no projeto.
 
-A seleção padrão é a release estável aprovada mais recente. Para fixar uma versão
-como `--version 1.3.0-rc.1`, use o download verificado do guia:
-
-[Guia de instalação e recuperação](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md).
+A seleção padrão é a release estável aprovada mais recente. Para experimentar
+a pré-release usada no [exemplo de CI](https://github.com/rocker-code/m2t/blob/main/docs/wiki/CI.md),
+siga o [guia de download verificado](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#download-verificado-antes-da-execução)
+e instale com `--version 0.3.0-rc.4`. Use essa versão experimental apenas em
+ambientes descartáveis de desenvolvimento e teste.
 
 A instalação global usa `${XDG_DATA_HOME:-$HOME/.local/share}/m2t`, com versões
 imutáveis e symlink de versão ativa, e o comando `~/.local/bin/m2t`. As skills
