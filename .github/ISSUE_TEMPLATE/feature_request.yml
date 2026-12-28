@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an improvement to M2T and describe how to verify it.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. For setup help, use [Discussions](https://github.com/rocker-code/m2t/discussions).
+        Keep private data out of examples. [Report vulnerabilities privately](https://github.com/rocker-code/m2t/security/advisories/new).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Current problem
+      description: What are you trying to do and where does the current workflow fall short?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: Give an example of what a developer or agent should be able to do and how to tell it worked.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds and constraints
+      description: Describe any alternatives tried or compatibility and isolation requirements.

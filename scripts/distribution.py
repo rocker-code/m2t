@@ -217,7 +217,7 @@ def fetch(asset_info):
     return data
 
 
-def resolve(selector):
+def select_release(selector):
     release = metadata('/releases/' + ('tags/v' + selector if selector else 'latest'))
     tag = release['tag_name']
     version = tag[1:]
@@ -235,6 +235,11 @@ def resolve(selector):
     require(record[0] != package[0])
     pair = approved_pair(fetch(record), version, revision, package[1], package[2])
     paths = ('/releases/' + str(release['id']), record[0], package[0])
+    return pair, package, paths
+
+
+def resolve(selector):
+    pair, package, paths = select_release(selector)
     return fetch(package), pair, package[2], paths
 
 

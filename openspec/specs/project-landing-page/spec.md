@@ -16,7 +16,7 @@ The site SHALL follow the approved English design from [#88](https://github.com/
 - **AND** documentation, repository and releases links lead to the corresponding `rocker-code/m2t` resources
 
 ### Requirement: Accessible responsive interaction
-The site SHALL retain the desktop and mobile compositions in all three languages without clipping or horizontal scrolling, provide visible keyboard focus and respect reduced motion. The language selector SHALL identify the current language and preserve the section when switching by keyboard or touch.
+The site SHALL retain the desktop and mobile compositions in all 16 languages without clipping or horizontal scrolling, provide visible keyboard focus and respect reduced motion. The [approved header](https://github.com/rocker-code/m2t/blob/cb7f3a9c57813d2047ff42fb80ef156871c04409/docs/design/issue-111/M2T-header.png) SHALL supersede the earlier header in every locale.
 
 #### Scenario: Navigate the walkthrough
 - **WHEN** a visitor uses the keyboard at 1440 × 900 or 390 × 844
@@ -24,10 +24,22 @@ The site SHALL retain the desktop and mobile compositions in all three languages
 - **AND** mobile navigation opens and closes above stacked content
 - **AND** with reduced motion enabled, scrolling and step changes avoid animation
 
+#### Scenario: Reach both controls independently
+- **WHEN** a visitor views either writing direction, including with mobile navigation closed
+- **THEN** the physical right edge shows only an accessible GitHub icon linking to `https://github.com/rocker-code/m2t` followed by a globe, with no visible text, arrow or disclosure marker
+- **AND** the logo stays on the left, preceded on mobile by the navigation toggle; desktop section links remain between the logo and icons
+- **AND** the globe exposes its expanded state and a localized accessible name including the current language
+
 #### Scenario: Select a language from navigation
-- **WHEN** the visitor uses the desktop selector between navigation links and GitHub or opens the mobile menu
-- **THEN** English, Português (Brasil) and Español are available with the current option visibly and accessibly marked
+- **WHEN** the visitor activates the globe by click, tap or keyboard
+- **THEN** it turns orange and opens a dark panel below it aligned to the group's right edge, independently of section navigation
+- **AND** all 16 native names appear in the order below without flags, each with its own language and direction; only the current page has a checkmark, orange text, tinted row and accessible current-page state
+- **AND** the panel fits the viewport, keeps Português (Brasil) on one line at normal mobile widths and scrolls vertically to हिन्दी by touch or keyboard with visible focus
 - **AND** switching from `#commands` takes the visitor to `#commands` in the selected language
+
+#### Scenario: Dismiss the list
+- **WHEN** the list is open
+- **THEN** activating the globe again or clicking outside closes it, and Escape closes it and restores focus to the globe
 
 ### Requirement: Copyable agent prompts
 Visitors SHALL be able to choose each task by keyboard and copy only the displayed localized task prompt, setup prompt or terminal command, excluding labels, instructions and expected outcomes. Translations SHALL retain safety instructions and technical literals. Copy actions, accessible names and feedback SHALL use the page language and identify the intended destination.
@@ -54,7 +66,7 @@ Visitors SHALL be able to choose each task by keyboard and copy only the display
 - **AND** setup summarizes prerequisites, retains the pending warning until proven and links to `docs/installation-global.md` for version selection, recovery and download verification before execution
 
 ### Requirement: Project site publication
-Only pushes to `main` SHALL publish the dedicated static site, its required assets and licenses and the two generated shell scripts to GitHub Pages. The README SHALL document local preview at the server root and publication at `https://m2t.run/`.
+Only pushes to `main` and hourly scheduled refreshes on `main` SHALL publish the dedicated static site, its required assets and licenses and the two generated shell scripts to GitHub Pages. The README SHALL document local preview at the server root and publication at `https://m2t.run/`.
 
 #### Scenario: Visit the deployed project
 - **WHEN** a visitor opens `/`, `/pt-br/` or `/es/` on the official domain after deployment or follows the local preview instructions
@@ -68,26 +80,94 @@ Only pushes to `main` SHALL publish the dedicated static site, its required asse
 - **WHEN** a pull request or a push outside `main` is processed
 - **THEN** the Pages workflow performs no deployment
 
+#### Scenario: Latest changes without a commit
+- **WHEN** a different approved stable release is published or designated Latest without changing `main`
+- **THEN** the next scheduled build that successfully reads and publishes it updates all version links from `main` without manual edits, pushes or deployment from a tag
+
+#### Scenario: Reproduce the site offline
+- **WHEN** a contributor generates the checked-in site or runs the site tests without network access
+- **THEN** generation reproducibly omits the version and tests require no live release data
+
+### Requirement: Current stable release link
+Each Pages build SHALL select at most one tag from the public `https://api.github.com/repos/rocker-code/m2t/releases/latest` using the default `global-distribution` release selection and approval checks. Selection for display SHALL use only public metadata and the verified approval record, without downloading the package, executing the installer or changing the installation status.
+
+#### Scenario: Follow approved release notes
+- **WHEN** Latest is a published stable release whose tag, revision, approval and distribution assets agree
+- **THEN** all 16 static headers show the identical untranslated `v`-prefixed tag beside the logo as a separate link to `https://github.com/rocker-code/m2t/releases/tag/<tag>` with the exact validated tag
+- **AND** the logo still links to `#top` and the installation warning remains independent of the version
+
+#### Scenario: Navigate the localized header
+- **WHEN** a visitor uses the keyboard on desktop or mobile with a version present
+- **THEN** the link has readable contrast, visible focus and a localized accessible name containing the full tag, rendered left-to-right even in RTL layouts
+- **AND** the English, Brazilian Portuguese and Spanish catalogs use “Current stable version: {version}”, “Versão estável atual: {version}” and “Versión estable actual: {version}” respectively
+- **AND** the navigation toggle, section links, GitHub icon and language selector retain their positions and behavior without clipping or horizontal scrolling
+
+#### Scenario: Latest cannot be trusted
+- **WHEN** Latest is missing, unpublished, a draft, a prerelease, malformed, unapproved or incompatible, including missing or ambiguous assets
+- **THEN** the build produces usable pages without a version link, fallback tag or empty focus target
+- **AND** no other release, image alias or checkout revision supplies a substitute
+
+#### Scenario: Lookup fails and later recovers
+- **WHEN** a lookup fails, times out or returns invalid data after a successful selection
+- **THEN** the resulting publication omits the previous version and exposes no credentials, internal metadata or raw errors
+- **AND** the next successful scheduled publication with eligible data restores the link automatically
+
 ### Requirement: Localized walkthrough
-The site SHALL serve the complete English walkthrough at `/`, its Brazilian Portuguese translation at `/pt-br/` and its Spanish translation at `/es/` as static HTML. Each version SHALL preserve the section order, anchors, proper names, commands, paths, external URLs and JSON example.
+The site SHALL serve the complete walkthrough as static HTML for the following languages, preserving section order, anchors, product names, commands, flags, paths, identifiers, external URLs and JSON example.
+
+#### Scenario: Follow a static language link
+- **WHEN** a visitor follows any of these links without JavaScript
+- **THEN** the corresponding localized page opens directly
+
+| Native name | Language | Path |
+| --- | --- | --- |
+| English | en | `/` |
+| Português (Brasil) | pt-BR | `/pt-br/` |
+| Español | es | `/es/` |
+| Deutsch | de | `/de/` |
+| Français | fr | `/fr/` |
+| Italiano | it | `/it/` |
+| Nederlands | nl | `/nl/` |
+| Polski | pl | `/pl/` |
+| Українська | uk | `/uk/` |
+| עברית | he | `/he/` |
+| 日本語 | ja | `/ja/` |
+| 한국어 | ko | `/ko/` |
+| 简体中文 | zh-Hans | `/zh-hans/` |
+| العربية | ar | `/ar/` |
+| Русский | ru | `/ru/` |
+| हिन्दी | hi | `/hi/` |
 
 #### Scenario: Read the site without scripts
-- **WHEN** a reader requests any of the three pages without running JavaScript
-- **THEN** the HTML contains the corresponding navigation, all sections through the footer, FAQ, alternative text and accessible names in that language
+- **WHEN** a reader requests any of the 16 pages without running JavaScript
+- **THEN** the HTML contains the corresponding navigation, all sections through the footer, FAQ, alternative text, accessible names, buttons and copy feedback including errors in that language
 - **AND** the four workflow steps, both setup prompts, both terminal commands, nine task prompts and expected outcomes are present in that language
 - **AND** the setup guidance, installation status, configuration example and project links match the English walkthrough
+
+#### Scenario: Read and copy mixed scripts
+- **WHEN** a visitor reads Arabic or Hebrew
+- **THEN** reading order and layout are RTL while code, commands and URLs remain LTR; all other pages use LTR
+- **AND** copying a command yields the exact English-page command with localized success or manual-copy guidance
 
 #### Scenario: Missing translation
 - **WHEN** a localized text is missing or blank
 - **THEN** the corresponding English text appears in its place without exposing an internal key or empty label
 
+#### Scenario: Reject incomplete site updates
+- **WHEN** a pull request has a missing or blank translation before fallback, inconsistent locale coverage or stale generated files
+- **THEN** the site checks fail even if English fallback would hide the omission
+
 ### Requirement: Language selection
 The site SHALL honor direct localized paths. At the root it SHALL prefer a valid saved manual choice, then the first supported browser language in preference order, then English. Only an explicit selector action SHALL change the saved preference.
 
 #### Scenario: Resolve a first visit
-- **WHEN** a visitor opens `/` without a saved choice
-- **THEN** the first supported primary language `pt`, `es` or `en` selects `/pt-br/`, `/es/` or `/` respectively, including regional variants
+- **WHEN** a visitor opens `/` without a valid saved choice
+- **THEN** the first supported primary language selects its listed path, including regional variants such as `pt-PT` → `/pt-br/`, `ru-RU` → `/ru/` and `zh-CN` → `/zh-hans/`
 - **AND** an unsupported list leaves the visitor at `/` in English and no detection result is saved
+
+#### Scenario: Retain a section and manual choice
+- **WHEN** a Russian browser opens `/#configuration` and the visitor chooses Japanese on the resulting Russian page
+- **THEN** `/ja/#configuration` opens, a later root visit selects Japanese and `/es/` still opens Spanish without changing that choice
 
 #### Scenario: Return to English and follow a shared link
 - **WHEN** a visitor with a Brazilian Portuguese browser selects English and reloads the root
@@ -99,10 +179,10 @@ The site SHALL honor direct localized paths. At the root it SHALL prefer a valid
 - **THEN** the requested page opens at the same section without bouncing back or entering a redirect loop
 
 ### Requirement: Localized page discovery
-Each page SHALL include its own canonical HTTPS URL, localized title, description and sharing metadata, and reciprocal language alternatives in the initial HTML. The sitemap SHALL list the three canonical pages.
+Each page SHALL include its own canonical HTTPS URL, localized title, description and sharing metadata, and reciprocal language alternatives in the initial HTML. The sitemap SHALL list each of the 16 canonical pages once.
 
 #### Scenario: Inspect discovery information
-- **WHEN** a client reads the three HTML responses and `/sitemap.xml` without executing scripts
-- **THEN** `lang` and each page's canonical match `en` → `https://m2t.run/`, `pt-BR` → `https://m2t.run/pt-br/` and `es` → `https://m2t.run/es/`
-- **AND** each page includes this complete `hreflang` set including itself and `x-default` → `https://m2t.run/`
-- **AND** sharing titles and descriptions match the page language, sharing URLs match the canonical and the sitemap contains exactly those three absolute URLs
+- **WHEN** a client reads all 16 HTML responses and `/sitemap.xml` without executing scripts
+- **THEN** each document's `lang` and canonical match its listed language and path under `https://m2t.run`
+- **AND** each page includes the complete `hreflang` set including itself and `x-default` → `https://m2t.run/`
+- **AND** sharing titles and descriptions match the page language, sharing URLs match the canonical and the sitemap contains exactly those 16 absolute URLs

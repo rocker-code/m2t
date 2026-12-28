@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -44,6 +44,9 @@ jobs:
       - name: Benchmark report tests
         run: python3 -m unittest discover -s tests/benchmark -p "*_test.py"
 
+      - name: Check site translations and published files
+        run: python3 -B -m unittest discover -s tests/site -p "*_test.py"
+
       - name: Bats suites (runner and CLI)
         run: tests/run.sh
 
@@ -66,7 +69,7 @@ jobs:
     needs: test
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     environment: release
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: read
@@ -92,8 +95,8 @@ jobs:
         run: bash scripts/release-evidence.sh check
       - name: Ensure Skopeo is available for digest-preserving copies
         run: command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -125,13 +128,13 @@ jobs:
         run: |
           bash scripts/release-evidence.sh seal-release
           bash scripts/release-evidence.sh seal-images
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: candidate
         with:
           name: release-pair-${{ github.run_id }}-${{ github.run_attempt }}
           path: release-evidence.tar.gz.gpg
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         id: images
         with:
           name: release-images-${{ github.run_id }}-${{ github.run_attempt }}
@@ -143,7 +146,7 @@ jobs:
     needs: prepare
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     environment: release
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     concurrency:
       group: m2t-immutable-image-publication
       cancel-in-progress: false
@@ -190,8 +193,8 @@ jobs:
           bash scripts/release-evidence.sh images
       - name: Ensure Skopeo is available for digest-preserving copies
         run: command -v skopeo || (sudo apt-get update && sudo apt-get install -y skopeo)
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -249,7 +252,7 @@ jobs:
         env:
           M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
         run: bash scripts/release-evidence.sh seal-consumer
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-consumer-${{ github.run_id }}-${{ github.run_attempt }}
           path: consumer-evidence.tar.gz.gpg
@@ -259,7 +262,7 @@ jobs:
     needs: [publish, prove-consumer]
     if: github.repository == 'rocker-code/m2t' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     environment: release
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     concurrency:
       group: m2t-runner-alias-promotion
       cancel-in-progress: false
@@ -287,8 +290,8 @@ jobs:
         env:
           M2T_EVIDENCE_PASSPHRASE: ${{ secrets.M2T_EVIDENCE_PASSPHRASE }}
         run: bash scripts/release-evidence.sh candidate
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -296,7 +299,7 @@ jobs:
       - name: Promote only the verified runner aliases
         run: python3 scripts/release-images.py promote "$RELEASE_RUNNER" "$RELEASE_SEARCH" "$RELEASE_PACKAGE_SHA256" "$CONSUMER_RECEIPT"
       - name: Prepare reviewed files for the release operator
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: operator-handoff-${{ github.run_id }}-${{ github.run_attempt }}
           path: operator-handoff/

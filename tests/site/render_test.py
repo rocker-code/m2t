@@ -9,7 +9,22 @@ from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = runpy.run_path(str(ROOT / 'scripts/site/render.py'))
-URLS = {'en': 'https://m2t.run/', 'pt-BR': 'https://m2t.run/pt-br/', 'es': 'https://m2t.run/es/'}
+NAMES = {
+    'en': 'English', 'pt-BR': 'Português (Brasil)', 'es': 'Español', 'de': 'Deutsch',
+    'fr': 'Français', 'it': 'Italiano', 'nl': 'Nederlands', 'pl': 'Polski',
+    'uk': 'Українська', 'he': 'עברית', 'ja': '日本語', 'ko': '한국어',
+    'zh-Hans': '简体中文', 'ar': 'العربية', 'ru': 'Русский', 'hi': 'हिन्दी',
+}
+ROUTES = {lang: '/' if lang == 'en' else f'/{lang.lower()}/' for lang in NAMES}
+URLS = {lang: 'https://m2t.run' + route for lang, route in ROUTES.items()}
+
+
+def direction(lang):
+    return 'rtl' if lang in ('ar', 'he') else 'ltr'
+
+
+def without_isolates(html):
+    return html.replace('<bdi dir="ltr">', '').replace('</bdi>', '')
 
 
 class Page(HTMLParser):
@@ -26,14 +41,42 @@ class Page(HTMLParser):
 
 
 class RenderTest(unittest.TestCase):
+    def test_locale_coverage(self):
+        self.assertEqual({k: v.route for k, v in SITE['LOCALES'].items()}, ROUTES)
+        self.assertCountEqual([p.stem for p in SITE['SOURCE'].glob('*.json')], NAMES)
+        self.assertCountEqual(
+            (ROOT / 'site').rglob('index.html'),
+            [ROOT / 'site' / route.lstrip('/') / 'index.html' for route in ROUTES.values()],
+        )
+
+    def assert_complete(self, texts):
+        self.assertEqual(texts.keys(), SITE['catalog']('en').keys())
+        self.assertEqual([k for k, v in texts.items() if not v.strip()], [])
+        self.assertEqual(texts['heading'].count('{name}'), 1)
+        self.assertEqual(texts['stable_version'].count('{version}'), 1)
+
     def test_translations_are_complete_before_fallback(self):
-        english = SITE['catalog']('en')
-        for lang in SITE['LOCALES']:
+        for lang in NAMES:
             with self.subTest(lang=lang):
                 texts = SITE['catalog'](lang)
-                self.assertEqual(texts.keys(), english.keys())
-                self.assertEqual([k for k, v in texts.items() if not v.strip()], [])
-                self.assertIn('{name}', texts['heading'])
+                self.assert_complete(texts)
+                self.assertIn('m2t --help', texts['notice'])
+                self.assertIn('~/.composer/auth.json', texts['answer_5'])
+                self.assertIn('src/', texts['answer_7'])
+                for command in ('m2t git status', 'm2t git diff', 'm2t git diff --cached'):
+                    self.assertIn(command, texts['changes_prompt'])
+
+    def test_incomplete_catalog_fails_even_when_renderable(self):
+        for value in (None, ' \n'):
+            with self.subTest(value=value):
+                texts = SITE['catalog']('es')
+                if value is None:
+                    del texts['menu']
+                else:
+                    texts['menu'] = value
+                with self.assertRaises(AssertionError):
+                    self.assert_complete(texts)
+                self.assertIn('aria-label="Toggle navigation"', SITE['render']('es', texts))
 
     def test_missing_and_blank_text_fall_back_to_english(self):
         html = SITE['render']('es', {'menu': '  ', 'unit_prompt': '\n'})
@@ -46,6 +89,8 @@ class RenderTest(unittest.TestCase):
         html = SITE['render']('es', {'menu': unsafe, 'unit_prompt': unsafe})
         self.assertIn('aria-label="&quot;&gt;&lt;b&gt;&amp;"', html)
         self.assertIn('class="message">&quot;&gt;&lt;b&gt;&amp;</p>', html)
+        html = SITE['render']('es', {'stable_version': unsafe + ' {version}'}, 'v1.3.0')
+        self.assertIn('aria-label="&quot;&gt;&lt;b&gt;&amp; v1.3.0"', html)
 
     def test_checked_in_files_are_current(self):
         for path, content in SITE['pages']():
@@ -60,11 +105,11 @@ class RenderTest(unittest.TestCase):
     def test_initial_html(self):
         for lang, url in URLS.items():
             with self.subTest(lang=lang):
-                path = ROOT / 'site' / SITE['LOCALES'][lang].lstrip('/') / 'index.html'
+                path = ROOT / 'site' / ROUTES[lang].lstrip('/') / 'index.html'
                 html = path.read_text(encoding='utf-8')
                 text = SITE['catalog'](lang)
                 page = Page(html)
-                self.assertEqual(page.find('html'), [{'lang': lang}])
+                self.assertEqual(page.find('html'), [{'lang': lang, 'dir': direction(lang)}])
                 self.assertIn(f"<title>{escape(text['title'])}</title>", html)
                 self.assertEqual(page.find('meta', name='description')[0]['content'], text['description'])
                 for prop, value in [('title', text['title']), ('description', text['description']),
@@ -83,15 +128,60 @@ class RenderTest(unittest.TestCase):
                         self.assertIn(link['href'][1:], ids)
                 self.assertEqual(len(page.find('p', **{'class': 'message'})), 11)
                 self.assertEqual(len([a for _, a in page.tags if 'data-task' in a]), 9)
+                if direction(lang) == 'rtl':
+                    for literal in ('m2t git diff --cached', 'm2t --help', '~/.composer/auth.json',
+                                    'https://github.com/rocker-code/m2t/blob/main/README.md'):
+                        self.assertIn(f'<bdi dir="ltr">{literal}</bdi>', html)
+                html = without_isolates(html)
                 for key, value in text.items():
                     if key.endswith(('_prompt', '_outcome', '_detail', '_title')):
                         self.assertIn(escape(value), html, key)
 
-    def test_setup_without_javascript(self):
-        for lang, route in SITE['LOCALES'].items():
+    def test_header(self):
+        for lang, route in ROUTES.items():
             with self.subTest(lang=lang):
                 html = (ROOT / 'site' / route.lstrip('/') / 'index.html').read_text()
-                setup = html.split('<section id="start">')[1].split('</section>')[0]
+                header = html.split('<header>')[1].split('</header>')[0]
+                self.assertEqual(Page(header.split('<button')[0]).find('a'), [{'href': '#top'}])
+                self.assertNotIn('/releases/tag/', header)
+                controls = header.split('</nav>')[1]
+                text = SITE['catalog'](lang)
+                git, language = controls.split('<details id="language">')
+                self.assertEqual(Page(git).find('a'), [{
+                    'class': 'git', 'href': 'https://github.com/rocker-code/m2t', 'aria-label': text['github'],
+                }])
+                page = Page(language)
+                self.assertEqual(page.find('summary'), [{'aria-label': f"{text['language']}: {NAMES[lang]}"}])
+                self.assertEqual(re.sub(r'<[^>]+>', '', controls.split('</summary>')[0]).strip(), '')
+                self.assertEqual([a['lang'] for a in page.find('a')], list(NAMES))
+                self.assertEqual([a['lang'] for a in page.find('a', **{'aria-current': 'page'})], [lang])
+                self.assertEqual(re.findall(r'<a [^>]*>([^<]+)</a>', language), list(NAMES.values()))
+                for a in page.find('a'):
+                    code = a['lang']
+                    self.assertEqual((a['href'], a['hreflang'], a['dir']), (ROUTES[code], code, direction(code)))
+
+    def test_localized_release_link_next_to_logo(self):
+        labels = {'en': 'Current stable version: {version}', 'pt-BR': 'Versão estável atual: {version}',
+                  'es': 'Versión estable actual: {version}'}
+        for lang in NAMES:
+            with self.subTest(lang=lang):
+                text = SITE['catalog'](lang)
+                html = SITE['render'](lang, text, 'v1.3.0')
+                intro = html.split('<header>')[1].split('<button')[0]
+                label = labels.get(lang, text['stable_version']).replace('{version}', 'v1.3.0')
+                self.assertEqual(Page(intro).find('a'), [
+                    {'href': '#top'},
+                    {'class': 'version', 'href': 'https://github.com/rocker-code/m2t/releases/tag/v1.3.0',
+                     'aria-label': label, 'dir': 'ltr'},
+                ])
+                self.assertIn('>v1.3.0</a>', intro)
+                self.assertIn(escape(text['notice']), without_isolates(html))
+
+    def test_setup_without_javascript(self):
+        for lang, route in ROUTES.items():
+            with self.subTest(lang=lang):
+                html = (ROOT / 'site' / route.lstrip('/') / 'index.html').read_text()
+                setup = without_isolates(html.split('<section id="start">')[1].split('</section>')[0])
                 text = SITE['catalog'](lang)
                 prompts = [text[mode + '_prompt'] for mode in ('install', 'update')]
                 for prompt in prompts:

@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   benchmark:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # Operational timeout, not a performance budget for the measured scenario.
     timeout-minutes: 35
     env:
@@ -72,7 +72,7 @@ jobs:
 
       - name: Upload measurements and logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: m2t-benchmark-${{ github.run_id }}-${{ github.run_attempt }}
           path: benchmark-results/
