@@ -13,3 +13,9 @@ updates:
       - "/tests/fixtures/git-ssh"
     schedule:
       interval: "weekly"
+    ignore:
+      # The Magento runner and its smoke test require PHP 8.4.
+      - dependency-name: "php"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
