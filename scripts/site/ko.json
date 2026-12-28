@@ -13,6 +13,7 @@
   "tagline": "작업을 맡기면 에이전트가 M2T를 실행합니다.",
   "setup_link": "설치 프롬프트 받기",
   "github": "GitHub에서 보기",
+  "stable_version": "현재 안정 버전: {version}",
   "open_source": "오픈 소스",
   "license": "MIT 라이선스",
   "docker": "Docker 기반",

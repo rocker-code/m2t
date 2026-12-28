@@ -13,6 +13,7 @@
   "tagline": "あなたが依頼し、エージェントが M2T を実行します。",
   "setup_link": "インストール用プロンプトを取得",
   "github": "GitHub で見る",
+  "stable_version": "現在の安定版：{version}",
   "open_source": "オープンソース",
   "license": "MIT ライセンス",
   "docker": "Docker で動作",
