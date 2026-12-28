@@ -404,8 +404,8 @@ def promote(runner, search, checksum, receipt, review, scan, search_index):
         'm2t.search.recipe': manifest['recipe'],
     })
 
-    major, minor, *_ = version_key(version)
-    aliases = [f'{RUNNER}:{major}.{minor}', f'{RUNNER}:latest']
+    major, minor, _, stable, _ = version_key(version)
+    aliases = [f'{RUNNER}:{major}.{minor}', f'{RUNNER}:latest'] if stable else []
     # Resolve both current aliases before changing either. An older release may
     # not rewind latest or its own minor channel on a serialized retry.
     for alias in aliases:

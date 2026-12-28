@@ -251,13 +251,16 @@ runner e de `ghcr.io/rocker-code/m2t-opensearch`. Se faltar o digest emparelhado
 ou a receita não corresponder, o instalador mantém a versão ativa. O pacote e a
 imagem de busca são validados sem iniciar um nó durante a instalação.
 
-Após a revisão de composição, o workflow publica as coordenadas imutáveis.
-Um consumidor isolado e somente leitura instala a revisão exata
-pelo instalador oficial, executa o teste de busca com o CLI instalado e
-confere o digest da imagem em execução. Só então o workflow atualiza os aliases
-do runner. Se o smoke falhar, os aliases anteriores permanecem disponíveis
-e a mesma versão pode ser revalidada sem sobrescrever as coordenadas
-imutáveis conflitantes. A imagem de busca não tem alias `latest`.
+Para versões estáveis e pré-releases, após os scans e a revisão de composição,
+o workflow publica as tags imutáveis do runner (`:<versão>` e `:sha-<sha curto>`)
+e da receita de busca. Um consumidor isolado e somente leitura instala a revisão
+exata pelo instalador oficial, executa o teste de busca com o CLI instalado e
+confere o digest do OpenSearch Minimum em execução. Uma falha bloqueia a promoção.
+É possível revalidar a mesma versão sem sobrescrever tags conflitantes.
+
+Só uma versão estável verificada pode avançar os aliases `:<maior>.<menor>` e
+`:latest` do runner. A promoção de uma pré-release não consulta nem altera
+esses aliases. A imagem de busca não tem alias `latest`.
 
 ### Entrega ao operador de release
 
@@ -305,8 +308,10 @@ imutáveis conflitantes. A imagem de busca não tem alias `latest`.
    `gpg --output consumer.tar.gz --decrypt consumer-evidence.tar.gz.gpg`.
    Não copie a fixture nem os relatórios para a release. Descarte os arquivos
    decifrados após a revisão. `promote` exige a prova, os scans e a mesma
-   aprovação. Aliases mais novos impedem regressão.
-5. O artefato `operator-handoff-<run>-<tentativa>` contém exclusivamente os
+   aprovação tanto para versões estáveis quanto para pré-releases. Na promoção
+   estável, um alias mais novo ou com a mesma versão e outro digest bloqueia
+   a alteração dos dois aliases.
+5. Em ambos os casos, `operator-handoff-<run>-<tentativa>` contém exclusivamente os
    dois arquivos descritos no formato v1. A publicação no GitHub Releases
    depende de autorização separada. Confira tag, commit e digests da API e
    designe como **Latest** somente uma release estável aprovada. Marque

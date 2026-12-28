@@ -13,28 +13,30 @@ Somente pushes de tags `v*` iniciam a preparação das imagens. O job `prepare`
 verifica e cifra as imagens locais e o pacote com acesso de leitura ao GHCR.
 O job `publish` exige os scans e a aprovação de composição do candidato exato
 antes de enviar qualquer imagem. Pushes na `main`, pull requests e execuções
-manuais não publicam imagens:
+manuais não publicam imagens.
 
-| Tag | Origem |
+| Tag de `ghcr.io/rocker-code/m2t-runner` | Quando é publicada |
 | --- | --- |
-| `ghcr.io/rocker-code/m2t-runner:<versão>` e `:<maior>.<menor>` | tag `v<versão>` (ex.: `v1.2.0` gera `1.2.0` e `1.2`) |
-| `ghcr.io/rocker-code/m2t-runner:sha-<sha curto>` | cada commit publicado |
-| `ghcr.io/rocker-code/m2t-runner:latest` | última promoção permitida, inclusive pré-release |
+| `:<versão>` e `:sha-<sha curto>` | Tags imutáveis de cada versão, inclusive pré-releases como `:1.3.0-rc.1` |
+| `:<maior>.<menor>` e `:latest` | Aliases atualizados somente na promoção de uma versão estável verificada |
 
-O job de promoção recusa regressões de versão nos dois aliases. O canal global
-usa **Latest** do GitHub Releases, reservado à versão estável aprovada,
-independentemente de `latest` do runner. A validação pública permanece pendente.
+Na promoção de uma pré-release, o job `promote` não consulta nem altera os
+aliases. Para uma versão estável, confere ambos antes de qualquer alteração
+e recusa regressões ou digests conflitantes para a mesma versão.
 
-O consumidor somente leitura instala o pacote por SHA-256 e confere o teste
-Magento de busca com as duas imagens por digest. A promoção exige recibo,
-scans e revisão de composição (`M2T_COMPOSITION_REVIEW`). O operador recebe
+Nos dois casos, o consumidor somente leitura instala o pacote por SHA-256 e
+confere o teste de busca do Magento com o runner e o OpenSearch Minimum
+por digest. A promoção exige recibo, scans e revisão de composição
+(`M2T_COMPOSITION_REVIEW`). O operador recebe
 apenas `m2t-<versão>.tar.gz` e `m2t-release.json` no artefato `operator-handoff`.
 A publicação da release exige autorização separada. Consulte o
 [guia de entrega](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#entrega-ao-operador-de-release).
 
-No pacote global, prefira `--version` na instalação para manter o par de imagens
-e a CLI da mesma release. Para substituir apenas o runner em tempo de execução,
-use uma versão exata (exemplo):
+O instalador global usa **Latest** do GitHub Releases, reservado à versão
+estável aprovada e independente de `:latest` do runner. A validação pública
+permanece pendente. Para instalar uma pré-release com a CLI e as duas imagens,
+informe a versão exata (ex.: `--version 1.3.0-rc.1`). Para substituir apenas
+o runner em tempo de execução, use uma versão exata (exemplo):
 
 ```sh
 export M2T_RUNNER_IMAGE=ghcr.io/rocker-code/m2t-runner:1.0.0
