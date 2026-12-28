@@ -13,6 +13,7 @@
   "tagline": "Jij geeft de opdracht. Je agent draait M2T.",
   "setup_link": "Installatieprompt ophalen",
   "github": "Bekijk op GitHub",
+  "stable_version": "Huidige stabiele versie: {version}",
   "open_source": "Open source",
   "license": "MIT-licentie",
   "docker": "Met Docker",

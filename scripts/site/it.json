@@ -13,6 +13,7 @@
   "tagline": "Tu assegni il compito. L’agente esegue M2T.",
   "setup_link": "Ottieni il prompt di installazione",
   "github": "Vedi su GitHub",
+  "stable_version": "Versione stabile attuale: {version}",
   "open_source": "Open source",
   "license": "Licenza MIT",
   "docker": "Basato su Docker",

@@ -13,6 +13,7 @@
   "tagline": "你分配任务，智能体运行 M2T。",
   "setup_link": "获取安装提示词",
   "github": "在 GitHub 上查看",
+  "stable_version": "当前稳定版本：{version}",
   "open_source": "开源",
   "license": "MIT 许可证",
   "docker": "由 Docker 驱动",
