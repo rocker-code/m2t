@@ -13,6 +13,7 @@
   "tagline": "You assign the task. Your agent runs M2T.",
   "setup_link": "Get installation prompt",
   "github": "View on GitHub",
+  "stable_version": "Current stable version: {version}",
   "open_source": "Open source",
   "license": "MIT license",
   "docker": "Docker powered",

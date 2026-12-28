@@ -13,6 +13,7 @@
   "tagline": "आप काम सौंपते हैं। एजेंट M2T चलाता है।",
   "setup_link": "इंस्टॉलेशन का प्रॉम्प्ट लें",
   "github": "GitHub पर देखें",
+  "stable_version": "वर्तमान स्थिर संस्करण: {version}",
   "open_source": "ओपन सोर्स",
   "license": "MIT लाइसेंस",
   "docker": "Docker पर आधारित",

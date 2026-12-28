@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import tarfile
 import unittest
+from unittest.mock import patch
 from package_test import dist, package, resources, VERSION, RUNNER, SEARCH
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -152,6 +153,24 @@ print(code, end='')
 
 
 class SelectionTest(PublicRelease):
+    def test_display_selection_stops_before_package_transfer(self):
+        package_asset, record = self.meta['assets']
+        (self.root / 'routes').write_text(json.dumps(self.routes))
+        with patch.dict(os.environ, self.env, clear=True):
+            pair, package_info, paths = dist.select_release(None)
+            self.assertEqual(pair, self.pair)
+            requests = [dist.API + '/releases/latest', self.tag_url, record['url']]
+            self.assertEqual(self.log.read_text().splitlines(), requests)
+            self.log.write_text('')
+            self.assertEqual(dist.resolve(None), (self.data, pair, package_info[2], paths))
+            self.assertEqual(self.log.read_text().splitlines(), requests + [package_asset['url']])
+
+            self.record['revision'] = '0' * 40
+            self.assets()
+            (self.root / 'routes').write_text(json.dumps(self.routes))
+            with self.assertRaises(ValueError):
+                dist.select_release(None)
+
     def test_default_stable_and_exact_prerelease(self):
         self.files['install.py'] = PROBE.replace(b'sys.argv[2]', b'"rc-" + sys.argv[2]')
         self.release('1.3.0-rc.1', 'd' * 40, asset_id=20, annotated=True)

@@ -13,6 +13,7 @@
   "tagline": "אתם מגדירים משימה. הסוכן מריץ את M2T.",
   "setup_link": "קבלת הנחיית התקנה",
   "github": "צפייה ב־GitHub",
+  "stable_version": "הגרסה היציבה הנוכחית: {version}",
   "open_source": "קוד פתוח",
   "license": "רישיון MIT",
   "docker": "מבוסס Docker",

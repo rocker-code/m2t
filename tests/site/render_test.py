@@ -78,6 +78,7 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(texts.keys(), SITE['catalog']('en').keys())
         self.assertEqual([k for k, v in texts.items() if not v.strip()], [])
         self.assertEqual(texts['heading'].count('{name}'), 1)
+        self.assertEqual(texts['stable_version'].count('{version}'), 1)
 
     def test_translations_are_complete_before_fallback(self):
         for lang in NAMES:
@@ -113,6 +114,8 @@ class RenderTest(unittest.TestCase):
         html = SITE['render']('es', {'menu': unsafe, 'unit_prompt': unsafe})
         self.assertIn('aria-label="&quot;&gt;&lt;b&gt;&amp;"', html)
         self.assertIn('class="message">&quot;&gt;&lt;b&gt;&amp;</p>', html)
+        html = SITE['render']('es', {'stable_version': unsafe + ' {version}'}, 'v1.3.0')
+        self.assertIn('aria-label="&quot;&gt;&lt;b&gt;&amp; v1.3.0"', html)
 
     def test_checked_in_files_are_current(self):
         for path, content in SITE['pages']():
@@ -164,6 +167,8 @@ class RenderTest(unittest.TestCase):
             with self.subTest(lang=lang):
                 html = (ROOT / 'site' / route.lstrip('/') / 'index.html').read_text()
                 header = html.split('<header>')[1].split('</header>')[0]
+                self.assertEqual(Page(header.split('<button')[0]).find('a'), [{'href': '#top'}])
+                self.assertNotIn('/releases/tag/', header)
                 controls = header.split('</nav>')[1]
                 text = SITE['catalog'](lang)
                 git, language = controls.split('<details id="language">')
@@ -179,6 +184,23 @@ class RenderTest(unittest.TestCase):
                 for a in page.find('a'):
                     code = a['lang']
                     self.assertEqual((a['href'], a['hreflang'], a['dir']), (ROUTES[code], code, direction(code)))
+
+    def test_localized_release_link_next_to_logo(self):
+        labels = {'en': 'Current stable version: {version}', 'pt-BR': 'Versão estável atual: {version}',
+                  'es': 'Versión estable actual: {version}'}
+        for lang in NAMES:
+            with self.subTest(lang=lang):
+                text = SITE['catalog'](lang)
+                html = SITE['render'](lang, text, 'v1.3.0')
+                intro = html.split('<header>')[1].split('<button')[0]
+                label = labels.get(lang, text['stable_version']).replace('{version}', 'v1.3.0')
+                self.assertEqual(Page(intro).find('a'), [
+                    {'href': '#top'},
+                    {'class': 'version', 'href': 'https://github.com/rocker-code/m2t/releases/tag/v1.3.0',
+                     'aria-label': label, 'dir': 'ltr'},
+                ])
+                self.assertIn('>v1.3.0</a>', intro)
+                self.assertIn(escape(text['notice']), without_isolates(html))
 
     def test_setup_without_javascript(self):
         for lang, route in ROUTES.items():

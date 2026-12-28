@@ -1,11 +1,17 @@
 """Render the checked-in Pages site with Python's standard library."""
+import argparse
 from html import escape
 import json
 from pathlib import Path
 import re
 from string import Template
+import subprocess
+import sys
 from textwrap import indent
 from typing import NamedTuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import distribution as dist
 
 
 class Locale(NamedTuple):
@@ -43,7 +49,17 @@ def catalog(lang):
     return json.loads((SOURCE / f'{lang}.json').read_text(encoding='utf-8'))
 
 
-def render(lang, translations):
+def stable_tag():
+    try:
+        pair, _, _ = dist.select_release(None)
+    except (dist.TransferError, subprocess.TimeoutExpired, OSError, ValueError, TypeError,
+            KeyError, AttributeError, RecursionError):
+        # A missing or malformed public release must not prevent publication.
+        return None
+    return 'v' + pair['version']
+
+
+def render(lang, translations, tag=None):
     locale = LOCALES[lang]
     text = {}
     for key, original in catalog('en').items():
@@ -61,6 +77,12 @@ def render(lang, translations):
                 r'https://[a-zA-Z0-9./-]+|m2t git (?:status|diff(?: --cached)?)|m2t --help|~/\.composer/auth\.json|src/',
                 r'<bdi dir="ltr">\g<0></bdi>', text[key],
             )
+
+    release_link = ''
+    if tag:
+        label = text['stable_version'].replace('{version}', tag)
+        release_link = (f'\n      <a class="version" href="{dist.RELEASES}/tag/{tag}" '
+                        f'aria-label="{label}" dir="ltr">{tag}</a>')
 
     stages = []
     for index, step in enumerate(STEPS, 1):
@@ -102,7 +124,7 @@ def render(lang, translations):
                      f'dir="{option.direction}"{current}>{option.name}</a>')
     return layout.substitute(
         text, lang=lang, direction=locale.direction, origin=ORIGIN, canonical=ORIGIN + locale.route,
-        current=locale.name, languages=indent('\n'.join(links), ' ' * 10),
+        release_link=release_link, current=locale.name, languages=indent('\n'.join(links), ' ' * 10),
         alternates='\n'.join(
             f'    <link rel="alternate" hreflang="{code}" href="{ORIGIN}{option.route}" />'
             for code, option in alternatives.items()
@@ -113,9 +135,9 @@ def render(lang, translations):
     )
 
 
-def pages():
+def pages(tag=None):
     for lang, locale in LOCALES.items():
-        yield SITE / locale.route.lstrip('/') / 'index.html', render(lang, catalog(lang))
+        yield SITE / locale.route.lstrip('/') / 'index.html', render(lang, catalog(lang), tag)
     locations = '\n'.join(f'  <url><loc>{ORIGIN}{locale.route}</loc></url>' for locale in LOCALES.values())
     yield SITE / 'sitemap.xml', f'''<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -125,6 +147,9 @@ def pages():
 
 
 if __name__ == '__main__':
-    for path, content in pages():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pages', action='store_true', help='Look up the approved stable release for deployment')
+    args = parser.parse_args()
+    for path, content in pages(stable_tag() if args.pages else None):
         path.parent.mkdir(exist_ok=True)
         path.write_text(content, encoding='utf-8')

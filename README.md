@@ -207,7 +207,7 @@ M2T is [MIT licensed](LICENSE). See [NOTICE](NOTICE) for third-party terms and t
 <details>
 <summary>Preview and publish the project site</summary>
 
-The [agent walkthrough](https://m2t.run/) is available in English, Brazilian Portuguese and Spanish. Edit the HTML templates and JSON translations in `scripts/site/`. From the repository root, regenerate the pages and sitemap, check them, and serve `site/` locally:
+The [agent walkthrough](https://m2t.run/) is available in 16 languages. Edit the HTML templates and JSON translations in `scripts/site/`. From the repository root, regenerate the pages and sitemap, check them, and serve `site/` locally:
 
 ```sh
 python3 scripts/site/render.py
@@ -217,7 +217,13 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 
 Open <http://127.0.0.1:8000/>, <http://127.0.0.1:8000/pt-br/> or <http://127.0.0.1:8000/es/>. The root follows your saved choice or browser preferences. Choose English in the language menu to stay at the root.
 
-Stop the server with Ctrl+C. Commit the generated files with their sources. With GitHub Actions selected in **Settings → Pages**, the [Pages workflow](.github/workflows/pages.yml) publishes the static files and licenses in `site/` on pushes to `main`. Pull requests and pushes to other branches do not deploy the site.
+Stop the server with Ctrl+C. Commit the generated files with their sources. Local generation works offline and omits the version link.
+
+With GitHub Actions selected in **Settings → Pages**, the [Pages workflow](.github/workflows/pages.yml) publishes the static files and licenses in `site/` on pushes to `main` and hourly from `main`. Pull requests, tags and pushes to other branches do not deploy the site.
+
+During packaging, `python3 scripts/site/render.py --pages` checks GitHub Latest against the installer's release metadata and approval rules. If the lookup fails or the release is ineligible, the build omits the link. The next successful build with an approved stable release restores it or updates it to the new tag. This check does not download the package or verify installation.
+
+Allow an hourly refresh cycle for changes to Latest. Delayed or skipped runs and failed deployments can leave the previous site online longer. After 60 days of inactivity in a public repository, GitHub disables scheduled runs; re-enable the workflow in Actions to resume them.
 
 The local preview omits `/install.sh` and `/update.sh`. Run `python3 scripts/render-bootstrap.py` after changing the bootstrap and commit both outputs under `scripts/`. Pages regenerates them, rejects differences and copies them to the domain root when packaging. Keep those copies out of `site/` in Git.
 

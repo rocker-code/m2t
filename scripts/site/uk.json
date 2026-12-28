@@ -13,6 +13,7 @@
   "tagline": "Ви ставите завдання. Агент запускає M2T.",
   "setup_link": "Отримати запит на встановлення",
   "github": "Переглянути на GitHub",
+  "stable_version": "Поточна стабільна версія: {version}",
   "open_source": "Відкритий код",
   "license": "Ліцензія MIT",
   "docker": "На базі Docker",

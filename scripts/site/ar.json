@@ -13,6 +13,7 @@
   "tagline": "أنت تسند المهمة والوكيل يشغّل M2T.",
   "setup_link": "احصل على تعليمات التثبيت للوكيل",
   "github": "عرض على GitHub",
+  "stable_version": "الإصدار المستقر الحالي: {version}",
   "open_source": "مفتوح المصدر",
   "license": "ترخيص MIT",
   "docker": "يعمل باستخدام Docker",
