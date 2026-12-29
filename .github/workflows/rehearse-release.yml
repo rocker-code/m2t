@@ -6,9 +6,7 @@ on:
         description: Stop after simulated immutable delivery; rerun summary to resume
         type: boolean
         default: false
-permissions:
-  contents: read
-  actions: read
+permissions: {}
 env:
   REQUESTER: ${{ github.triggering_actor }}
   ENVIRONMENT_ID: ${{ vars.REHEARSAL_ENVIRONMENT_ID }}
@@ -17,6 +15,9 @@ env:
   INTERRUPT: ${{ inputs.interrupt }}
 jobs:
   stage:
+    permissions:
+      contents: read
+      actions: read
     if: github.repository == 'rocker-code/m2t' && github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     outputs:
@@ -39,6 +40,9 @@ jobs:
           SYNTHETIC_ID: ${{ steps.synthetic.outputs.artifact-id }}
         run: python3 -IB scripts/rehearse_release.py seal
   summary:
+    permissions:
+      contents: read
+      actions: read
     needs: stage
     environment: rehearsal-reader
     runs-on: ubuntu-24.04
@@ -56,6 +60,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -IB scripts/rehearse_release.py summary >> "$GITHUB_STEP_SUMMARY"
   approve:
+    permissions:
+      contents: read
+      actions: read
     needs: [stage, summary]
     if: needs.summary.result == 'success' && needs.summary.outputs.attempt == github.run_attempt
     environment: release-rehearsal

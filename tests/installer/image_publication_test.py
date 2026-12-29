@@ -118,6 +118,49 @@ class QualificationTest(ReleaseScenario):
         for private in ('php','PRIVATE_FIXTURE',self.exception['rationale'],self.exception['owner']):
             self.assertNotIn(private,result)
 
+    def test_only_enumerated_regular_oci_blobs_can_supply_layers_and_evidence(self):
+        blobs = Path('release-images/runner/blobs/sha256')
+        blobs.mkdir(parents=True)
+        qualify.EVIDENCE.mkdir()
+        stream = io.BytesIO()
+        with tarfile.open(fileobj=stream, mode='w') as layer:
+            item = tarfile.TarInfo('LICENSE')
+            item.size = 3
+            layer.addfile(item, io.BytesIO(b'MIT'))
+        key = qualify.sha256(stream.getvalue())
+        archive = blobs / key
+        archive.write_bytes(stream.getvalue())
+        manifest = blobs / ('1' * 64)
+        self.image.runtime = RUNNER
+        valid = 'sha256:' + key
+        for bad in ('sha256:../outside', 'sha256:/outside', 'sha512:' + key, valid + '\n',
+                    valid[:-1], valid.upper(), 'sha256:' + '0'*64, None):
+            with self.subTest(digest=bad):
+                self.image.runtime = release.RUNNER + '@' + bad if bad else bad
+                with self.assertRaises(ValueError):
+                    qualify.layers('runner', self.image)
+                self.image.runtime = RUNNER
+                manifest.write_bytes(qualify.canonical(dict(layers=[dict(digest=bad)])))
+                with self.assertRaises(ValueError):
+                    qualify.layers('runner', self.image)
+        manifest.write_bytes(qualify.canonical(dict(layers=[dict(digest=valid)])))
+        for path in (manifest, archive, blobs):
+            saved = path.rename('saved')
+            path.symlink_to(saved.absolute())
+            with self.assertRaises(ValueError):
+                qualify.layers('runner', self.image)
+            path.unlink()
+            saved.rename(path)
+        evidence = qualify.EVIDENCE / f'runner-{key}.json'
+        evidence.symlink_to(Path('outside').absolute())
+        with self.assertRaises(ValueError):
+            qualify.layers('runner', self.image)
+        self.assertFalse(Path('outside').exists())
+        evidence.unlink()
+        inventory, visible = qualify.layers('runner', self.image)
+        self.assertEqual(visible, {'LICENSE': qualify.sha256(b'MIT')})
+        self.assertEqual(inventory, [qualify.sha256(evidence.read_bytes())])
+
     def test_whiteouts_hide_notices_but_cannot_hide_modified_history(self):
         blobs = Path('release-images/runner/blobs/sha256')
         blobs.mkdir(parents=True)
@@ -657,6 +700,9 @@ class AuthorityTest(ReleaseScenario):
 
     def setup_rehearsal(self, interrupt):
         yaml = (ROOT/'.github/workflows/rehearse-release.yml').read_text()
+        self.assertIn('\npermissions: {}\n', yaml)
+        for job in ('stage', 'summary', 'approve'):
+            self.assertIn(f'\n  {job}:\n    permissions:\n      contents: read\n      actions: read\n', yaml)
         for forbidden in (': write', 'secrets.M2T_', 'release-images.py', 'docker ', 'secrets.COMPOSER_AUTH'):
             self.assertNotIn(forbidden, yaml)
         os.environ.update(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY=gate.REPO, SYNTHETIC_ID='8',

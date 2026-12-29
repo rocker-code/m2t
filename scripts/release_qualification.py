@@ -12,7 +12,7 @@ import tempfile
 import time
 import urllib.request
 
-from distribution import parse, sha256, require
+from distribution import RUNNER, SEARCH, parse, sha256, require
 
 EVIDENCE = Path('release-evidence')
 CHUNK = 8 * 1024**2
@@ -81,13 +81,28 @@ def signed_baseline(data, signature, key, expected):
 
 def layers(kind, image):
     """Fingerprint *every* layer, including whiteouts and overwritten content."""
+    require(kind in ('runner', 'search'))
     root = Path('release-images', kind, 'blobs', 'sha256')
-    manifest = parse((root / image.runtime.split(':')[-1]).read_bytes())
+    require(all(not p.is_symlink() for p in (root, *root.parents, EVIDENCE)))
+    # Descriptors select existing files; only local directory entries supply paths.
+    blobs = {}
+    for path in root.iterdir():
+        require(not path.is_symlink() and path.is_file() and re.fullmatch('[0-9a-f]{64}', path.name))
+        blobs['sha256:' + path.name] = path
+
+    def blob(digest):
+        require(isinstance(digest, str) and re.fullmatch('sha256:[0-9a-f]{64}', digest)
+                and digest in blobs)
+        return blobs[digest]
+
+    repository = RUNNER if kind == 'runner' else SEARCH
+    require(isinstance(image.runtime, str) and image.runtime.startswith(repository + '@'))
+    manifest = parse(blob(image.runtime.removeprefix(repository + '@')).read_bytes())
     inventory, visible = [], {}
     for descriptor in manifest['layers']:
-        digest = descriptor['digest']
+        archive = blob(descriptor['digest'])
         rows = []
-        with tarfile.open(root / digest[7:], 'r|*') as layer:
+        with tarfile.open(archive, 'r|*') as layer:
             for entry in layer:
                 path = Path(entry.name)
                 require(not path.is_absolute() and '..' not in path.parts)
@@ -103,7 +118,9 @@ def layers(kind, image):
         # The manifest retains compressed digests. Risk comparison deliberately
         # ignores tar/gzip timestamps, but includes deleted and overwritten bytes.
         inventory.append(fingerprint(rows))
-        (EVIDENCE / f'{kind}-{digest[7:]}.json').write_bytes(canonical(rows))
+        evidence = EVIDENCE / f'{kind}-{archive.name}.json'
+        require(not evidence.is_symlink())
+        evidence.write_bytes(canonical(rows))
     require(inventory)
     return inventory, visible
 
