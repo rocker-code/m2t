@@ -105,10 +105,13 @@ Release vulnerability and license scans remain deferred. Integrity checks includ
 
 ## OpenSearch Minimum recipe
 
-`skills/m2t-integration-tests/search/` packages OpenSearch Minimum 3.10.0 Linux amd64 as `3.10.0-m2t.1`. Compare `archive.sha512` to the [upstream checksum][opensearch-checksum] for the [archive][opensearch-archive]. The Dockerfile pins Ubuntu 24.04 by amd64 manifest digest. The final stage excludes extraction tools and carries the Minimum runtime, bundled JDK and notices. Version recipe changes independently. Test locally without publishing:
+`skills/m2t-integration-tests/search/` packages OpenSearch Minimum 3.10.0 Linux amd64 as `3.10.0-m2t.2`. Preserve the immutable `3.10.0-m2t.1` tag. Compare `archive.sha512` to the [upstream checksum][opensearch-checksum] for the [archive][opensearch-archive]. The Dockerfile pins Ubuntu 24.04 by amd64 manifest digest and checks the fixed package versions for [glibc](https://ubuntu.com/security/CVE-2026-136270) and [shadow](https://ubuntu.com/security/CVE-2026-150246).
+
+After archive verification, the recipe updates only `transport-grpc`'s Guava and failureaccess JARs for [CVE-2026-102554](https://github.com/advisories/GHSA-xxph-c9ww-hj94), following [OpenSearch #23529](https://github.com/opensearch-project/OpenSearch/pull/23529). To reproduce the SHA-256 pins, download `guava/33.8.0-jre/guava-33.8.0-jre.jar` and `failureaccess/1.0.3/failureaccess-1.0.3.jar` under `com/google/guava/` from both [Maven Central](https://repo.maven.apache.org/maven2/) and its [Google mirror](https://maven-central.storage-download.googleapis.com/maven2/). Run `sha256sum` on each copy and compare both results to the Dockerfile. The final stage carries the bundled JDK and notices. Test locally without publishing:
 
 ```sh
 docker build --platform linux/amd64 -t m2t-opensearch:dev skills/m2t-integration-tests/search
+docker run --rm --entrypoint dpkg-query m2t-opensearch:dev -W libc-bin libc6 login passwd
 tests/search-image-smoke.sh m2t-opensearch:dev
 tests/search-image-smoke.sh --checksum-failure
 ```
