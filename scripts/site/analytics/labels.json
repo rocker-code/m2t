@@ -1,0 +1,130 @@
+{
+  "en": {
+    "preferences": "Analytics preferences",
+    "enabled": "On",
+    "disabled": "Off",
+    "purpose": "Can we use Google Analytics cookies to measure visits and interactions on this site?",
+    "accept": "Accept",
+    "reject": "Reject"
+  },
+  "pt-BR": {
+    "preferences": "Preferências de análise",
+    "enabled": "Ativada",
+    "disabled": "Desativada",
+    "purpose": "Podemos usar cookies do Google Analytics para medir visitas e interações neste site?",
+    "accept": "Aceitar",
+    "reject": "Recusar"
+  },
+  "es": {
+    "preferences": "Preferencias de análisis",
+    "enabled": "Activado",
+    "disabled": "Desactivado",
+    "purpose": "¿Podemos usar cookies de Google Analytics para medir las visitas e interacciones en este sitio?",
+    "accept": "Aceptar",
+    "reject": "Rechazar"
+  },
+  "de": {
+    "preferences": "Analyseeinstellungen",
+    "enabled": "Aktiviert",
+    "disabled": "Deaktiviert",
+    "purpose": "Dürfen wir Cookies von Google Analytics verwenden, um Besuche und Interaktionen auf dieser Website zu messen?",
+    "accept": "Akzeptieren",
+    "reject": "Ablehnen"
+  },
+  "fr": {
+    "preferences": "Préférences d’analyse",
+    "enabled": "Activée",
+    "disabled": "Désactivée",
+    "purpose": "Pouvons-nous utiliser les cookies de Google Analytics pour mesurer les visites et les interactions sur ce site ?",
+    "accept": "Accepter",
+    "reject": "Refuser"
+  },
+  "it": {
+    "preferences": "Preferenze di analisi",
+    "enabled": "Attiva",
+    "disabled": "Disattivata",
+    "purpose": "Possiamo usare i cookie di Google Analytics per misurare le visite e le interazioni su questo sito?",
+    "accept": "Accetta",
+    "reject": "Rifiuta"
+  },
+  "nl": {
+    "preferences": "Analysevoorkeuren",
+    "enabled": "Aan",
+    "disabled": "Uit",
+    "purpose": "Mogen we cookies van Google Analytics gebruiken om bezoeken en interacties op deze site te meten?",
+    "accept": "Accepteren",
+    "reject": "Weigeren"
+  },
+  "pl": {
+    "preferences": "Ustawienia analityki",
+    "enabled": "Włączona",
+    "disabled": "Wyłączona",
+    "purpose": "Czy możemy używać plików cookie Google Analytics do pomiaru wizyt i interakcji w tej witrynie?",
+    "accept": "Akceptuję",
+    "reject": "Odrzucam"
+  },
+  "uk": {
+    "preferences": "Налаштування аналітики",
+    "enabled": "Увімкнено",
+    "disabled": "Вимкнено",
+    "purpose": "Чи можна використовувати файли cookie Google Analytics для вимірювання відвідувань і взаємодій на цьому сайті?",
+    "accept": "Прийняти",
+    "reject": "Відхилити"
+  },
+  "he": {
+    "preferences": "העדפות ניתוח נתונים",
+    "enabled": "פעיל",
+    "disabled": "כבוי",
+    "purpose": "האם נוכל להשתמש בקובצי Cookie של Google Analytics כדי למדוד ביקורים ואינטראקציות באתר זה?",
+    "accept": "אישור",
+    "reject": "דחייה"
+  },
+  "ja": {
+    "preferences": "アクセス解析の設定",
+    "enabled": "有効",
+    "disabled": "無効",
+    "purpose": "このサイトの訪問数や操作を測定するために Google Analytics の Cookie を使用してもよろしいですか？",
+    "accept": "許可する",
+    "reject": "拒否する"
+  },
+  "ko": {
+    "preferences": "분석 설정",
+    "enabled": "사용",
+    "disabled": "사용 안 함",
+    "purpose": "이 사이트의 방문 및 상호작용을 측정하기 위해 Google Analytics 쿠키를 사용해도 될까요?",
+    "accept": "허용",
+    "reject": "거부"
+  },
+  "zh-Hans": {
+    "preferences": "分析偏好设置",
+    "enabled": "已启用",
+    "disabled": "已停用",
+    "purpose": "可以使用 Google Analytics Cookie 来衡量本站的访问量和互动情况吗？",
+    "accept": "接受",
+    "reject": "拒绝"
+  },
+  "ar": {
+    "preferences": "تفضيلات التحليلات",
+    "enabled": "مفعّلة",
+    "disabled": "معطّلة",
+    "purpose": "هل يمكننا استخدام ملفات تعريف الارتباط من Google Analytics لقياس الزيارات والتفاعلات على هذا الموقع؟",
+    "accept": "قبول",
+    "reject": "رفض"
+  },
+  "ru": {
+    "preferences": "Настройки аналитики",
+    "enabled": "Включена",
+    "disabled": "Отключена",
+    "purpose": "Можно ли использовать файлы cookie Google Analytics для измерения посещений и взаимодействий на этом сайте?",
+    "accept": "Принять",
+    "reject": "Отклонить"
+  },
+  "hi": {
+    "preferences": "विश्लेषण की सेटिंग",
+    "enabled": "चालू",
+    "disabled": "बंद",
+    "purpose": "क्या हम इस साइट पर विज़िट और इंटरैक्शन मापने के लिए Google Analytics की कुकी इस्तेमाल कर सकते हैं?",
+    "accept": "स्वीकार करें",
+    "reject": "अस्वीकार करें"
+  }
+}
