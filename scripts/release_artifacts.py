@@ -1,4 +1,6 @@
-"""Read-only checks shared by production and the isolated rehearsal."""
+"""Run-bound, encrypted build artifacts and GitHub readback."""
+from datetime import datetime
+import json
 import hashlib
 import os
 from pathlib import Path
@@ -9,20 +11,31 @@ import time
 import urllib.request
 import zipfile
 
-from distribution import parse, require
-from release_qualification import fingerprint, timestamp
+from distribution import parse, require, sha256
 
 REPO = 'rocker-code/m2t'
 FIXTURE = REPO + '-magento-fixture'
-ROLES = ('package', 'images', 'sources', 'diagnostics')
 INPUTS = ('package', 'images')
 HEX = '[0-9a-f]{64}'
 
 
-def read(path, *, binary=False, policy=False, paged=False):
-    token = os.environ['POLICY_TOKEN' if policy else 'GH_TOKEN']
-    url = 'https://api.github.com/user' if policy and path == '/user' else (
-        f'https://api.github.com/repos/{REPO}' + ('/' + path if path else ''))
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+
+
+def fingerprint(value):
+    return sha256(canonical(value))
+
+
+def timestamp(text):
+    date = datetime.fromisoformat(text)
+    require(date.tzinfo is not None)
+    return int(date.timestamp())
+
+
+def read(path, *, binary=False, paged=False):
+    token = os.environ['GH_TOKEN']
+    url = f'https://api.github.com/repos/{REPO}/{path}'
     request = urllib.request.Request(url)
     # Never forward authorization on the storage redirect.
     request.add_unredirected_header('Authorization', 'Bearer ' + token)
@@ -52,20 +65,14 @@ def metadata(role, number, run, revision, attempt):
 
 
 def payload(role):
-    return Path(role + ('.bin' if role in ('synthetic', 'checkpoint') else '.gpg'))
+    require(role in INPUTS)
+    return Path(role + '.gpg')
 
 
 def artifact(role, number, ctx, attempt):
     path = payload(role)
     return dict(metadata(role, number, ctx['run'], ctx['revision'], attempt),
                 ciphertext=file_hash(path), size=path.stat().st_size)
-
-
-def build_context(ctx, policy):
-    # A corrected baseline can qualify these bytes. A different tag, checkout,
-    # toolchain, fixture, signer, workflow or run cannot inherit them.
-    return dict({k: v for k, v in ctx.items() if k not in ('baseline', 'policy')},
-                build_policy=fingerprint([policy['tools'], policy['anchor']]))
 
 
 def build_record(ctx, attempt, pair, ids):
@@ -76,21 +83,11 @@ def build_record(ctx, attempt, pair, ids):
 def validate_build(build, digest, ctx, attempt):
     require(fingerprint(build) == digest and build['context'] == ctx
             and 0 < build['builder'] <= attempt and build['pair']['revision'] == ctx['revision']
-            and set(build['artifacts']) == set(INPUTS))
+            and set(build['artifacts']) == set(INPUTS)
+            and len({item['id'] for item in build['artifacts'].values()}) == len(INPUTS))
     for role, item in build['artifacts'].items():
         live = metadata(role, item['id'], ctx['run'], ctx['revision'], build['builder'])
         require(live.items() <= item.items())
-
-
-def freeze(ctx, attempt, pair, ids, build):
-    require(build['pair'].items() <= pair.items())
-    items = dict(build['artifacts'])
-    for role in ('sources', 'diagnostics'):
-        items[role] = artifact(role, ids[role], ctx, attempt)
-    manifest = dict(schema=1, context=ctx, builder=build['builder'], producer=attempt, pair=pair, artifacts=items,
-                    expires=min(pair['expires'], *(timestamp(i['expires_at']) for i in items.values())))
-    validate(manifest, fingerprint(manifest), ctx, attempt)
-    return manifest
 
 
 def recover(role, item):
@@ -107,15 +104,3 @@ def recover(role, item):
             with path.open('xb') as output, archive.open(member) as source:
                 shutil.copyfileobj(source, output)
     require(file_hash(path) == item['ciphertext'])
-
-
-def validate(manifest, digest, ctx, attempt):
-    require(fingerprint(manifest) == digest and manifest['context'] == ctx
-            and 0 < manifest['builder'] <= manifest['producer'] <= attempt and manifest['expires'] > time.time()
-            and manifest['pair']['revision'] == ctx['revision'])
-    items = manifest['artifacts']
-    require(set(items) == set(ROLES) and len({i['id'] for i in items.values()}) == len(ROLES))
-    for role, item in items.items():
-        producer = manifest['builder'] if role in INPUTS else manifest['producer']
-        live = metadata(role, item['id'], ctx['run'], ctx['revision'], producer)
-        require(live.items() <= item.items())

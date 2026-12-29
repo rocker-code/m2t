@@ -491,6 +491,35 @@ sys.exit(2)
         shutil.copytree(version / dist.PREFIX, standalone)
         self.assertEqual(check(standalone).stdout.decode(), dist.RUNNER + ':main')
 
+    def test_release_job_anonymous_exact_version_and_denied_access(self):
+        from release_artifacts import fingerprint
+        for version, revision in ((VERSION, REVISION), ('1.3.0-rc.1', 'd' * 40)):
+            self.release(version, revision)
+            # The delivery job compares exact public bytes as well as schema.
+            record = json.dumps(self.record, sort_keys=True).encode() + b'\n'
+            asset = self.meta['assets'][1]
+            asset.update(size=len(record), digest='sha256:' + dist.sha256(record))
+            self.route(asset['url'], record)
+            self.save()
+            (self.root / 'routes').write_text(json.dumps(self.routes))
+            build = dict(context=dict(tag='v'+version), pair=dict(self.pair, package_sha256=dist.sha256(self.data)))
+            env = dict(self.env, BUILD=json.dumps(build), BUILD_DIGEST=fingerprint(build))
+            for failure in [{}, {'FAIL_PULL': SEARCH}, {'FAIL_PULL': RUNNER},
+                            *({'FAIL_URL': item['url']} for item in self.meta['assets'])]:
+                self.log.write_text('')
+                result = subprocess.run(['python3', '-IB', ROOT / 'scripts/release-images.py', 'public'],
+                                        env=dict(env, **failure), cwd=self.root, capture_output=True)
+                self.assertNotIn(b'SENSITIVE_RESPONSE', result.stdout + result.stderr)
+                if failure:
+                    self.assertNotEqual(result.returncode, 0)
+                else:
+                    self.success(result)
+                    log = self.log.read_text()
+                    self.assertIn(self.release_url, log)
+                    self.assertNotIn('releases/latest', log)
+                    for ref in (RUNNER, SEARCH):
+                        self.assertIn('docker pull --platform linux/amd64 ' + ref, log)
+
     def test_read_only_candidate_uses_same_installer_without_network_selection(self):
         subprocess.run(['git', 'init', '-q', self.root], check=True)
         subprocess.run(['git', '-C', self.root, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',

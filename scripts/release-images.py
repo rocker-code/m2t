@@ -100,8 +100,8 @@ def check_labels(ref, wanted):
 
 def stage(kind, existing, context, dockerfile, labels, tag):
     # The preparation job has read-only registry access. Retain the entire
-    # index, including attestations, across review and retries. Never rebuild
-    # after approval: even an identical recipe can yield a different digest.
+    # index, including attestations, across jobs and retries. Never rebuild
+    # on recovery: even an identical recipe can yield a different digest.
     layout = LAYOUTS / kind
     if existing:
         subprocess.run(['skopeo', 'copy', '--all', '--preserve-digests',
@@ -220,7 +220,7 @@ class Image(NamedTuple):
 
 
 def local_image(kind, repository):
-    """Check the exact OCI graph that will be scanned, reviewed and copied."""
+    """Check the exact OCI graph that will be copied."""
     layout = LAYOUTS / kind
 
     def blob(descriptor, *, layer=False):
@@ -320,10 +320,6 @@ def prepare():
 
     evidence = Path('release-evidence')
     evidence.mkdir(exist_ok=True)
-    for kind, image in (('search', search), ('runner', runner)):
-        (evidence / f'{kind}.spdx.json').write_text(json.dumps(image.sbom, indent=2) + '\n')
-        (evidence / f'{kind}.provenance.json').write_text(json.dumps(image.provenance, indent=2) + '\n')
-        output(kind + '_id', image.config_digest)
     archive = package_release.build('.', evidence, version, revision, runner.index, search.runtime)
     pair = {'revision': revision, 'runner': runner.index, 'search': search.runtime, 'search_index': search.index,
             'package_sha256': dist.sha256(archive.read_bytes())}
@@ -358,7 +354,7 @@ def publish(approved, guard):
             or local_runner.index != runner or local_runner.runtime != approved['runner_runtime']
             or staged.config_digest != approved['search_config']
             or local_runner.config_digest != approved['runner_config'] or manifest['recipe'] != approved['recipe']):
-        raise ValueError('staged images differ from reviewed digests')
+        raise ValueError('staged images differ from recorded digests')
 
     # Recheck *both* coordinates under the publication lock before any write.
     images = [('search', index, [f"{SEARCH}:{manifest['recipe']}"]),
@@ -403,19 +399,37 @@ def assets(pair):
     return {record['package']['name']: data, 'm2t-release.json': json.dumps(record, sort_keys=True).encode() + b'\n'}
 
 
+def public():
+    # Run on a fresh host with an empty HOME and no credentials. Check the
+    # sealed candidate before executing the downloaded installer and pulls.
+    build = dist.parse(os.environ['BUILD'].encode())
+    from release_artifacts import fingerprint
+    dist.require(fingerprint(build) == os.environ['BUILD_DIGEST'])
+    expected = build['pair']
+    version = build['context']['tag'].removeprefix('v')
+    data, identity, checksum, paths = dist.resolve(version)
+    dist.require(identity == dist.identity(version, expected['revision'], expected['runner'], expected['search'])
+                 and checksum == expected['package_sha256'])
+    record = dist.approval(identity, len(data), checksum)
+    dist.require(dist.download(paths[1], 16384, binary=True) == json.dumps(record, sort_keys=True).encode() + b'\n')
+    return dist.activate(data, identity, checksum, 'install')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action')
     parser.add_argument('inputs', nargs='*')
     args = parser.parse_args()
     try:
+        if args.action == 'public':
+            return public()
         if args.action == 'install-candidate':
             data, pair = candidate(*args.inputs)
             return dist.activate(data, pair, args.inputs[2], 'install')
         import release_workflow
         release_workflow.run(sys.modules[__name__], args.action)
     except Exception:
-        print('m2t release: verification failed; consult private evidence', file=sys.stderr)
+        print('m2t release: verification failed; publication incomplete', file=sys.stderr)
         return 1
     return 0
 

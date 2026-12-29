@@ -163,69 +163,21 @@ Revisão dos arquivos de origem e dos dois Dockerfiles:
 | Runner | Debian Bookworm slim, PHP 8.4 CLI com OPcache, extensões Magento e PhpRedis 6.4.0, Composer 2, certificados, cliente MariaDB, procps, rsync, Git, OpenSSH, tar, unzip, tini, curl, file, patch, xz, bzip2 e dependências. Confira `/usr/local/share/doc/php/` (inclusive `Zend/`, `redis/` e `redis/liblzf/`), `LICENSE` dentro do PHAR do Composer e as atribuições das bibliotecas incorporadas. |
 | Busca | Ubuntu 24.04, certificados e curl, OpenSearch Minimum 3.10.0 (Apache-2.0), bibliotecas e JDK incluído. Preserve `LICENSE.txt`, `NOTICE.txt` e `jdk/legal/`. Registre alterações de `jvm.options` e `opensearch.yml`. Confira a distribuição exata do JDK, inclusive GPL, exceções Classpath aplicáveis e componentes de terceiros. |
 
-**Bloqueios de publicação:** falta conferir, para os digests candidatos, as
-camadas, SBOM, proveniência, relatórios de licença e vulnerabilidade e os avisos
-dos binários e das bases (`/usr/share/doc/*/copyright`). Verifique a entrega
-do código-fonte correspondente e das alterações, ou oferta válida quando
-permitida, para cada obrigação GPL/LGPL; registre o meio de acesso e os prazos.
-Confirme também os direitos sobre contribuições e a ausência de dados privados
-nas camadas e nos arquivos. Qualquer pendência impede a aprovação. Registre a
-revisão por revisão Git, SHA-256 do pacote e digests das duas imagens.
+Antes de criar a tag, o mantenedor identifica os termos aplicáveis aos
+binários, dependências e alterações efetivamente redistribuídos. Confira os
+avisos das bases em `/usr/share/doc/*/copyright`, mantenha licenças e atribuições
+e confirme os direitos das contribuições. Quando exigido, entregue o código-fonte
+correspondente às versões distribuídas, patches e instruções de compilação ou
+uma oferta válida se a licença permitir. Defina responsável, canal acessível e
+prazo de retenção, teste a obtenção como destinatário e mantenha o acesso pelo
+prazo exigido. Em caso de dúvida ou pendência, suspenda a publicação e consulte
+o responsável pelos direitos. Não inclua dados privados nas camadas ou no pacote.
 
-### Roteiro privado de revisão
-
-Use os arquivos decifrados da [entrega ao operador](#entrega-ao-operador-de-release).
-Mantenha os registros e achados em ambiente privado conforme a
-[política de segurança](../SECURITY.md). Para cada tentativa:
-
-1. Registre run, tentativa, IDs e SHA-256 dos artefatos conferidos com a API,
-   tag, commit completo e `pair.json`. Confira o hash do pacote **comprimido**
-   original e compare arquivos, modos e conteúdo com a árvore Git e o
-   inventário v1. Não substitua o pacote por uma nova compactação.
-2. Em cada `index.json`, siga o descritor do índice em `blobs/sha256/`.
-   Recalcule tamanhos e digests do grafo, inclusive camadas, configurações e
-   atestados. Registre os dois índices e seus manifestos Linux amd64. Confira
-   os rótulos, a árvore da receita e o vínculo do runner com o manifesto de
-   busca. Compare o digest de configuração de cada manifesto com
-   `Metadata.ImageID` do respectivo scan.
-3. Para cada manifesto de atestados confira `vnd.docker.reference.type`
-   (`attestation-manifest`) e `vnd.docker.reference.digest` (manifesto amd64).
-   Abra as declarações originais nas camadas: tanto SPDX quanto SLSA precisam
-   de `subject` não vazio, com nome em cada entrada e `digest.sha256` igual
-   ao hash desse manifesto, sem `sha256:`. Uma divergência invalida a imagem
-   mesmo se outra declaração conferir. Os predicados extraídos perdem esse
-   vínculo. Um `builder.id` vazio limita a atribuição; o digest não autentica
-   o construtor. Confira a origem e os insumos do build separadamente.
-4. Inspecione **todas** as camadas, inclusive arquivos removidos depois.
-   Concilie SPDX, SLSA e scans com os pacotes instalados (binário e fonte,
-   versões exatas), arquivos copiados e respectivas licenças e alterações.
-   `php:8.4-cli-bookworm` e o instalador de mlocati servem à compilação.
-   Verifique a ausência do instalador, compiladores e cabeçalhos no runner;
-   registre a exclusão dos cabeçalhos Perl e confira as bibliotecas ligadas.
-   Investigue lacunas para PHP, extensões, dependências do PHAR, JARs e JDK
-   exato. Confira avisos e trate licenças `restricted` e `unknown` uma a uma.
-5. Para cada achado ou grupo justificado, registre componente, severidade,
-   aplicabilidade segundo o fornecedor, versão corrigida, ação ou risco
-   residual, evidência e revisor responsável. Compare inventários e scans
-   com versões e bases de dados comparáveis. Diferencie cabeçalhos do kernel
-   do host e confirme a compatibilidade de qualquer correção sugerida.
-   Sucesso do scanner não encerra a análise.
-6. Para cada obrigação de fornecer fontes, identifique fontes correspondentes,
-   patches, instruções e materiais de compilação com checksums. Registre canal,
-   instruções ao destinatário, teste de obtenção e conferência do conteúdo,
-   prazos, retenção e responsável. Uma oferta escrita requer permissão da
-   licença e capacidade comprovada de cumpri-la. Links genéricos e artefatos
-   privados do CI não demonstram acesso do destinatário.
-
-Exemplo **fictício** de registro, vinculado ao manifesto e à tentativa acima:
-
-| Binário e aviso | Fonte e alterações | Entrega e decisão |
-| --- | --- | --- |
-| `libexemplo1` 1.2-3 amd64, LGPL, `/usr/share/doc/libexemplo1/copyright` | `exemplo` 1.2-3: tar 1.2, revisão Debian 3, patch `01-fix` e receita; conferir SHA-256 de cada arquivo | Responsável: mantenedor da distribuição. Faltam checksums, canal, teste como destinatário e prazo de retenção. **Bloqueado** mesmo com scan concluído. |
-
-Enquanto houver pendências, inclusive de privacidade ou autoria, mantenha a
-qualificação bloqueada. Qualquer mudança nos bytes exige nova aprovação.
-Os registros privados não integram os dois assets públicos.
+As análises de vulnerabilidades e licenças da release ficam adiadas. O fluxo
+verifica integridade, inclusive a ligação dos sujeitos SPDX e SLSA ao manifesto
+Linux amd64; isso não comprova a identidade do construtor, a segurança dos
+componentes ou autorização para redistribuir. As verificações de PR e `main`
+continuam independentes.
 
 ## Receita da imagem OpenSearch Minimum
 
@@ -258,7 +210,7 @@ runner e de `ghcr.io/rocker-code/m2t-opensearch`. Se faltar o digest emparelhado
 ou a receita não corresponder, o instalador mantém a versão ativa. O pacote e a
 imagem de busca são validados sem iniciar um nó durante a instalação.
 
-Para versões estáveis e pré-releases, após os scans e a revisão de composição,
+Para versões estáveis e pré-releases, após os testes e a verificação do pacote e dos índices OCI,
 o workflow publica as tags imutáveis do runner (`:<versão>` e `:sha-<sha curto>`)
 e da receita de busca. Um consumidor isolado e somente leitura instala a revisão
 exata pelo instalador oficial, executa o teste de busca com o CLI instalado e
@@ -271,197 +223,90 @@ esses aliases. A imagem de busca não tem alias `latest`.
 
 ### Entrega ao operador de release
 
-**Ativação bloqueada** até concluir a revisão privada de acessos, validar
-as proteções e demonstrar o fluxo hospedado. Uma aplicação com
-`Contents: write` pode criar uma Release em uma tag existente mesmo com
-proteção de tags. Só declare exclusividade administrativa após resolver
-com o proprietário todas as formas de publicação independente.
+A criação da tag protegida por um administrador é a autorização de publicação.
+A aprovação indicada pelo instalador significa que a versão autorizada tem o
+registro `m2t-release.json` verificado. Só marque revisões confiáveis e revisadas,
+inclusive o workflow e seus scripts: eles executam com os privilégios da release.
 
-#### Antes da ativação
+#### Configuração única e migração
 
-1. Com o proprietário, inventarie colaboradores diretos, equipes, aplicativos,
-   chaves e workflows com `Contents: write`, tokens delegados, acesso a GHCR
-   e publicadores antigos. Registre principal, alcance efetivo, evidência,
-   decisão, responsável e validade em registro privado. Resolva com o dono
-   qualquer acesso de escrita independente, inclusive em tags
-   existentes. Restrinja a escrita automatizada ao workflow revisado e
-   desabilite retries antigos. O registro de acesso é uma declaração do
-   proprietário; a API de colaboradores sozinha não enumera esses poderes.
-2. Preserve `main` como padrão protegido (28426808), tags `v*` imutáveis
-   (30648951), ambos sem bypass. Para criar branches e tags upstream sob
-   **qualquer nome**, as regras 30749646 e 30649001 exigem `creation` ativa,
-   `~ALL`, nenhuma exclusão e só `RepositoryRole` 5 em `always`. Contribua
-   por fork e PR: validação somente leitura, sem persistência de credenciais.
-   Um admin cria a tag apenas sobre código e workflow revisados. A exceção
-   para criação não permite contornar a aprovação do ambiente.
-3. Provisione `release` com um único usuário admin obrigatório, autoaprovação
-   permitida e bypass desativado. Crie também `release-policy`, `release-build`,
-   `release-qualify`, `release-source`, `release-images`, `release-consumer`, `release-complete`
-   e `release-aliases`, sem prompts. Em **todos**, desative bypass e selecione
-   exclusivamente a regra do tipo tag `v*`. Cadastre os IDs reais. Forneça
-   `M2T_POLICY_READER` somente nesses ambientes: leitura de administração
-   (regras/permissões), metadados, ambientes, Actions, conteúdo e variáveis.
-   Sem acesso de escrita. **Antes do opt-in**, com a credencial exata de
-   produção injetada como `POLICY_TOKEN` em sessão privada, execute
-   `python3 -B scripts/release_gate.py ID_DA_REGRA_DE_FONTES`. O GitHub
-   pode ocultar `bypass_actors` de leitores sem autoridade sobre a regra.
-   Experimente uma credencial restrita a leitura de um usuário admin.
-   A prova exige `/user` e as cinco listas completas, inclusive as vazias.
-   Valide os escopos com o proprietário e registre ID, contexto, validade e
-   referência da evidência, sem token. Repita para cada rotação. Ausência
-   do campo ou falha de leitura **mantém a automação inoperante**; nunca
-   conceda escrita nem substitua pelo token publicador. Essa prova ainda
-   está pendente. Identidades e permissões são reconsultadas no run,
-   na tentativa, na aprovação e antes das escritas; iniciador, solicitante
-   de retry e revisor precisam continuar admins. A mesma pessoa pode acumular
-   as três funções. API indisponível, regra divergente ou dúvida interrompe.
-4. Provisione previamente `release-sources` pública, sem exclusão nem
-   force-push, com escrita exclusiva controlada pelo proprietário. Reserve
-   capacidade e retenção. A automação monta a árvore em um repositório
-   bare descartável, sem checkout, e autoriza um único push fast-forward
-   com pai esperado. Uma corrida interrompe a operação. Cada `v<versão>.json`
-   fixa versão e revisão e aponta pelo campo `sources`
-   para `<hash>/index.json`. Fixe o commit da branch; obtenha os arquivos
-   anonimamente em `https://raw.githubusercontent.com/rocker-code/m2t/<commit>/`.
-   Valide o SHA-256 do índice, baixe `<hash>/<chunk>` na ordem de `chunks`
-   para cada arquivo, confira o hash de cada bloco, concatene os bytes e
-   compare `size` e `sha256`. Consulte as instruções de compilação do conjunto.
-   O workflow repete a leitura anônima integral antes de distribuir binários.
-   O ponteiro não reserva um digest ainda inédito no GHCR. Após expiração,
-   outra qualificação da mesma versão, revisão e fontes pode reaproveitá-lo;
-   os binários continuam vinculados ao manifesto e aos imutáveis já publicados.
-5. Use chaves OpenPGP dedicadas e distintas para `PACKAGE`, `IMAGES`,
-   `SOURCES` e `DIAGNOSTICS`. Cadastre apenas as públicas ASCII em
-   `M2T_<TIPO>_PUBLIC`. Guarde as privadas ASCII de automação sem senha em
-   segredos dos respectivos ambientes: `M2T_SOURCES_KEY` em source,
-   `M2T_IMAGES_KEY` em qualify e images, `M2T_PACKAGE_KEY` em qualify,
-   images, consumer e complete. Build recebe só chaves públicas.
-   A chave privada de diagnósticos fica offline com os revisores.
-   Confira fingerprints por canal independente. Planeje a rotação após
-   esgotar tentativas antigas; em comprometimento suspenda e requalifique.
-   Só consumer recebe `M2T_BENCHMARK_TOKEN` de leitura e `COMPOSER_AUTH`.
-   Guarde o SHA completo da `rocker-code/m2t-magento-fixture` limpa,
-   inicializada e autorizada no segredo `M2T_FIXTURE_REVISION` de consumer.
-   O checkout mascara essa revisão; `fixture` na política contém somente
-   o SHA-256 do JSON canônico `["rocker-code/m2t-magento-fixture","<sha>"]`.
+1. Em **Settings → Rules → Rulesets**, confirme a aplicação efetiva, inclusive
+   regras herdadas, exclusões e todos os atores com bypass:
+   * [30749646](https://github.com/rocker-code/m2t/settings/rules/30749646): criação de **todas** as branches;
+   * [30649001](https://github.com/rocker-code/m2t/settings/rules/30649001): criação de **todas** as tags;
+   * [30648951](https://github.com/rocker-code/m2t/settings/rules/30648951): atualização e exclusão de `refs/tags/v*` proibidas, sem bypass.
 
-#### Evidência independente e configuração
+   As duas regras de criação devem estar ativas, sem exclusões e com bypass
+   exclusivo de administradores do repositório. Contribuições externas exigem
+   branches no próprio fork e PR para `rocker-code/m2t`. Mantenha `test`
+   obrigatório e tokens de forks somente leitura, sem envio de segredos.
+   Tags no fork, PRs, merge em `main` e execução manual só validam.
+2. Audite permissões diretas, equipes, apps, tokens, ambientes, outros workflows,
+   acesso aos dois pacotes e quem pode repetir jobs. Restrinja as retomadas aos
+   administradores. Se alguém puder publicar independentemente, inclusive em tag
+   existente, ou se a revisão estiver incompleta, documente a exposição em privado,
+   bloqueie a ativação e resolva com o proprietário antes de afirmar exclusividade.
+   Repita a revisão após mudanças. O workflow verifica a proteção e o destino da
+   tag; não consulta as permissões do autor nem as listas de bypass.
+3. Permita ao `GITHUB_TOKEN` deste repositório publicar em GHCR e criar Releases.
+   Confirme visibilidade pública e acesso anônimo aos dois pacotes, inclusive
+   `ghcr.io/rocker-code/m2t-opensearch`, e aos assets do repositório público.
+   Configure os ambientes abaixo somente para **tags** `v*`, sem espera ou
+   aprovação manual. Use executores Linux amd64 descartáveis. Não exponha os
+   segredos de release em variáveis, forks ou jobs de validação.
 
-No ambiente `release-qualify`, forneça `M2T_BASELINE_URL` como segredo HTTPS de leitura
-do JSON privado, `M2T_BASELINE_KEY` como PEM público e `M2T_BASELINE_SIGNATURE`
-como assinatura em base64 sem quebras. Assine **fora** do workflow com chave
-separada (`openssl dgst -sha256 -sign ...` sobre os bytes exatos). O dono
-fixa separadamente os hashes do PEM e JSON. Faça bootstrap privado pelo
-roteiro anterior. Nunca aceite automaticamente o relatório recém-gerado.
+   | Ambiente | Segredos específicos e função |
+   | --- | --- |
+   | `release-build` | Nenhum. Produz os dois artefatos cifrados. |
+   | `release-images` | `M2T_PACKAGE_KEY` e `M2T_IMAGES_KEY`; escreve imagens. |
+   | `release-consumer` | `M2T_PACKAGE_KEY`, `M2T_FIXTURE_REVISION` (SHA completo inicializado), `M2T_BENCHMARK_TOKEN` (leitura apenas de `rocker-code/m2t-magento-fixture`) e `COMPOSER_AUTH` somente leitura. |
+   | `release-complete` | `M2T_PACKAGE_KEY`; escreve a Release. |
+   | `release-aliases` | Nenhum. Escreve aliases elegíveis. |
 
-Contrato em `scripts/release_qualification.py` (datas em segundos Unix,
-hashes SHA-256 hexadecimais; JSON canônico UTF-8 com chaves ordenadas,
-separadores compactos e escape ASCII):
+4. Configure as variáveis de repositório `M2T_PACKAGE_PUBLIC` e `M2T_IMAGES_PUBLIC`
+   com chaves públicas OpenPGP ASCII distintas. Guarde as privadas correspondentes
+   em formato ASCII nos segredos acima, próprias para uso automático. Defina
+   `M2T_RELEASE_TOOLS` como JSON com `buildx` e `skopeo` (SHA-256 hexadecimal
+   dos executáveis revisados em Ubuntu 24.04) e `buildkit` (referência revisada
+   `moby/buildkit@sha256:<digest>`). Defina `M2T_FIXTURE_DIGEST` como o SHA-256
+   hexadecimal do JSON UTF-8 compacto `["rocker-code/m2t-magento-fixture","<sha>"]`
+   sem quebra de linha. Confira os pins após atualizações do executor e preserve
+   os artefatos e as chaves durante a janela de recuperação.
+5. Mantenha intactas as proteções do ambiente antigo `release`. O workflow anterior
+   exige `combined-v1` e a aprovação válida; remover o revisor não o torna automático.
+   Ensaie com **Simulate release delivery** ou `python3 -B -m unittest discover -s tests/installer -p '*_test.py'`:
+   GitHub, GHCR e as escritas são simulados. Após revisar o código, concluir a
+   configuração e reconciliar execuções antigas, ative deliberadamente a variável
+   de repositório `M2T_RELEASE_MODE=tag-v1` para tags futuras. Modo ausente ou
+   legado desabilita o novo caminho. Para pausar, desative o modo **e cancele**
+   as execuções pendentes e em andamento; elas podem conservar variáveis antigas.
 
-- `schema: 1`, `expires`, `package_inventory` (hash canônico de `files`
-  de distribution.json), `runner` e `search`. Cada imagem contém
-  `database_schema`, `components` e `decisions`. Registre componentes
-  inclusive de arquivos copiados, PHAR, extensões, JAR e JDK: `binary`,
-  `version`, `source`, `source_version`, `license`, `notice` (caminho
-  relativo na imagem), `notice_sha256`, `modifications` (`none` se ausentes),
-  `privacy` e `redistribution` verdadeiros após análise. `materials` agrupa
-  listas de nomes por `source`, `notice`, `build`, `instructions` e `patch`
-  quando alterado. `files` mapeia exatamente esses nomes para `url`, `size`,
-  `sha256` e `public: true`. Só inclua material publicável e completo.
-- `retention`: `owner`, `until` (mínimo de três anos de 366 dias após
-  expiração; estenda conforme a obrigação) e `repository_limit` em bytes.
-  Limite do conjunto: 1 GiB incluindo o índice, até 500 blocos de 8 MiB,
-  índice até 8 MiB. Antes da aprovação e de novo no envio, confira o acesso
-  anônimo às fontes já entregues. Reserve espaço para os blocos e o índice
-  de uma árvore nova e para o ponteiro ausente. Se a árvore já existe,
-  só o novo ponteiro ocupa espaço adicional. Um ponteiro idêntico com
-  fontes íntegras permite requalificação sem outra cópia. Mantenha margem para
-  atualização das métricas, histórico Git e limites do host.
-- `decisions` associa o hash canônico de `risk_record` a `decision: allow`,
-  `owner`, `rationale`, `evidence`, `expires`. Confira cobertura e
-  atribuição antes de assinar. Se `builder.id` estiver vazio, investigue
-  a origem independentemente e inclua na imagem `builder_evidence` e
-  `toolchain` igual a `tools` da política. O hash nesse caso incorpora
-  a atribuição e as ferramentas, conforme `reconcile`. Sem atribuição
-  comprovada, interrompa. Inclua por imagem `previous` com `components`
-  e `decisions` do último conjunto aprovado (lista e mapa vazios somente no
-  bootstrap). O resumo conta inclusões, alterações e remoções de grupos
-  por nome de binário e de decisões por identificador de risco, sem exibir
-  nomes ou justificativas. A comparação ignora identificadores de
-  geração e tempos de compressão, preservando inventário de cada camada,
-  versões, correções, achados, licenças e insumos. Só os campos de relógio
-  reconhecidos em logs apt, dpkg e alternatives e o dia de criação das
-  contas bloqueadas das imagens são normalizados; linhas novas, alterações
-  de conteúdo e binários continuam entrando na análise. O manifesto da aprovação
-  mantém os digests exatos. Scan válido por até 6 horas, banco por 24 horas.
-  O menor prazo entre decisões, baseline, scans e artefatos prevalece.
+#### Publicação e recuperação
 
-Defina a variável de repositório protegida `M2T_RELEASE_POLICY` como JSON:
-`schema: 1`, `expires`, `reviewer: {id, login}`, `environments` (nome → ID),
-`source_rule` (ID), `reader: {id, evidence, expires, read_only: true}` da
-pré-prova, `baseline`, `anchor` (hash do PEM), `fixture`,
-`tools: {buildx, skopeo, buildkit}` (SHA-256 dos dois executáveis e
-`moby/buildkit@sha256:...` revisado) e `access`. Em `access`, registre
-`owner`, `evidence`, `expires`, `rehearsal` (referência ao ensaio aprovado),
-`reviewed` com `direct`, `teams`, `apps`, `workflows` verdadeiros,
-`independent` como lista dos poderes pendentes (tem de estar vazia) e
-`combined: true` somente após a autorização expressa abaixo. Proteja a
-edição dessas variáveis e dos segredos; não registre detalhes privados
-nas variáveis. O opt-in é separado e fica ausente até a decisão do dono.
+Após a configuração, a única ação normal é enviar uma nova tag protegida
+`v<versão>` SemVer compatível com tags OCI, sem metadados `+`. `v0.3.0` continua
+excluída. O fluxo serializa entregas, valida evento, revisão e tag, verifica os
+artefatos e reaproveita imagens idênticas. Minimum exige árvore da receita,
+checksum upstream, rótulos e digests compatíveis. A prova GraphQL instalada
+precede a conclusão da Release e a promoção. Notas do rascunho são preservadas.
+Pré-releases só ficam disponíveis por versão explícita. Se qualquer canal for
+mais novo, ambos os aliases e GitHub Latest ficam intactos.
 
-#### Ensaio, aprovação e retomada
-
-1. Com autorização própria, provisione `rehearsal-reader` e `release-rehearsal`
-   só para a branch `main` protegida. No segundo, replique a regra de um
-   revisor, sem bypass, autoaprovação permitida. Use apenas `REHEARSAL_READER`
-   de leitura nesses ambientes, variáveis `REHEARSAL_ENVIRONMENT_ID`,
-   `REHEARSAL_REVIEWER_ID` e `REHEARSAL_REVIEWER_LOGIN`. Execute **Rehearse
-   release approval** no SHA aprovado em main. Não há token de escrita,
-   segredo de produção, fixture, tag ou transporte de publicação nesse fluxo.
-   Como iniciador admin, confira um único prompt e cole o código exato.
-   Registre URL, SHA, run, tentativas, mesmo hash e sequência simulada.
-   `stage` transfere um artefato sintético por ID, com hashes do ZIP e
-   dos bytes. Repita rejeitando; tente repetir só approve (deve ficar
-   bloqueado). Em outro run, selecione `interrupt`: após a aprovação,
-   confira a interrupção simulada e o checkpoint. Repita desde `summary`
-   e comprove que só o código novo funciona, o checkpoint é conferido
-   e a prova retoma os bytes originais sem repetir os imutáveis.
-2. O proprietário deve substituir explicitamente as permissões separadas
-   de composição, fontes, GHCR e GitHub Release por uma aprovação combinada
-   para o candidato e a tentativa, incluindo os canais condicionais. Só após
-   resolver todos os bloqueios, habilite `M2T_RELEASE_MODE=combined-v1`.
-   `M2T_COMPOSITION_REVIEW` não autoriza nada. A pendência `v0.3.0`, DNS,
-   visibilidade e implantação ficam fora do escopo.
-3. Na nova tag protegida confira em `summary` a revisão, o manifesto,
-   pacote, imagens, fontes, mudanças, prazo e escritas. Cole **exatamente**
-   `approve-…` do resumo no comentário de aprovação de `release`. A única
-   espera ocorre aqui. Aprovação anterior, duplicada, sem comentário correto,
-   por outro usuário ou com bypass não serve. `source` verifica as fontes,
-   `publish` os imutáveis, `prove-consumer` o GraphQL instalado, JUnit e
-   Minimum saudável. `complete` preserva notas e confere os dois assets
-   baixados; `promote` só avança aliases elegíveis. Pré-release não toca
-   canais. Qualquer canal mais novo congela ambos os aliases e Latest.
-4. `build` cifra e envia pacote e layouts antes de `prepare`. Em falha,
-   abra `diagnostics`, `build-failure` ou `failure` apenas em
-   armazenamento privado descartável (`gpg --decrypt diagnostics.gpg` para
-   um arquivo tar privado). Confira `failure.txt`, scans, avisos e camadas;
-   investigue e corrija ou obtenha nova decisão assinada. Não publique
-   achados, fixture, tokens ou artefatos privados. Falha na cifragem não
-   permite upload de texto aberto. Depois de corrigir e assinar a baseline
-   e atualizar seu hash, repita **desde `prepare`**, preservando `build`.
-   O job recupera pelos IDs e confere os arquivos antes dos novos scans.
-   A aprovação antiga nunca vale para o novo manifesto. Artefatos de build
-   expirados ou troca de âncora, ferramentas ou fixture exigem novo build.
-5. Em interrupção, confira a última etapa confirmada e o estado remoto.
-   Reexecute **desde summary** com os artefatos originais válidos, aprovação
-   nova e nova prova. A fila serial pode substituir uma execução pendente.
-   Revalide fontes anônimas e imutáveis; falha do consumidor deixa a versão
-   incompleta. No draft, acrescente apenas assets ausentes. Após publicação,
-   retome apenas os canais pendentes. Conflito na mesma versão exige
-   investigação; não apague, mova ou reverta efeitos públicos. Expiração
-   exige nova qualificação e aprovação, preservando coordenadas existentes.
-   Para suspender, retire o opt-in, interrompa execuções em andamento,
-   preserve fontes e versões publicadas e reconcilie antes de reativar.
+* Antes de um build bem-sucedido, corrija a causa e repita o job com falha na
+  execução original. Após o build, **não repita todos os jobs**. A retomada usa
+  as saídas e os IDs originais, nunca um novo build bem-sucedido.
+* Se faltou publicar imagens, repita `publish`. Se a prova ou uma etapa posterior
+  falhou, repita `prove-consumer` nessa mesma execução para gerar nova prova e
+  executar os dependentes. Uma prova anterior não autoriza novas escritas.
+  A retomada compara tags, digests, rascunho e bytes dos assets, completa apenas
+  o que falta e não reverte canais. Em caso de conflito, mudança de tag ou pin,
+  artefato ausente ou expirado, pare e encaminhe ao proprietário. Não mova tags,
+  substitua versões ou apague material publicado para recuperar.
+* O último job instala a versão exata em ambiente limpo e anônimo, baixa os dois
+  assets e faz os dois pulls por digest. Falha significa entrega incompleta mesmo
+  que já existam escritas. Confira acesso público e siga a retomada acima. Mantenha
+  segredos, detalhes da fixture e logs brutos privados. Essa verificação por versão
+  não substitui a prova independente dos dois scripts e duas versões abaixo.
 
 ### Aposentar sandboxes Full
 

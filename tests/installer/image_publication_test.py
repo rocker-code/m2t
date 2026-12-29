@@ -1,20 +1,16 @@
 """Guard tag-only publication and exercise digest conflicts without registry writes."""
 
 import hashlib
-import base64
 import importlib.util
 from copy import deepcopy
 import json
 import os
 from pathlib import Path
 import subprocess
-import time
-import tarfile
 import urllib.request
 import io
 import zipfile
 from contextlib import chdir
-from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main, mock
 from package_test import resources
@@ -23,12 +19,10 @@ ROOT = Path(__file__).resolve().parents[2]
 loader = importlib.util.spec_from_file_location("release_images", ROOT / "scripts/release-images.py")
 release = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(release)
-import release_qualification as qualify
 import release_artifacts as artifacts
 import release_gate as gate
 import release_workflow as workflow
 import release_delivery as delivery
-import rehearse_release as rehearsal
 loader = importlib.util.spec_from_file_location("verify_consumer_search", ROOT / "scripts/verify-consumer-search.py")
 consumer_search = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(consumer_search)
@@ -53,13 +47,8 @@ class ReleaseScenario(TestCase):
         self.enterContext(mock.patch.object(urllib.request.OpenerDirector, 'open',
                                             side_effect=AssertionError('unexpected HTTP')))
         self.enterContext(mock.patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected CLI')))
-        self.policy = dict(environment=42, reviewer=17, fixture=SHA, baseline=CHECKSUM)
-        self.review = dict(state='approved', comment='code', user={'id': 17},
-                           environments=[{'id': 42, 'name': 'release'}])
         self.artifact = dict(id=4, expired=False, digest='sha256:' + CHECKSUM,
                              workflow_run=dict(id=123, head_sha=SHA), size_in_bytes=50)
-        self.exception = dict(owner='maintainer', rationale='vendor review', evidence='private:123',
-                              expires=int(time.time()) + 7200, decision='allow')
         self.remote = {}
 
     def transport(self, path, method='GET', data=None, **kwargs):
@@ -68,163 +57,15 @@ class ReleaseScenario(TestCase):
         return self.remote[path]
 
 
-class QualificationTest(ReleaseScenario):
+class ArtifactTest(ReleaseScenario):
     def setUp(self):
         super().setUp()
         self.enterContext(chdir(self.enterContext(TemporaryDirectory())))
-        self.component = dict(binary='php', version='8', source='php-src', source_version='8',
-                              license='MIT', notice='LICENSE', notice_sha256=CHECKSUM,
-                              modifications='custom', privacy=True, redistribution=True,
-                              materials={k: [k] for k in ('notice', 'source', 'patch', 'build', 'instructions')})
-        self.now = int(time.time())
-        self.iso = datetime.fromtimestamp(self.now, timezone.utc).isoformat()
-        self.scanner = dict(Version='0.70.0', VulnerabilityDB=dict(Version=2, UpdatedAt=self.iso))
-        self.report = dict(CreatedAt=self.iso, Metadata=dict(ImageID=CHECKSUM),
-                           Results=[dict(Packages=[dict(Name='php', Version='8')], Licenses=[dict(Name='MIT')],
-                                         Vulnerabilities=[dict(Severity='LOW', FixedVersion='9')])])
-        self.image = mock.Mock(config_digest=CHECKSUM, sbom=dict(packages=[dict(name='php', versionInfo='8')]),
-                               provenance=dict(SLSA=dict(builder=dict(id='trusted'), buildType='buildkit',
-                                                         materials=[dict(uri='base', digest={'sha256': CHECKSUM})])))
-        self.coverage = dict(database_schema=2, components=[self.component], decisions={})
-
-    def assess(self):
-        return qualify.reconcile(self.image, self.report, self.scanner, ['layer'], {'LICENSE': CHECKSUM},
-                                 self.coverage, self.now)[0]
-
-    def test_only_known_clock_fields_are_volatile(self):
-        def digest(path, data):
-            return qualify.content_digest(Path(path), io.BytesIO(data), len(data))
-        for path, row in [('var/log/apt/history.log', b'Start-Date: 2026-12-29  00:32:32\n'),
-                          ('var/log/apt/term.log', b'Log ended: 2026-12-29  00:32:32\n'),
-                          ('var/log/dpkg.log', b'2026-12-29 00:32:32 install fixture 1.0\n'),
-                          ('var/log/alternatives.log', b'update-alternatives 2026-12-29 00:32:32: link foo\n'),
-                          ('etc/shadow', b'm2t:!:20532:0:99999:7:::\n')]:
-            newer = row.replace(b'32', b'33')
-            self.assertEqual(digest(path,row),digest(path,newer))
-            self.assertNotEqual(digest(path,row),digest(path,newer+b'new content'))
-            self.assertNotEqual(digest(path,row+b'\0'),digest(path,newer+b'\0'))
-            self.assertNotEqual(digest('usr/bin/program',row),digest('usr/bin/program',newer))
-
-    def test_aggregate_comparison_never_prints_component_or_decision_data(self):
-        self.coverage.update(previous=dict(components=[dict(self.component, version='7'),
-                                                      dict(self.component,binary='PRIVATE_FIXTURE')],
-                                           decisions={'old':self.exception}),
-                             decisions={'new':self.exception})
-        changes = qualify.comparison(self.coverage,'new')
-        self.assertEqual(changes['components'],dict(added=0,changed=1,removed=1))
-        self.assertEqual(changes['decisions'],dict(added=1,changed=0,removed=1))
-        result = workflow.change_summary(dict(runner=changes,search=changes))
-        self.assertIn('runner | 0 / 1 / 1 | 1 / 0 / 1',result)
-        for private in ('php','PRIVATE_FIXTURE',self.exception['rationale'],self.exception['owner']):
-            self.assertNotIn(private,result)
-
-    def test_only_enumerated_regular_oci_blobs_can_supply_layers_and_evidence(self):
-        blobs = Path('release-images/runner/blobs/sha256')
-        blobs.mkdir(parents=True)
-        qualify.EVIDENCE.mkdir()
-        stream = io.BytesIO()
-        with tarfile.open(fileobj=stream, mode='w') as layer:
-            item = tarfile.TarInfo('LICENSE')
-            item.size = 3
-            layer.addfile(item, io.BytesIO(b'MIT'))
-        key = qualify.sha256(stream.getvalue())
-        archive = blobs / key
-        archive.write_bytes(stream.getvalue())
-        manifest = blobs / ('1' * 64)
-        self.image.runtime = RUNNER
-        valid = 'sha256:' + key
-        for bad in ('sha256:../outside', 'sha256:/outside', 'sha512:' + key, valid + '\n',
-                    valid[:-1], valid.upper(), 'sha256:' + '0'*64, None):
-            with self.subTest(digest=bad):
-                self.image.runtime = release.RUNNER + '@' + bad if bad else bad
-                with self.assertRaises(ValueError):
-                    qualify.layers('runner', self.image)
-                self.image.runtime = RUNNER
-                manifest.write_bytes(qualify.canonical(dict(layers=[dict(digest=bad)])))
-                with self.assertRaises(ValueError):
-                    qualify.layers('runner', self.image)
-        manifest.write_bytes(qualify.canonical(dict(layers=[dict(digest=valid)])))
-        for path in (manifest, archive, blobs):
-            saved = path.rename('saved')
-            path.symlink_to(saved.absolute())
-            with self.assertRaises(ValueError):
-                qualify.layers('runner', self.image)
-            path.unlink()
-            saved.rename(path)
-        evidence = qualify.EVIDENCE / f'runner-{key}.json'
-        evidence.symlink_to(Path('outside').absolute())
-        with self.assertRaises(ValueError):
-            qualify.layers('runner', self.image)
-        self.assertFalse(Path('outside').exists())
-        evidence.unlink()
-        inventory, visible = qualify.layers('runner', self.image)
-        self.assertEqual(visible, {'LICENSE': qualify.sha256(b'MIT')})
-        self.assertEqual(inventory, [qualify.sha256(evidence.read_bytes())])
-
-    def test_whiteouts_hide_notices_but_cannot_hide_modified_history(self):
-        blobs = Path('release-images/runner/blobs/sha256')
-        blobs.mkdir(parents=True)
-        qualify.EVIDENCE.mkdir()
-        self.image.runtime = RUNNER
-
-        def inventory(content, mtime):
-            descriptors = []
-            for name, data in [('LICENSE', content), ('.wh.LICENSE', b'')]:
-                stream = io.BytesIO()
-                with tarfile.open(fileobj=stream, mode='w') as layer:
-                    item = tarfile.TarInfo(name)
-                    item.size, item.mtime = len(data), mtime
-                    layer.addfile(item, io.BytesIO(data))
-                key = qualify.sha256(stream.getvalue())
-                (blobs/key).write_bytes(stream.getvalue())
-                descriptors.append(dict(digest='sha256:'+key))
-            (blobs/RUNNER.split(':')[-1]).write_text(json.dumps(dict(layers=descriptors)))
-            return qualify.layers('runner',self.image)
-
-        original, visible = inventory(b'old',1)
-        self.assertNotIn('LICENSE', visible)
-        self.assertEqual(original, inventory(b'old',2)[0])
-        self.assertNotEqual(original, inventory(b'new',2)[0])
-
-    def test_independent_risk_and_freshness(self):
-        with self.assertRaisesRegex(ValueError, 'new inventory'):
-            self.assess()
-        key = qualify.fingerprint(qualify.risk_record(self.image, self.report['Results'], self.scanner,
-                                                      ['layer'], [self.component]))
-        self.coverage['decisions'][key] = self.exception
-        self.assertGreater(self.assess(), self.now)
-        self.report['Results'][0]['Packages'][0]['Layer'] = {'Digest': 'different-build'}
-        self.image.sbom['packages'].append(dict(primaryPackagePurpose='CONTAINER', versionInfo='1.2.3'))
-        self.assertGreater(self.assess(), self.now)
-        for target, change in [(self.exception, dict(expires=self.now)), (self.component, dict(license='unknown')),
-                               (self.report['Metadata'], dict(ImageID=OTHER)),
-                               (self.report, dict(CreatedAt='2020-01-01T00:00:00Z')),
-                               (self.report['Results'][0]['Vulnerabilities'][0], dict(FixedVersion='10')),
-                               (self.scanner, dict(Version='other'))]:
-            with self.subTest(change=change), mock.patch.dict(target, change), self.assertRaises(ValueError):
-                self.assess()
-        with self.assertRaises(ValueError):
-            qualify.signed_baseline(b'{}', 'bogus', '', CHECKSUM)
-
-    def test_recipient_materials_and_capacity(self):
-        qualify.terms(self.component)
-        with mock.patch.dict(self.component['materials'], patch=[]), self.assertRaises(ValueError):
-            qualify.terms(self.component)
-        files = {k: dict(public=True, size=3, sha256=qualify.sha256(b'abc'), url=k)
-                 for k in self.component['materials']}
-        policy = dict(expires=self.now+500, runner=self.coverage, search=self.coverage, files=files,
-                      retention=dict(until=self.now+10**9, owner='alice', repository_limit=10000))
-        with mock.patch.object(qualify, 'CHUNK', 2048):
-            digest = qualify.bundle(policy, lambda url, size: b'abc')
-        self.assertEqual(qualify.sha256(Path('recipient/index.json').read_bytes()), digest)
-        Path('recipient').rename('previous')
-        with mock.patch.object(qualify, 'LIMIT', 15), self.assertRaises(ValueError):
-            qualify.bundle(policy, lambda url, size: b'abc')  # Index also counts.
 
     def test_frozen_run_artifacts_and_reused_minimum(self):
         ctx = dict(run=123, revision=SHA)
         ids = {}
-        for number, role in enumerate(artifacts.ROLES, 1):
+        for number, role in enumerate(artifacts.INPUTS, 1):
             ids[role] = number
             Path(role+'.gpg').write_bytes(b'sealed')
             data = io.BytesIO()
@@ -233,54 +74,31 @@ class QualificationTest(ReleaseScenario):
             raw = data.getvalue()
             path = f'actions/artifacts/{number}'
             self.remote[path] = dict(self.artifact, id=number, name=f'{role}-123-1',
-                                     digest='sha256:'+qualify.sha256(raw), size_in_bytes=len(raw),
+                                     digest='sha256:'+release.dist.sha256(raw), size_in_bytes=len(raw),
                                      expires_at='2099-01-01T00:00:00Z')
             self.remote[path+'/zip'] = io.BytesIO(raw)
         pair = dict(revision=SHA, search_revision='b'*40, search_index=SEARCH_INDEX,
-                    search=SEARCH, expires=self.now+1000)
+                    search=SEARCH)
         with mock.patch.object(artifacts, 'read', self.transport):
-            build = artifacts.build_record(ctx,1,dict(pair),ids)
-            m = artifacts.freeze(ctx, 1, pair, ids, build)
-            digest = qualify.fingerprint(m)
-            artifacts.validate(m, digest, ctx, 2)
+            m = artifacts.build_record(ctx, 1, pair, ids)
+            digest = artifacts.fingerprint(m)
+            artifacts.validate_build(m, digest, ctx, 2)
             Path('images.gpg').unlink()
             artifacts.recover('images', m['artifacts']['images'])
             self.assertEqual(Path('images.gpg').read_bytes(), b'sealed')
             for obj, change in [(pair, dict(search_revision=SHA)), (pair, dict(search_index=SEARCH)),
-                                (m, dict(producer=2)), (self.remote['actions/artifacts/1'], dict(expired=True)),
+                                (m, dict(builder=2)), (self.remote['actions/artifacts/1'], dict(expired=True)),
                                 (self.remote['actions/artifacts/2'], dict(id=3))]:
                 with mock.patch.dict(obj, change), self.assertRaises(ValueError):
-                    artifacts.validate(m, digest, ctx, 2)
+                    artifacts.validate_build(m, digest, ctx, 2)
             self.remote['actions/artifacts/2/zip'] = io.BytesIO(b'swapped')
             with self.assertRaises(ValueError):
                 artifacts.recover('images', m['artifacts']['images'])
 
-    def test_corrected_baseline_reuses_build_but_cannot_reuse_decision(self):
-        ctx = dict(run=123,revision=SHA,baseline=CHECKSUM,policy='original')
-        updated = dict(ctx,baseline='0'*64,policy='new')
-        policy = dict(tools={'buildkit':'pinned'},anchor='signer')
-        identity = artifacts.build_context(ctx,policy)
-        pair = dict(revision=SHA,runner=RUNNER,search=SEARCH,package_sha256=CHECKSUM)
-        ids = dict(package=1,images=2,sources=3,diagnostics=4)
-        def metadata(role,number,run,revision,attempt):
-            self.assertEqual(attempt,1 if role in artifacts.INPUTS else 2)
-            return dict(id=number,expires_at='2099-01-01T00:00:00Z')
-        with mock.patch.object(artifacts,'metadata',side_effect=metadata):
-            for role in ids:
-                Path(role+'.gpg').write_bytes(role.encode())
-            build = artifacts.build_record(identity,1,pair,ids)
-            checksum = qualify.fingerprint(build)
-            new_identity = artifacts.build_context(updated,policy)
-            artifacts.validate_build(build,checksum,new_identity,2)
-            fresh = artifacts.freeze(updated,2,dict(pair,expires=self.now+500),ids,build)
-            self.assertEqual((fresh['builder'],fresh['producer']),(1,2))
-            self.assertEqual(fresh['artifacts']['images'],build['artifacts']['images'])
             with self.assertRaises(ValueError):
-                artifacts.validate(fresh,qualify.fingerprint(fresh),ctx,2)
-            with self.assertRaises(ValueError):
-                artifacts.freeze(updated,2,dict(pair,runner=OTHER,expires=self.now+500),ids,build)
-            with self.assertRaises(ValueError):
-                artifacts.validate_build(build,checksum,dict(new_identity,run=555),2)
+                artifacts.validate_build(m, digest, dict(ctx, run=456), 2)
+            with mock.patch.dict(self.remote['actions/artifacts/1'], name='images-123-1'), self.assertRaises(ValueError):
+                artifacts.validate_build(m, digest, ctx, 2)
 
 
 class ImagePublicationTest(TestCase):
@@ -289,7 +107,6 @@ class ImagePublicationTest(TestCase):
         self.tests = self.workflow.split("\n  preflight:\n")[0]
         import re
         self.jobs = dict(re.findall(r'^  ([\w-]+):\n((?:    .*\n|\n)+)', self.workflow.split('jobs:\n')[1], re.M))
-        self.prepare = self.jobs['prepare']
         self.build = self.jobs['build']
         self.consumer = self.jobs['prove-consumer']
 
@@ -313,20 +130,6 @@ class ImagePublicationTest(TestCase):
                     release.prepare()
                 run.assert_not_called()
 
-    def test_signed_baseline_anchor_and_independent_digest(self):
-        with TemporaryDirectory() as tmp:
-            key = Path(tmp, 'test.pem')
-            subprocess.run(['openssl','genpkey','-algorithm','RSA','-out',key],check=True,capture_output=True)
-            public = subprocess.check_output(['openssl','pkey','-in',key,'-pubout']).decode()
-            data = qualify.canonical(dict(schema=1, expires=int(time.time())+600))
-            sig = subprocess.check_output(['openssl','dgst','-sha256','-sign',key],input=data)
-            signature = base64.b64encode(sig).decode()
-            self.assertEqual(qualify.signed_baseline(data,signature,public,qualify.sha256(data)),json.loads(data))
-            with self.assertRaises(ValueError):
-                qualify.signed_baseline(data,signature,public,CHECKSUM)
-            with self.assertRaises(subprocess.CalledProcessError):
-                qualify.signed_baseline(data+b' ',signature,public,qualify.sha256(data+b' '))
-
     def test_candidate_builds_and_checks_search_read_only(self):
         self.assertIn('docker build --platform linux/amd64 -t m2t-opensearch:ci', self.tests)
         self.assertIn('tests/search-image-smoke.sh m2t-opensearch:ci', self.tests)
@@ -335,50 +138,95 @@ class ImagePublicationTest(TestCase):
             self.assertNotIn(write, self.tests)
 
     def test_release_permissions_and_order(self):
-        self.assertEqual(self.workflow.count('environment: release\n'), 1)
-        self.assertNotIn('M2T_COMPOSITION_REVIEW', self.workflow)
         self.assertEqual(self.workflow.count('uses: actions/checkout'), self.workflow.count('persist-credentials: false'))
-        self.assertEqual(self.workflow.count('packages: write'), 2)
-        self.assertEqual(self.workflow.count('contents: write'), 2)
-        for name, job in self.jobs.items():
-            if name == 'test':
-                continue
-            with self.subTest(job=name):
-                for condition in ("github.repository == 'rocker-code/m2t'", "github.event_name == 'push'",
-                                  "startsWith(github.ref, 'refs/tags/v')", 'github.ref_protected',
-                                  "vars.M2T_RELEASE_MODE == 'combined-v1'"):
-                    self.assertIn(condition, job)
-                self.assertEqual('contents: write' in job, name in ('source', 'complete'))
-                self.assertEqual('packages: write' in job, name in ('publish', 'promote'))
-                if ': write' in job:
-                    for condition in ("needs.approve.result == 'success'", 'needs.approve.outputs.attempt == github.run_attempt',
-                                      'needs.approve.outputs.digest == needs.prepare.outputs.digest'):
-                        self.assertIn(condition, job)
-                if name in ('complete','promote'):
-                    self.assertIn("needs.prove-consumer.result == 'success'", job)
-                    self.assertIn('needs.prove-consumer.outputs.attempt == github.run_attempt', job)
-                if name != 'prove-consumer':
-                    self.assertNotIn('COMPOSER_AUTH', job)
-                    self.assertNotIn('BENCHMARK_TOKEN', job)
-        self.assertIn("needs.source.result == 'success'", self.jobs['publish'])
-        self.assertIn("needs.publish.result == 'success'", self.consumer)
-        self.assertIn("needs.complete.result == 'success'", self.jobs['promote'])
         self.assertNotIn('continue-on-error', self.workflow)
-        self.assertIn('--scanners vuln,license', self.prepare)
-        self.assertNotIn('_KEY: ${{ secrets.', self.build)
-        self.assertEqual(self.workflow.count('path: diagnostics.gpg'), 3)
+        self.assertEqual(self.workflow.count('upload-artifact@'), 2)
+        for obsolete in ('M2T_POLICY_READER', 'trivy', 'BASELINE', 'DIAGNOSTICS', 'release-sources', 'combined-v1'):
+            self.assertNotIn(obsolete, self.workflow)
+        edges = {'preflight': ['test'], 'build': ['preflight'], 'publish': ['build'],
+                 'prove-consumer': ['build', 'publish'], 'complete': ['build', 'prove-consumer'],
+                 'promote': ['build', 'prove-consumer', 'complete'], 'public': ['build', 'promote']}
+        self.assertEqual(set(self.jobs), {'test', *edges})
+        for name, needs in edges.items():
+            job = self.jobs[name]
+            self.assertIn('needs: [' + ', '.join(needs) + ']', job)
+            conditions = job.split('if: >-', 1)[1].split('    runs-on:', 1)[0].split('    environment:')[0]
+            expected = ["github.repository == 'rocker-code/m2t'", "github.event_name == 'push'",
+                        'github.event.created', '!github.event.deleted', '!github.event.forced', 'github.ref_protected',
+                        "startsWith(github.ref, 'refs/tags/v')", "github.ref != 'refs/tags/v0.3.0'",
+                        "vars.M2T_RELEASE_MODE == 'tag-v1'", *(f"needs.{n}.result == 'success'" for n in needs)]
+            if 'prove-consumer' in needs:
+                expected += ['needs.prove-consumer.outputs.attempt == github.run_attempt',
+                             "needs.prove-consumer.outputs.receipt != ''"]
+            self.assertEqual([c.strip() for c in conditions.split('&&')], expected)
+            self.assertEqual('contents: write' in job, name == 'complete')
+            self.assertEqual('packages: write' in job, name in ('publish', 'promote'))
+            self.assertEqual('secrets.M2T_IMAGES_KEY' in job, name == 'publish')
+            self.assertEqual('secrets.M2T_PACKAGE_KEY' in job, name in ('publish','complete','prove-consumer'))
+            for secret in ('COMPOSER_AUTH', 'M2T_BENCHMARK_TOKEN', 'M2T_FIXTURE_REVISION'):
+                self.assertEqual('secrets.' + secret in job, name == 'prove-consumer')
+            if 'build' in needs:
+                self.assertIn('BUILD: ${{ needs.build.outputs.build }}', job)
+                self.assertIn('BUILD_DIGEST: ${{ needs.build.outputs.digest }}', job)
         for role in ('images','package'):
             self.assertLess(self.build.index('path: '+role+'.gpg'),self.build.index('release-images.py seal-build'))
-        self.assertIn('needs: [build]',self.prepare)
-        self.assertLess(self.prepare.index('restore-build'),self.prepare.index('release-images.py qualify'))
-        self.assertNotIn('release-images.py prepare',self.prepare)
         self.assertNotIn('path: release-evidence/', self.workflow)
+        public = self.jobs['public']
+        self.assertIn('env -i HOME=', public)
+        self.assertIn('release-images.py public', public)
+        self.assertNotIn('docker login', public)
+        rehearsal = (ROOT / '.github/workflows/rehearse-release.yml').read_text()
+        for job in (self.tests, public, rehearsal):
+            for forbidden in ('secrets.', ': write', 'github.token', 'environment:'):
+                self.assertNotIn(forbidden, job)
+            self.assertIn('persist-credentials: false', job)
+
+    def test_failed_validation_or_build_blocks_all_writers(self):
+        # Evaluate the success dependencies in the checked workflow graph.
+        import re
+        for failed in ('test', 'preflight', 'build', 'publish', 'prove-consumer'):
+            outcomes = {}
+            for name, job in self.jobs.items():
+                dependencies = re.findall(r"needs\.([\w-]+)\.result == 'success'", job)
+                outcomes[name] = name != failed and all(outcomes[d] for d in dependencies)
+            for writer in ('complete', 'promote', 'public'):
+                self.assertFalse(outcomes[writer])
+            self.assertEqual(outcomes['publish'], failed == 'prove-consumer')
+
+    def test_minimum_reuse_requires_same_tree_checksum_and_index(self):
+        recipe = (ROOT / release.RECIPE / 'recipe-version').read_text().strip()
+        checksum = (ROOT / release.RECIPE / 'archive.sha512').read_text().split()[0]
+        labels = {'org.opencontainers.image.source': release.SOURCE,
+                  'org.opencontainers.image.version': recipe, 'org.opencontainers.image.revision': 'b'*40,
+                  'm2t.kind': 'opensearch-minimum', 'm2t.opensearch.upstream.sha512': checksum,
+                  'm2t.search.recipe-tree': SHA}
+        search = mock.Mock(index=SEARCH_INDEX, runtime=SEARCH, labels=labels)
+        self.enterContext(mock.patch.object(release, 'current_release', return_value=('1.0.0', SHA)))
+        self.enterContext(mock.patch.object(release, 'RECIPE', ROOT / release.RECIPE))
+        self.enterContext(mock.patch.object(release, 'resolve', side_effect=lambda t: SEARCH_INDEX if t.startswith(release.SEARCH) else None))
+        self.enterContext(mock.patch.object(release, 'local_image', return_value=search))
+        stage = self.enterContext(mock.patch.object(release, 'stage'))
+        tree = self.enterContext(mock.patch.object(subprocess, 'check_output', return_value=SHA))
+        for change in ({'m2t.opensearch.upstream.sha512': '0'*128}, {'m2t.search.recipe-tree': 'c'*40}):
+            with chdir(self.enterContext(TemporaryDirectory())), mock.patch.dict(labels, change), self.assertRaisesRegex(ValueError, 'Minimum'):
+                release.prepare()
+        with chdir(self.enterContext(TemporaryDirectory())), mock.patch.object(search, 'index', OTHER), self.assertRaisesRegex(ValueError, 'Minimum'):
+            release.prepare()
+        tree.side_effect = [SHA, 'c'*40]
+        with chdir(self.enterContext(TemporaryDirectory())), self.assertRaisesRegex(ValueError, 'recipe tree'):
+            release.prepare()
+        tree.side_effect = None
+        stage.reset_mock()
+        with chdir(self.enterContext(TemporaryDirectory())), self.assertRaisesRegex(ValueError, 'runner candidate'):
+            release.prepare()  # the search-only fixture cannot double as a runner
+        self.assertEqual(stage.call_args_list[0].args[:2], ('search', SEARCH_INDEX))
+        self.assertEqual(stage.call_args_list[1].args[:2], ('runner', None))
 
     def test_consumer_invokes_official_installer_and_correlates_running_container(self):
         smoke = (ROOT / "scripts/smoke-released-search.sh").read_text()
         self.assertIn('packages: read', self.consumer)
         self.assertIn('smoke-released-search.sh release-fixture', self.consumer)
-        self.assertIn('repository: rocker-code/m2t-magento-fixture', self.consumer)
+        self.assertIn('https://github.com/rocker-code/m2t-magento-fixture.git', self.consumer)
         self.assertIn('secrets.M2T_FIXTURE_REVISION', self.consumer)
         self.assertLess(self.consumer.index('::add-mask::'),self.consumer.index('actions/checkout'))
         self.assertLess(self.consumer.index('smoke-released-search.sh'), self.consumer.index('release-images.py receipt'))
@@ -401,7 +249,7 @@ class ImagePublicationTest(TestCase):
 
     def test_preparation_only_writes_local_layouts(self):
         self.assertIn('release-images.py prepare', self.build)
-        self.assertNotIn('release-images.py publish', self.prepare)
+        self.assertNotIn('release-images.py publish', self.build)
         with mock.patch.object(release.subprocess, 'run') as run:
             for kind, tag in [('runner', release.RUNNER + ':1.2.3'), ('search', release.SEARCH + ':3.10.0-m2t.1')]:
                 release.stage(kind, None, '.', 'Dockerfile', {}, tag)
@@ -441,7 +289,7 @@ class ImagePublicationTest(TestCase):
                 for kind, ref in [('search', SEARCH_INDEX), ('runner', RUNNER)]])
             self.assertEqual([call.args[0] for call in attach.call_args_list], [SEARCH_INDEX, RUNNER])
 
-    def test_payload_keys_isolate_package_images_and_diagnostics(self):
+    def test_payload_keys_isolate_package_and_images(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         env = dict(PATH='/usr/bin:/bin', HOME=str(root), GITHUB_REF='refs/tags/v1.2.3')
         def gpg(*args):
@@ -466,9 +314,6 @@ class ImagePublicationTest(TestCase):
             (root/'release-images'/kind).mkdir(parents=True)
             (root/'release-images'/kind/'index.json').write_text('PRIVATE_FIXTURE')
         for role, directory in [('package', evidence), ('images', root/'release-images')]:
-            if role == 'package':
-                self.assertEqual(run('seal','diagnostics','images'), 0)
-                self.assertNotIn(b'PRIVATE_FIXTURE', (root/'diagnostics.gpg').read_bytes())
             self.assertEqual(run('seal', role, role), 0)
             sealed = root/(role+'.gpg')
             self.assertNotIn(b'PRIVATE_FIXTURE', sealed.read_bytes())
@@ -490,7 +335,7 @@ class ImagePublicationTest(TestCase):
     def candidate(self, version):
         identity = release.dist.identity(version, SHA, RUNNER, SEARCH)
         data = release.package_release.archive(identity, resources())
-        return (data, identity), dict(identity, search_index=SEARCH_INDEX, package_sha256=qualify.sha256(data),
+        return (data, identity), dict(identity, search_index=SEARCH_INDEX, package_sha256=release.dist.sha256(data),
                                       recipe=(ROOT/release.RECIPE/'recipe-version').read_text().strip(),
                                       runner_runtime=RUNNER, search_config=CHECKSUM, runner_config=CHECKSUM)
 
@@ -523,233 +368,68 @@ class ImagePublicationTest(TestCase):
 class AuthorityTest(ReleaseScenario):
     def setUp(self):
         super().setUp()
-        root = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(chdir(root))
-        self.user = dict(type='User', id=17, login='alice')
-        self.requester = dict(type='User', id=23, login='bob')
-        os.environ.update(GITHUB_ACTOR_ID='17', GITHUB_ACTOR='alice', REQUESTER='bob',
-                          GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2', GITHUB_SHA=SHA,
-                          GITHUB_REF_PROTECTED='true', GITHUB_EVENT_PATH='event', GITHUB_WORKFLOW_SHA=SHA,
-                          GITHUB_STEP_SUMMARY='summary', GITHUB_OUTPUT='outputs',
-                          GITHUB_WORKFLOW_REF=gate.REPO+'/.github/workflows/runner-image.yml@refs/tags/v1.0.0')
-        Path('event').write_text(json.dumps(dict(created=True, deleted=False, forced=False, sender=self.user)))
-        self.remote[''] = dict(default_branch='main')
-        self.remote['/user'] = self.user
-        self.remote['actions/runs/123/attempts/2'] = dict(id=123, run_attempt=2, head_sha=SHA, event='push',
-            actor=self.user, triggering_actor=self.requester, repository=dict(full_name=gate.REPO))
-        for user in (self.user, self.requester):
-            self.remote[f"collaborators/{user['login']}/permission"] = dict(permission='admin', user=user.copy())
-        for number, target, pattern, rules in [
-                (30749646, 'branch', '~ALL', ['creation']), (30649001, 'tag', '~ALL', ['creation']),
-                (28426808, 'branch', '~DEFAULT_BRANCH', ['deletion','non_fast_forward','pull_request','required_status_checks']),
-                (30648951, 'tag', 'refs/tags/v*', ['deletion','update']),
-                (10, 'branch', 'refs/heads/release-sources', ['deletion','non_fast_forward'])]:
-            self.remote[f'rulesets/{number}'] = dict(id=number, enforcement='active', target=target,
-                conditions=dict(ref_name=dict(include=[pattern], exclude=[])),
-                rules=[dict(type=k) for k in rules], bypass_actors=[gate.ADMIN.copy()] if pattern == '~ALL' else [])
-        self.remote['git/ref/tags/v1.0.0'] = dict(object=dict(type='commit', sha=SHA))
-        self.audit = dict(owner='alice', evidence='ticket', expires=self.exception['expires'], rehearsal='run',
-                          combined=True, independent=[], reviewed=dict(direct=True, teams=True, apps=True, workflows=True))
-        envs = {name: i for i, name in enumerate(sorted(gate.ROLES), 42)}
-        self.policy.update(schema=1, expires=self.exception['expires'], reviewer=self.user, source_rule=10,
-                           fixture=qualify.fingerprint([artifacts.FIXTURE,SHA]),
-                           reader=dict(id=17,evidence='preflight',expires=self.exception['expires'],read_only=True),
-                           environments=envs, access=self.audit)
-        for name, number in envs.items():
-            approval = dict(type='required_reviewers', prevent_self_review=False,
-                            reviewers=[dict(type='User', reviewer=self.user)])
-            path = 'environments/'+name
-            self.remote[path] = dict(name=name, id=number, can_admins_bypass=False,
-                deployment_branch_policy=dict(protected_branches=False, custom_branch_policies=True),
-                protection_rules=[approval] if name == 'release' else [])
-            self.remote[path+'/deployment-branch-policies'] = dict(total_count=1, branch_policies=[dict(type='tag', name='v*')])
-        self.remote['actions/variables/M2T_RELEASE_MODE'] = dict(value='combined-v1')
-        self.remote['actions/variables/M2T_RELEASE_POLICY'] = dict(value=json.dumps(self.policy))
-        self.history = self.remote['actions/runs/123/approvals'] = []
-        self.enterContext(mock.patch.object(gate, 'get_policy', self.transport))
+        self.enterContext(chdir(self.enterContext(TemporaryDirectory())))
+        ref = 'refs/tags/v1.0.0'
+        os.environ.update(GITHUB_EVENT_PATH='event', GITHUB_REF=ref, GITHUB_REPOSITORY=gate.REPO,
+                          GITHUB_SHA=SHA, GITHUB_WORKFLOW_SHA=SHA, GITHUB_REF_PROTECTED='true',
+                          GITHUB_EVENT_NAME='push', GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='1',
+                          GITHUB_WORKFLOW_REF=f'{gate.REPO}/.github/workflows/runner-image.yml@{ref}',
+                          M2T_RELEASE_MODE='tag-v1', M2T_RELEASE_TOOLS='{}',
+                          M2T_FIXTURE_DIGEST=artifacts.fingerprint([artifacts.FIXTURE, SHA]))
+        self.event = dict(repository=dict(full_name=gate.REPO), ref=ref, created=True, deleted=False,
+                          forced=False, before='0'*40, after=SHA)
+        Path('event').write_text(json.dumps(self.event))
+        self.ref = dict(ref=ref, object=dict(type='commit', sha=SHA))
+        self.remote['git/ref/tags/v1.0.0'] = self.ref
         self.enterContext(mock.patch.object(gate, 'read', self.transport))
-        self.enterContext(mock.patch.object(artifacts, 'read', self.transport))
-        self.ctx, _, self.actors = self.live()
+        self.enterContext(mock.patch.object(subprocess, 'check_output', return_value=SHA))
 
-    def live(self):
-        return gate.policy_check('1.0.0', SHA, 123, 2)
-
-    def test_creation_rules_and_no_bypass(self):
-        for number in (30749646, 30649001):
-            rule = self.remote[f'rulesets/{number}']
-            for change in [dict(enforcement='disabled'), dict(bypass_actors=[gate.ADMIN, gate.ADMIN]),
-                           dict(bypass_actors=[dict(gate.ADMIN, actor_id=4)]),
-                           dict(conditions=dict(ref_name=dict(include=['~ALL'], exclude=['foo'])))]:
-                with mock.patch.dict(rule, change), self.assertRaises(ValueError):
-                    self.live()
-        for number in (28426808, 30648951):
-            with mock.patch.dict(self.remote[f'rulesets/{number}'], bypass_actors=[gate.ADMIN]), self.assertRaises(ValueError):
-                self.live()
-
-    def test_production_reader_must_prove_visibility_even_for_empty_bypass(self):
-        for number in (30749646,30649001,28426808,30648951,10):
-            rule = self.remote[f'rulesets/{number}']
-            with mock.patch.dict(rule):
-                del rule['bypass_actors']
-                with self.assertRaises(ValueError):
-                    self.live()
-        with mock.patch.dict(self.remote['/user'], id=77), self.assertRaises(ValueError):
-            self.live()
-        for change in (dict(expires=0),dict(evidence=''),dict(read_only=False)):
+    def test_creation_only_and_fork_to_main(self):
+        gate.context('1.0.0', SHA, 123)
+        for change in [dict(GITHUB_REPOSITORY='fork/m2t', GITHUB_REF='refs/heads/topic'),
+                       dict(GITHUB_REPOSITORY='fork/m2t'), dict(GITHUB_EVENT_NAME='pull_request'),
+                       dict(GITHUB_REF='refs/heads/main'), dict(GITHUB_EVENT_NAME='workflow_dispatch'),
+                       dict(GITHUB_REF_PROTECTED='false'), dict(GITHUB_WORKFLOW_SHA='b'*40),
+                       dict(GITHUB_WORKFLOW_REF='other'), dict(GITHUB_SHA='c'*40),
+                       dict(M2T_RELEASE_MODE='combined-v1'), dict(M2T_RELEASE_MODE=''),
+                       dict(GITHUB_REF='refs/tags/v0.3.0'), dict(GITHUB_REF='refs/tags/v01.0.0')]:
+            with self.subTest(change=change), mock.patch.dict(os.environ, change), self.assertRaises(ValueError):
+                workflow.run(release, 'publish')
+        for change in [dict(created=False), dict(deleted=True), dict(forced=True), dict(after='b'*40),
+                       dict(before=SHA), dict(ref='refs/heads/main'), dict(repository=dict(full_name='fork/m2t'))]:
+            Path('event').write_text(json.dumps(dict(self.event, **change)))
             with self.assertRaises(ValueError):
-                gate.reader_proof(self.transport,dict(self.policy['reader'],**change),10)
-
-    def test_admin_only_and_live_policy(self):
-        for path, change in [
-                ('collaborators/alice/permission', dict(permission='write')),
-                ('collaborators/bob/permission', dict(permission='maintain')),
-                ('collaborators/bob/permission', dict(user=self.user)),
-                ('environments/release', dict(can_admins_bypass=True)),
-                ('environments/release', dict(protection_rules=[])),
-                ('environments/release/deployment-branch-policies', dict(branch_policies=[dict(type='branch', name='v*')])),
-                ('actions/variables/M2T_RELEASE_MODE', dict(value='off')),
-                ('git/ref/tags/v1.0.0', dict(object=dict(type='commit', sha='f'*40)))]:
-            with self.subTest(path=path), mock.patch.dict(self.remote[path], change), self.assertRaises(ValueError):
-                self.live()
-        for change in [dict(independent=['Example Publishing App']), dict(reviewed=dict(direct=True))]:
-            with mock.patch.dict(self.audit, change), self.assertRaises(ValueError):
-                gate.access(self.audit)
-        del self.remote['collaborators/bob/permission']
-        with self.assertRaises(KeyError):
-            self.live()
-        self.assertEqual(self.effects, [])
-
-    def test_exact_new_approval_and_retry(self):
-        request = gate.challenge([self.review], CHECKSUM, 123, 2, self.actors)
-        vote = dict(self.review, comment=request['code'])
-        args = (request, CHECKSUM, 123, 2, self.actors, 42)
-        self.assertIsNone(gate.decide([self.review], *args))
-        self.assertTrue(gate.decide([vote, self.review], *args))
-        for change in [dict(comment='stale'), dict(user=self.requester), dict(state='rejected'),
-                       dict(environments=[dict(id=43, name='release')])]:
-            with self.assertRaises(ValueError):
-                gate.decide([self.review, dict(vote, **change)], *args)
-        for history in [[vote, vote, self.review], [vote]]:
-            with self.assertRaises(ValueError):
-                gate.decide(history, *args)
-        with self.assertRaises(ValueError):
-            gate.decide([self.review, vote], request, CHECKSUM, 123, 3, self.actors, 42)
-
-    def test_summary_to_revocation_between_writes(self):
-        pair = dict(revision=SHA, package_sha256=CHECKSUM, runner=RUNNER, search_index=SEARCH_INDEX,
-                    search=SEARCH, sources=CHECKSUM, components=50)
-        zero = dict(added=0,changed=0,removed=0)
-        pair['changes'] = {k:dict(components=zero,decisions=zero) for k in ('runner','search')}
-        manifest = dict(pair=pair, context=self.ctx, builder=1, producer=1, expires=self.exception['expires'])
-        os.environ.update(MANIFEST=json.dumps(manifest), DIGEST=qualify.fingerprint(manifest), GH_TOKEN='fake')
-        self.enterContext(mock.patch.object(artifacts, 'validate'))
-        self.enterContext(mock.patch.object(release, 'current_release', return_value=('1.0.0', SHA)))
-        workflow.run(release, 'summary')
-        request = json.loads(Path('outputs').read_text().splitlines()[0].split('=', 1)[1])
-        self.assertNotIn('alice', Path('summary').read_text())
-        self.assertIn(request['code'], Path('summary').read_text())
-        self.history.append(dict(self.review, comment=request['code']))
-        os.environ['REQUEST'] = json.dumps(request)
-        workflow.run(release, 'approve')
-        os.environ['DECISION'] = dict(line.split('=',1) for line in Path('outputs').read_text().splitlines())['decision']
-
-        def two_writes(images, version, revision, runner, expected, put):
-            put('releases','POST',{})
-            self.remote['collaborators/bob/permission']['permission'] = 'read'
-            put('releases/1','PATCH',{})
-
-        os.environ.update(SOURCE_COMMIT=SHA, PROOF='{}', RECEIPT='fake-proof')
-        with mock.patch.object(workflow,'recover'), mock.patch.object(delivery,'complete',two_writes), \
-                mock.patch.object(delivery,'anonymous'), mock.patch.object(workflow,'tools'), \
-                mock.patch.object(workflow,'receipt',return_value='fake-proof'), \
-                mock.patch.object(release,'immutable'), mock.patch.object(release,'assets'), \
-                mock.patch.object(delivery,'write') as write, self.assertRaises(ValueError):
-            workflow.run(release, 'complete')
-        write.assert_called_once_with('releases','POST',{},'fake')
-
-    def rehearsal_artifact(self, role, number):
-        path = artifacts.payload(role)
-        archive = io.BytesIO()
-        with zipfile.ZipFile(archive,'w') as zipped:
-            zipped.write(path, path.name)
-        value = archive.getvalue()
-        key = f'actions/artifacts/{number}'
-        self.remote[key] = dict(self.artifact,id=number,name=f'{role}-123-2',
-                                size_in_bytes=len(value),digest='sha256:'+qualify.sha256(value),
-                                expires_at='2099-01-01T00:00:00Z')
-        self.remote[key+'/zip'] = value
-
-    def rehearsal_job(self, stage):
-        def transport(path, **options):
-            value = self.transport(path, **options)
-            return io.BytesIO(value) if options.get('binary') else value
-        if stage in ('summary','approve'):
-            artifacts.payload('synthetic').unlink(missing_ok=True)
-            artifacts.payload('checkpoint').unlink(missing_ok=True)
-        Path('outputs').write_text('')
-        with mock.patch.object(artifacts,'read',transport), mock.patch('sys.stdout',new_callable=io.StringIO) as log:
-            rehearsal.run(stage)
-        values = dict(line.split('=',1) for line in Path('outputs').read_text().splitlines())
-        if stage=='seal':
-            os.environ['BUILD']=values['build']
-        if stage=='summary':
-            os.environ['REQUEST']=values['request']
-            self.history.append(dict(self.review, comment=json.loads(values['request'])['code'],
-                                     environments=[dict(id=42, name='release-rehearsal')]))
-        return log.getvalue()
-
-    def setup_rehearsal(self, interrupt):
-        yaml = (ROOT/'.github/workflows/rehearse-release.yml').read_text()
-        self.assertIn('\npermissions: {}\n', yaml)
-        for job in ('stage', 'summary', 'approve'):
-            self.assertIn(f'\n  {job}:\n    permissions:\n      contents: read\n      actions: read\n', yaml)
-        for forbidden in (': write', 'secrets.M2T_', 'release-images.py', 'docker ', 'secrets.COMPOSER_AUTH'):
-            self.assertNotIn(forbidden, yaml)
-        os.environ.update(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REPOSITORY=gate.REPO, SYNTHETIC_ID='8',
-                          INTERRUPT=interrupt,
-                          GITHUB_REF='refs/heads/main', REVIEWER_ID='17', REVIEWER_LOGIN='alice', ENVIRONMENT_ID='42')
-        self.remote['actions/runs/123/attempts/2']['event'] = 'workflow_dispatch'
-        self.remote['environments/release-rehearsal'] = dict(self.remote['environments/release'], name='release-rehearsal')
-        self.remote['environments/release-rehearsal/deployment-branch-policies'] = dict(
-            total_count=1, branch_policies=[dict(type='branch', name='main')])
-        self.enterContext(mock.patch.object(rehearsal,'get_policy',self.transport))
-        self.enterContext(mock.patch.object(rehearsal,'read',self.transport))
-        self.rehearsal_job('create')
-        data = artifacts.payload('synthetic').read_bytes()
-        self.rehearsal_artifact('synthetic',8)
-        self.rehearsal_job('seal')
-        self.rehearsal_job('summary')
-        return data
-
-    def test_read_only_rehearsal(self):
-        original = self.setup_rehearsal('false')
-        self.assertIn('sources, immutable, consumer, release, aliases',self.rehearsal_job('approve'))
-        self.assertEqual(artifacts.payload('synthetic').read_bytes(),original)
-        self.history[0]['state'] = 'rejected'
-        with self.assertRaises(ValueError):
-            self.rehearsal_job('approve')
-        self.remote['actions/artifacts/8/zip'] = b'substitution'
-        with self.assertRaises(ValueError):
-            self.rehearsal_job('summary')
+                workflow.run(release, 'publish')
         self.assertFalse(self.effects)
 
-    def test_interrupted_rehearsal_reuses_original_artifact_after_fresh_vote(self):
-        original = self.setup_rehearsal('true')
-        self.assertIn('sources, immutable, interrupted',self.rehearsal_job('approve'))
-        self.rehearsal_artifact('checkpoint',9)
-        self.remote['actions/runs/123/artifacts?name=checkpoint-123-2'] = dict(total_count=1,artifacts=[dict(id=9)])
-        os.environ['GITHUB_RUN_ATTEMPT']='3'
-        self.remote['actions/runs/123/attempts/3']=dict(self.remote['actions/runs/123/attempts/2'],run_attempt=3)
+    def test_annotated_tag_and_movement_between_copies(self):
+        oid = 'b'*40
+        self.remote['git/tags/'+oid] = dict(sha=oid, tag='v1.0.0', object=self.ref['object'])
+        self.ref['object'] = dict(type='tag', sha=oid)
+        ctx = gate.context('1.0.0', SHA, 123)
+        self.assertEqual(ctx['target'], oid)
+        manifest = dict(context=ctx, builder=1, pair=dict(revision=SHA),
+                        artifacts=dict(package=dict(id=1), images=dict(id=2)))
+        os.environ.update(BUILD=json.dumps(manifest), BUILD_DIGEST=artifacts.fingerprint(manifest))
+        def publish(pair, guard):
+            guard()
+            self.effects.append('first copy')
+            self.remote['git/tags/'+oid]['object']['sha'] = 'c'*40
+            guard()
+            self.fail('second copy after moved tag')
+        with mock.patch.object(artifacts, 'metadata', return_value={}), mock.patch.object(workflow, 'tools'), \
+                mock.patch.object(workflow, 'recover'), mock.patch.object(release, 'publish', publish), \
+                self.assertRaises(ValueError):
+            workflow.run(release, 'publish')
+        self.assertEqual(self.effects, ['first copy'])
+
+    def test_successful_producer_cannot_be_replaced_on_rerun(self):
+        job = dict(name='build', conclusion='failure')
+        self.remote['actions/runs/123/attempts/1/jobs?per_page=100'] = dict(total_count=1, jobs=[job])
+        gate.allow_build(123, 2)
+        job['conclusion'] = 'success'
         with self.assertRaises(ValueError):
-            self.rehearsal_job('approve')
-        self.rehearsal_job('summary')
-        self.assertNotEqual(self.history[0]['comment'],self.history[1]['comment'])
-        self.assertIn('verified previous sources and immutable, consumer, release, aliases',self.rehearsal_job('approve'))
-        self.assertEqual(artifacts.payload('synthetic').read_bytes(),original)
-        self.remote['actions/artifacts/9/zip']=b'substitution'
-        with self.assertRaises(ValueError):
-            self.rehearsal_job('approve')
-        self.assertFalse(self.effects)
+            gate.allow_build(123, 2)
 
 
 class DeliveryTest(ReleaseScenario):
@@ -790,7 +470,7 @@ class DeliveryTest(ReleaseScenario):
                 self.latest = self.rows[0]
         else:
             self.assets.append(dict(id=len(self.assets), name=path.split('=')[1], size=len(data),
-                                    digest='sha256:'+qualify.sha256(data), state='uploaded'))
+                                    digest='sha256:'+release.dist.sha256(data), state='uploaded'))
 
     def alias(self,cmd,check):
         self.tags[cmd[-2]] = cmd[-1]
@@ -883,208 +563,87 @@ class DeliveryTest(ReleaseScenario):
         self.assertEqual(len(self.assets),2)
         self.assertEqual(len(self.rows),1)
 
+    def test_retry_from_immutable_images_requires_fresh_consumer(self):
+        self.enterContext(chdir(self.enterContext(TemporaryDirectory())))
+        ctx = dict(run=123, revision=SHA, fixture=artifacts.fingerprint([artifacts.FIXTURE, SHA]))
+        pair = dict(revision=SHA, runner=RUNNER, search=SEARCH, search_index=SEARCH_INDEX,
+                    search_config=CHECKSUM, runner_runtime=RUNNER, runner_config=CHECKSUM,
+                    recipe=(ROOT/release.RECIPE/'recipe-version').read_text().strip())
+        identity = release.dist.identity('1.0.0', SHA, RUNNER, SEARCH)
+        archive = release.package_release.archive(identity, resources())
+        pair['package_sha256'] = release.dist.sha256(archive)
+        Path('release-evidence').mkdir()
+        Path('release-evidence/m2t-1.0.0.tar.gz').write_bytes(archive)
+        Path('release-evidence/pair.json').write_text(json.dumps(pair))
+        Path('consumer-evidence').mkdir()
+        os.environ.update(GITHUB_ENV='env', GITHUB_STEP_SUMMARY='summary', GITHUB_RUN_ID='123',
+                          GITHUB_RUN_ATTEMPT='1', EXPECTED_CONTEXT=artifacts.fingerprint(ctx),
+                          PACKAGE_ID='1', IMAGES_ID='2', M2T_FIXTURE_REVISION=SHA, GH_TOKEN='private-token')
+        self.enterContext(mock.patch.object(release, 'current_release', return_value=('1.0.0', SHA)))
+        self.enterContext(mock.patch.object(gate, 'context', return_value=ctx))
+        self.enterContext(mock.patch.object(workflow, 'tools'))
+        recovered = self.enterContext(mock.patch.object(workflow, 'recover'))
+        self.enterContext(mock.patch.object(artifacts, 'metadata', side_effect=lambda role, n, *args: dict(id=n)))
+        for role in artifacts.INPUTS:
+            Path(role+'.gpg').write_bytes(role.encode())
+        self.enterContext(mock.patch.object(release, 'output', side_effect=lambda k,v: os.environ.update({k.upper():str(v)})))
+        self.enterContext(mock.patch.object(delivery, 'write', side_effect=lambda p,m,d,t: self.put(p,m,d)))
+        self.enterContext(mock.patch.object(release, 'search_manifest', return_value=(SEARCH, {}, {})))
+        self.enterContext(mock.patch.object(release, 'immutable'))
+        layouts = {'search': mock.Mock(index=SEARCH_INDEX, runtime=SEARCH, config_digest=CHECKSUM),
+                   'runner': mock.Mock(index=RUNNER, runtime=RUNNER, config_digest=CHECKSUM)}
+        self.enterContext(mock.patch.object(release, 'local_image', side_effect=lambda kind, repo: layouts[kind]))
+        self.data = release.assets(pair)
+        workflow.run(release, 'seal-build')
+        os.environ['BUILD_DIGEST'] = os.environ['DIGEST']
+        self.tags[release.SEARCH+':'+pair['recipe']] = SEARCH_INDEX
+        workflow.run(release, 'publish')
+        self.assertEqual(self.copy.call_count, 3)  # runner index plus both immutable tags
+        workflow.run(release, 'consumer')
+        proof = dict(pair, fixture=SHA, search_image=CHECKSUM, sandbox='release-123-1',
+                     passing_search_cases=[], junit=CHECKSUM, run_id='private-id', search_container='container')
+        path = Path('consumer-evidence/proof.json')
+        path.write_text(json.dumps(proof))
+        with self.assertRaises(ValueError):
+            workflow.run(release, 'receipt')
+        self.assertNotIn('RECEIPT', os.environ)
+        self.assertFalse(self.effects)
+        self.assertNotIn(LATEST, self.tags)
+        os.environ['GITHUB_RUN_ATTEMPT'] = '2'
+        with mock.patch.dict(self.tags, {release.RUNNER+':1.0.0': OTHER}), self.assertRaises(ValueError):
+            workflow.run(release, 'publish')
+        workflow.run(release, 'publish')
+        self.assertEqual(self.copy.call_count, 3)
+        self.assertTrue(all(call.args[0]['builder'] == 1 for call in recovered.call_args_list))
+        workflow.run(release, 'consumer')
+        path.write_text(json.dumps(dict(proof, passing_search_cases=['testSearch'], sandbox='release-123-2')))
+        workflow.run(release, 'receipt')
+        with mock.patch.dict(os.environ, GITHUB_RUN_ATTEMPT='3'):
+            for action in ('complete', 'promote'):
+                with self.assertRaises(ValueError):
+                    workflow.run(release, action)
+        self.assertFalse(self.effects)
+        workflow.run(release, 'complete')
+        os.environ['RELEASE_ID'] = os.environ['NUMBER']
+        workflow.run(release, 'promote')
+        self.assertEqual(len(self.assets), 2)
+        self.assertEqual(self.tags[LATEST], RUNNER)
+        self.assertEqual(self.latest['body'], 'preserve me')
+        for secret in ('private-token', 'private-id', 'testSearch', 'container'):
+            self.assertNotIn(secret, Path('summary').read_text() + os.environ['OBSERVATIONS'])
+
     def test_live_observations_and_proof_binding(self):
         pair = dict(revision=SHA,runner=RUNNER,search=SEARCH,search_config=CHECKSUM)
-        manifest = dict(pair=pair,context=dict(run=123,revision=SHA,fixture=qualify.fingerprint([artifacts.FIXTURE,SHA])))
+        manifest = dict(pair=pair,context=dict(run=123,revision=SHA,fixture=artifacts.fingerprint([artifacts.FIXTURE,SHA])))
         proof = dict(pair,fixture=SHA,search_image=CHECKSUM,sandbox='release-123-2',passing_search_cases=['testSearch'],
                      junit=CHECKSUM,run_id='run-id',search_container='container')
-        evidence = dict(observations=workflow.observe(proof,manifest,2),artifact=self.artifact)
+        evidence = workflow.observe(proof, manifest, 2)
         for change in [dict(fixture='f'*40),dict(search_image=OTHER),dict(passing_search_cases=[]),dict(sandbox='release-123-1')]:
             with mock.patch.dict(proof,change),self.assertRaises(ValueError):
                 workflow.observe(proof,manifest,2)
-        with mock.patch.object(artifacts,'metadata',return_value=self.artifact):
-            original = workflow.receipt(manifest,2,'decision',evidence)
-            self.assertNotEqual(original,workflow.receipt(manifest,3,'decision',evidence))
-            self.assertNotEqual(original,workflow.receipt(manifest,2,'other',evidence))
-
-
-class SourceBranchTest(TestCase):
-    """Only the disposable bare remote may receive a push, never GitHub."""
-    ref = 'refs/heads/release-sources'
-
-    def git(self, *args, data=b''):
-        return subprocess.check_output(['git', *args], cwd=self.remote, input=data).rstrip(b'\n').decode()
-
-    def setUp(self):
-        home = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(chdir(home))
-        self.enterContext(mock.patch.dict(os.environ, dict(
-            HOME=str(home), PATH='/usr/bin:/bin', GIT_CONFIG_NOSYSTEM='1', GIT_ALLOW_PROTOCOL='file',
-            GIT_AUTHOR_NAME='Test', GIT_COMMITTER_NAME='Test',
-            GIT_AUTHOR_EMAIL='test@example.invalid', GIT_COMMITTER_EMAIL='test@example.invalid'), clear=True))
-        self.enterContext(mock.patch.object(urllib.request.OpenerDirector, 'open', side_effect=AssertionError))
-        self.enterContext(mock.patch.object(delivery, 'write', side_effect=AssertionError))
-        self.remote = home / 'remote.git'
-        self.remote.mkdir()
-        self.git('init', '--bare', '--initial-branch=release-sources', '--template=')
-        self.git('config', 'uploadpack.allowFilter', 'true')
-        blob = self.git('hash-object', '-w', '--stdin', data=b'old')
-        self.tree = self.git('mktree', data=f'100644 blob {blob}\tprior\n'.encode())
-        self.parent = self.git('commit-tree', self.tree, '-m', 'existing branch')
-        self.git('update-ref', self.ref, self.parent)
-        self.enterContext(mock.patch.object(delivery, 'SOURCE_REMOTE', str(self.remote)))
-        self.enterContext(mock.patch.object(delivery, 'SOURCE_PROTOCOL', 'file'))
-        self.api = self.enterContext(mock.patch.object(delivery, 'read', side_effect=self.read))
-        self.raw = self.enterContext(mock.patch.object(delivery, 'download', side_effect=self.fetch))
-        self.guard = mock.Mock()
-        self.used_kib = 1
-        self.directory = home / 'recipient'
-        self.directory.mkdir()
-        self.pair = dict(version='1.0.0', revision=SHA, runner=RUNNER, search=SEARCH, repository_limit=10**7)
-
-    def seed(self, size=1):
-        listing = {}
-        for i in range(size):
-            data = f'public-{i}'.encode()
-            key = qualify.sha256(data)
-            (self.directory/key).write_bytes(data)
-            listing[f'source-{i}'] = dict(size=len(data), sha256=key, chunks=[key])
-        index = qualify.canonical(listing)
-        (self.directory/'index.json').write_bytes(index)
-        self.pair['sources'] = qualify.sha256(index)
-
-    def read(self, path):
-        if path == 'git/ref/heads/release-sources':
-            return dict(object=dict(sha=self.git('rev-parse', self.ref)))
-        if path.startswith('git/commits/'):
-            return dict(tree=dict(sha=self.git('rev-parse', path.split('/')[-1]+'^{tree}')))
-        if path.startswith('git/trees/'):
-            names = self.git('ls-tree', '--name-only', path.split('/')[-1]).splitlines()
-            return dict(truncated=False, tree=[dict(path=name) for name in names])
-        self.assertEqual(path, '')
-        return {'size': self.used_kib}
-
-    def fetch(self, url, limit):
-        prefix = f'https://raw.githubusercontent.com/{gate.REPO}/'
-        self.assertTrue(url.startswith(prefix))
-        commit, path = url[len(prefix):].split('/',1)
-        return subprocess.check_output(['git','cat-file','blob',commit+':'+path], cwd=self.remote)
-
-    def publish(self):
-        return delivery.sources(self.pair, self.guard, 'fake-not-a-token')
-
-    def test_expired_candidate_requalifies_without_space_for_a_second_copy(self):
-        content = b'source' * 1024
-        coverage = dict(components=[dict(materials=dict(source=['code']))])
-        policy = dict(expires=int(time.time())+3600,runner=coverage,search=coverage,
-                      retention=dict(owner='reviewer',until=int(time.time())+10**9,repository_limit=8192),
-                      files=dict(code=dict(public=True,url='fixture',size=len(content),sha256=qualify.sha256(content))))
-        def assemble():
-            self.directory.rename('previous-'+str(self.used_kib))
-            return qualify.bundle(policy,lambda url,size:content)
-
-        self.pair.update(repository_limit=8192,sources=assemble(),expires=0)
-        head = self.publish()
-        self.used_kib = 8
-        original = self.pair['sources']
-        self.pair.update(sources=assemble(),expires=policy['expires'],runner=OTHER)
-        self.assertEqual(self.pair['sources'],original)
-        self.assertEqual(delivery.source_preflight(self.pair).additional,0)
-        self.assertEqual(self.publish(),head)
-        self.guard.assert_called_once_with()
-        with mock.patch.object(delivery,'download',return_value=b'wrong pointer'), self.assertRaises(ValueError):
-            delivery.source_preflight(self.pair)
-        self.raw.side_effect = lambda url,limit: self.fetch(url,limit) if url.endswith('.json') else b'bad'
-        with self.assertRaises(ValueError):
-            delivery.source_preflight(self.pair)
-        self.assertEqual(self.git('rev-parse',self.ref),head)
-
-    def test_incremental_capacity_includes_pointer_and_is_rechecked_before_push(self):
-        self.seed()
-        pointer = len(qualify.canonical({k:self.pair[k] for k in ('version','revision','sources')}))
-        size = sum(p.stat().st_size for p in self.directory.iterdir())
-        self.pair['repository_limit'] = 1024 + size + pointer - 1
-        with self.assertRaises(ValueError):
-            delivery.source_preflight(self.pair)
-        self.pair['repository_limit'] += 1
-        self.assertEqual(delivery.source_preflight(self.pair).additional,size+pointer)
-        self.used_kib = 2
-        with self.assertRaises(ValueError):
-            self.publish()
-        self.guard.assert_not_called()
-        self.used_kib = 1
-        self.publish()
-        self.pair.update(version='1.0.1',repository_limit=1024+pointer-1)
-        with self.assertRaises(ValueError):
-            delivery.source_preflight(self.pair)
-        self.pair['repository_limit'] += 1
-        self.assertEqual(delivery.source_preflight(self.pair).additional,pointer)
-        with mock.patch.object(delivery,'download',return_value=b'bad index'), self.assertRaises(ValueError):
-            self.publish()
-        self.guard.assert_called_once_with()
-
-    def test_qualification_stops_before_approval_on_insufficient_space(self):
-        self.seed()
-        ctx = dict(baseline=CHECKSUM)
-        policy = dict(anchor=qualify.sha256(b'key'),tools={})
-        os.environ.update(GITHUB_RUN_ID='123',GITHUB_RUN_ATTEMPT='2',BUILD='{}',BUILD_DIGEST=CHECKSUM,
-                          BASELINE_KEY='key')
-        qualify.EVIDENCE.mkdir()
-        (qualify.EVIDENCE/'qualification.json').write_bytes(qualify.canonical(ctx))
-        with mock.patch.object(release,'current_release',return_value=('1.0.0',SHA)), \
-                mock.patch.object(gate,'policy_check',return_value=(ctx,policy,{})), \
-                mock.patch.object(artifacts,'validate_build'), mock.patch.object(workflow,'qualify',return_value=self.pair):
-            self.pair['repository_limit'] = 1024
-            with self.assertRaises(ValueError):
-                workflow.run(release,'qualify')
-            self.assertFalse((qualify.EVIDENCE/'qualified.json').exists())
-            self.pair['repository_limit'] = 4096
-            workflow.run(release,'qualify')
-            self.assertTrue((qualify.EVIDENCE/'qualified.json').is_file())
-        self.assertEqual(self.git('rev-parse',self.ref),self.parent)
-        self.guard.assert_not_called()
-
-    def test_full_capacity_one_authorized_push_and_no_duplicate(self):
-        self.seed(500)
-        with mock.patch.object(subprocess, 'run', wraps=subprocess.run) as run:
-            commit = self.publish()
-        pushes = [c for c in run.call_args_list if c.args[0][:2] == ['git','push']]
-        self.assertEqual(len(pushes), 1)
-        self.assertNotIn('fake-not-a-token', str(pushes[0].args))
-        self.assertFalse(pushes[0].kwargs['cwd'].exists())
-        self.assertEqual(self.api.call_count, 5)
-        self.assertEqual(self.raw.call_count, 502)
-        self.assertEqual(self.git('rev-parse',commit+'^'),self.parent)
-        self.assertEqual(self.git('show',commit+':prior'),'old')
-        self.assertEqual(self.publish(),commit)
-        self.guard.assert_called_once_with()
-        self.pair['runner'] = OTHER
-        self.assertEqual(self.publish(),commit)
-        self.guard.assert_called_once_with()
-        self.pair['revision'] = 'b'*40
-        with self.assertRaises(ValueError):
-            self.publish()
-        self.assertEqual(self.git('rev-parse', self.ref),commit)
-
-    def test_anonymous_failure_after_push_requires_verified_retry(self):
-        self.seed()
-        self.raw.side_effect = lambda url, limit: self.fetch(url,limit) if url.endswith('.json') else b'bad'
-        with self.assertRaises(ValueError):
-            self.publish()
-        head = self.git('rev-parse',self.ref)
-        self.assertNotEqual(head,self.parent)
-        self.raw.side_effect = self.fetch
-        self.assertEqual(self.publish(),head)
-        self.guard.assert_called_once_with()
-        self.pair['version'] = '1.0.1'
-        next_head = self.publish()
-        self.assertEqual(self.git('diff','--name-only',head,next_head),'v1.0.1.json')
-
-    def test_revocation_and_race_cannot_write(self):
-        self.seed()
-        self.guard.side_effect = PermissionError
-        with self.assertRaises(PermissionError):
-            self.publish()
-        self.assertEqual(self.git('rev-parse',self.ref), self.parent)
-        other = self.git('commit-tree',self.tree,'-p',self.parent,'-m','race')
-        self.guard.side_effect = lambda: self.git('update-ref',self.ref,other,self.parent)
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.publish()
-        self.assertEqual(self.git('rev-parse',self.ref),other)
-        self.guard.side_effect = lambda: self.git('update-ref','-d',self.ref,other)
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.publish()
-        self.assertEqual(self.git('for-each-ref',self.ref),'')
+        original = workflow.receipt(manifest, 2, evidence)
+        self.assertNotEqual(original, workflow.receipt(manifest, 3, evidence))
+        self.assertNotEqual(original, workflow.receipt(dict(manifest, builder=2), 2, evidence))
 
 
 class ConsumerSearchTest(TestCase):

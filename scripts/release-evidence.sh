@@ -14,9 +14,6 @@ package=m2t-${BASH_REMATCH[1]}.tar.gz
 case $role in
     package) files=("release-evidence/$package") ;;
     images) files=(release-images/runner release-images/search) ;;
-    sources) files=(recipient) ;;
-    diagnostics) files=(release-evidence) ;;
-    proof) files=(consumer-evidence/proof.json consumer-evidence/phases.tsv) ;;
     *) exit 64 ;;
 esac
 case $mode in
@@ -28,7 +25,6 @@ case $mode in
                 --encrypt --output "$private/sealed"
         mv "$private/sealed" "$role.gpg" ;;
     recover)
-        [[ $role != diagnostics && $role != proof ]] || exit 1
         gpg "${gpg_args[@]}" --import <<<"${PRIVATE_KEY:?}"
         unset PRIVATE_KEY
         gpg "${gpg_args[@]}" --decrypt --output "$private/data" "$role.gpg"
