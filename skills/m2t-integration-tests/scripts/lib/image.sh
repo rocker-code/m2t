@@ -31,10 +31,12 @@ m2t_ensure_runner_image() {
     fi
   fi
   if [[ -z ${M2T_RUNNER_IMAGE:-} ]]; then
-    M2T_RUNNER_IMAGE="m2t-runner:$(m2t_runner_source_hash)"
+    local revision
+    revision=$(git -C "$M2T_SOURCE" rev-parse HEAD 2>/dev/null) || revision=unversioned
+    M2T_RUNNER_IMAGE="m2t-runner:php84-$revision-$(m2t_runner_source_hash)"
     if ! docker image inspect "$M2T_RUNNER_IMAGE" >/dev/null 2>&1; then
       m2t_log "building runner image $M2T_RUNNER_IMAGE"
-      docker build -q --label m2t.kind=runner -f "$M2T_SOURCE/runner/Dockerfile" \
+      docker build -q --build-arg PHP_MINOR=8.4 --label m2t.kind=runner -f "$M2T_SOURCE/runner/Dockerfile" \
         -t "$M2T_RUNNER_IMAGE" "$M2T_SOURCE" >/dev/null \
         || m2t_die "$M2T_EX_CONFIG" "building the runner image failed"
     fi

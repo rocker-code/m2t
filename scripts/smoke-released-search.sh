@@ -52,16 +52,8 @@ cd "$root"
 python3 -IB "$root/scripts/release-images.py" install-candidate "$runner" "$search" "$checksum" \
     || fail 'candidate verification or installation failed'
 install="$XDG_DATA_HOME/m2t/active"
-[[ $(cat "$install/runner-image" 2>/dev/null) == "$runner" ]] || fail 'installed runner digest mismatch'
-[[ $(cat "$install/search-image" 2>/dev/null) == "$search" ]] || fail 'installed search digest mismatch'
-python3 -c '
-import json
-from pathlib import Path
-import sys
-manifest = json.loads(Path(sys.argv[1]).read_text())
-sys.exit((manifest["revision"], manifest["image"], manifest["search"]["image"],
-          manifest["package_sha256"]) != tuple(sys.argv[2:]))
-' "$install/manifest.json" "$revision" "$runner" "$search" "$checksum" 2>/dev/null || fail 'installed manifest does not match the release pair'
+python3 -IB "$root/scripts/verify-consumer-search.py" installed "$install" "$revision" "$runner" "$search" "$checksum" \
+    || fail 'installed manifest does not match the release pair'
 
 mkdir -p "$root/consumer-evidence"
 cd "$home"  # Keep the installed entrypoint independent of the release checkout.
@@ -69,6 +61,8 @@ m2t="$home/.local/bin/m2t"
 "$m2t" --worktree "$fixture" graphql --sandbox-id "$sandbox" --tag "workflow_run=$sandbox" \
     --junit "$home/native.xml" --timings "$home/phases.tsv" "$test_path" --filter testSearch \
     || fail 'installed CLI GraphQL search failed' "$?"
+python3 -IB "$root/scripts/verify-consumer-search.py" installed "$install" "$revision" "$runner" "$search" "$checksum" \
+    || fail 'installed pair changed during proof'
 [[ $(python3 -IB "$root/scripts/verify-consumer-search.py" fixture "$fixture" "$fixture_revision" "$test_path") == "$config" ]] \
     || fail 'fixture changed during proof'
 proof=$(python3 "$root/scripts/verify-consumer-search.py" "$m2t" "$home/native.xml" \

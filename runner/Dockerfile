@@ -1,6 +1,7 @@
-# m2t runner: PHP 8.4 CLI with Magento extensions, Composer 2, the MariaDB
+# m2t runner: PHP CLI with Magento extensions, Composer 2.10, the MariaDB
 # client and rsync for the per-run worktree snapshot.
-FROM php:8.4-cli-bookworm AS php-build
+ARG PHP_MINOR=8.4
+FROM php:${PHP_MINOR}-cli-bookworm AS php-build
 
 COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/
 
@@ -15,8 +16,8 @@ RUN ldd /usr/local/bin/php /usr/local/lib/php/extensions/*/*.so \
     | awk '$2 == "=>" { print $3 }' | sort -u | sed -E 's,^/(usr/)?,*,' \
     | xargs dpkg-query -S | cut -d: -f1 | sort -u > /php-packages
 RUN mkdir /php-notices \
-    && tar -xJf /usr/src/php.tar.xz -C /php-notices --strip-components=1 \
-        --wildcards '*/LICENSE*' '*/NOTICE' '*/CREDITS' \
+    && tar -tJf /usr/src/php.tar.xz | grep -E '/(LICENSE[^/]*|NOTICE|CREDITS)$' \
+        | tar -xJf /usr/src/php.tar.xz -C /php-notices --strip-components=1 -T - \
     && cp -r /usr/local/lib/php/doc/redis /php-notices/
 
 FROM debian:bookworm-slim
@@ -35,7 +36,7 @@ COPY --from=php-build /usr/local/bin/php /usr/local/bin/php
 COPY --from=php-build /usr/local/lib/php/extensions/ /usr/local/lib/php/extensions/
 COPY --from=php-build /usr/local/etc/php/conf.d/ /usr/local/etc/php/conf.d/
 COPY --from=php-build /php-notices/ /usr/local/share/doc/php/
-COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+COPY --from=composer:2.10 /usr/bin/composer /usr/local/bin/composer
 COPY runner/php/m2t.ini /usr/local/etc/php/conf.d/zz-m2t.ini
 COPY runner/php/m2t-opcache-blacklist.txt /usr/local/etc/php/m2t-opcache-blacklist.txt
 

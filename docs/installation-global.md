@@ -124,6 +124,39 @@ After tests, package and OCI index checks, stable and prerelease workflows publi
 
 ### Release operator handoff
 
+Run `bash tests/image-variants.sh` from a clean checkout to validate the selected
+Linux amd64 images without publishing. Export the printed `VALIDATED_RUNNER` value
+before `tests/run.sh` to reuse PHP 8.4. Local tags include the variant, revision
+and input fingerprint. Manual builds use `--build-arg PHP_MINOR=8.3` (or 8.4, 8.5)
+and `tests/image-smoke.sh IMAGE 8.3` with the corresponding minor.
+
+Before the first catalog release, deploy both regenerated bootstrap scripts and verify
+their public bytes. Older readers reject the expanded inventory. Existing supported
+releases retain their original inventory and schema 1 approval.
+
+Inside `m2t-<version>.tar.gz`, `skills/m2t-integration-tests/scripts/lib/image-catalog.json`
+is generated from the tagged matrix. Verify the approval's package size and SHA-256,
+then `distribution.json` size, mode 0644 and SHA-256 for the catalog member. Require
+exact UTF-8 JSON keys: integer `schema` 2, `version` without v, `revision` matching the
+tag's full lowercase commit, integer `matrix_revision` 1 and `images`. Reject duplicate
+keys. Each selected ID occurs once with exactly `platform` (`linux/amd64`) and `ref`
+(`repository@sha256:` followed by 64 lowercase hex digits).
+
+`php83`, `php84`, `php85` identify distinct `ghcr.io/rocker-code/m2t-runner` indexes;
+`opensearch3` identifies the `ghcr.io/rocker-code/m2t-opensearch` runtime. Match
+php84 and Minimum to the approved pair. Use the exact `UPSTREAM` child manifests
+in `scripts/distribution.py` for `mariadb118`, `mariadb123`, `rabbitmq43`, `valkey81`
+and `valkey9`. Review pin changes against the official Linux amd64 indexes.
+Example verified fixture: `schema=2 matrix_revision=1 platform=linux/amd64 verified=9/9 legacy=php84,opensearch3`.
+
+Additional runners use `:php83-<version>`, `:php83-sha-<short-sha>` and the
+corresponding `php85-` tags. Only php84 has unqualified tags and stable aliases.
+Retry an interruption from the same run's original encrypted package and all four
+layouts. Never replace a conflicting coordinate. Each retry needs fresh installed
+consumer evidence. If any anonymous pull fails, withhold completion. After
+promotion repeat all nine pulls and both asset downloads. Failed public readback
+means delivery remains incomplete; investigate access and retry the original bytes.
+
 An administrator creating a protected tag authorizes publication. Installer approval means verified `m2t-release.json` for that authorized version. Only tag reviewed, trusted revisions including privileged workflow code and scripts.
 
 #### One-time setup and migration
