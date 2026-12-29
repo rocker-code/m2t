@@ -114,6 +114,35 @@ class TrivyTest(TestCase):
             self.assertIn("Blocker — Secrets", content)
             self.assertIn("rotate", content)
 
+    def test_reject_ambiguous_json_and_invalid_status_before_policy(self):
+        item = dict(VULN, FixedVersion="", Status="fixed")
+        raw = json.dumps(report(RUNNER, result("Vulnerabilities", item))).encode()
+        marker = b'"Status": "fixed"'
+        malformed = [
+            raw[:-1] + b', "Results":[]}',
+            raw.replace(marker, marker + b', "Statu\\u0073":"affected"'),
+            *(raw.replace(marker, marker + b', "extra":' + constant)
+              for constant in (b"NaN", b"Infinity", b"-Infinity")),
+            *(raw.replace(marker, b'"Status":' + json.dumps(value).encode())
+              for value in (["fixed"], {}, None, True, 1, "", "FIXED", PRIVATE)),
+        ]
+        for index, data in enumerate(malformed):
+            with self.subTest(index=index):
+                status, content = self.run_scans({RUNNER: data})
+                self.assertEqual(status, 1)
+                self.assertIn(f"### {RUNNER}\nOperational error: missing or invalid report.", content)
+                self.assertEqual(content.count("Clean"), 2)
+                self.assertNotIn("Warning", content)
+
+    def test_high_fix_candidates_block_for_every_valid_status(self):
+        for value in ("unknown", "not_affected", "affected", "fixed", "under_investigation",
+                      "will_not_fix", "fix_deferred", "end_of_life"):
+            with self.subTest(value=value):
+                item = dict(VULN, Status=value)
+                status, content = self.run_scans({RUNNER: report(RUNNER, result("Vulnerabilities", item))})
+                self.assertEqual(status, 1)
+                self.assertIn("Blocker — Vulnerabilities: 1 (HIGH 1)", content)
+
     def test_owned_and_configuration_block_independently(self):
         for finding in (result("Vulnerabilities", dict(VULN, PkgName="m2t/fixture-php84",
                                                        Severity="LOW", FixedVersion="")),
@@ -160,6 +189,17 @@ class TrivyTest(TestCase):
         status, content = self.run_scans({SEARCH: report(SEARCH, result("Vulnerabilities", core))})
         self.assertEqual(status, 0)
         self.assertIn("requires search version change", content)
+        unfixed = dict(VULN, Severity="CRITICAL", FixedVersion="")
+        mixed = result("Vulnerabilities", *([unfixed] * 4), core)
+        status, content = self.run_scans({SEARCH: report(SEARCH, mixed)})
+        self.assertEqual(status, 0)
+        self.assertIn("Warning (unsupported search upgrade) — Vulnerabilities: 1 (HIGH 1)", content)
+        self.assertIn("candidate 3.11.0: requires search version change; escalate", content)
+        for candidate in ("3.10.0, 3.11.0", "3.11.0-rc1", "unconfirmed"):
+            item = dict(core, FixedVersion=candidate)
+            status, content = self.run_scans({SEARCH: report(SEARCH, result("Vulnerabilities", item))})
+            self.assertEqual(status, 1)
+            self.assertIn("review compatibility", content)
         library = dict(core, PkgName="com.google.guava:guava", FixedVersion=PRIVATE,
                        VulnerabilityID="|\n" + PRIVATE, InstalledVersion=PRIVATE)
         status, content = self.run_scans({SEARCH: report(SEARCH, result("Vulnerabilities", core, library))})

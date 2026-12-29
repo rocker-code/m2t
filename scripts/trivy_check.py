@@ -16,6 +16,19 @@ SOCKET = Path("/var/run/docker.sock")
 FIELDS = {"Secrets": "RuleID", "Misconfigurations": "ID",
           "Vulnerabilities": "VulnerabilityID", "Licenses": "Name"}
 LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN", "UNRATED")
+# Trivy 0.77.0: aquasecurity/trivy-db@47cac51ea952/pkg/types/status.go
+STATUSES = ("unknown", "not_affected", "affected", "fixed", "under_investigation",
+            "will_not_fix", "fix_deferred", "end_of_life")
+
+
+def unique_object(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs))
+    return obj
+
+
+def reject_constant(_):
+    raise ValueError("invalid JSON constant")
 
 
 def scan(target, cache):
@@ -35,7 +48,7 @@ def scan(target, cache):
     # One fresh pipe per process. Neither raw reports nor diagnostics go to disk.
     result = subprocess.run([*docker, *options, target], stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, check=True)
-    return json.loads(result.stdout)
+    return json.loads(result.stdout, object_pairs_hook=unique_object, parse_constant=reject_constant)
 
 
 def require(condition):
@@ -49,7 +62,7 @@ def text(value):
 
 def findings(target, report):
     kind = "filesystem" if target == TARGETS[0] else "container_image"
-    require(isinstance(report, dict) and report.get("SchemaVersion") == 2)
+    require(isinstance(report, dict) and type(report.get("SchemaVersion")) is int and report["SchemaVersion"] == 2)
     require(report.get("ArtifactName") == target and report.get("ArtifactType") == kind)
     require(isinstance(report.get("Trivy"), dict) and report["Trivy"].get("Version") == "0.77.0")
     require(text(report.get("ReportID")) and text(report.get("CreatedAt")))
@@ -66,7 +79,8 @@ def findings(target, report):
             require(not entries or result["Class"] in classes[category])
             if category == "Misconfigurations" and "MisconfSummary" in result:
                 summary = result["MisconfSummary"]
-                require(isinstance(summary, dict) and summary.get("Failures", 0) == len(entries))
+                require(isinstance(summary, dict) and type(summary.get("Failures", 0)) is int
+                        and summary.get("Failures", 0) == len(entries))
             for item in entries:
                 require(isinstance(item, dict) and text(item.get(field)))
                 level = item.get("Severity", "")
@@ -74,6 +88,7 @@ def findings(target, report):
                 if category == "Vulnerabilities":
                     require(text(item.get("PkgName")) and text(item.get("InstalledVersion")))
                     require(isinstance(item.get("FixedVersion", ""), str))
+                    require(item.get("Status", "unknown") in STATUSES)
                 if category == "Misconfigurations":
                     require(item.get("Status") == "FAIL")
                 yield category, level or "UNRATED", item
@@ -92,15 +107,16 @@ def decision(target, category, level, item):
     if "m2t" in re.split(r"[/.:@_-]", name):
         return "Blocker", "verify ownership"
     fixed = item.get("FixedVersion", "").strip()
-    if level in ("HIGH", "CRITICAL") and (fixed or item.get("Status") == "fixed"):
+    if fixed or item.get("Status") == "fixed":
         # sandbox-search-runtime permits only Minimum 3.10.0. This constraint
         # applies to the distribution itself, never its bundled dependencies.
         if (target == "m2t-opensearch:ci" and name == "org.opensearch:opensearch"
                 and item["InstalledVersion"] == "3.10.0"
                 and re.fullmatch(r"\d+\.\d+\.\d+(?:,\s*\d+\.\d+\.\d+)*", fixed)
                 and "3.10.0" not in re.split(r",\s*", fixed)):
-            return "Warning", "requires search version change; escalate"
-        return "Blocker", "upgrade or review compatibility"
+            return "Warning (unsupported search upgrade)", "requires search version change; escalate"
+        if level in ("HIGH", "CRITICAL"):
+            return "Blocker", "upgrade or review compatibility"
     return "Warning", "review exposure"
 
 
