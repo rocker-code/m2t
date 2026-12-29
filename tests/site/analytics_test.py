@@ -103,6 +103,18 @@ class BrowserTest(unittest.TestCase):
         self.assertNotIn('_ga=', p.evaluate('document.cookie'))
         self.assertEqual(self.errors, [])
 
+    def test_locale_redirect_preserves_fragment_on_site(self):
+        p = self.page
+        p.add_init_script("localStorage.setItem('m2t.language', 'pt-BR')")
+        p.goto(ORIGIN + '/#workflow', wait_until='commit')
+        p.wait_for_url(ORIGIN + '/pt-br/#workflow')
+        self.assertEqual(self.external, [])
+        self.assertEqual(self.events(), [])
+        p.locator('#language summary').click()
+        p.locator('#language a[lang="es"]').click()
+        p.wait_for_url(ORIGIN + '/es/#workflow')
+        self.assertEqual(self.external, [])
+
     def test_actions(self):
         p = self.page
         p.goto(ORIGIN)

@@ -81,9 +81,7 @@ def analytics_controls(lang, measurement_id):
     return preferences, analytics
 
 
-def render(lang, translations, tag=None, measurement_id=None):
-    preferences, analytics = analytics_controls(lang, measurement_id)
-    locale = LOCALES[lang]
+def localized_text(locale, translations):
     text = {}
     for key, original in catalog('en').items():
         if not original.strip():
@@ -100,7 +98,29 @@ def render(lang, translations, tag=None, measurement_id=None):
                 r'https://[a-zA-Z0-9./-]+|m2t git (?:status|diff(?: --cached)?)|m2t --help|~/\.composer/auth\.json|src/',
                 r'<bdi dir="ltr">\g<0></bdi>', text[key],
             )
+    return text
 
+
+def setup_choices(text, analytics, terminal=False):
+    setup = Template((SOURCE / 'setup.html').read_text(encoding='utf-8'))
+
+    prefix = 'command_' if terminal else ''
+    items = []
+    for mode in ('install', 'update'):
+        message = f'curl -fsSL {ORIGIN}/{mode}.sh | sh' if terminal else text[mode + '_prompt']
+        items.append(setup.substitute(
+            marker=' data-install-prompt' if analytics and not terminal and mode == 'install' else '',
+            label=text[prefix + mode + '_label'], tag='code' if terminal else 'p',
+            message=message, action=text[prefix + 'copy'], help=text[prefix + 'help'],
+            copied=text[prefix + 'copied'], manual=text[prefix + 'manual'],
+        ).rstrip())
+    return indent('\n'.join(items), ' ' * 12)
+
+
+def render(lang, translations, tag=None, measurement_id=None):
+    preferences, analytics = analytics_controls(lang, measurement_id)
+    locale = LOCALES[lang]
+    text = localized_text(locale, translations)
     release_link = ''
     if tag:
         label = text['stable_version'].replace('{version}', tag)
@@ -124,21 +144,6 @@ def render(lang, translations, tag=None, measurement_id=None):
             message=text[task + '_prompt'], outcome=text[task + '_outcome'],
         ).rstrip()
 
-    setup = Template((SOURCE / 'setup.html').read_text(encoding='utf-8'))
-
-    def choices(terminal=False):
-        prefix = 'command_' if terminal else ''
-        items = []
-        for mode in ('install', 'update'):
-            message = f'curl -fsSL {ORIGIN}/{mode}.sh | sh' if terminal else text[mode + '_prompt']
-            items.append(setup.substitute(
-                marker=' data-install-prompt' if analytics and not terminal and mode == 'install' else '',
-                label=text[prefix + mode + '_label'], tag='code' if terminal else 'p',
-                message=message, action=text[prefix + 'copy'], help=text[prefix + 'help'],
-                copied=text[prefix + 'copied'], manual=text[prefix + 'manual'],
-            ).rstrip())
-        return indent('\n'.join(items), ' ' * 12)
-
     layout = Template((SOURCE / 'index.html').read_text(encoding='utf-8'))
     alternatives = {**LOCALES, 'x-default': LOCALES['en']}
     links = []
@@ -156,7 +161,7 @@ def render(lang, translations, tag=None, measurement_id=None):
         stages=indent('\n'.join(stages), ' ' * 16),
         examples=indent('\n'.join(map(prompt, TASKS)), ' ' * 14),
         preferences=preferences, analytics=analytics,
-        setup_prompts=choices(), commands=choices(terminal=True),
+        setup_prompts=setup_choices(text, analytics), commands=setup_choices(text, analytics, terminal=True),
     )
 
 
