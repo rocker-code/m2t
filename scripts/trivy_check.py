@@ -11,7 +11,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TRIVY = "aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36"
-TARGETS = ("/checkout", "m2t-runner:dev", "m2t-opensearch:ci")
+TARGETS = ("/checkout", "m2t-runner:dev", "m2t-opensearch:ci",
+           "m2t-runner:php83-ci", "m2t-runner:php85-ci")
 SOCKET = Path("/var/run/docker.sock")
 FIELDS = {"Secrets": "RuleID", "Misconfigurations": "ID",
           "Vulnerabilities": "VulnerabilityID", "Licenses": "Name"}
@@ -120,7 +121,7 @@ def decision(target, category, level, item):
     if fixed or item.get("Status") == "fixed":
         # sandbox-search-runtime permits only Minimum 3.10.0. This constraint
         # applies to the distribution itself, never its bundled dependencies.
-        if (target == "m2t-opensearch:ci" and name == "org.opensearch:opensearch"
+        if (target == TARGETS[2] and name == "org.opensearch:opensearch"
                 and item["InstalledVersion"] == "3.10.0"
                 and re.fullmatch(r"\d+\.\d+\.\d+(?:,\s*\d+\.\d+\.\d+)*", fixed, re.ASCII)
                 and "3.10.0" not in re.split(r",\s*", fixed)):

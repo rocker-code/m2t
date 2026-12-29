@@ -11,7 +11,7 @@ import tempfile
 import tarfile
 import unittest
 from unittest.mock import patch
-from package_test import dist, package, resources, VERSION, RUNNER, SEARCH
+from package_test import dist, package, resources, runners, VERSION, RUNNER, SEARCH
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = 'a' * 40
@@ -109,7 +109,7 @@ print(code, end='')
         self.release_url = dist.API + '/releases/tags/' + tag
         self.meta = dict(tag_name=tag, prerelease='-' in version, draft=False, published_at='2026-12-24T00:00:00Z',
                          target_commitish='main', id=asset_id, url=dist.API + '/releases/' + str(asset_id))
-        self.repack(package.archive(self.pair, self.files))
+        self.repack(package.archive(self.pair, self.files, runners(runner)))
 
     def repack(self, data):
         self.data = data
@@ -322,6 +322,12 @@ root = pathlib.Path(__file__).resolve().parents[1]
 args = sys.argv[1:]
 with (root / 'requests').open('a') as log:
     print('docker', *args, file=log)
+if args[0] == '--config':
+    assert not list(pathlib.Path(args[1]).iterdir())
+    args = args[2:]
+    if args[:3] == ['image', 'inspect', '--format']:
+        print('linux/amd64')
+        sys.exit()
 if args == ['info'] or args == ['compose', 'version']:
     sys.exit()
 if args == ['image', 'ls', '-a', '-q']:
@@ -502,9 +508,15 @@ sys.exit(2)
             self.route(asset['url'], record)
             self.save()
             (self.root / 'routes').write_text(json.dumps(self.routes))
-            build = dict(context=dict(tag='v'+version), pair=dict(self.pair, package_sha256=dist.sha256(self.data)))
+            variants = {name: dict(index=ref, runtime=ref, config=ref.split('@')[1], smoke=True, attestations=True)
+                        for name, ref in runners(RUNNER).items()}
+            pair = dict(self.pair, package_sha256=dist.sha256(self.data), variants=variants, recipe=RECIPE,
+                        runner_runtime=RUNNER, runner_config=variants['php84']['config'], search_smoke=True,
+                        upstream_sha512=self.files[dist.PREFIX + 'search/archive.sha512'].decode().split()[0])
+            build = dict(context=dict(tag='v'+version), pair=pair)
             env = dict(self.env, BUILD=json.dumps(build), BUILD_DIGEST=fingerprint(build))
             for failure in [{}, {'FAIL_PULL': SEARCH}, {'FAIL_PULL': RUNNER},
+                            {'FAIL_PULL': variants['php85']['index']}, {'FAIL_PULL': dist.UPSTREAM['valkey9']},
                             *({'FAIL_URL': item['url']} for item in self.meta['assets'])]:
                 self.log.write_text('')
                 result = subprocess.run(['python3', '-IB', ROOT / 'scripts/release-images.py', 'public'],
@@ -517,8 +529,8 @@ sys.exit(2)
                     log = self.log.read_text()
                     self.assertIn(self.release_url, log)
                     self.assertNotIn('releases/latest', log)
-                    for ref in (RUNNER, SEARCH):
-                        self.assertIn('docker pull --platform linux/amd64 ' + ref, log)
+                    for ref in (*runners(RUNNER).values(), SEARCH, *dist.UPSTREAM.values()):
+                        self.assertIn(' pull --platform linux/amd64 ' + ref, log)
 
     def test_read_only_candidate_uses_same_installer_without_network_selection(self):
         subprocess.run(['git', 'init', '-q', self.root], check=True)
@@ -748,6 +760,8 @@ sys.exit(2)
             self.assertCountEqual(version.parent.iterdir(), [old, version])
             self.assertEqual((old / 'runner-image').read_text().strip(), RUNNER)
             self.assertEqual((version / 'runner-image').read_text().strip(), runner)
+            catalog = dist.parse((version / dist.CATALOG).read_bytes())
+            self.assertEqual(catalog, dist.catalog(self.pair, runners(runner)))
             self.assertEqual((version / 'search-image').read_text().strip(), SEARCH)
             manifest = json.loads((version / 'manifest.json').read_bytes())
             self.assertEqual(manifest['search'], dict(image=SEARCH, recipe=RECIPE))
@@ -838,10 +852,10 @@ sys.exit(2)
         cli = dist.PREFIX + 'scripts/m2t'
         original = self.files[cli]
         self.files[cli] = b'#!/bin/sh\necho SENSITIVE_RESPONSE >&2\nexit 1\n'
-        self.repack(package.archive(self.pair, self.files))
+        self.repack(package.archive(self.pair, self.files, runners(self.pair['runner'])))
         self.assertIn(b'help check failed', fail())
         self.files[cli] = original
-        self.repack(package.archive(self.pair, self.files))
+        self.repack(package.archive(self.pair, self.files, runners(self.pair['runner'])))
         self.success(self.invoke('update'))
         newer = self.active.resolve()
         self.assertNotEqual(newer, old)

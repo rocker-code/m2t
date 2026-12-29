@@ -1,0 +1,24 @@
+## Context
+
+At 05c3f85, `release-images.py` exports one runner index and one Minimum runtime. `distribution.py` checks exact approval fields and archive members; `image.sh` matches the installation directory suffix to the runner digest. Adding fields to approval or changing that suffix breaks existing consumers. `global-distribution` requires exactly two assets.
+
+## Goals / Non-Goals
+
+Deliver all reviewed targets atomically at release completion. Preserve stock behavior, including the legacy pair proof. No new project pulls, default switch, patch inference, full Magento matrix runs or live publication in this change.
+
+## Decisions
+
+1. **Plan once from tagged bytes.** Use `compatibility.matrix` on the candidate policy and union runner and service IDs. A reviewed producer table supplies build inputs and approved upstream pins. For revision 1 build php83/84/85 from one parameterized `runner/Dockerfile` with matching CLI bases and Composer 2.10. Keep php84 as default. Include variant, full source revision and input fingerprint in local tags/cache selection. Reuse that default build for existing CI consumers. Share one opensearch3 recipe across m247/m248/m249; retain SHA-512, recipe tree, startup and negative checksum checks. Pin mariadb118/123, rabbitmq43 and valkey81/9 to verified Linux amd64 manifests from the corresponding official MariaDB, RabbitMQ and Valkey repositories. Never derive repositories from projects or resolve moving tags at install.
+
+2. **Catalog contract proposed for #139.** Generate `skills/m2t-integration-tests/scripts/lib/image-catalog.json` inside `m2t-<version>.tar.gz` after image verification. Require UTF-8 JSON with exactly `schema` (integer 2), `revision` (40 lowercase hex matching tag), `version` (release without v), `matrix_revision` (policy integer), `images` (exact ID map). Each value has exactly `ref` (approved repository + `@sha256:` + 64 lowercase hex) and `platform` (`linux/amd64`). Use `ghcr.io/rocker-code/m2t-runner` indexes and `ghcr.io/rocker-code/m2t-opensearch` runtime as today. Reject duplicate keys at every depth, malformed types, empty values, mismatched pins and missing or surplus IDs. Match php84/opensearch3 to approval. Bind bytes through `distribution.json` file size, mode 0644 and SHA-256, then schema 1 package size and checksum. Keep run, attempt, artifact IDs and canonical build fingerprint in release evidence; avoid a circular package hash. Example verification summary (illustrative): `schema=2 matrix_revision=1 platform=linux/amd64 verified=9/9 legacy=php84,opensearch3`.
+
+3. **Extend the protected path.** Keep read-only `test` separate from tag preflight and protected build. Use variant-qualified immutable version and SHA tags for additional runners; retain legacy tags and stable aliases only for php84. Verify every staged layout via `local_image`, including index, runtime, config, SPDX/SLSA subjects, revision, variant, version, origin and search pairing. Allow earlier Minimum revision only with proven recipe equivalence. Smoke the exact candidate bytes, including reused images. Bind results and all identities to sealed package/images payloads; check size limits and retain private logs. Preserve environment approvals, least privilege, queue and live tag guards. Revalidate the entire set and conflicts before writes, resume missing coordinates only, and anonymously verify public digests/platforms before completion. Keep installed proof and receipt bound to build, package and attempt. Repeat anonymous checks with public assets after promotion; report incomplete readback honestly.
+
+## Risks / Trade-offs
+
+- Additional builds and pulls increase disk, time and registry pressure. Deduplicate within each trust boundary, serialize heavy builds where needed, measure duration, storage and build counts against the same workload. Preserve ShellCheck, installer, benchmark, site, Bats, Compose, PHP syntax, search and required check names. Reconcile concurrent #99/PR142 before delivery; cover each relevant variant under enabled security policy without exemptions.
+- Old bootstrap copies reject new inventory. Keep tagged source checks exact and add one separately generated member, forbidding source collisions. Regenerate both entry points, test existing allowed release identities and new inventories, and require updated public readers before first catalog release.
+
+## Migration Plan
+
+Document the final contract and verified example on #139 before installer integration. Keep the installed pair files, directory and schema 1 record intact. Assert the installed identity and running containers after initialization in `smoke-released-search.sh` and its verifier; a pull log cannot prove use. Preserve clean-store and private fixture controls. If verification fails, withhold completion, keep the previous release available and retry only authorized original bytes. Never replace published coordinates.

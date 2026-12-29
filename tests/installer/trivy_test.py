@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import trivy_check as check
 
 
-CHECKOUT, RUNNER, SEARCH = check.TARGETS
+CHECKOUT, RUNNER, SEARCH, PHP83, PHP85 = check.TARGETS
 PRIVATE = "SENTINEL_PRIVATE_DATA"
 VULN = dict(VulnerabilityID="CVE-2026-12345", PkgName="vendor/library",
             InstalledVersion="1.2.0", FixedVersion="1.2.1", Severity="HIGH")
@@ -97,7 +97,7 @@ class TrivyTest(TestCase):
             checkout = dict(report(CHECKOUT), ArtifactType=kind)
             status, content = self.run_scans({CHECKOUT: checkout})
             self.assertEqual(status, 0)
-            self.assertEqual(content.count("Clean"), 3)
+            self.assertEqual(content.count("Clean"), 5)
             for target, invalid in ((CHECKOUT, dict(checkout, ArtifactName=PRIVATE)),
                                     (CHECKOUT, dict(checkout, ArtifactType="container_image")),
                                     (RUNNER, dict(report(RUNNER), ArtifactType=kind)),
@@ -106,14 +106,14 @@ class TrivyTest(TestCase):
                     status, content = self.run_scans({target: invalid})
                     self.assertEqual(status, 1)
                     self.assertIn(f"### {target}\nOperational error", content)
-                    self.assertEqual(content.count("Clean"), 2)
+                    self.assertEqual(content.count("Clean"), 4)
 
     def test_clean_or_license_only(self):
         empty = report(CHECKOUT)
         del empty["Results"]
         status, content = self.run_scans({CHECKOUT: empty}, local=True)
         self.assertEqual(status, 0)
-        self.assertEqual(content.count("Clean"), 3)
+        self.assertEqual(content.count("Clean"), 5)
         status, content = self.run_scans({RUNNER: report(RUNNER, result("Licenses", dict(Name=PRIVATE)))})
         self.assertEqual(status, 0)
         self.assertIn("Information — Licenses: 1", content)
@@ -138,7 +138,7 @@ class TrivyTest(TestCase):
                 status, content = self.run_scans({RUNNER: failure})
                 self.assertEqual(status, 1)
                 self.assertIn(f"### {RUNNER}\nOperational error", content)
-                self.assertEqual(content.count("Clean"), 2)
+                self.assertEqual(content.count("Clean"), 4)
 
     def test_secret_in_any_target_never_exposes_match(self):
         secret = result("Secrets", dict(RuleID=PRIVATE, Match=PRIVATE, Code=PRIVATE, Severity="LOW"))
@@ -165,7 +165,7 @@ class TrivyTest(TestCase):
                 status, content = self.run_scans({RUNNER: data})
                 self.assertEqual(status, 1)
                 self.assertIn(f"### {RUNNER}\nOperational error: missing or invalid report.", content)
-                self.assertEqual(content.count("Clean"), 2)
+                self.assertEqual(content.count("Clean"), 4)
                 self.assertNotIn("Warning", content)
 
     def test_high_fix_candidates_block_for_every_valid_status(self):
