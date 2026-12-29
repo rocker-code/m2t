@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 M2T_SOURCE=$PWD
 source skills/m2t-integration-tests/scripts/lib/image.sh
 revision=$(git rev-parse HEAD)
-plan=$(python3 -B scripts/package_release.py "$revision")
+plan=$(python3 -B scripts/package_release.py)
 inputs=$(m2t_runner_source_hash)
 recipe=skills/m2t-integration-tests/search
 while read -r name value; do

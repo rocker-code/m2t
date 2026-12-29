@@ -87,7 +87,7 @@ def build(repo, destination, version, revision, runners, search):
 
 
 if __name__ == '__main__':
-    policy = subprocess.check_output(['git', 'show', sys.argv[1] + ':' + LIB + 'compatibility.json'])
+    policy = subprocess.check_output(['git', 'show', 'HEAD:' + LIB + 'compatibility.json'])
     inputs = {**dist.UPSTREAM, **dist.RUNNERS, 'opensearch3': '3'}
     for variant in image_plan(policy):
         print(variant, inputs[variant])

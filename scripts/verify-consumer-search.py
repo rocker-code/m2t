@@ -52,8 +52,13 @@ def fixture_config(fixture, revision, test_path):
         require(False, 'invalid initialized fixture inputs')
 
 
-def installed_pair(install, revision, runner, search, checksum):
-    root = Path(install)
+def installed_pair(revision, runner, search, checksum):
+    # The release proof always uses a private HOME with XDG_DATA_HOME=$HOME/data.
+    base = Path.home() / 'data/m2t'
+    root = base / 'active'
+    expected = revision + '-' + runner.split(':')[-1]
+    require(root.is_symlink() and str(root.readlink()) == 'versions/' + expected
+            and root.resolve().parent == base / 'versions', 'installed version mismatch')
     manifest = json.loads((root / 'manifest.json').read_bytes())
     catalog = json.loads((root / 'skills/m2t-integration-tests/scripts/lib/image-catalog.json').read_bytes())
     require((manifest['revision'], manifest['image'], manifest['search']['image'], manifest['package_sha256'])
@@ -159,5 +164,5 @@ if __name__ == '__main__':
             installed_pair(*sys.argv[2:])
         else:
             print(json.dumps(verify(*sys.argv[1:]), indent=2))
-    except (IndexError, KeyError, TypeError, ValueError):
+    except (IndexError, KeyError, OSError, TypeError, ValueError):
         require(False, 'GraphQL or Docker evidence has an unexpected format')

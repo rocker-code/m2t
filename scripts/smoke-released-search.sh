@@ -51,8 +51,7 @@ unset GH_TOKEN
 cd "$root"
 python3 -IB "$root/scripts/release-images.py" install-candidate "$runner" "$search" "$checksum" \
     || fail 'candidate verification or installation failed'
-install="$XDG_DATA_HOME/m2t/active"
-python3 -IB "$root/scripts/verify-consumer-search.py" installed "$install" "$revision" "$runner" "$search" "$checksum" \
+python3 -IB "$root/scripts/verify-consumer-search.py" installed "$revision" "$runner" "$search" "$checksum" \
     || fail 'installed manifest does not match the release pair'
 
 mkdir -p "$root/consumer-evidence"
@@ -61,7 +60,7 @@ m2t="$home/.local/bin/m2t"
 "$m2t" --worktree "$fixture" graphql --sandbox-id "$sandbox" --tag "workflow_run=$sandbox" \
     --junit "$home/native.xml" --timings "$home/phases.tsv" "$test_path" --filter testSearch \
     || fail 'installed CLI GraphQL search failed' "$?"
-python3 -IB "$root/scripts/verify-consumer-search.py" installed "$install" "$revision" "$runner" "$search" "$checksum" \
+python3 -IB "$root/scripts/verify-consumer-search.py" installed "$revision" "$runner" "$search" "$checksum" \
     || fail 'installed pair changed during proof'
 [[ $(python3 -IB "$root/scripts/verify-consumer-search.py" fixture "$fixture" "$fixture_revision" "$test_path") == "$config" ]] \
     || fail 'fixture changed during proof'

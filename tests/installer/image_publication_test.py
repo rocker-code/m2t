@@ -1142,7 +1142,11 @@ class ConsumerSearchTest(TestCase):
             self.verify()
 
     def test_installed_pair_before_or_after_acquisition(self):
-        root = self.junit.parent
+        self.enterContext(mock.patch.object(Path, 'home', return_value=self.junit.parent))
+        base = self.junit.parent / 'data/m2t'
+        root = base / 'versions' / (SHA + '-' + RUNNER.split(':')[-1])
+        root.mkdir(parents=True)
+        (base/'active').symlink_to(root.relative_to(base))
         files = {root/'runner-image': RUNNER + '\n', root/'search-image': SEARCH + '\n',
                  root/'manifest.json': json.dumps(dict(revision=SHA, image=RUNNER,
                                                        search=dict(image=SEARCH), package_sha256=CHECKSUM)),
@@ -1154,7 +1158,7 @@ class ConsumerSearchTest(TestCase):
         for acquire_at_init in (True, False):
             with self.subTest(deferred=acquire_at_init):
                 self.store = set() if acquire_at_init else {RUNNER, SEARCH}
-                consumer_search.installed_pair(root, SHA, RUNNER, SEARCH, CHECKSUM)
+                consumer_search.installed_pair(SHA, RUNNER, SEARCH, CHECKSUM)
                 if acquire_at_init:
                     with self.assertRaisesRegex(SystemExit, 'cannot inspect the published search digest'):
                         self.verify()
@@ -1162,7 +1166,11 @@ class ConsumerSearchTest(TestCase):
                 self.assertEqual(self.verify()['runner_image'], self.runner_image)
         (root/'runner-image').write_text(OTHER + '\n')
         with self.assertRaisesRegex(SystemExit, 'installed digest mismatch'):
-            consumer_search.installed_pair(root, SHA, RUNNER, SEARCH, CHECKSUM)
+            consumer_search.installed_pair(SHA, RUNNER, SEARCH, CHECKSUM)
+        (base/'active').unlink()
+        (base/'active').symlink_to(self.junit.parent)
+        with self.assertRaisesRegex(SystemExit, 'installed version mismatch'):
+            consumer_search.installed_pair(SHA, RUNNER, SEARCH, CHECKSUM)
 
     def test_unverified_run_has_a_bounded_failure(self):
         self.verified = False
