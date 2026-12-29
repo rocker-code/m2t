@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Release builds now validate and bundle an [offline compatibility matrix](skills/m2t-integration-tests/compatibility.md) for Magento `2.4.7-p10`, `2.4.8-p5` and `2.4.9`. The internal resolver checks local Composer metadata and reports conflicting or unsupported versions. Active runner and service defaults stay unchanged ([#138](https://github.com/rocker-code/m2t/issues/138)).
+
 ### Security
 
 - The `test` check now runs Trivy on pull requests and pushes to `main`. It scans the checkout and both local test images, reports blockers and warnings by target, and keeps secret matches private ([#99](https://github.com/rocker-code/m2t/issues/99)).
