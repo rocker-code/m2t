@@ -399,14 +399,59 @@ class ImagePublicationTest(TestCase):
         self.assertEqual(stage.call_args_list[0].args[:2], ('search', SEARCH_INDEX))
         self.assertEqual(stage.call_args_list[1].args[:2], ('runner', None))
 
+    def test_private_fixture_checkout_for_non_root_runner(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        env = dict(PATH=os.environ['PATH'], HOME=str(root), GIT_CONFIG_NOSYSTEM='1',
+                   GIT_ALLOW_PROTOCOL='file', FIXTURE_TOKEN='dummy-fixture-token')
+
+        def git(directory, *args):
+            return subprocess.check_output(['git', '-C', directory, *args], env=env, text=True).strip()
+
+        source = root / 'source'
+        config = Path('.m2t/config.json')
+        (source / config).parent.mkdir(parents=True)
+        (source / config).write_text('{}')
+        (source / 'bin').mkdir()
+        (source / 'bin/magento').touch(mode=0o755)
+        external = root / 'external'
+        external.touch(mode=0o600)
+        (source / 'link').symlink_to(external)
+        git(source, 'init', '-q')
+        git(source, 'add', '.')
+        git(source, 'config', 'user.name', 'test')
+        git(source, 'config', 'user.email', 'test@example.invalid')
+        git(source, 'commit', '-qm', 'pinned')
+        env['M2T_FIXTURE_REVISION'] = git(source, 'rev-parse', 'HEAD')
+        git(source, 'commit', '--allow-empty', '-qm', 'newer tip')
+        git(source, 'config', '--global', f'url.{source.as_uri()}.insteadOf',
+            'https://github.com/rocker-code/m2t-magento-fixture.git')
+
+        step = self.consumer.split('Fetch the pinned fixture privately\n', 1)[1].split('\n      - ', 1)[0]
+        script = step.split('run: |\n', 1)[1]
+        result = subprocess.run(['bash', '-c', script], cwd=root, env=env, capture_output=True, check=True)
+        self.assertEqual((result.stdout, result.stderr), (b'', b''))
+        project = root / self.consumer.split('scripts/smoke-released-search.sh ', 1)[1].split()[0]
+        for path, mode in [(project, 0o755), (project / config.parent, 0o755), (project / config, 0o644),
+                           (project / 'bin/magento', 0o755), (project.parent, 0o700),
+                           (project / '.git', 0o700), (external, 0o600)]:
+            self.assertEqual(oct(path.stat().st_mode & 0o7777), oct(mode), path)
+        self.assertEqual((project / 'link').readlink(), external)
+        self.assertEqual(git(project, 'rev-parse', 'HEAD'), env['M2T_FIXTURE_REVISION'])
+        self.assertEqual(git(project, 'rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD')
+        self.assertFalse(git(project, 'status', '--porcelain'))
+        self.assertNotRegex(git(project, 'config', '--local', '--list'),
+                            r'(?i)extraheader|authorization|dummy-fixture-token')
+
     def test_consumer_invokes_official_installer_and_correlates_running_container(self):
         smoke = (ROOT / "scripts/smoke-released-search.sh").read_text()
         self.assertIn('packages: read', self.consumer)
-        self.assertIn('smoke-released-search.sh release-fixture', self.consumer)
+        self.assertIn('scripts/smoke-released-search.sh release-fixture/project >/dev/null 2>&1\n', self.consumer)
         self.assertIn('https://github.com/rocker-code/m2t-magento-fixture.git', self.consumer)
         self.assertIn('secrets.M2T_FIXTURE_REVISION', self.consumer)
         self.assertLess(self.consumer.index('::add-mask::'),self.consumer.index('actions/checkout'))
         self.assertLess(self.consumer.index('smoke-released-search.sh'), self.consumer.index('release-images.py receipt'))
+        self.assertRegex(self.consumer.split('release-images.py receipt', 1)[1],
+                         r'\n      - if: always\(\)\n        run: rm -rf -- .* release-fixture ')
         self.assertIn('install-candidate "$runner" "$search" "$checksum"', smoke)
         self.assertIn('manifest["package_sha256"]', smoke)
         self.assertEqual(smoke.count('verify-consumer-search.py" fixture'), 2)

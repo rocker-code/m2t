@@ -276,18 +276,21 @@ jobs:
           set -euo pipefail
           umask 077
           exec >/dev/null 2>&1
-          git init release-fixture
+          mkdir release-fixture
+          git init release-fixture/project
           auth=$(printf 'x-access-token:%s' "${FIXTURE_TOKEN:?}" | base64 -w0)
           unset FIXTURE_TOKEN
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
             GIT_CONFIG_VALUE_0="Authorization: Basic $auth" \
-            git -C release-fixture fetch --no-tags --depth=1 https://github.com/rocker-code/m2t-magento-fixture.git "$M2T_FIXTURE_REVISION"
-          git -C release-fixture checkout --detach FETCH_HEAD
+            git -C release-fixture/project fetch --no-tags --depth=1 https://github.com/rocker-code/m2t-magento-fixture.git "$M2T_FIXTURE_REVISION"
+          # Only the project is mounted at /src. Keep its parent and .git private.
+          chmod 0755 release-fixture/project
+          (umask 022; git -C release-fixture/project checkout --detach FETCH_HEAD)
       - env:
           GH_TOKEN: ${{ github.token }}
           COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
         run: |
-          scripts/smoke-released-search.sh release-fixture >/dev/null 2>&1
+          scripts/smoke-released-search.sh release-fixture/project >/dev/null 2>&1
       - id: stage
         env:
           GH_TOKEN: ${{ github.token }}
