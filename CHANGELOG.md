@@ -2,8 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- Project guides, Wiki sources, benchmark reports and release summaries now use English. The guides distinguish stable installation from experimental pins and explain how to preview cleanup for a single sandbox. The site retains all 16 languages ([#98](https://github.com/rocker-code/m2t/issues/98)).
+
+## 0.4.1 — 2026-12-29
+
+This section covers changes since `0.2.2`. Publication of `0.4.0` stopped before verification on an installed Magento instance.
+
 ### Added
 
+- [`m2t git`](docs/git/README.md) runs Git and PHP hooks in the container without requiring PHP on the host. It uses the selected worktree's real index and prepares Composer dependencies for commit hooks ([#87](https://github.com/rocker-code/m2t/pull/87)).
 - The [CI guide](docs/wiki/CI.md) provides a [GitHub Actions workflow](examples/github-actions/m2t.yml) for Magento unit tests on protected branch pushes. It reports the test count and fails on zero tests. Use experimental prerelease `0.3.0-rc.4` only in disposable environments with trusted code and dependencies ([#94](https://github.com/rocker-code/m2t/issues/94)).
 - The [M2T site](https://m2t.run/) links the approved stable version beside the logo to release notes. Hourly GitHub checks omit the number when verification fails ([#96](https://github.com/rocker-code/m2t/issues/96)).
 - The [M2T site](https://m2t.run/) now supports 16 languages, including right-to-left Arabic and Hebrew. The globe beside GitHub works even with mobile navigation closed ([#111](https://github.com/rocker-code/m2t/issues/111)).
@@ -18,7 +27,6 @@
 
 ### Changed
 
-- Project guides, Wiki sources, benchmark reports and release summaries now use English. The guides distinguish stable installation from experimental pins and explain how to preview cleanup for a single sandbox. The site retains all 16 languages ([#98](https://github.com/rocker-code/m2t/issues/98)).
 - **Operator migration:** after [one-time setup](docs/installation-global.md#release-operator-handoff) of `tag-v1`, an administrator pushing a new protected version tag authorizes automatic publication. The workflow tests installed Magento search before completing the Release and verifies anonymous downloads and pulls. Recovery uses original artifacts. Preserve old approval protections through migration. Release vulnerability and license scans are deferred; maintainers must satisfy redistribution obligations before tagging ([#132](https://github.com/rocker-code/m2t/issues/132)).
 - The [stock runner](docs/wiki/Runner-image.md) separates PHP extension compilation from the test image. Building extensions such as PCOV requires a [custom image](docs/wiki/PHP-tools-and-hooks.md). OpenSearch Minimum remains at `3.10.0-m2t.1`.
 - Release preparation checks that component inventories and provenance identify each runtime manifest. Only verified stable versions may advance runner `latest` and `<major>.<minor>` tags.
@@ -31,6 +39,7 @@
 
 ### Fixed
 
+- The release workflow sends the appropriate `Accept` header when downloading the original package and images from GitHub Actions. This prevents HTTP 415 errors and preserves byte-for-byte comparison with files already attached to the release ([#134](https://github.com/rocker-code/m2t/issues/134)).
 - Ctrl+C immediately after a new `m2t logs -f` line exits the reader with 130 without stopping the test or reporting an access failure.
 - The GraphQL runner recognizes declarative Magento 2.4.9 installations with empty `setup_module` and applied patches ([#97](https://github.com/rocker-code/m2t/pull/97)).
 
