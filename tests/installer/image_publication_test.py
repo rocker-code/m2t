@@ -523,6 +523,8 @@ class ImagePublicationTest(TestCase):
         self.assertRegex(self.consumer.split('release-images.py receipt', 1)[1],
                          r'\n      - if: always\(\)\n        run: rm -rf -- .* release-fixture ')
         self.assertIn('install-candidate "$runner" "$search" "$checksum"', smoke)
+        self.assertLess(smoke.index('install-candidate'), smoke.rindex('require_cold_pair'))
+        self.assertLess(smoke.rindex('require_cold_pair'), smoke.index('"$m2t" --worktree'))
         self.assertEqual(smoke.count('verify-consumer-search.py" installed'), 2)
         self.assertEqual(smoke.count('verify-consumer-search.py" fixture'), 2)
         self.assertIn('--junit "$home/native.xml"', smoke)

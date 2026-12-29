@@ -91,7 +91,7 @@ Follow https://github.com/rocker-code/m2t/blob/main/README.md to update M2T to t
 
 ### Prefer the terminal?
 
-You'll need Linux amd64, access to Docker Engine with Compose v2, Bash, Python 3, Git, curl, `flock` and coreutils. No GitHub or GHCR login is required.
+Use Linux amd64, Bash, Python 3, Git, curl, `flock` and coreutils. Catalog releases install and update the CLI, skills and verified image metadata without Docker or a Magento checkout. Tests and PHP tools need Docker Engine with Compose v2 at runtime. They pull missing images on use and verify cached digests. Standalone `m2t exec -- php -v` uses only PHP 8.4 (`php84`) by default. Historical releases such as `0.3.0-rc.4` still require Docker and pull both images during setup. No GitHub or GHCR login is required.
 
 **Install**
 

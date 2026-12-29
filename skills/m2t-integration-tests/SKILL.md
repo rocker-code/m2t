@@ -155,9 +155,14 @@ authorization.
    [verified download commands](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md)
    when authorized. Never update automatically. Report
    the failed stage and status for public package, runner or search failures;
-   check network, Docker and release availability. Never ask for GitHub or
+   check network and release availability. Never ask for GitHub or
    GHCR credentials. Keep raw transfer responses private.
-2. Docker must work for the current user: `docker compose version`.
+2. Catalog releases install and update without Docker or project discovery.
+   Check `m2t --version` on these releases. Docker Engine and Compose v2 must
+   work for execution and historical installers: `docker compose version`.
+   Historical pins such as `0.3.0-rc.4` pull both images during setup.
+   Catalog releases verify cached images and pull missing digests on use.
+   Standalone `m2t exec -- php -v` defaults to just `php84` (PHP 8.4).
 3. Vendor-dependent tests and `exec` require host Python 3 and a readable, valid JSON object
    at the executor's `$HOME/.composer/auth.json`, even on cache hits. If exit 70
    reports missing, unreadable or invalid credentials, ask the operator to configure
