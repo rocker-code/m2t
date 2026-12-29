@@ -471,3 +471,28 @@ aside { grid-column: 1/-1; border-top: 1px solid var(--line); padding-top: 25px;
   .storytop b { font-size: 14px; }
   .storytop .label { font-size: 10px; }
 }
+
+#preferences { display: block; margin-top: 1rem; text-decoration: underline; min-height: 44px; }
+#analytics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid #666;
+  border-radius: 16px;
+  background: #161616;
+  box-shadow: 0 6px 32px #0008;
+  color: white;
+  font-size: 15px;
+  margin: 16px auto;
+  width: min(100%, 440px);
+}
+#analytics p { margin: 0; color: inherit; font-size: inherit; }
+#analytics button {
+  flex: 1 1 145px;
+  border: 1px solid #888;
+  border-radius: 9px;
+  min-height: 44px;
+  padding: 8px;
+}
+#analytics button:hover { border-color: var(--accent); }
