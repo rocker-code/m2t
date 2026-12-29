@@ -211,7 +211,12 @@ Only verified stable releases SHALL advance runner `:<major>.<minor>`, `:latest`
 - **AND** a failed readback reports incomplete delivery without undoing previous writes or claiming public installation evidence
 
 ### Requirement: Recoverable installed consumer verification
-After immutable publication a read-only consumer SHALL use the official installer and installed CLI against `rocker-code/m2t-magento-fixture` at the configured full revision. Completion SHALL require verified GraphQL search results and the live Minimum digest for this candidate and attempt.
+After immutable publication a read-only consumer SHALL use the official installer and installed CLI against `rocker-code/m2t-magento-fixture` at the configured full revision. The non-root runner SHALL have read-only access to the tracked project inputs while the host checkout stays private and Git metadata and fetch credentials remain inaccessible to the runner. Completion SHALL require verified GraphQL search results and the live Minimum digest for this candidate and attempt.
+
+#### Scenario: Private checkout with a distinct runner identity
+- **WHEN** the installed CLI starts GraphQL verification under a different user from the checkout owner
+- **THEN** the runner can traverse the mounted project and read its configuration and nested inputs during revalidation
+- **AND** the runner cannot write the project or read its Git metadata or fetch credentials, and unrelated host users cannot traverse the private parent
 
 #### Scenario: Failed proof and recovery
 - **WHEN** proof fails after immutable publication

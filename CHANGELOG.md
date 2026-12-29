@@ -2,9 +2,17 @@
 
 ## Unreleased
 
+## 0.4.2 — 2026-12-29
+
+The [0.4.1 release workflow](https://github.com/rocker-code/m2t/actions/runs/52457573408) published the images but failed during installed CLI verification. It did not complete the release or promote the images. See [0.4.1](#041--2026-12-29) for earlier changes since `0.2.2`.
+
 ### Changed
 
 - Project guides, Wiki sources, benchmark reports and release summaries now use English. The guides distinguish stable installation from experimental pins and explain how to preview cleanup for a single sandbox. The site retains all 16 languages ([#98](https://github.com/rocker-code/m2t/issues/98)).
+
+### Fixed
+
+- During release verification, the non-root runner can now read the Magento fixture configuration and project files when it rechecks GraphQL inputs. The mount stays read-only, and Git metadata and fetch credentials remain private.
 
 ## 0.4.1 — 2026-12-29
 
