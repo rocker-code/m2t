@@ -144,13 +144,21 @@ def smoke(home, pinned, expected, events):
             dist.require(path.is_symlink() and path.resolve() == (active / dist.PREFIX).resolve()
                          and (path / 'SKILL.md').is_file())
         event['skills'] = ['$HOME/' + name for name in skills]
+        historical = (event['version'], event['revision']) in dist.PREVIOUS_RELEASES
+        event['acquisition'] = 'historic installer' if historical else 'anonymous pull'
         for kind in ('runner', 'search'):
+            if not historical:
+                event['stage'] = 'public ' + kind + ' pull failed'
+                result = run('docker', 'pull', '--platform', 'linux/amd64', event[kind])
+                event[kind + '_pull_status'] = result.returncode
+                dist.require(result.returncode == 0)
             event['stage'] = kind + ' image'
             result = run('docker', 'image', 'inspect', '--', event[kind])
             event[kind + '_status'] = result.returncode
             dist.require(result.returncode == 0)
             image, = json.loads(result.stdout)
-            dist.require(event[kind] in image['RepoDigests'])
+            dist.require(image['Os'] == 'linux' and image['Architecture'] == 'amd64'
+                         and isinstance(image['RepoDigests'], list) and event[kind] in image['RepoDigests'])
         event['stage'] = 'verified'
 
 

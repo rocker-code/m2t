@@ -20,11 +20,7 @@ def image_plan(data):
         rows = compatibility.matrix(data).values()
     except project.Problem:
         raise ValueError('invalid_matrix: ' + compatibility.MATRIX_GUIDANCE) from None
-    policy = dist.parse(data)
-    dist.require(policy['revision'] == 1 and policy['variants'] == {
-        'runner': dist.RUNNERS, 'composer': {'composer210': '2.10'},
-        'db': {'mariadb118': '11.8', 'mariadb123': '12.3'}, 'amqp': {'rabbitmq43': '4.3'},
-        'cache': {'valkey81': '8.1', 'valkey9': '9'}, 'search': {'opensearch3': '3'}})
+    dist.verified_policy(data)
     selected = {name for row in rows for name in (row['runner'], *row['services'].values())}
     dist.require(selected == dist.RUNNERS.keys() | dist.UPSTREAM.keys() | {'opensearch3'})
     return sorted(selected)
@@ -38,13 +34,13 @@ def sources(repo, pair):
     revision = pair['revision']
     if git('rev-parse', '--verify', tag + '^{commit}').decode().strip() != revision:
         raise ValueError('tag does not identify the release revision')
-    tree = git('ls-tree', '-rz', revision, '--', 'LICENSE', 'NOTICE', 'scripts/install.py',
+    tree = git('ls-tree', '-rz', revision, '--', 'LICENSE', 'NOTICE', 'scripts/install.py', 'scripts/distribution.py',
                dist.GIT_GUIDE, dist.PREFIX)
     entries = {}
     for entry in tree.rstrip(b'\0').split(b'\0'):
         metadata, path = entry.decode().split('\t', 1)
         mode, kind, oid = metadata.split()
-        name = 'install.py' if path == 'scripts/install.py' else path
+        name = path.removeprefix('scripts/')
         if name not in dist.MODES or kind != 'blob' or mode != '100%03o' % dist.MODES[name]:
             raise ValueError('unreviewed package path, type or mode')
         entries[name] = oid

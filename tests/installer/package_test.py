@@ -21,7 +21,7 @@ SEARCH = dist.SEARCH + '@sha256:' + 'f' * 64
 
 
 def source(name):
-    return 'scripts/install.py' if name == 'install.py' else name
+    return 'scripts/' + name if name in ('install.py', 'distribution.py') else name
 
 
 def runners(default):
@@ -78,6 +78,23 @@ class PackageTest(unittest.TestCase):
                 dist.distribution(pair, {**files, dist.CATALOG: bad})
         with self.assertRaises(ValueError):
             dist.verify(data + b'x', pair, dist.sha256(data))
+        name = package.LIB + 'compatibility.json'
+        for change in ('swap', 'missing', 'duplicate', 'type'):
+            policy = dist.parse(files[name])
+            rows = policy['profiles']
+            if change == 'swap':
+                rows[0]['runner'], rows[1]['runner'] = rows[1]['runner'], rows[0]['runner']
+            elif change == 'missing':
+                rows.pop()
+            elif change == 'duplicate':
+                rows[0]['id'] = rows[1]['id']
+            else:
+                policy['revision'] = True
+            data = json.dumps(policy).encode()
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                dist.verified_catalog(pair, {**files, name: data})
+            with self.assertRaises(ValueError):
+                package.image_plan(data)
 
     def test_corrupt_tagged_policy_blocks_output_even_with_valid_working_copy(self):
         path = self.root / package.LIB / 'compatibility.json'

@@ -4,6 +4,7 @@
 m2t_usage() {
   cat <<'EOF'
 Usage: m2t [--worktree <path>] <command> [options]
+       m2t --version
 
 Runs Magento 2 integration tests in an isolated Docker instance per git worktree.
 init writes project files with your authorization. Test execution uses isolated copies.
@@ -191,6 +192,15 @@ m2t_main() {
   M2T_WORKTREE_GIVEN=0
   while [[ $# -gt 0 ]]; do
     case $1 in
+      --version)
+        if [[ -n $M2T_SOURCE ]]; then
+          git -C "$M2T_SOURCE" describe --tags --always
+        else
+          python3 -IB "$M2T_HOME/lib/image_catalog.py" "$(realpath -e -- "$M2T_HOME/../../..")" --version ||
+            m2t_die "$M2T_EX_CONFIG" "cannot verify installed M2T version"
+        fi
+        return
+        ;;
       -h | --help)
         m2t_usage
         return 0

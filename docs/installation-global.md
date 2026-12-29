@@ -4,7 +4,7 @@ Install the CLI, scripts, Compose definitions and M2T skill once per Linux user.
 
 **Public installer pending validation.** At the #98 review GitHub Latest (`v0.2.2`) had no package or release metadata. Default install and update will fail until a compatible stable release exists. Anonymous stable installation and update still need verification.
 
-Use Linux with Docker Engine (Linux amd64), daemon access, Compose v2, Bash, Python 3, Git, curl, `flock` and coreutils (`mktemp`, `tail`, `readlink`, `realpath`, `sha256sum`, `timeout`). Public distribution requires no GitHub CLI, token, registry login or Composer credentials.
+Use Linux amd64, Bash, Python 3, Git, curl, `flock` and coreutils (`mktemp`, `tail`, `readlink`, `realpath`, `sha256sum`, `timeout`). Public distribution requires no GitHub CLI, token, registry login or Composer credentials. Catalog packages install without Docker, PHP, Composer or a Magento project. Runtime commands and historical installers require Docker Engine (Linux amd64), daemon access and Compose v2.
 
 For OpenCode or Codex use the [setup prompts](https://github.com/rocker-code/m2t/blob/main/README.md#getting-started). Inspect `command -v m2t` and `$HOME/.local/bin/m2t` first. Report an existing version without updating; ask before installing if absent. Only update on request and report both versions.
 
@@ -66,7 +66,9 @@ Both scripts request GitHub Latest by default and require an approved stable rel
 
 For [experimental 0.3.0-rc.4](https://github.com/rocker-code/m2t/releases/tag/v0.3.0-rc.4), replace `sh "$d/script"` in the install block with `sh "$d/script" --version 0.3.0-rc.4`. Use only disposable development and test environments with trusted projects and dependencies. The [CI example](wiki/CI.md) obtained that version and both images anonymously on a clean GitHub runner. Stable verification remains separate.
 
-These blocks download over HTTPS into a private directory. The final marker and closing brace detect truncation without authenticating authorship. Even in a short pipe the shell needs that last brace to invoke installation. Trust in the domain and publisher is essential. The script queries one `rocker-code/m2t` release, resolves the tag to a commit and checks approval and package by asset ID. Redirects are restricted to HTTPS GitHub asset hosts. Both images are pulled by digest even with warm caches; installation starts no services. Check connectivity and release availability before retrying. Updates are manual.
+These blocks download over HTTPS into a private directory. The final marker and closing brace detect truncation without authenticating authorship. Even in a short pipe the shell needs that last brace to invoke installation. Trust in the domain and publisher is essential. The script queries one `rocker-code/m2t` release, resolves the tag to a commit and checks approval and package by asset ID. Redirects are restricted to HTTPS GitHub asset hosts. Updates are manual.
+
+Catalog setup verifies the CLI, skills, recipe, compatibility matrix and all nine image references without contacting Docker. Reported digests identify the defaults. Installation starts no services. Use `m2t --help`, `m2t --version` or `m2t doctor` without downloading images. The next execution resolves its required images again, verifies local matches and downloads missing digests only. No automatic pruning occurs. Standalone `m2t exec -- php -v` defaults to `php84` (PHP 8.4) alone. On failure check daemon access, connectivity and release availability, then retry the command. A mismatched image stops execution.
 
 ## Files and discovery
 
@@ -86,7 +88,7 @@ XDG paths must be absolute. If needed, use `export PATH="$HOME/.local/bin:$PATH"
 
 Two required assets for `v<version>`:
 
-* `m2t-<version>.tar.gz`: regular files `install.py`, `LICENSE`, `NOTICE`, `docs/git/README.md`, `skills/m2t-integration-tests/` and `distribution.json`. Fields: `schema: 1`, `version` without `v`, full commit `revision`, GHCR digest references `runner` and `search`, `recipe` and `files`. Each `files` key names another file with byte `size`, integer `mode` (420 or 493 for 0644 or 0755) and hexadecimal `sha256`.
+* `m2t-<version>.tar.gz`: regular files `install.py`, `distribution.py`, `LICENSE`, `NOTICE`, `docs/git/README.md`, `skills/m2t-integration-tests/` and `distribution.json`. Fields: `schema: 1`, `version` without `v`, full commit `revision`, GHCR digest references `runner` and `search`, `recipe` and `files`. Each `files` key names another file with byte `size`, integer `mode` (420 or 493 for 0644 or 0755) and hexadecimal `sha256`.
 * `m2t-release.json`: approval with `schema: 1`, `tag` including `v`, `revision`, `runner`, `search` and `package` (`name`, compressed byte `size` and `sha256`). Use the Linux amd64 search manifest for `search`; keep the provenance index separately. Exclude CI and fixture data.
 
 Both API SHA-256 digests are required. Publisher trust depends on HTTPS and account control; there is no independent signature.
@@ -152,6 +154,17 @@ in `scripts/distribution.py` for `mariadb118`, `mariadb123`, `rabbitmq43`, `valk
 and `valkey9`. Review pin changes against the official Linux amd64 indexes.
 Example verified fixture: `schema=2 matrix_revision=1 platform=linux/amd64 verified=9/9 legacy=php84,opensearch3`.
 
+### Installed reader for project initialization
+
+Deploy both regenerated bootstrap readers before distributing a catalog package. Resolve `active` once per command to `versions/<revision>-<php84 digest hex>`; pin that directory for the command's lifetime. The suffix alone cannot establish package identity. Example for an installed catalog release:
+
+```sh
+package=$(realpath -e "${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active") || exit 1
+python3 -IB "$package/skills/m2t-integration-tests/scripts/lib/image_catalog.py" "$package" php84
+```
+
+`image_catalog.read(package, image_id)` takes the resolved `Path` and one matrix image ID and returns `{"ref": "repository@sha256:…", "platform": "linux/amd64"}`. The command emits that JSON without Docker. Unknown IDs or invalid metadata raise `ValueError` (command exit 78). Stop and restore a verified release. The reader checks `manifest.json`, `manifest.sha256`, the package coordinate, inventory hashes for the verifier, `image-catalog.json`, `compatibility.json` and recipe inputs, and both `runner-image` and `search-image`. Local checks detect accidental damage; they rely on the original verified installation and a trusted user account. Project profile selection belongs to a later change.
+
 Additional runners use `:php83-<version>`, `:php83-sha-<short-sha>` and the
 corresponding `php85-` tags. Only php84 has unqualified tags and stable aliases.
 Retry an interruption from the same run's original encrypted package and all four
@@ -204,11 +217,13 @@ Omit the token only for a confirmed default selection. Repeat the approved comma
 
 On a conflicting file, directory or link, inspect the reported path. Move or remove only the intended obsolete entry and retry. Preserve whole skill directories. Failed download, publication or validation preserves `active`; failed activation rolls back newly created links.
 
-Updates retain older versions. To roll back with no concurrent update, identify the exact `versions/` directory. Create a temporary link to `versions/<exact-name>` beside `active` and replace `active` using `mv -T`. Keep the current version for running processes. Never edit installed files. Reinstallation validates manifests and bytes before reuse. Regenerable regular `__pycache__/*.pyc` files within official skill directories are preserved; symlinks, resource changes and other extras are rejected. `manifest.sha256` detects accidental inventory changes. Legacy migration checks Git blob hashes from the old manifest. Restore intact files before retrying with damaged manifest or `runner-image`; global CLI never substitutes a moving tag.
+To upgrade a supported single-runner installation, use the verified update above, require a fresh `m2t: update complete`, and check the active manifest, `m2t --help` and both skill links. Older versions, projects, sandboxes and caches remain in place. For deliberate rollback, use the verified update block with `sh "$d/script" --version 0.3.0-rc.4` when available. Exact approved historical releases `0.3.0-rc.4` and `0.4.2` run their original installers, including Docker checks and eager pulls of both images. Missing metadata cannot select historical mode.
+
+Never edit installed files or repoint links to bypass verification. Reinstallation validates manifests and bytes before reuse. Regenerable regular `__pycache__/*.pyc` files within official skill directories are preserved; symlinks, resource changes and other extras are rejected. `manifest.sha256` detects accidental inventory changes. Legacy migration checks Git blob hashes from the old manifest. Restore intact files before retrying with damaged manifest or `runner-image`; global CLI never substitutes a moving tag.
 
 ## Evidence and limits
 
-### Local checks on 2026-12-24
+### Historical single-runner checks on 2026-12-24
 
 With simulated transfers and Docker:
 
@@ -231,7 +246,7 @@ After authorization and availability use a disposable Linux amd64 VM with fresh 
 python3 -IB scripts/smoke-public.py --expect-stable 1.2.1 --version 1.2.0 > anonymous-proof.json
 ```
 
-Require empty `docker image ls -a -q` without cleaning the daemon. Smoke uses temporary HOME, XDG and Docker config and restricted PATH. It verifies both scripts and outside the checkout runs install pipe, verified pinned download and update pipe twice. Both updates must restore the original stable package, images and active directory. If stable changes, retry on a fresh VM.
+Require empty `docker image ls -a -q` without cleaning the daemon. Smoke uses temporary HOME, XDG and Docker config and restricted PATH. It verifies both scripts and outside the checkout runs install pipe, verified pinned download and update pipe twice. Check fresh completion, CLI help and both skills before the separate anonymous runner and Minimum pulls (`acquisition`, `runner_pull_status`, `search_pull_status`). Historical installers acquire the pair themselves. Both updates must restore the original stable package, images and active directory. If stable changes, retry on a fresh VM.
 
 Require exit zero, both comparisons and four actions with `stage: verified`. Record deployed SHA, commands, direct and canonical API URLs by ID, status, fresh confirmations, expected and actual versions, revision, SHA-256, active target, digests, inspections, help and both skill links. Compare to reviewed metadata. On failure record action, stage, available status and next step without raw responses, signed URLs, credentials or private logs. Check network, publication and daemon before retrying on another VM. Smoke removes temporary HOME on exit.
 

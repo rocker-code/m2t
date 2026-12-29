@@ -75,7 +75,7 @@ def local_or_pull(reference, *, allow_pull):
     except RuntimeError:
         if not allow_pull:
             raise
-    docker('pull', '--quiet', '--', reference)
+    docker('pull', '--quiet', '--platform', 'linux/amd64', '--', reference, timeout=900)
     return inspect_image(reference)
 
 
@@ -86,6 +86,15 @@ def published(reference):
 def minimum(skill, source):
     # The CLI passes scripts/..; resolve it before finding the package metadata.
     skill = skill.resolve()
+    installation = skill.parent.parent
+    if not source and (os.path.lexists(installation / 'manifest.json')
+                       or os.path.lexists(installation / 'search-image')
+                       or re.fullmatch('[0-9a-f]{40}-[0-9a-f]{64}', installation.name)):
+        from image_catalog import acquire
+        try:
+            return acquire(installation, 'opensearch3')
+        except ValueError as error:
+            raise ValueError('cannot verify Minimum OpenSearch image; check Docker access and install the matching M2T release') from error
     directory = skill / 'search'
     version, tree, checksum = recipe_inputs(directory)
     wanted = {
@@ -104,13 +113,6 @@ def minimum(skill, source):
                 docker('build', '--quiet', '--platform', 'linux/amd64',
                        '--label', 'm2t.search.recipe-tree=' + tree, '-t', reference, str(directory))
                 image = inspect_image(reference)
-        elif (skill.parent.parent / 'manifest.json').exists():
-            installation = skill.parent.parent
-            reference = (installation / 'search-image').read_text(encoding='ascii').strip()
-            manifest = json.loads((installation / 'manifest.json').read_text(encoding='utf-8'))
-            if not published(reference) or manifest.get('search') != {'recipe': version, 'image': reference}:
-                raise ValueError('installed search digest does not match the search recipe')
-            image = local_or_pull(reference, allow_pull=True)
         else:
             tag = MINIMUM + ':' + version
             image = local_or_pull(tag, allow_pull=True)

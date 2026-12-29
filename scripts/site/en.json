@@ -192,7 +192,7 @@
   "cleanup_prompt": "Use M2T to preview the GraphQL resources that would be removed for this worktree. Show me the scope and wait for my approval before deleting anything.",
   "cleanup_outcome": "Cleanup preview for approval",
   "heading": "{name} prompt",
-  "requirements": "Requires Linux amd64, Docker Engine access, Compose v2, Bash, Python 3, Git, curl, flock and coreutils.",
+  "requirements": "Use Linux amd64, Bash, Python 3, Git, curl, flock and coreutils. Catalog releases defer image downloads until use. Docker Engine and Compose v2 are required at runtime and for historical installers.",
   "optional": "Start a new agent session to load the skill. Optional: configure Magento with permission and run one existing unit test.",
   "install_label": "Install with your agent (recommended)",
   "update_label": "Update with your agent",

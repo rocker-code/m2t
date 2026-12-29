@@ -57,7 +57,9 @@ PREVIOUS_RELEASES = {
     ('0.4.2', 'f706134e7838f7228e6c2fa62e83190cb9de1cab'),
 }
 MODES.update({PREFIX + name: 0o644 for name in (
-    'compatibility.md', 'scripts/lib/compatibility.py', 'scripts/lib/compatibility.json')})
+    'compatibility.md', 'scripts/lib/compatibility.py', 'scripts/lib/compatibility.json',
+    'scripts/lib/image_catalog.py')})
+MODES['distribution.py'] = 0o644
 CATALOG = PREFIX + 'scripts/lib/image-catalog.json'
 PACKAGE_MODES = {**MODES, CATALOG: 0o644}
 
@@ -119,14 +121,28 @@ def catalog(pair, runners):
                 images={name: dict(ref=ref, platform='linux/amd64') for name, ref in refs.items()})
 
 
+def verified_policy(data):
+    # Bootstrap-owned revision 1 policy: do not execute code from the archive.
+    variants = {
+        'runner': RUNNERS, 'composer': {'composer210': '2.10'},
+        'db': {'mariadb118': '11.8', 'mariadb123': '12.3'}, 'amqp': {'rabbitmq43': '4.3'},
+        'cache': {'valkey81': '8.1', 'valkey9': '9'}, 'search': {'opensearch3': '3'}}
+    profiles = [
+        dict(id=name, versions=[version], fixture=version, runner=runner, composer='composer210',
+             services=dict(db=db, search='opensearch3', amqp='rabbitmq43', cache=cache))
+        for name, version, runner, db, cache in (
+            ('m247', '2.4.7-p10', 'php83', 'mariadb118', 'valkey81'),
+            ('m248', '2.4.8-p5', 'php84', 'mariadb118', 'valkey81'),
+            ('m249', '2.4.9', 'php85', 'mariadb123', 'valkey9'))]
+    expected = dict(schema=1, revision=1, variants=variants, profiles=profiles)
+    require(json.dumps(parse(data), sort_keys=True) == json.dumps(expected, sort_keys=True))
+
+
 def verified_catalog(pair, files):
     actual = parse(files[CATALOG])
     expected = catalog(pair, {name: actual['images'][name]['ref'] for name in RUNNERS})
     require(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True))
-    policy = parse(files[PREFIX + 'scripts/lib/compatibility.json'])
-    require(type(policy['revision']) is int and policy['revision'] == expected['matrix_revision'])
-    selected = {name for row in policy['profiles'] for name in (row['runner'], *row['services'].values())}
-    require(selected == expected['images'].keys())
+    verified_policy(files[PREFIX + 'scripts/lib/compatibility.json'])
     return expected
 
 

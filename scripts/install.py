@@ -34,38 +34,10 @@ def run(args, message, timeout=30):
     return result.stdout
 
 
-def pull(kind, ref, labels):
-    run(['docker', 'pull', '--platform', 'linux/amd64', ref],
-        f'public {kind} pull failed; check Docker, network and release availability, then retry', 900)
-    message = f'{kind} image verification failed; check the published release and retry'
-    try:
-        image, = json.loads(run(['docker', 'image', 'inspect', '--', ref], message))
-        actual = image['Config']['Labels']
-        if (image['Os'] != 'linux' or image['Architecture'] != 'amd64'
-                or not re.fullmatch(search_runtime.DIGEST, image['Id'])
-                or not isinstance(image['RepoDigests'], list) or ref not in image['RepoDigests']
-                or not re.fullmatch('[a-f0-9]{40}', actual['org.opencontainers.image.revision'])
-                or actual['org.opencontainers.image.source'] != search_runtime.SOURCE
-                or any(actual.get(k) != v for k, v in labels.items())):
-            raise Failure(message)
-    except (ValueError, KeyError, AttributeError, TypeError):
-        raise Failure(message) from None
-
-
-def images(package):
-    recipe, tree, checksum = search_runtime.recipe_inputs(PACKAGE / PREFIX / 'search')
+def verify_recipe(package):
+    recipe, _, _ = search_runtime.recipe_inputs(PACKAGE / PREFIX / 'search')
     if recipe != package['recipe']:
         raise Failure('search recipe mismatch; check the published release and retry')
-    pull('runner', package['runner'], {
-        'm2t.kind': 'runner', 'org.opencontainers.image.version': package['version'],
-        'org.opencontainers.image.revision': package['revision'],
-        'm2t.search.image': package['search'], 'm2t.search.recipe': recipe,
-    })
-    pull('search', package['search'], {
-        'm2t.kind': 'opensearch-minimum', 'org.opencontainers.image.version': recipe,
-        'm2t.search.recipe-tree': tree, 'm2t.opensearch.upstream.sha512': checksum,
-        'm2t.opensearch.upstream.version': recipe.split('-')[0],
-    })
 
 
 def check_link(path, target):
@@ -209,11 +181,10 @@ def switch(active, version, links):
 def install(mode, checksum):
     package = json.loads((PACKAGE / 'distribution.json').read_bytes())
     revision, runner = package['revision'], package['runner']
-    for tool in ('bash', 'docker', 'readlink', 'flock', 'sha256sum', 'realpath', 'timeout'):
+    for tool in ('bash', 'readlink', 'flock', 'sha256sum', 'realpath', 'timeout'):
         if not shutil.which(tool):
             raise Failure('missing prerequisite: ' + tool)
-    run(['docker', 'info'], 'check Docker daemon access and retry')
-    run(['docker', 'compose', 'version'], 'check the Docker Compose plugin and retry')
+    verify_recipe(package)
     home = Path(os.environ.get('HOME', ''))
     data = Path(os.environ.get('XDG_DATA_HOME') or home / '.local/share')
     config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
@@ -245,7 +216,6 @@ def install(mode, checksum):
         }
         for path, target in links.items():
             check_link(path, target)
-        images(package)
         version = versions / (revision + '-' + runner.split(':')[-1])
         prepare(root, version, package, checksum)
         switch(active, version, links)
@@ -255,6 +225,7 @@ def install(mode, checksum):
         if str(cli.parent) not in os.environ.get('PATH', '').split(os.pathsep):
             print('m2t: add to your shell: export PATH="$HOME/.local/bin:$PATH"')
         print('m2t: start a new OpenCode/Codex session to discover the global skill')
+        print('m2t: run m2t init in a new Magento project; Docker images are checked on use')
         print('m2t: M2T_RUNNER_IMAGE remains a runtime override; it was not saved or changed')
 
 
