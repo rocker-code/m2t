@@ -91,9 +91,11 @@ def result_findings(result):
 
 
 def findings(target, report):
-    kind = "filesystem" if target == TARGETS[0] else "container_image"
+    # Trivy recognizes a standalone Git checkout as a repository. A linked
+    # worktree mounted without its common Git directory looks like a filesystem.
+    kinds = ("filesystem", "repository") if target == TARGETS[0] else ("container_image",)
     require(isinstance(report, dict) and type(report.get("SchemaVersion")) is int and report["SchemaVersion"] == 2)
-    require(report.get("ArtifactName") == target and report.get("ArtifactType") == kind)
+    require(report.get("ArtifactName") == target and report.get("ArtifactType") in kinds)
     require(isinstance(report.get("Trivy"), dict) and report["Trivy"].get("Version") == "0.77.0")
     require(text(report.get("ReportID")) and text(report.get("CreatedAt")))
     results = report.get("Results", [])
@@ -194,11 +196,10 @@ def main():
             failed |= blocked
     lines.extend(["", "Review warnings, exposure and alternatives. See CONTRIBUTING.md for escalation."])
     summary = "\n".join(lines) + "\n"
+    print(summary, end="")
     if path := os.getenv("GITHUB_STEP_SUMMARY"):
         with open(path, "a", encoding="utf-8") as output:
             output.write(summary)
-    else:
-        print(summary, end="")
     return int(failed)
 
 

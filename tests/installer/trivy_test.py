@@ -73,22 +73,40 @@ class TrivyTest(TestCase):
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / "summary"
             out = io.StringIO()
+            err = io.StringIO()
             with mock.patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary),
                                  RUNNER_TEMP="" if local else directory,
                                  HOME=directory if local else str(Path(directory) / "unused")), \
                     mock.patch.object(check, "SOCKET", Path(directory)), \
-                    mock.patch.object(subprocess, "run", run), redirect_stdout(out), redirect_stderr(out):
+                    mock.patch.object(subprocess, "run", run), redirect_stdout(out), redirect_stderr(err):
                 status = check.main()
-            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(err.getvalue(), "")
             self.assertEqual(tuple(calls), check.TARGETS)
             self.assertEqual(len(caches), 1)
             self.assertFalse(caches.pop().exists())
             self.assertEqual(list(Path(directory).iterdir()), [summary])
             content = summary.read_text()
             self.assertNotIn(PRIVATE, content)
+            self.assertEqual(out.getvalue(), content)
             for target in calls:
                 self.assertIn(f"### {target}", content)
             return status, content
+
+    def test_checkout_identity_in_clones_and_linked_worktrees(self):
+        for kind in ("filesystem", "repository"):
+            checkout = dict(report(CHECKOUT), ArtifactType=kind)
+            status, content = self.run_scans({CHECKOUT: checkout})
+            self.assertEqual(status, 0)
+            self.assertEqual(content.count("Clean"), 3)
+            for target, invalid in ((CHECKOUT, dict(checkout, ArtifactName=PRIVATE)),
+                                    (CHECKOUT, dict(checkout, ArtifactType="container_image")),
+                                    (RUNNER, dict(report(RUNNER), ArtifactType=kind)),
+                                    (SEARCH, dict(report(SEARCH), ArtifactType=kind))):
+                with self.subTest(target=target, kind=kind):
+                    status, content = self.run_scans({target: invalid})
+                    self.assertEqual(status, 1)
+                    self.assertIn(f"### {target}\nOperational error", content)
+                    self.assertEqual(content.count("Clean"), 2)
 
     def test_clean_or_license_only(self):
         empty = report(CHECKOUT)
