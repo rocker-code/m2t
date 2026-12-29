@@ -33,14 +33,14 @@ def timestamp(text):
     return int(date.timestamp())
 
 
-def read(path, *, binary=False, paged=False):
+def read(path, *, binary=False, paged=False, accept=None):
     token = os.environ['GH_TOKEN']
     url = f'https://api.github.com/repos/{REPO}/{path}'
     request = urllib.request.Request(url)
     # Never forward authorization on the storage redirect.
     request.add_unredirected_header('Authorization', 'Bearer ' + token)
-    if binary:
-        request.add_header('Accept', 'application/octet-stream')
+    if accept or binary:
+        request.add_header('Accept', accept or 'application/octet-stream')
     response = urllib.request.urlopen(request, timeout=90)
     if binary:
         return response
@@ -93,7 +93,7 @@ def validate_build(build, digest, ctx, attempt):
 def recover(role, item):
     path = payload(role)
     with tempfile.TemporaryFile() as tmp:
-        with read(f"actions/artifacts/{item['id']}/zip", binary=True) as response:
+        with read(f"actions/artifacts/{item['id']}/zip", binary=True, accept='application/vnd.github+json') as response:
             shutil.copyfileobj(response, tmp)
         require(tmp.tell() == item['size_in_bytes'])
         tmp.seek(0)

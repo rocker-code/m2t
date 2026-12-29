@@ -10,7 +10,8 @@ import subprocess
 import urllib.request
 import io
 import zipfile
-from contextlib import chdir
+from contextlib import chdir, redirect_stderr, redirect_stdout
+from email.message import Message
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main, mock
 from package_test import resources
@@ -37,6 +38,120 @@ STABLE = '0.3.0'
 MINOR = release.RUNNER + ':0.3'
 LATEST = release.RUNNER + ':latest'
 MANIFEST_TYPE = 'application/vnd.oci.image.manifest.v1+json'
+
+
+def archive_bytes(**members):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return data.getvalue()
+
+
+class DownloadTest(TestCase):
+    api = f'https://api.github.com/repos/{artifacts.REPO}/'
+    storage = 'https://storage.invalid/download?signature=private'
+
+    def setUp(self):
+        self.enterContext(chdir(self.enterContext(TemporaryDirectory())))
+        self.enterContext(mock.patch.dict(os.environ, GH_TOKEN='dummy', clear=True))
+        self.output = io.StringIO()
+        self.enterContext(redirect_stdout(self.output))
+        self.enterContext(redirect_stderr(self.output))
+        # Keep urllib's request and redirect processing; replace only the transport.
+        self.enterContext(mock.patch.object(urllib.request.HTTPSHandler, 'https_open', self.respond))
+        self.enterContext(mock.patch.object(urllib.request.HTTPHandler, 'http_open', side_effect=AssertionError))
+        self.enterContext(mock.patch.object(urllib.request, '_opener', urllib.request.build_opener()))
+        self.pending = []
+
+    def respond(self, request):
+        self.assertEqual(request.get_method(), 'GET')
+        url, response = self.pending.pop(0)
+        self.assertTrue(request.full_url == url)
+        auth = request.get_header('Authorization')
+        if url == self.storage:
+            self.assertIsNone(auth)
+        else:
+            self.assertTrue(auth == 'Bearer dummy')
+            accept = request.get_header('Accept')
+            if url.endswith('/zip'):
+                if accept == 'application/octet-stream':
+                    raise urllib.error.HTTPError(url, 415, 'Unsupported Media Type', {}, None)
+                self.assertEqual(accept, 'application/vnd.github+json')
+            elif url.startswith(self.api + 'releases/assets/'):
+                self.assertEqual(accept, 'application/octet-stream')
+            else:
+                self.assertNotEqual(accept, 'application/octet-stream')
+        return response
+
+    def expect(self, url, data=b'', *, location=None):
+        headers = Message()
+        if location:
+            headers['Location'] = location
+        response = urllib.response.addinfourl(io.BytesIO(data), headers, url, 302 if location else 200)
+        response.msg = 'Found' if location else 'OK'
+        self.pending.append((url, response))
+        return response
+
+    def test_actions_zip_redirect(self):
+        for number, role in [(17, 'package'), (29, 'images')]:
+            with self.subTest(role=role):
+                self.pending.clear()
+                name = role + '.gpg'
+                content = role.encode() * 200000
+                raw = archive_bytes(**{name: content})
+                item = dict(id=number, size_in_bytes=len(raw), digest='sha256:' + release.dist.sha256(raw),
+                            size=len(content), ciphertext=release.dist.sha256(content))
+                redirect = self.expect(self.api + f'actions/artifacts/{number}/zip', location=self.storage)
+                stream = self.expect(self.storage, raw)
+                with mock.patch.object(stream, 'read', wraps=stream.read) as read:
+                    artifacts.recover(role, item)
+                self.assertFalse(self.pending)
+                self.assertTrue(redirect.closed and stream.closed)
+                self.assertGreater(read.call_count, 1)
+                for call in read.call_args_list:
+                    self.assertTrue(0 < call.args[0] < len(raw))
+                self.assertTrue(Path(name).read_bytes() == content)
+                self.assertFalse(self.output.getvalue())
+
+    def test_metadata_pagination(self):
+        path = 'releases?per_page=100&page=1'
+        for paged in (False, True):
+            response = self.expect(self.api + path, b'[{"id": 7}]')
+            response.headers['Link'] = '<https://api.github.com/page2>; rel="next"'
+            if paged:
+                self.assertEqual(artifacts.read(path, paged=True), [{'id': 7}])
+            else:
+                with self.assertRaises(ValueError):
+                    artifacts.read(path)
+            self.assertTrue(response.closed)
+
+    def test_release_asset_readback(self):
+        data = b'\xff\x00archive'
+        expected = {'archive': data}
+        listing = artifacts.canonical([dict(id=8, name='archive', size=len(data), state='uploaded',
+                                           digest='sha256:' + release.dist.sha256(data))])
+        url = self.api + 'releases/assets/8'
+        for redirected in (False, True):
+            self.expect(self.api + 'releases/7/assets?per_page=100', listing)
+            if redirected:
+                self.expect(url, location=self.storage)
+            stream = self.expect(self.storage if redirected else url, data)
+            self.assertEqual(delivery.assets(7, expected), set())
+            self.assertTrue(stream.closed)
+
+        # A draft still needs another upload, but the existing bytes contradict its metadata.
+        draft = dict(id=7, draft=True, target_commitish=SHA, tag_name='v' + RC)
+        self.expect(self.api + 'releases?per_page=100&page=1', artifacts.canonical([draft]))
+        self.expect(self.api + 'releases/7/assets?per_page=100', listing)
+        stream = self.expect(url, b'\xff\x00changed')
+        put = mock.Mock()
+        with self.assertRaises(ValueError):
+            delivery.complete(release, RC, SHA, RUNNER, dict(expected, missing=b'pending'), put)
+        put.assert_not_called()
+        self.assertTrue(stream.closed)
+        self.assertFalse(self.pending)
+        self.assertFalse(self.output.getvalue())
 
 
 class ReleaseScenario(TestCase):
@@ -68,10 +183,7 @@ class ArtifactTest(ReleaseScenario):
         for number, role in enumerate(artifacts.INPUTS, 1):
             ids[role] = number
             Path(role+'.gpg').write_bytes(b'sealed')
-            data = io.BytesIO()
-            with zipfile.ZipFile(data, 'w') as z:
-                z.writestr(role+'.gpg', b'sealed')
-            raw = data.getvalue()
+            raw = archive_bytes(**{role+'.gpg': b'sealed'})
             path = f'actions/artifacts/{number}'
             self.remote[path] = dict(self.artifact, id=number, name=f'{role}-123-1',
                                      digest='sha256:'+release.dist.sha256(raw), size_in_bytes=len(raw),
@@ -99,6 +211,52 @@ class ArtifactTest(ReleaseScenario):
                 artifacts.validate_build(m, digest, dict(ctx, run=456), 2)
             with mock.patch.dict(self.remote['actions/artifacts/1'], name='images-123-1'), self.assertRaises(ValueError):
                 artifacts.validate_build(m, digest, ctx, 2)
+            for change in [dict(name='package-123-2'), dict(expires_at='2000-01-01T00:00:00Z'),
+                           dict(workflow_run=dict(id=456, head_sha=SHA)),
+                           dict(workflow_run=dict(id=123, head_sha='b'*40))]:
+                with mock.patch.dict(self.remote['actions/artifacts/1'], change), self.assertRaises(ValueError):
+                    artifacts.validate_build(m, digest, ctx, 2)
+            for ids in [dict(package=1), dict(package=1, images=1), dict(package=2, images=1)]:
+                items = {role: dict(m['artifacts'][role], id=n) for role, n in ids.items()}
+                invalid = dict(m, artifacts=items)
+                with self.assertRaises(ValueError):
+                    artifacts.validate_build(invalid, artifacts.fingerprint(invalid), ctx, 2)
+
+    def test_invalid_download_stops_before_decryption_and_publication(self):
+        ctx = dict(run=123, revision=SHA)
+        os.environ.update(GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2', PATH='', GITHUB_REF='refs/tags/v1.0.0')
+        self.enterContext(mock.patch.object(release, 'current_release', return_value=('1.0.0', SHA)))
+        self.enterContext(mock.patch.object(gate, 'context', return_value=ctx))
+        self.enterContext(mock.patch.object(workflow, 'tools'))
+        self.enterContext(mock.patch.object(artifacts, 'metadata', return_value={}))
+        decrypt = self.enterContext(mock.patch.object(subprocess, 'run'))
+        publish = self.enterContext(mock.patch.object(release, 'publish'))
+        raw = archive_bytes(**{'package.gpg': b'sealed'})
+        for case, data in [
+            ('missing', self.enterContext(urllib.error.HTTPError('artifact', 404, 'absent', {}, None))),
+            ('truncated', raw[:-1]),
+            ('digest', raw),
+            ('name', archive_bytes(**{'images.gpg': b'sealed'})),
+            ('extra', archive_bytes(**{'package.gpg': b'sealed', 'extra': b''})),
+            ('size', archive_bytes(**{'package.gpg': b'short'})),
+            ('ciphertext', archive_bytes(**{'package.gpg': b'tamper'})),
+        ]:
+            with self.subTest(case=case):
+                # Seal the modified archive so member and ciphertext failures reach their own checks.
+                sealed = raw if case in ('missing', 'truncated') else data
+                digest = CHECKSUM if case == 'digest' else release.dist.sha256(sealed)
+                package = dict(id=1, size_in_bytes=len(sealed), digest='sha256:' + digest,
+                               size=6, ciphertext=release.dist.sha256(b'sealed'))
+                build = dict(context=ctx, builder=1, pair=dict(revision=SHA),
+                             artifacts=dict(package=package, images=dict(id=2)))
+                os.environ.update(BUILD=json.dumps(build), BUILD_DIGEST=artifacts.fingerprint(build), PACKAGE_KEY='dummy')
+                response = data if case == 'missing' else io.BytesIO(data)
+                with mock.patch.object(artifacts, 'read', side_effect=[response]) as read, \
+                        self.assertRaises(urllib.error.HTTPError if case == 'missing' else ValueError):
+                    workflow.run(release, 'publish')
+                self.assertEqual(read.call_count, 1)
+                decrypt.assert_not_called()
+                publish.assert_not_called()
 
 
 class ImagePublicationTest(TestCase):
@@ -615,10 +773,20 @@ class DeliveryTest(ReleaseScenario):
         self.data = release.assets(pair)
         workflow.run(release, 'seal-build')
         os.environ['BUILD_DIGEST'] = os.environ['DIGEST']
+        original = workflow.value('BUILD')
+        self.assertEqual(original['builder'], 1)
+        self.assertEqual({k: v['id'] for k, v in original['artifacts'].items()}, {'package': 1, 'images': 2})
+        prepare = self.enterContext(mock.patch.object(release, 'prepare'))
+
+        def stage(action, *roles):
+            start = recovered.call_count
+            workflow.run(release, action)
+            self.assertEqual(recovered.call_args_list[start:], [mock.call(original, role) for role in roles])
+
         self.tags[release.SEARCH+':'+pair['recipe']] = SEARCH_INDEX
-        workflow.run(release, 'publish')
+        stage('publish', 'package', 'images')
         self.assertEqual(self.copy.call_count, 3)  # runner index plus both immutable tags
-        workflow.run(release, 'consumer')
+        stage('consumer', 'package')
         proof = dict(pair, fixture=SHA, search_image=CHECKSUM, sandbox='release-123-1',
                      passing_search_cases=[], junit=CHECKSUM, run_id='private-id', search_container='container')
         path = Path('consumer-evidence/proof.json')
@@ -631,10 +799,10 @@ class DeliveryTest(ReleaseScenario):
         os.environ['GITHUB_RUN_ATTEMPT'] = '2'
         with mock.patch.dict(self.tags, {release.RUNNER+':1.0.0': OTHER}), self.assertRaises(ValueError):
             workflow.run(release, 'publish')
-        workflow.run(release, 'publish')
+        stage('publish', 'package', 'images')
         self.assertEqual(self.copy.call_count, 3)
         self.assertTrue(all(call.args[0]['builder'] == 1 for call in recovered.call_args_list))
-        workflow.run(release, 'consumer')
+        stage('consumer', 'package')
         path.write_text(json.dumps(dict(proof, passing_search_cases=['testSearch'], sandbox='release-123-2')))
         workflow.run(release, 'receipt')
         with mock.patch.dict(os.environ, GITHUB_RUN_ATTEMPT='3'):
@@ -642,9 +810,12 @@ class DeliveryTest(ReleaseScenario):
                 with self.assertRaises(ValueError):
                     workflow.run(release, action)
         self.assertFalse(self.effects)
-        workflow.run(release, 'complete')
+        stage('complete', 'package')
         os.environ['RELEASE_ID'] = os.environ['NUMBER']
-        workflow.run(release, 'promote')
+        stage('promote')
+        prepare.assert_not_called()
+        self.assertEqual(len(self.effects), 4)  # one draft, two uploads and publication
+        self.assertEqual(self.copy.call_count, 5)  # only the two channel aliases added
         self.assertEqual(len(self.assets), 2)
         self.assertEqual(self.tags[LATEST], RUNNER)
         self.assertEqual(self.latest['body'], 'preserve me')

@@ -2,8 +2,13 @@
 
 ## Não lançado
 
+## 0.4.1 — 2026-12-29
+
+Esta seção reúne as mudanças desde a versão `0.2.2`. A publicação da `0.4.0` parou antes da verificação no Magento instalado.
+
 ### Adicionado
 
+- [`m2t git`](docs/git/README.md) executa o Git e os hooks PHP no contêiner, sem exigir PHP no host. O comando usa o índice real da worktree selecionada e prepara as dependências do Composer para os hooks de commit ([#87](https://github.com/rocker-code/m2t/pull/87)).
 - O [guia de CI](docs/wiki/CI.md) traz um [workflow de GitHub Actions](examples/github-actions/m2t.yml) para executar testes unitários do Magento a cada push em uma branch protegida. O exemplo informa quantos testes rodaram e falha se nenhum for executado. Use a pré-release experimental `0.3.0-rc.4` apenas em ambientes descartáveis com código e dependências confiáveis ([#94](https://github.com/rocker-code/m2t/issues/94)).
 - O [site do M2T](https://m2t.run/) mostra ao lado do logotipo a versão estável aprovada, com um link para as notas da versão. O site consulta o GitHub a cada hora e omite o número quando não consegue confirmar a versão ([#96](https://github.com/rocker-code/m2t/issues/96)).
 - O [site do M2T](https://m2t.run/) agora oferece 16 idiomas, com leitura da direita para a esquerda em árabe e hebraico. O globo ao lado do GitHub permite trocar de idioma mesmo com o menu de navegação fechado no celular ([#111](https://github.com/rocker-code/m2t/issues/111)).
@@ -30,6 +35,7 @@
 
 ### Corrigido
 
+- O fluxo de publicação usa o cabeçalho `Accept` adequado ao baixar o pacote e as imagens originais do GitHub Actions. Isso evita o erro HTTP 415 e preserva a comparação byte a byte dos arquivos já anexados à Release ([#134](https://github.com/rocker-code/m2t/issues/134)).
 - Interromper `m2t logs -f` com Ctrl+C logo após uma nova linha encerra o leitor com código 130, sem interromper o teste nem informar uma falha de acesso.
 - O runner GraphQL reconhece instalações declarativas do Magento 2.4.9 com a tabela `setup_module` vazia e patches aplicados ([#97](https://github.com/rocker-code/m2t/pull/97)).
 
