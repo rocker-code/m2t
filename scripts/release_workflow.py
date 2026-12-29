@@ -4,14 +4,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import time
-import traceback
 
-from distribution import parse, require, sha256
+from distribution import parse, require
 import release_artifacts as artifacts
 import release_delivery as delivery
 import release_gate as gate
-from release_qualification import canonical, fingerprint, qualify, EVIDENCE
+from release_artifacts import canonical, fingerprint
 
 
 def value(name):
@@ -21,18 +19,6 @@ def value(name):
 def report(message):
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as output:
         print(message, file=output)
-
-
-def change_summary(changes):
-    lines = ['Imagem | Componentes (+ / alterados / −) | Decisões (+ / alteradas / −)', '---|---|---']
-    for kind in ('runner', 'search'):
-        columns = [kind]
-        for section in ('components', 'decisions'):
-            counts = [changes[kind][section][k] for k in ('added', 'changed', 'removed')]
-            require(all(type(n) is int and n >= 0 for n in counts))
-            columns.append(' / '.join(map(str, counts)))
-        lines.append(' | '.join(columns))
-    return '\n'.join(lines)
 
 
 def recover(manifest, role):
@@ -52,16 +38,13 @@ def observe(proof, manifest, attempt):
     return fingerprint(proof)
 
 
-def receipt(manifest, attempt, decision, proof):
-    item = proof['artifact']
-    ctx = manifest['context']
-    meta = artifacts.metadata('proof', item['id'], ctx['run'], ctx['revision'], attempt)
-    require(meta.items() <= item.items() and re.fullmatch(artifacts.HEX, proof['observations']))
-    return fingerprint([fingerprint(manifest), attempt, decision, proof])
+def receipt(manifest, attempt, observations):
+    require(re.fullmatch(artifacts.HEX, observations))
+    return fingerprint([fingerprint(manifest), attempt, observations])
 
 
-def tools(policy, build=False):
-    pins = policy['tools']
+def tools(build=False):
+    pins = value('M2T_RELEASE_TOOLS')
     if build:
         require(artifacts.file_hash(Path(shutil.which('skopeo'))) == pins['skopeo'])
     plugins = parse(subprocess.check_output(['docker', 'info', '--format', '{{json .ClientInfo.Plugins}}']))
@@ -75,135 +58,66 @@ def run(images, action):
     run_id, attempt = int(env['GITHUB_RUN_ID']), int(env['GITHUB_RUN_ATTEMPT'])
 
     def live():
-        return gate.policy_check(version, revision, run_id, attempt)
+        require(images.current_release() == (version, revision))
+        return gate.context(version, revision, run_id)
 
-    ctx, policy, actors = live()
+    ctx = live()
     if action == 'preflight':
-        images.output('policy', ctx['policy'])
+        images.output('context', fingerprint(ctx))
         return
     if action in ('prepare', 'seal-build'):
-        require(ctx['policy'] == env['EXPECTED_POLICY'])
+        require(fingerprint(ctx) == env['EXPECTED_CONTEXT'])
         if action == 'prepare':
-            tools(policy, True)
-            builder = policy['tools']['buildkit']
+            gate.allow_build(run_id, attempt)
+            tools(True)
+            builder = value('M2T_RELEASE_TOOLS')['buildkit']
             require(re.fullmatch('moby/buildkit@sha256:' + artifacts.HEX, builder))
             subprocess.run(['docker', 'buildx', 'create', '--use', '--driver', 'docker-container',
                             '--driver-opt', 'image=' + builder], check=True)
             images.prepare()
         else:
             ids = {k: int(env[k.upper() + '_ID']) for k in artifacts.INPUTS}
-            pair = parse((EVIDENCE / 'pair.json').read_bytes())
-            build = artifacts.build_record(artifacts.build_context(ctx, policy), attempt, pair, ids)
+            pair = parse(Path('release-evidence/pair.json').read_bytes())
+            build = artifacts.build_record(ctx, attempt, pair, ids)
             images.output('build', canonical(build).decode())
             images.output('digest', fingerprint(build))
         return
-    if action in ('restore-build', 'qualify', 'freeze'):
-        build = value('BUILD')
-        artifacts.validate_build(build, env['BUILD_DIGEST'], artifacts.build_context(ctx, policy), attempt)
-        stamp = EVIDENCE / 'qualification.json'
-        if action == 'restore-build':
-            for role in artifacts.INPUTS:
-                recover(build, role)
-            images.assets(build['pair'])
-            (EVIDENCE / 'pair.json').write_bytes(canonical(build['pair']))
-            stamp.write_bytes(canonical(ctx))
-            return
-        require(parse(stamp.read_bytes()) == ctx)
-        if action == 'qualify':
-            try:
-                require(sha256(env['BASELINE_KEY'].encode()) == policy['anchor'])
-                pair = qualify(images, ctx['baseline'], policy['tools'])
-                delivery.source_preflight(pair)
-                (EVIDENCE / 'qualified.json').write_bytes(canonical(pair))
-            except Exception as error:
-                # Keep the failing check and safe disposition fingerprint, never
-                # HTTP exceptions containing private baseline URLs or credentials.
-                reason = str(error) if type(error) is ValueError and str(error).startswith('new inventory or risk ') else type(error).__name__
-                (EVIDENCE / 'failure.txt').write_text(''.join(traceback.format_tb(error.__traceback__)) + reason)
-                raise
-        else:
-            pair = parse((EVIDENCE / 'qualified.json').read_bytes())
-            ids = {k: int(env[k.upper() + '_ID']) for k in ('sources', 'diagnostics')}
-            manifest = artifacts.freeze(ctx, attempt, pair, ids, build)
-            images.output('manifest', canonical(manifest).decode())
-            images.output('digest', fingerprint(manifest))
-        return
 
-    manifest, digest = value('MANIFEST'), env['DIGEST']
-    artifacts.validate(manifest, digest, ctx, attempt)
+    manifest, digest = value('BUILD'), env['BUILD_DIGEST']
+    artifacts.validate_build(manifest, digest, ctx, attempt)
     pair = manifest['pair']
-    if action == 'summary':
-        request = gate.challenge(artifacts.read(f'actions/runs/{run_id}/approvals'), digest, run_id, attempt, actors)
-        images.output('request', canonical(request).decode())
-        images.output('attempt', attempt)
-        channels = 'Latest e aliases elegíveis' if images.version_key(version)[3] else 'pré-release sem aliases'
-        report(f"""### v{version} · `{revision}`
-Run {run_id}, build {manifest['builder']}, qualificação {manifest['producer']}, aprovação {attempt}. Manifesto `{digest}`.
-
-Pacote `{pair['package_sha256']}` · runner `{pair['runner']}` · Minimum `{pair['search_index']}` / `{pair['search']}`.
-
-Git, OCI, SPDX, SLSA, licenças e scans verificados. {pair['components']} componentes cobertos;
-0 mudanças de risco sem decisão. Fontes `{pair['sources']}` antes de GHCR.
-Após prova instalada: dois assets, {channels}. Validade Unix: {manifest['expires']}.
-
-{change_summary(pair['changes'])}
-
-Para autorizar estas escritas, use exatamente este comentário em **release**: `{request['code']}`""")
-        return
-
-    def approved(current):
-        context, config, identities = current
-        require(context == ctx and identities == actors and time.time() < manifest['expires'])
-        return gate.decision(value('REQUEST'), digest, run_id, attempt, identities, config['environments']['release'])
-
-    decision = approved((ctx, policy, actors))
-    if action == 'approve':
-        require(live() == (ctx, policy, actors))
-        images.output('decision', decision)
-        images.output('attempt', attempt)
-        images.output('digest', digest)
-        return
-    require(decision == env['DECISION'])
 
     def guard():
-        artifacts.validate(manifest, digest, ctx, attempt)
+        artifacts.validate_build(manifest, digest, ctx, attempt)
         if action in ('complete', 'promote'):
-            require(receipt(manifest, attempt, decision, value('PROOF')) == env['RECEIPT'])
-        require(approved(live()) == decision and time.time() < manifest['expires'])
+            require(receipt(manifest, attempt, env['OBSERVATIONS']) == env['RECEIPT'])
+            images.immutable(pair)
+        require(live() == ctx)
 
     def put(path, method, data):
         guard()
         return delivery.write(path, method, data, env['GH_TOKEN'])
 
-    if action == 'source':
-        recover(manifest, 'sources')
-        commit = delivery.sources(pair, guard, env['GH_TOKEN'])
-        images.output('commit', commit)
-        report(f"Fontes verificadas: https://github.com/{artifacts.REPO}/tree/{commit}/{pair['sources']}")
-        return
     if action == 'receipt':
         observation = observe(parse(Path('consumer-evidence/proof.json').read_bytes()), manifest, attempt)
-        proof = dict(observations=observation,
-                     artifact=artifacts.artifact('proof', int(env['PROOF_ID']), ctx, attempt))
-        images.output('proof', canonical(proof).decode())
-        images.output('receipt', receipt(manifest, attempt, decision, proof))
+        images.output('observations', observation)
+        images.output('receipt', receipt(manifest, attempt, observation))
         images.output('attempt', attempt)
         return
-    delivery.anonymous(pair['sources'], env['SOURCE_COMMIT'])
-    tools(policy, action == 'publish')
+    tools(action == 'publish')
     if action == 'publish':
         recover(manifest, 'package')
         recover(manifest, 'images')
         images.publish(pair, guard)
         images.immutable(pair)
-        report('Tags imutáveis e Minimum verificados.')
+        report(f"v{version} · pacote `{pair['package_sha256']}` · runner `{pair['runner']}` · Minimum `{pair['search']}` verificados.")
         return
-    images.immutable(pair)
     if action == 'consumer':
+        images.immutable(pair)
         recover(manifest, 'package')
         images.assets(pair)
         require(re.fullmatch('[0-9a-f]{40}', env['M2T_FIXTURE_REVISION'])
-                and fingerprint([artifacts.FIXTURE, env['M2T_FIXTURE_REVISION']]) == policy['fixture'])
+                and fingerprint([artifacts.FIXTURE, env['M2T_FIXTURE_REVISION']]) == ctx['fixture'])
         with open(env['GITHUB_ENV'], 'a') as out:
             for key in ('revision', 'runner', 'search', 'package_sha256'):
                 print(f'RELEASE_{key.upper()}={pair[key]}', file=out)

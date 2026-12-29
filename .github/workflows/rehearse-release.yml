@@ -1,87 +1,13 @@
-name: Rehearse release approval
+name: Simulate release delivery
 on:
   workflow_dispatch:
-    inputs:
-      interrupt:
-        description: Stop after simulated immutable delivery; rerun summary to resume
-        type: boolean
-        default: false
-permissions: {}
-env:
-  REQUESTER: ${{ github.triggering_actor }}
-  ENVIRONMENT_ID: ${{ vars.REHEARSAL_ENVIRONMENT_ID }}
-  REVIEWER_ID: ${{ vars.REHEARSAL_REVIEWER_ID }}
-  REVIEWER_LOGIN: ${{ vars.REHEARSAL_REVIEWER_LOGIN }}
-  INTERRUPT: ${{ inputs.interrupt }}
+permissions:
+  contents: read
 jobs:
-  stage:
-    permissions:
-      contents: read
-      actions: read
-    if: github.repository == 'rocker-code/m2t' && github.ref == 'refs/heads/main' && github.ref_protected
-    runs-on: ubuntu-24.04
-    outputs:
-      build: ${{ steps.seal.outputs.build }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - run: python3 -IB scripts/rehearse_release.py create
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: synthetic
-        with:
-          name: synthetic-${{ github.run_id }}-${{ github.run_attempt }}
-          archive: true
-          path: synthetic.bin
-          if-no-files-found: error
-      - id: seal
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SYNTHETIC_ID: ${{ steps.synthetic.outputs.artifact-id }}
-        run: python3 -IB scripts/rehearse_release.py seal
-  summary:
-    permissions:
-      contents: read
-      actions: read
-    needs: stage
-    environment: rehearsal-reader
-    runs-on: ubuntu-24.04
-    outputs:
-      request: ${{ steps.review.outputs.request }}
-      attempt: ${{ steps.review.outputs.attempt }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: review
-        env:
-          BUILD: ${{ needs.stage.outputs.build }}
-          POLICY_TOKEN: ${{ secrets.REHEARSAL_READER }}
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -IB scripts/rehearse_release.py summary >> "$GITHUB_STEP_SUMMARY"
-  approve:
-    permissions:
-      contents: read
-      actions: read
-    needs: [stage, summary]
-    if: needs.summary.result == 'success' && needs.summary.outputs.attempt == github.run_attempt
-    environment: release-rehearsal
+  simulate:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - id: simulation
-        env:
-          BUILD: ${{ needs.stage.outputs.build }}
-          POLICY_TOKEN: ${{ secrets.REHEARSAL_READER }}
-          GH_TOKEN: ${{ github.token }}
-          REQUEST: ${{ needs.summary.outputs.request }}
-        run: python3 -IB scripts/rehearse_release.py approve >> "$GITHUB_STEP_SUMMARY"
-      - if: steps.simulation.outputs.checkpoint == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: checkpoint-${{ github.run_id }}-${{ github.run_attempt }}
-          archive: true
-          path: checkpoint.bin
-          if-no-files-found: error
+      - run: python3 -B -m unittest discover -s tests/installer -p '*_test.py'

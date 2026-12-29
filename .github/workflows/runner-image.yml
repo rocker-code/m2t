@@ -1,4 +1,4 @@
-# Lints and tests m2t; publishes the runner image to GHCR only on version-tag pushes, with read-only consumer proof before alias promotion.
+# Validate all contributions; serialize protected version pushes through public readback.
 name: runner-image
 
 on:
@@ -9,11 +9,16 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'm2t-release' || format('validation-{0}', github.ref) }}
-  cancel-in-progress: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
+  # Hold one release lock through public readback, retaining pending tags.
+  group: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'm2t-release' || format('validation-run-{0}', github.run_id) }}
+  queue: max
 
 jobs:
   test:
+    # Superseded validations can be cancelled independently of the release queue.
+    concurrency:
+      group: test-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -71,19 +76,19 @@ jobs:
     needs: [test]
     if: >-
       github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected &&
       startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
+      vars.M2T_RELEASE_MODE == 'tag-v1' &&
       needs.test.result == 'success'
-    environment: release-policy
     runs-on: ubuntu-24.04
     permissions:
-      actions: read
       contents: read
     outputs:
-      policy: ${{ steps.stage.outputs.policy }}
+      context: ${{ steps.stage.outputs.context }}
     env:
-      REQUESTER: ${{ github.triggering_actor }}
+      M2T_RELEASE_MODE: ${{ vars.M2T_RELEASE_MODE }}
+      M2T_RELEASE_TOOLS: ${{ vars.M2T_RELEASE_TOOLS }}
+      M2T_FIXTURE_DIGEST: ${{ vars.M2T_FIXTURE_DIGEST }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -91,7 +96,6 @@ jobs:
       - id: stage
         env:
           GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
         run: |
           python3 -IB scripts/release-images.py preflight >/dev/null 2>&1
 
@@ -99,9 +103,9 @@ jobs:
     needs: [preflight]
     if: >-
       github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected &&
       startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
+      vars.M2T_RELEASE_MODE == 'tag-v1' &&
       needs.preflight.result == 'success'
     environment: release-build
     runs-on: ubuntu-24.04
@@ -113,8 +117,10 @@ jobs:
       build: ${{ steps.stage.outputs.build }}
       digest: ${{ steps.stage.outputs.digest }}
     env:
-      REQUESTER: ${{ github.triggering_actor }}
-      EXPECTED_POLICY: ${{ needs.preflight.outputs.policy }}
+      M2T_RELEASE_MODE: ${{ vars.M2T_RELEASE_MODE }}
+      M2T_RELEASE_TOOLS: ${{ vars.M2T_RELEASE_TOOLS }}
+      M2T_FIXTURE_DIGEST: ${{ vars.M2T_FIXTURE_DIGEST }}
+      EXPECTED_CONTEXT: ${{ needs.preflight.outputs.context }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -131,7 +137,6 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1
       - env:
           GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
         run: |
           umask 077
           mkdir release-evidence
@@ -164,254 +169,20 @@ jobs:
       - id: stage
         env:
           GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
           PACKAGE_ID: ${{ steps.package.outputs.artifact-id }}
           IMAGES_ID: ${{ steps.images.outputs.artifact-id }}
         run: python3 -IB scripts/release-images.py seal-build
-      - id: failure
-        if: failure()
-        env:
-          PUBLIC_KEY: ${{ vars.M2T_DIAGNOSTICS_PUBLIC }}
-        run: |
-          bash scripts/release-evidence.sh seal diagnostics
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: failed_upload
-        if: failure() && steps.failure.outcome == 'success'
-        with:
-          name: build-failure-${{ github.run_id }}-${{ github.run_attempt }}
-          path: diagnostics.gpg
-          archive: true
-          compression-level: 0
-          if-no-files-found: error
       - if: always()
-        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence recipient release-fixture
+        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence release-fixture images.gpg package.gpg
 
-  prepare:
+  publish:
     needs: [build]
     if: >-
       github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected &&
       startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
+      vars.M2T_RELEASE_MODE == 'tag-v1' &&
       needs.build.result == 'success'
-    environment: release-qualify
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      manifest: ${{ steps.stage.outputs.manifest }}
-      digest: ${{ steps.stage.outputs.digest }}
-    env:
-      REQUESTER: ${{ github.triggering_actor }}
-      BUILD: ${{ needs.build.outputs.build }}
-      BUILD_DIGEST: ${{ needs.build.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Recover the original build before fresh qualification
-        env:
-          GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
-          PACKAGE_KEY: ${{ secrets.M2T_PACKAGE_KEY }}
-          IMAGES_KEY: ${{ secrets.M2T_IMAGES_KEY }}
-        run: |
-          umask 077
-          mkdir release-evidence
-          python3 -IB scripts/release-images.py restore-build
-      - run: |
-          set -euo pipefail
-          umask 077
-          exec 2>release-evidence/scan.log
-          scanner=docker.io/aquasec/trivy:0.70.0@sha256:85e87be1a96459c38a4eea47dc64eb2d342bb14cd4b4cef96adcf6ff03378b7c
-          mkdir "$RUNNER_TEMP/trivy"
-          for kind in runner search; do
-            docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" -v "$PWD/release-images/$kind:/layout:ro" "$scanner" \
-              image --input /layout --scanners vuln,license --list-all-pkgs --format json >"release-evidence/$kind-scan.json"
-            docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache/trivy:ro" "$scanner" version --format json >"release-evidence/$kind-db.json"
-          done
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
-          BASELINE_URL: ${{ secrets.M2T_BASELINE_URL }}
-          BASELINE_KEY: ${{ vars.M2T_BASELINE_KEY }}
-          BASELINE_SIGNATURE: ${{ vars.M2T_BASELINE_SIGNATURE }}
-        run: |
-          python3 -IB scripts/release-images.py qualify
-      - env:
-          PUBLIC_KEY: ${{ vars.M2T_SOURCES_PUBLIC }}
-        run: |
-          bash scripts/release-evidence.sh seal sources
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: sources
-        with:
-          name: sources-${{ github.run_id }}-${{ github.run_attempt }}
-          path: sources.gpg
-          archive: true
-          compression-level: 0
-          if-no-files-found: error
-      - env:
-          PUBLIC_KEY: ${{ vars.M2T_DIAGNOSTICS_PUBLIC }}
-        run: |
-          bash scripts/release-evidence.sh seal diagnostics
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: diagnostics
-        with:
-          name: diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: diagnostics.gpg
-          archive: true
-          compression-level: 0
-          if-no-files-found: error
-      - id: stage
-        env:
-          GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
-          SOURCES_ID: ${{ steps.sources.outputs.artifact-id }}
-          DIAGNOSTICS_ID: ${{ steps.diagnostics.outputs.artifact-id }}
-        run: |
-          python3 -IB scripts/release-images.py freeze
-      - id: failure
-        if: failure()
-        env:
-          PUBLIC_KEY: ${{ vars.M2T_DIAGNOSTICS_PUBLIC }}
-        run: |
-          bash scripts/release-evidence.sh seal diagnostics
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: failed_upload
-        if: failure() && steps.failure.outcome == 'success'
-        with:
-          name: failure-${{ github.run_id }}-${{ github.run_attempt }}
-          path: diagnostics.gpg
-          archive: true
-          compression-level: 0
-          if-no-files-found: error
-      - if: always()
-        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence recipient release-fixture
-
-  summary:
-    needs: [prepare]
-    if: >-
-      github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
-      startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
-      needs.prepare.result == 'success'
-    environment: release-policy
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      request: ${{ steps.stage.outputs.request }}
-      attempt: ${{ steps.stage.outputs.attempt }}
-    env:
-      REQUESTER: ${{ github.triggering_actor }}
-      MANIFEST: ${{ needs.prepare.outputs.manifest }}
-      DIGEST: ${{ needs.prepare.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: stage
-        env:
-          GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
-        run: |
-          python3 -IB scripts/release-images.py summary >/dev/null 2>&1
-
-  approve:
-    needs: [prepare, summary]
-    if: >-
-      github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
-      startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
-      needs.prepare.result == 'success' &&
-      needs.summary.result == 'success' &&
-      needs.summary.outputs.attempt == github.run_attempt
-    environment: release
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      decision: ${{ steps.stage.outputs.decision }}
-      digest: ${{ steps.stage.outputs.digest }}
-      attempt: ${{ steps.stage.outputs.attempt }}
-    env:
-      REQUESTER: ${{ github.triggering_actor }}
-      MANIFEST: ${{ needs.prepare.outputs.manifest }}
-      DIGEST: ${{ needs.prepare.outputs.digest }}
-      REQUEST: ${{ needs.summary.outputs.request }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: stage
-        env:
-          GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
-        run: |
-          python3 -IB scripts/release-images.py approve >/dev/null 2>&1
-
-  source:
-    needs: [prepare, summary, approve]
-    if: >-
-      github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
-      startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
-      needs.prepare.result == 'success' &&
-      needs.summary.result == 'success' &&
-      needs.approve.result == 'success' &&
-      needs.summary.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.digest == needs.prepare.outputs.digest &&
-      needs.approve.outputs.decision != ''
-    environment: release-source
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: write
-    outputs:
-      commit: ${{ steps.stage.outputs.commit }}
-    env:
-      REQUESTER: ${{ github.triggering_actor }}
-      MANIFEST: ${{ needs.prepare.outputs.manifest }}
-      DIGEST: ${{ needs.prepare.outputs.digest }}
-      REQUEST: ${{ needs.summary.outputs.request }}
-      DECISION: ${{ needs.approve.outputs.decision }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: stage
-        env:
-          GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
-          SOURCES_KEY: ${{ secrets.M2T_SOURCES_KEY }}
-        run: |
-          python3 -IB scripts/release-images.py source >/dev/null 2>&1
-      - if: always()
-        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence recipient release-fixture
-
-  publish:
-    needs: [prepare, summary, approve, source]
-    if: >-
-      github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
-      startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
-      needs.prepare.result == 'success' &&
-      needs.summary.result == 'success' &&
-      needs.approve.result == 'success' &&
-      needs.source.result == 'success' &&
-      needs.summary.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.digest == needs.prepare.outputs.digest &&
-      needs.approve.outputs.decision != ''
     environment: release-images
     runs-on: ubuntu-24.04
     permissions:
@@ -419,12 +190,11 @@ jobs:
       contents: read
       packages: write
     env:
-      REQUESTER: ${{ github.triggering_actor }}
-      MANIFEST: ${{ needs.prepare.outputs.manifest }}
-      DIGEST: ${{ needs.prepare.outputs.digest }}
-      REQUEST: ${{ needs.summary.outputs.request }}
-      DECISION: ${{ needs.approve.outputs.decision }}
-      SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+      M2T_RELEASE_MODE: ${{ vars.M2T_RELEASE_MODE }}
+      M2T_RELEASE_TOOLS: ${{ vars.M2T_RELEASE_TOOLS }}
+      M2T_FIXTURE_DIGEST: ${{ vars.M2T_FIXTURE_DIGEST }}
+      BUILD: ${{ needs.build.outputs.build }}
+      BUILD_DIGEST: ${{ needs.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -438,34 +208,27 @@ jobs:
           mkdir "$DOCKER_CONFIG"
           echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1
+      - run: |
+          command -v skopeo >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y skopeo)
       - id: stage
         env:
           GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
           PACKAGE_KEY: ${{ secrets.M2T_PACKAGE_KEY }}
           IMAGES_KEY: ${{ secrets.M2T_IMAGES_KEY }}
         run: |
-          command -v skopeo >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y skopeo)
           python3 -IB scripts/release-images.py publish >/dev/null 2>&1
       - if: always()
-        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence recipient release-fixture
+        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence release-fixture images.gpg package.gpg
 
   prove-consumer:
-    needs: [prepare, summary, approve, source, publish]
+    needs: [build, publish]
     if: >-
       github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected &&
       startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
-      needs.prepare.result == 'success' &&
-      needs.summary.result == 'success' &&
-      needs.approve.result == 'success' &&
-      needs.source.result == 'success' &&
-      needs.publish.result == 'success' &&
-      needs.summary.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.digest == needs.prepare.outputs.digest &&
-      needs.approve.outputs.decision != ''
+      vars.M2T_RELEASE_MODE == 'tag-v1' &&
+      needs.build.result == 'success' &&
+      needs.publish.result == 'success'
     environment: release-consumer
     runs-on: ubuntu-24.04
     permissions:
@@ -474,15 +237,14 @@ jobs:
       packages: read
     outputs:
       receipt: ${{ steps.stage.outputs.receipt }}
-      proof: ${{ steps.stage.outputs.proof }}
+      observations: ${{ steps.stage.outputs.observations }}
       attempt: ${{ steps.stage.outputs.attempt }}
     env:
-      REQUESTER: ${{ github.triggering_actor }}
-      MANIFEST: ${{ needs.prepare.outputs.manifest }}
-      DIGEST: ${{ needs.prepare.outputs.digest }}
-      REQUEST: ${{ needs.summary.outputs.request }}
-      DECISION: ${{ needs.approve.outputs.decision }}
-      SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
+      M2T_RELEASE_MODE: ${{ vars.M2T_RELEASE_MODE }}
+      M2T_RELEASE_TOOLS: ${{ vars.M2T_RELEASE_TOOLS }}
+      M2T_FIXTURE_DIGEST: ${{ vars.M2T_FIXTURE_DIGEST }}
+      BUILD: ${{ needs.build.outputs.build }}
+      BUILD_DIGEST: ${{ needs.build.outputs.digest }}
       M2T_FIXTURE_REVISION: ${{ secrets.M2T_FIXTURE_REVISION }}
     steps:
       - name: Mask pinned fixture before checkout
@@ -504,61 +266,45 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1
       - env:
           GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
           PACKAGE_KEY: ${{ secrets.M2T_PACKAGE_KEY }}
         run: |
           python3 -IB scripts/release-images.py consumer
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: rocker-code/m2t-magento-fixture
-          ref: ${{ env.M2T_FIXTURE_REVISION }}
-          path: release-fixture
-          token: ${{ secrets.M2T_BENCHMARK_TOKEN }}
-          persist-credentials: false
+      - name: Fetch the pinned fixture privately
+        env:
+          FIXTURE_TOKEN: ${{ secrets.M2T_BENCHMARK_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          exec >/dev/null 2>&1
+          git init release-fixture
+          auth=$(printf 'x-access-token:%s' "${FIXTURE_TOKEN:?}" | base64 -w0)
+          unset FIXTURE_TOKEN
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="Authorization: Basic $auth" \
+            git -C release-fixture fetch --no-tags --depth=1 https://github.com/rocker-code/m2t-magento-fixture.git "$M2T_FIXTURE_REVISION"
+          git -C release-fixture checkout --detach FETCH_HEAD
       - env:
           GH_TOKEN: ${{ github.token }}
           COMPOSER_AUTH: ${{ secrets.COMPOSER_AUTH }}
         run: |
           scripts/smoke-released-search.sh release-fixture >/dev/null 2>&1
-      - env:
-          PUBLIC_KEY: ${{ vars.M2T_DIAGNOSTICS_PUBLIC }}
-        run: |
-          bash scripts/release-evidence.sh seal proof
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: proof
-        with:
-          name: proof-${{ github.run_id }}-${{ github.run_attempt }}
-          path: proof.gpg
-          archive: true
-          compression-level: 0
-          if-no-files-found: error
       - id: stage
         env:
           GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
-          PROOF_ID: ${{ steps.proof.outputs.artifact-id }}
         run: |
           python3 -IB scripts/release-images.py receipt
       - if: always()
-        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence recipient release-fixture
+        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence release-fixture images.gpg package.gpg
 
   complete:
-    needs: [prepare, summary, approve, source, publish, prove-consumer]
+    needs: [build, prove-consumer]
     if: >-
       github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected &&
       startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
-      needs.prepare.result == 'success' &&
-      needs.summary.result == 'success' &&
-      needs.approve.result == 'success' &&
-      needs.source.result == 'success' &&
-      needs.publish.result == 'success' &&
+      vars.M2T_RELEASE_MODE == 'tag-v1' &&
+      needs.build.result == 'success' &&
       needs.prove-consumer.result == 'success' &&
-      needs.summary.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.digest == needs.prepare.outputs.digest &&
-      needs.approve.outputs.decision != '' &&
       needs.prove-consumer.outputs.attempt == github.run_attempt &&
       needs.prove-consumer.outputs.receipt != ''
     environment: release-complete
@@ -570,13 +316,12 @@ jobs:
     outputs:
       number: ${{ steps.stage.outputs.number }}
     env:
-      REQUESTER: ${{ github.triggering_actor }}
-      MANIFEST: ${{ needs.prepare.outputs.manifest }}
-      DIGEST: ${{ needs.prepare.outputs.digest }}
-      REQUEST: ${{ needs.summary.outputs.request }}
-      DECISION: ${{ needs.approve.outputs.decision }}
-      SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
-      PROOF: ${{ needs.prove-consumer.outputs.proof }}
+      M2T_RELEASE_MODE: ${{ vars.M2T_RELEASE_MODE }}
+      M2T_RELEASE_TOOLS: ${{ vars.M2T_RELEASE_TOOLS }}
+      M2T_FIXTURE_DIGEST: ${{ vars.M2T_FIXTURE_DIGEST }}
+      BUILD: ${{ needs.build.outputs.build }}
+      BUILD_DIGEST: ${{ needs.build.outputs.digest }}
+      OBSERVATIONS: ${{ needs.prove-consumer.outputs.observations }}
       RECEIPT: ${{ needs.prove-consumer.outputs.receipt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -594,31 +339,22 @@ jobs:
       - id: stage
         env:
           GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
           PACKAGE_KEY: ${{ secrets.M2T_PACKAGE_KEY }}
         run: |
           python3 -IB scripts/release-images.py complete >/dev/null 2>&1
       - if: always()
-        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence recipient release-fixture
+        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence release-fixture images.gpg package.gpg
 
   promote:
-    needs: [prepare, summary, approve, source, publish, prove-consumer, complete]
+    needs: [build, prove-consumer, complete]
     if: >-
       github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
-      github.event.created && !github.event.deleted && github.ref_protected &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected &&
       startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
-      vars.M2T_RELEASE_MODE == 'combined-v1' &&
-      needs.prepare.result == 'success' &&
-      needs.summary.result == 'success' &&
-      needs.approve.result == 'success' &&
-      needs.source.result == 'success' &&
-      needs.publish.result == 'success' &&
+      vars.M2T_RELEASE_MODE == 'tag-v1' &&
+      needs.build.result == 'success' &&
       needs.prove-consumer.result == 'success' &&
       needs.complete.result == 'success' &&
-      needs.summary.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.attempt == github.run_attempt &&
-      needs.approve.outputs.digest == needs.prepare.outputs.digest &&
-      needs.approve.outputs.decision != '' &&
       needs.prove-consumer.outputs.attempt == github.run_attempt &&
       needs.prove-consumer.outputs.receipt != ''
     environment: release-aliases
@@ -628,13 +364,12 @@ jobs:
       contents: read
       packages: write
     env:
-      REQUESTER: ${{ github.triggering_actor }}
-      MANIFEST: ${{ needs.prepare.outputs.manifest }}
-      DIGEST: ${{ needs.prepare.outputs.digest }}
-      REQUEST: ${{ needs.summary.outputs.request }}
-      DECISION: ${{ needs.approve.outputs.decision }}
-      SOURCE_COMMIT: ${{ needs.source.outputs.commit }}
-      PROOF: ${{ needs.prove-consumer.outputs.proof }}
+      M2T_RELEASE_MODE: ${{ vars.M2T_RELEASE_MODE }}
+      M2T_RELEASE_TOOLS: ${{ vars.M2T_RELEASE_TOOLS }}
+      M2T_FIXTURE_DIGEST: ${{ vars.M2T_FIXTURE_DIGEST }}
+      BUILD: ${{ needs.build.outputs.build }}
+      BUILD_DIGEST: ${{ needs.build.outputs.digest }}
+      OBSERVATIONS: ${{ needs.prove-consumer.outputs.observations }}
       RECEIPT: ${{ needs.prove-consumer.outputs.receipt }}
       RELEASE_ID: ${{ needs.complete.outputs.number }}
     steps:
@@ -653,8 +388,37 @@ jobs:
       - id: stage
         env:
           GH_TOKEN: ${{ github.token }}
-          POLICY_TOKEN: ${{ secrets.M2T_POLICY_READER }}
         run: |
           python3 -IB scripts/release-images.py promote >/dev/null 2>&1
       - if: always()
-        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence recipient release-fixture
+        run: rm -rf -- "$RUNNER_TEMP/private-docker" release-evidence release-images consumer-evidence release-fixture images.gpg package.gpg
+
+  public:
+    needs: [build, promote]
+    if: >-
+      github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
+      github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected &&
+      startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
+      vars.M2T_RELEASE_MODE == 'tag-v1' &&
+      needs.build.result == 'success' &&
+      needs.promote.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      BUILD: ${{ needs.build.outputs.build }}
+      BUILD_DIGEST: ${{ needs.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify both downloads and pulls without credentials
+        run: |
+          set -euo pipefail
+          home=$(mktemp -d)
+          trap 'rm -rf -- "$home"' EXIT
+          mkdir "$home/.docker"
+          echo '{"auths":{}}' > "$home/.docker/config.json"
+          env -i HOME="$home" PATH=/usr/bin:/bin DOCKER_CONFIG="$home/.docker" \
+            BUILD="$BUILD" BUILD_DIGEST="$BUILD_DIGEST" python3 -IB scripts/release-images.py public
+          echo 'Downloads e pulls anônimos verificados.' >> "$GITHUB_STEP_SUMMARY"

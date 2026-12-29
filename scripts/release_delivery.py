@@ -1,21 +1,10 @@
-"""Append-only source publication and recoverable GitHub Release completion."""
-import base64
-from pathlib import Path
+"""Recoverable GitHub Release completion and stable channel promotion."""
 import re
-import subprocess
-import tempfile
-from typing import NamedTuple
 import urllib.error
 import urllib.request
 
-from distribution import parse, require, sha256, valid_version
-from release_artifacts import REPO, HEX, read
-from release_qualification import CHUNK, LIMIT, canonical, download
-
-BRANCH = 'release-sources'
-SOURCE_REF = f'git/ref/heads/{BRANCH}'
-SOURCE_REMOTE = f'https://github.com/{REPO}.git'
-SOURCE_PROTOCOL = 'https'
+from distribution import parse, require, sha256
+from release_artifacts import REPO, canonical, read
 
 
 def write(path, method, data, token):
@@ -28,147 +17,6 @@ def write(path, method, data, token):
     with urllib.request.urlopen(request, timeout=120) as response:
         require(response.url == url)
         return parse(response.read())
-
-
-def verify_sources(root, fetch):
-    listing = fetch('index.json')
-    require(len(listing) <= CHUNK and sha256(listing) == root)
-    index = parse(listing)
-    require(index)
-    total = len(listing)
-    keys = {'index.json'}
-    for name, item in index.items():
-        require(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}', name))
-        total += item['size']
-        require(0 < item['size'] and total <= LIMIT)
-        content = bytearray()
-        for key in item['chunks']:
-            require(re.fullmatch(HEX, key))
-            block = fetch(key)
-            require(0 < len(block) <= CHUNK and sha256(block) == key)
-            content.extend(block)
-            keys.add(key)
-            require(len(keys) <= 501)  # 500 distinct chunks plus the index.
-        require(len(content) == item['size'] and sha256(content) == item['sha256'])
-    return keys
-
-
-def anonymous(root, commit):
-    require(re.fullmatch('[0-9a-f]{40}', commit) and re.fullmatch(HEX, root))
-    url = f'https://raw.githubusercontent.com/{REPO}/{commit}/{root}/'
-    verify_sources(root, lambda name: download(url + name, CHUNK))
-
-
-def append_sources(parent, tree, pointer, record, root, files, directory, guard, token):
-    """Build one direct child without a checkout, filters, or repository hooks."""
-    with tempfile.TemporaryDirectory() as home:
-        repo = Path(home, 'objects.git')
-        env = dict(PATH='/usr/bin:/bin', HOME=home, GIT_CONFIG_NOSYSTEM='1',
-                   GIT_TERMINAL_PROMPT='0', GIT_ALLOW_PROTOCOL=SOURCE_PROTOCOL,
-                   GIT_AUTHOR_NAME='github-actions[bot]', GIT_COMMITTER_NAME='github-actions[bot]',
-                   GIT_AUTHOR_EMAIL='41898282+github-actions[bot]@users.noreply.github.com',
-                   GIT_COMMITTER_EMAIL='41898282+github-actions[bot]@users.noreply.github.com')
-
-        def git(*args, data=b'', extra=None):
-            result = subprocess.run(['git', *args], cwd=repo, input=data, capture_output=True,
-                                    env={**env, **(extra or {})}, check=True)
-            return result.stdout.rstrip(b'\n')
-
-        repo.mkdir()
-        git('clone', '--bare', '--template=', '--no-local', '--no-tags', '--single-branch',
-            '--branch', BRANCH, '--depth=1', '--filter=blob:none', SOURCE_REMOTE, '.')
-        require(git('rev-parse', 'refs/heads/' + BRANCH).decode() == parent
-                and git('rev-parse', 'HEAD^{tree}').decode() == tree)
-        entries = git('ls-tree', '-z', 'HEAD')
-
-        def blob(name, content):
-            oid = git('hash-object', '-w', '--stdin', data=content)
-            return b'100644 blob ' + oid + b'\t' + name.encode() + b'\0'
-
-        entries += blob(pointer, record)
-        if files:
-            children = bytearray()
-            for name in sorted(files):
-                content = (directory / name).read_bytes()
-                require(sha256(content) == (root if name == 'index.json' else name))
-                children.extend(blob(name, content))
-            subtree = git('mktree', '-z', data=children)
-            entries += b'040000 tree ' + subtree + b'\t' + root.encode() + b'\0'
-        new = git('mktree', '-z', '--missing', data=entries).decode()
-        commit = git('commit-tree', new, '-p', parent, '-m', 'Corresponding sources ' + root).decode()
-
-        # Reject even branch deletion or rewind between clone and advertisement.
-        # Git's ordinary (non-force) push checks the advertised old OID again
-        # under the remote ref lock. No credential is put in argv or on disk.
-        hooks = repo / 'hooks'
-        hooks.mkdir(exist_ok=True)
-        hook = hooks / 'pre-push'
-        hook.write_text("""#!/bin/sh
-read -r local_ref new remote_ref old || exit 1
-test "$remote_ref" = "$EXPECTED_REF" && test "$old" = "$EXPECTED_PARENT" &&
-    test "$new" = "$EXPECTED_COMMIT" && ! read -r extra
-""")
-        hook.chmod(0o700)
-        require(token)
-        basic = base64.b64encode(('x-access-token:' + token).encode()).decode()
-        ref = 'refs/heads/' + BRANCH
-        guard()
-        git('push', 'origin', f'{commit}:{ref}', extra=dict(
-            EXPECTED_REF=ref, EXPECTED_PARENT=parent, EXPECTED_COMMIT=commit,
-            GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='http.https://github.com/.extraHeader',
-            GIT_CONFIG_VALUE_0='Authorization: Basic ' + basic,
-            GIT_CONFIG_KEY_1='http.followRedirects', GIT_CONFIG_VALUE_1='false'))
-        return commit
-
-
-class SourcePlan(NamedTuple):
-    parent: str
-    tree: str
-    pointer: str
-    record: bytes
-    files: set
-    additional: int
-
-
-def source_preflight(pair):
-    """Read-only; repeat under the publication lock instead of trusting an old plan."""
-    root = pair['sources']
-    directory = Path('recipient')
-    files = verify_sources(root, lambda name: (directory / name).read_bytes())
-    parent = read(SOURCE_REF)['object']['sha']
-    require(re.fullmatch('[0-9a-f]{40}', parent) and valid_version(pair['version']))
-    tree = read('git/commits/' + parent)['tree']['sha']
-    current = read('git/trees/' + tree)
-    require(current['truncated'] is False)
-    inventory = {node['path'] for node in current['tree']}
-    pointer = f"v{pair['version']}.json"
-    record = canonical({k: pair[k] for k in ('version', 'revision', 'sources')})
-    limit = pair['repository_limit']
-    require(type(limit) is int and limit > 0)
-    if pointer in inventory:
-        require(root in inventory)
-        require(download(f'https://raw.githubusercontent.com/{REPO}/{parent}/{pointer}', CHUNK) == record)
-        anonymous(root, parent)
-        return SourcePlan(parent, tree, pointer, record, set(), 0)
-    if root in inventory:
-        anonymous(root, parent)
-        files = set()
-    additional = len(record) + sum((directory / k).stat().st_size for k in files)
-    used_kib = read('')['size']
-    require(type(used_kib) is int and used_kib >= 0 and used_kib * 1024 + additional <= limit)
-    return SourcePlan(parent, tree, pointer, record, files, additional)
-
-
-def sources(pair, guard, token):
-    plan = source_preflight(pair)
-    if not plan.additional:
-        return plan.parent
-    commit = append_sources(plan.parent, plan.tree, plan.pointer, plan.record, pair['sources'],
-                            plan.files, Path('recipient'), guard, token)
-    require(read(SOURCE_REF)['object']['sha'] == commit)
-    require(download(f'https://raw.githubusercontent.com/{REPO}/{commit}/{plan.pointer}', CHUNK) == plan.record)
-    anonymous(pair['sources'], commit)
-    return commit
 
 
 def latest():
@@ -264,7 +112,9 @@ def complete(images, version, revision, runner, expected, put):
         require(not missing and record['prerelease'] is prerelease)
     for name in sorted(missing):
         unchanged()
+        require(assets(number, expected) == missing)
         put(f'releases/{number}/assets?name={name}', 'POST', expected[name])
+        missing.remove(name)
     require(not assets(number, expected))
     unchanged()
     require(channels(images, version, runner) == (aliases, current, eligible))
