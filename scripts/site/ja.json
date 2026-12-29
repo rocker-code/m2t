@@ -81,7 +81,7 @@
   "phpunit": "標準の PHPUnit",
   "phpunit_text": "既存のスイートを実行し、PHPUnit 本来の結果を取得します。",
   "structured": "構造化出力",
-  "structured_text": "エージェントは実行の詳細や環境の状態を JSON で読み取れます。",
+  "structured_text": "エージェントは実行の詳細や E2E 環境の状態を JSON で読み取れます。",
   "diagnostics": "非公開の診断情報",
   "diagnostics_text": "まず短い概要を受け取り、テスト失敗時には詳細ログを開けます。",
   "concurrency": "並行実行",

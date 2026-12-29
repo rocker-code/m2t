@@ -5,12 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       fixture_ref:
-        description: 'Fixture do guard versionado; outro SHA falha por configuração incompatível'
+        description: 'Fixture for the versioned guard; another SHA fails configuration validation'
         required: true
         default: ef8cdede65028640094c534202baf8d237681074
         type: string
       opcache_cli:
-        description: 'OPcache CLI: guard atual exige 1; 0 requer política versionada compatível'
+        description: 'OPcache CLI: current guard requires 1; 0 requires a compatible versioned policy'
         required: true
         default: '1'
         type: choice

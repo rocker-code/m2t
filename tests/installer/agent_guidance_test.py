@@ -14,9 +14,9 @@ class AgentGuidanceTest(unittest.TestCase):
         cls.e2e = cls.skill.split('## E2E Magento API')[1].split('## Running tests')[0]
         cls.guide = (ROOT / 'docs/wiki/E2E.md').read_text()
         cls.readme = (ROOT / 'README.md').read_text()
-        cls.daily_use = (ROOT / 'docs/wiki/Uso-diario.md').read_text()
-        cls.unit_sigkill = cls.daily_use.split('Na saída normal ou Ctrl-C', 1)[1].split(
-            'Cache compartilhado de vendor', 1)[0]
+        cls.daily_use = (ROOT / 'docs/wiki/Daily-use.md').read_text()
+        cls.unit_sigkill = cls.daily_use.split('Normal exit or Ctrl-C', 1)[1].split(
+            'Shared vendor cache', 1)[0]
 
     def test_public_entry_and_selectors(self):
         self.assertIn('Start with `m2t exec -- php -v`', self.skill)
@@ -112,7 +112,7 @@ class AgentGuidanceTest(unittest.TestCase):
                 self.assertIn(phrase, text)
         self.assertIn('top-level', self.e2e)
         self.assertIn('takes precedence over `src/`', self.e2e)
-        self.assertIn('tem precedência sobre `src/`', self.guide)
+        self.assertIn('takes precedence over `src/`', self.guide)
 
     def test_e2e_adapter_paths(self):
         modes = set()
@@ -143,8 +143,8 @@ class AgentGuidanceTest(unittest.TestCase):
                        'Never use `reset` to switch applications', 'explicit authorization',
                        '`preview` can accompany an input error'):
             self.assertIn(phrase, self.e2e)
-        for phrase in ('retenha as duas URLs', 'propriedade incerta', 'autorização explícita',
-                       'Nunca use `reset` para mudar de aplicação', '`preview` pode acompanhar um erro'):
+        for phrase in ('withhold both URLs', 'preserve busy or ambiguous targets', 'explicit authorization',
+                       'Never use `reset` to switch applications', '`preview` can accompany an input error'):
             self.assertIn(phrase, self.guide)
 
     def test_prerequisites_and_access(self):
@@ -165,9 +165,9 @@ class AgentGuidanceTest(unittest.TestCase):
                               'docker volume prune'):
                 self.assertNotIn(forbidden, text)
             self.assertIn('m2t doctor', text)
-            self.assertIn('human/operator' if text == self.skill else 'operador humano', text)
+            self.assertIn('human/operator', text)
         self.assertIn('`/src`', self.daily_use)
-        self.assertIn('https://github.com/rocker-code/m2t/wiki/Uso-diario', self.readme)
+        self.assertIn('https://github.com/rocker-code/m2t/wiki/Daily-use', self.readme)
         self.assertIn('state discard is authorized', self.skill)
 
     def test_bounded_results_and_public_diagnosis(self):
@@ -189,33 +189,33 @@ class AgentGuidanceTest(unittest.TestCase):
                        'repeated reads', 'polling loops', 'streaming subprocesses',
                        'only for a concrete diagnostic need', 'Protect unredacted output'):
             self.assertIn(phrase, skill)
-        for name in ('Comandos.md', 'Agentes.md'):
+        for name in ('Commands.md', 'Agents.md'):
             guide = ' '.join((ROOT / 'docs/wiki' / name).read_text().split())
-            for phrase in ('primeiro o resumo', 'pedido explícito do usuário para o agente',
-                           'leituras repetidas', 'polling', 'subprocessos de streaming',
-                           'Diagnóstico pelo agente após falha', 'Operador em outro terminal',
-                           'necessidade concreta de diagnóstico', 'completos após sucesso'):
+            for phrase in ('summaries first', 'user explicitly asks you to follow',
+                           'repeated reads', 'polling', 'streaming subprocesses',
+                           'Agent after failure', 'Operator in another terminal',
+                           'concrete diagnostic need', 'complete successful logs'):
                 self.assertIn(phrase, guide)
             for text in (guide, skill):
                 for example in ('`tail -f`', 'm2t logs -f', 'm2t logs <id> --tail 30'):
                     self.assertIn(example, text)
 
     def test_waiting_diagnosis_and_terminal_verification(self):
-        agents = (ROOT / 'docs/wiki/Agentes.md').read_text()
-        history = (ROOT / 'docs/wiki/Historico-de-execucoes.md').read_text()
+        agents = (ROOT / 'docs/wiki/Agents.md').read_text()
+        history = (ROOT / 'docs/wiki/Run-history.md').read_text()
         for text, heading, next_heading, phrases in (
             (self.skill, '## Wait for a known execution', '## Initialize a test project',
              ('next expected event', 'native completion notification', 'resume the same wait',
               'one supported bounded wait', 'leave the result unresolved', 'sleep loops',
               'point-in-time check', 'original exit code', 'm2t runs verify <id>',
               'receipts, not `m2t.run` records')),
-            (agents, '## Espera e retomada de uma execução', '## Encerramento assíncrono',
-             ('próximo evento esperado', 'mesma espera com o mesmo ID', 'uma única espera limitada',
-              'ciclos de `sleep`', 'consulta pontual pelo mesmo ID', 'código de saída original',
-              'integridade aplicável')),
-            (history, 'Para [aguardar uma execução conhecida]', '```sh',
-             ('Diagnóstico pontual', 'm2t runs show <id> --json', 'Verificação terminal',
-              'mesmo ID', 'm2t runs verify <id>', 'recibo privado correspondente')),
+            (agents, '## Wait for a known execution', '## Asynchronous delivery cleanup',
+             ('next expected event', 'same wait for the same ID', 'one supported bounded wait',
+              'sleep loops', 'point-in-time check for the same ID', 'original exit code',
+              'applicable evidence integrity')),
+            (history, 'To [wait for a known execution]', '```sh',
+             ('Point-in-time diagnosis', 'm2t runs show <id> --json', 'Terminal verification',
+              'same ID', 'm2t runs verify <id>', 'matching private receipt')),
         ):
             passage = ' '.join(text.split(heading, 1)[1].split(next_heading, 1)[0].split())
             for phrase in phrases:
@@ -226,10 +226,10 @@ class AgentGuidanceTest(unittest.TestCase):
         self.assertNotIn('m2t runs show', cold_start)
 
     def test_batch_history_is_distinct_from_standalone_run_evidence(self):
-        history = (ROOT / 'docs/wiki/Historico-de-execucoes.md').read_text()
+        history = (ROOT / 'docs/wiki/Run-history.md').read_text()
         for text, run_heading, batch_heading in (
             (self.skill, '**Standalone integration or GraphQL', '**Integration batch'),
-            (history, '**Integração individual ou GraphQL', '**Lote de integração'),
+            (history, '**Standalone integration or GraphQL', '**Integration batch'),
         ):
             with self.subTest(section=batch_heading):
                 run = text.split(run_heading, 1)[1].split('\n- ', 1)[0]

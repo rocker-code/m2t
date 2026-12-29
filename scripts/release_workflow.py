@@ -110,7 +110,7 @@ def run(images, action):
         recover(manifest, 'images')
         images.publish(pair, guard)
         images.immutable(pair)
-        report(f"v{version} · pacote `{pair['package_sha256']}` · runner `{pair['runner']}` · Minimum `{pair['search']}` verificados.")
+        report(f"v{version} · package `{pair['package_sha256']}` · runner `{pair['runner']}` · Minimum `{pair['search']}` verified.")
         return
     if action == 'consumer':
         images.immutable(pair)
@@ -127,9 +127,9 @@ def run(images, action):
         recover(manifest, 'package')
         number = delivery.complete(images, version, revision, pair['runner'], images.assets(pair), put)
         images.output('number', number)
-        report(f'Release {number} e dois assets verificados.')
+        report(f'Release {number} and two assets verified.')
     elif action == 'promote':
         delivery.promote(images, version, pair['runner'], int(env['RELEASE_ID']), guard)
-        report('Política de canais verificada.')
+        report('Channel policy verified.')
     else:
         raise ValueError('unknown stage')

@@ -1,0 +1,6 @@
+# Requirements
+
+* Linux with Docker Engine Linux amd64, daemon access (`docker version` must show client and server), Compose v2 (`docker compose version`), Bash, Git, Python 3, curl, `flock` and coreutils. No host PHP or Composer. See [E2E](https://github.com/rocker-code/m2t/wiki/E2E) for additional local engine, tool and networking requirements.
+* Public installer: HTTPS access to m2t.run, GitHub release assets and GHCR. Public package downloads require no GitHub account. [Check availability](https://github.com/rocker-code/m2t/wiki/Installation) before choosing a channel.
+* Vendor-dependent suite commands: readable JSON object in `$HOME/.composer/auth.json` even for cache hits. Configure authorized Magento repository access separately. Never put credentials in the project. Review [Git mounts](https://github.com/rocker-code/m2t/blob/main/docs/git/README.md) separately.
+* For `unit`, `test` or `graphql`, select an initialized project, Magento `composer.json` and `composer.lock` and actual suite files. Check [configuration](https://github.com/rocker-code/m2t/wiki/Configuration) for nonstandard layouts and missing inputs. Use trusted projects with synthetic fixtures. Snapshot exclusions for runtime files, generated data, vendor and Git metadata cannot protect arbitrary secrets in source.

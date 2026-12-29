@@ -81,7 +81,7 @@
   "phpunit": "原生 PHPUnit",
   "phpunit_text": "智能体运行你现有的测试套件，获取原生 PHPUnit 结果。",
   "structured": "结构化输出",
-  "structured_text": "智能体可以读取 JSON 格式的运行详情和环境状态。",
+  "structured_text": "智能体可以读取 JSON 格式的运行详情和 E2E 环境状态。",
   "diagnostics": "私密诊断",
   "diagnostics_text": "智能体先收到简短摘要，测试失败时可打开详细日志。",
   "concurrency": "并行执行",

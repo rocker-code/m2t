@@ -86,10 +86,10 @@ Each integration sandbox has its own database and generated files. M2T can reuse
 
 | Task | What M2T provides |
 | --- | --- |
-| Run Magento tests | Existing PHPUnit suites for [unit and integration](https://github.com/rocker-code/m2t/wiki/Uso-diario) and [GraphQL](../../../../docs/wiki/GraphQL.md) |
+| Run Magento tests | Existing PHPUnit suites for [unit and integration](https://github.com/rocker-code/m2t/wiki/Daily-use) and [GraphQL](../../../../docs/wiki/GraphQL.md) |
 | Test an external client | A local [E2E backend](https://github.com/rocker-code/m2t/wiki/E2E) with a verified API endpoint |
-| Check PHP and Composer | [Containerized tools and hooks](../../../../docs/wiki/Ferramentas-PHP-e-hooks.md), including `m2t exec -- php -v` |
-| Investigate failures | Private logs, JSON status, [run history](../../../../docs/wiki/Historico-de-execucoes.md) and [sandbox SQL](../../../../docs/wiki/SQL-no-sandbox.md) |
+| Check PHP and Composer | [Containerized tools and hooks](../../../../docs/wiki/PHP-tools-and-hooks.md), including `m2t exec -- php -v` |
+| Investigate failures | Private logs, JSON status, [run history](../../../../docs/wiki/Run-history.md) and [sandbox SQL](../../../../docs/wiki/SQL-in-the-sandbox.md) |
 | Review changes | [Git commands](../../../../docs/git/README.md) in the selected worktree, with project hooks |
 
 By default, `m2t exec` works on a disposable copy. `--write` lets a tool edit your checkout. `--git` grants access to Git metadata. Use both together only when the tool needs to change Git state.
@@ -118,7 +118,7 @@ Open your Magento worktree in OpenCode or Codex. You can give your agent this pr
 
 You'll need Linux amd64, access to Docker Engine with Compose v2, Bash, Python 3, Git, curl, `flock` and coreutils. [Check all requirements](../../../../docs/installation-global.md).
 
-> **Public installer pending validation.** Anonymous installation and update have yet to be verified. If the download fails, stop and check the [recovery guide](../../../../docs/installation-global.md#falhas-migração-e-recuperação).
+> **Public installer pending validation.** Anonymous installation and update have yet to be verified. If the download fails, stop and check the [recovery guide](../../../../docs/installation-global.md#failures-migration-and-recovery).
 
 **Install**
 
@@ -186,7 +186,7 @@ For example, if Magento lives in `backend/magento`, this minimal configuration u
 
 For `ambiguous_magento_root`, confirm the intended application before selecting it with `--magento-root`. On first setup, `--unit-config`, `--integration-config` and `--graphql-config` select reviewed XML files relative to their suites under `dev/tests`.
 
-Check `error_code`, `guidance`, `created` and `preserved` before retrying. GraphQL needs a compatible synthetic dump and the reviewed template with its fixed test key. A missing dump leaves unit and integration tests available. [Configuration guide](../../../../docs/wiki/Configuracao.md)
+Check `error_code`, `guidance`, `created` and `preserved` before retrying. GraphQL needs a compatible synthetic dump and the reviewed template with its fixed test key. A missing dump leaves unit and integration tests available. [Configuration guide](../../../../docs/wiki/Configuration.md)
 
 </details>
 
@@ -206,10 +206,10 @@ Yes. Give each agent its own Git worktree and allow enough CPU and memory for bo
 
 **How do I clean up?**
 
-Check `m2t status` first. When you're ready to discard the current worktree's integration instance, use `m2t down`. See [daily use](../../../../docs/wiki/Uso-diario.md) for other scopes.
+Check `m2t status` first. When you're ready to discard the current worktree's integration instance, use `m2t down`. See [daily use](../../../../docs/wiki/Daily-use.md) for other scopes.
 
 ## Open source
 
 M2T is [MIT licensed](../../../../LICENSE). If a test behaves differently in your project, [open an issue](https://github.com/rocker-code/m2t/issues) with the command, expected result and a sanitized summary.
 
-[Development](../../../../docs/wiki/Desenvolvimento.md) · [Command reference](../../../../docs/wiki/Comandos.md) · [Troubleshooting](../../../../docs/wiki/Solucao-de-problemas.md)
+[Development](../../../../docs/wiki/Development.md) · [Command reference](../../../../docs/wiki/Commands.md) · [Troubleshooting](../../../../docs/wiki/Troubleshooting.md)

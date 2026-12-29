@@ -1,115 +1,60 @@
-# m2t — testes Magento 2 por worktree
+# M2T quickstart
 
-Execute testes de integração, unitários e GraphQL em Docker, com banco e sandbox
-isolados por worktree. O Magento usa o layout `src/`; PHP e Composer no host são
-dispensáveis. Ferramentas PHP genéricas também funcionam com outros layouts.
+Run Magento unit, integration and GraphQL tests in Docker without host PHP or Composer. Integration and GraphQL use separate worktree sandboxes. Generic PHP tools support other layouts too.
 
-## Instalar e atualizar
+## Install and update
 
-**Canal público pendente de validação.** Ainda falta verificar a instalação e
-a atualização anônimas pelo canal estável padrão.
+**Public installer pending validation.** At the #98 review GitHub Latest (`v0.2.2`) had no package or release metadata. Default install and update will fail until a compatible stable release exists. Anonymous stable installation and update still need verification.
 
-Use Linux com Docker Engine Linux amd64, permissão para o daemon, plugin
-Compose v2, Bash, Python 3, Git, curl, `flock` e coreutils (`mktemp`, `tail`,
-`readlink`, `realpath`, `sha256sum`, `timeout`). A distribuição dispensa
-GitHub CLI, tokens, login no registro e credenciais Composer.
+Use Linux with Docker Engine (Linux amd64), daemon access, Compose v2, Bash, Python 3, Git, curl, `flock` and coreutils (`mktemp`, `tail`, `readlink`, `realpath`, `sha256sum`, `timeout`). Public distribution requires no GitHub CLI, token, registry login or Composer credentials.
 
-No OpenCode ou Codex, use os [prompts de instalação e atualização](https://github.com/rocker-code/m2t/blob/main/README.md#getting-started).
-Confira `command -v m2t` e `$HOME/.local/bin/m2t` antes de agir. Se já estiver
-instalado, informe a versão sem atualizar. Peça autorização para instalar se
-estiver ausente. Atualize apenas a pedido e informe as versões anterior e final.
+For OpenCode or Codex use the [setup prompts](https://github.com/rocker-code/m2t/blob/main/README.md#getting-started). Inspect `command -v m2t` and `$HOME/.local/bin/m2t` first. Report an existing version without updating; ask before installing if absent. Only update on request and report both versions.
 
-Instalar pelo terminal:
+Install from the terminal:
 
 ```sh
 curl -fsSL https://m2t.run/install.sh | sh
 ```
 
-Atualizar pelo terminal:
+Update manually:
 
 ```sh
 curl -fsSL https://m2t.run/update.sh | sh
 ```
 
-Sem `pipefail`, um download vazio pode retornar zero. Exija saída com sucesso,
-`m2t: install complete` ou `m2t: update complete` desta execução e `m2t --help`
-funcional. Confira se os dois caminhos resolvem para `skills/m2t-integration-tests/scripts/m2t`
-sob `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active`. Compare versão e revisão
-do `manifest.json` ativo com a mensagem e a release esperada. Em caso de conflito,
-link quebrado ou versão desconhecida, pare e consulte a recuperação. Se faltar
-confirmação, confira a disponibilidade e use o download verificado antes de executar.
-Abra uma nova sessão do agente. Configurar o Magento e executar um teste unitário
-existente são opcionais; peça autorização antes de criar arquivos no projeto.
+Without `pipefail` an empty transfer can exit zero. Require successful exit, a fresh `m2t: install complete` or `m2t: update complete` and working `m2t --help`. Both paths must resolve to `skills/m2t-integration-tests/scripts/m2t` under `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active`. Match its `manifest.json` version and revision to the message and expected release. Stop for recovery on conflicts, broken links or unknown versions. If confirmation is missing, check availability and use the verified download. Start a new agent session. Magento setup and a first existing unit test are optional; obtain permission before creating project files.
 
-A seleção padrão é a release estável aprovada mais recente. Para experimentar
-a pré-release usada no [exemplo de CI](wiki/CI.md), siga o
-[guia de download verificado](installation-global.md#download-verificado-antes-da-execução)
-e instale com `--version 0.3.0-rc.4`. Use essa versão experimental apenas em
-ambientes descartáveis de desenvolvimento e teste, com código e dependências confiáveis.
+For the [CI example](wiki/CI.md) use the [verified download](installation-global.md#verified-download-before-execution) with `--version 0.3.0-rc.4`. This experimental prerelease is for disposable development and test environments with trusted code and dependencies.
 
-## OpenSearch no sandbox
+## Sandbox search
 
-Os comandos habituais `m2t test` e `m2t graphql` iniciam o
-OpenSearch Minimum 3.10.0 quando necessário. Cada seleção tem seu próprio nó,
-sem portas publicadas. O servidor Docker precisa ser Linux amd64. O padrão
-é 128 MiB de heap e dois CPUs; use `M2T_SEARCH_HEAP` para ajustar o heap inicial
-e máximo de uma seleção nova. Remova valores antigos de `M2T_SEARCH_IMAGE`
-ou `M2T_SEARCH_PROFILE` do ambiente.
+`m2t test` and `m2t graphql` start private OpenSearch Minimum 3.10.0 nodes as needed without publishing ports. Defaults: 128 MiB heap and two CPUs. Set `M2T_SEARCH_HEAP` for both heap bounds on a new selection. Unset obsolete `M2T_SEARCH_IMAGE` and `M2T_SEARCH_PROFILE`. Minimum lacks Security and other Full plugins; extensions requiring them are unsupported. Check platform, supplied image and service diagnostics on failure. Existing Full data stays intact; use a fresh selection or [retire the disposable sandbox](installation-global.md#retire-full-sandboxes).
 
-O Minimum não inclui o plugin Security nem outros plugins da distribuição
-Full. Extensões que exigem esses plugins não são suportadas. Em caso de
-falha, verifique a plataforma, a imagem fornecida pelo M2T e o log do
-serviço. Um sandbox Full existente é preservado; use uma seleção nova ou
-[recrie a seleção descartável](installation-global.md#aposentar-sandboxes-full)
-pelo ciclo de vida existente.
+## First test
 
-## Primeiro teste
-
-Configure `$HOME/.composer/auth.json` como JSON legível e Python 3 no host antes
-de operações dependentes de vendor, mesmo com cache pronto. Não adicione
-credenciais ao projeto nem exporte overrides:
+Before vendor operations, even on cache hits, provide host Python 3 and readable JSON in `$HOME/.composer/auth.json`. Keep credentials out of projects and avoid overrides. Replace illustrative paths with existing tests relative to `magento_root` in `.m2t/config.json`. Check suite capabilities before running:
 
 ```sh
-cd /caminho/da/worktree
-# Apenas na adoção inicial, com autorização para criar os arquivos:
-m2t init --json
-m2t test app/code/Vendor/Module/Test/Integration --filter NomeDoTeste
-```
-
-Os caminhos de teste são relativos a `magento_root` em `.m2t/config.json`. A primeira execução prepara a
-imagem, vendor e serviços; aguarde a preparação. A limpeza/reinstalação segue a
-configuração da suíte do projeto, preservando o resultado nativo do PHPUnit.
-O terminal retorna um resumo; estágios, progresso e diagnósticos ficam no log
-privado da execução. Consulte o ID com `m2t runs show <id> --json`.
-
-```sh
-m2t unit app/code/Vendor/Module/Test/Unit
+cd /path/to/worktree
 m2t exec -- php -v
+# Initial adoption only, with permission to create files:
+m2t init --json
+m2t unit app/code/Vendor/Module/Test/Unit
+m2t test app/code/Vendor/Module/Test/Integration --filter ExampleTest
 m2t runs --limit 5
 m2t status
-m2t down
+m2t down --scope integration --dry-run
 ```
 
-O `init` cria apenas `.m2t/config.json` e `.m2t/templates/env.php.template`.
-Para GraphQL, revise e versione com autorização os dois arquivos, o XML e a
-instalação selecionados em `dev/tests/api-functional` e um dump sintético
-compatível com a chave fixa de teste. Remova `M2T_GRAPHQL_ADAPTER`.
+Allow time for images, vendor and services. Suite configuration controls cleanup and reinstallation. Check the terminal summary and native PHPUnit result; use `m2t runs show <id> --json` for integration details and bounded private logs for diagnosis.
+
+`init` creates only `.m2t/config.json` and `.m2t/templates/env.php.template`. For GraphQL, review and track both with permission, along with the selected XML and installation config under `dev/tests/api-functional` and a compatible synthetic dump using the fixed test key. Unset `M2T_GRAPHQL_ADAPTER`.
 
 ```sh
 m2t graphql app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
 m2t down --scope graphql --dry-run
 ```
 
-`down` remove a instância de integração da worktree atual e conserva o cache compartilhado de
-vendor. `exec --write` e `--git` concedem acessos explícitos: leia os limites
-antes de executar ferramentas que alteram arquivos ou Git.
+After approval repeat the selected preview without `--dry-run` and confirm (`--yes` without a TTY). Unscoped `down` covers this worktree's tool, unit, integration and GraphQL environments. Shared vendor cache survives. Review [PHP tools and hooks](wiki/PHP-tools-and-hooks.md) before granting `exec --write` or `--git`.
 
-## Documentação
-
-- [Wiki e requisitos](https://github.com/rocker-code/m2t/wiki/Home)
-- [Uso diário e lotes](https://github.com/rocker-code/m2t/wiki/Uso-diario)
-- [Ferramentas PHP e hooks](https://github.com/rocker-code/m2t/wiki/Ferramentas-PHP-e-hooks)
-- [SQL no sandbox existente](https://github.com/rocker-code/m2t/wiki/SQL-no-sandbox)
-- [GraphQL e suas limitações](https://github.com/rocker-code/m2t/wiki/GraphQL)
-- [Comandos](https://github.com/rocker-code/m2t/wiki/Comandos), [configuração](https://github.com/rocker-code/m2t/wiki/Configuracao) e [diagnóstico](https://github.com/rocker-code/m2t/wiki/Solucao-de-problemas)
-- [Skill para agentes](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md) · [Desenvolvimento](https://github.com/rocker-code/m2t/wiki/Desenvolvimento)
+See the [Wiki index](wiki/Home.md), [daily use and batches](wiki/Daily-use.md), [SQL](wiki/SQL-in-the-sandbox.md), [GraphQL](wiki/GraphQL.md), [commands](wiki/Commands.md), [configuration](wiki/Configuration.md), [troubleshooting](wiki/Troubleshooting.md), [agent skill](../skills/m2t-integration-tests/SKILL.md) and [development](wiki/Development.md).

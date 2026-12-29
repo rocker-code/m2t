@@ -290,9 +290,9 @@ class ReportsTest(unittest.TestCase):
 
     def test_missing_phases_are_unavailable_and_not_reported_as_zero(self):
         text = benchmark.summarize([{'exit_code': 69, 'wall_seconds': 3.2}])
-        self.assertIn('indisponível', text)
+        self.assertIn('unavailable', text)
         self.assertIn('exit=69', text)
-        self.assertIn('não devem ser somadas', text)
+        self.assertIn('must not be added together', text)
 
     def test_benchmark_copy_preserves_cleanup_and_original_bootstrap(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -163,25 +163,25 @@ def validate_opcache(bootstrap, requested):
 
 
 def summarize(runs):
-    lines = ['## M2T: cenário fixo, duas execuções', '',
-             'Primeira: instância nova. Segunda: mesmos containers e vendor; cleanup do projeto preservado.', '',
-             '| Etapa (s) | Primeira | Segunda |', '|---|---:|---:|']
-    phases = [('wall_seconds', 'Total do comando'), ('image', 'Imagem do runner'),
-              ('vendor', 'Vendor'), ('lock_wait', 'Espera pelo lock'), ('services', 'Serviços saudáveis'),
-              ('snapshot', 'Cópia da worktree'), ('platform', 'Validação de plataforma'),
-              ('database', 'Provisionamento do banco'), ('install_config', 'Configuração de instalação'),
-              ('phpunit', 'PHPUnit total'), ('bootstrap_seconds', '↳ Bootstrap: cleanup, instalação e inicialização'),
-              ('case_seconds', '↳ Soma dos tempos dos casos (JUnit)')]
+    lines = ['## M2T: fixed scenario, two runs', '',
+             'First: new instance. Repeat: reuse compatible containers and vendor; preserve project cleanup.', '',
+             '| Stage (s) | First | Repeat |', '|---|---:|---:|']
+    phases = [('wall_seconds', 'Total command time'), ('image', 'Runner image'),
+              ('vendor', 'Vendor'), ('lock_wait', 'Lock wait'), ('services', 'Service readiness'),
+              ('snapshot', 'Worktree snapshot'), ('platform', 'Platform validation'),
+              ('database', 'Database provisioning'), ('install_config', 'Installation configuration'),
+              ('phpunit', 'PHPUnit total'), ('bootstrap_seconds', '↳ Bootstrap: cleanup, installation and initialization'),
+              ('case_seconds', '↳ Sum of test case times (JUnit)')]
     for key, label in phases:
-        values = [f'{r[key]:.3f}' if key in r else 'indisponível' for r in runs]
+        values = [f'{r[key]:.3f}' if key in r else 'unavailable' for r in runs]
         values += ['—'] * (2 - len(values))
         lines.append(f'| {label} | {values[0]} | {values[1]} |')
-    lines += ['', '**Bootstrap e JUnit são partes do PHPUnit total; as linhas não devem ser somadas.**',
-              'O bootstrap inclui instalação quando ela ocorre; não mede instalação isoladamente.',
-              'O limite versionado compara apenas a fase PHPUnit da segunda execução válida.', '']
+    lines += ['', '**Bootstrap and JUnit are part of the PHPUnit total; these rows must not be added together.**',
+              'Bootstrap includes installation when needed and does not measure it separately.',
+              'The versioned limit applies only to the repeat PHPUnit phase after both runs validate.', '']
     for index, run in enumerate(runs, 1):
-        lines.append(f"- Execução {index}: exit={run['exit_code']}; testes={run.get('tests', '?')}; "
-                     f"falhas={run.get('failed', '?')}; pulados={run.get('skipped', '?')}; cleanup={run.get('cleanup', '?')}; "
+        lines.append(f"- Run {index}: exit={run['exit_code']}; tests={run.get('tests', '?')}; "
+                     f"failures={run.get('failed', '?')}; skipped={run.get('skipped', '?')}; cleanup={run.get('cleanup', '?')}; "
                      f"OPcache CLI={run.get('opcache_cli', '?')}.")
     return '\n'.join(lines) + '\n'
 

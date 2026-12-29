@@ -1,12 +1,14 @@
-# Instruções para agentes
+# Agent instructions
 
-Este repositório desenvolve o `m2t`, ferramenta de testes de integração Magento 2; não é a aplicação Magento testada. Preserve as skills existentes do OpenSpec e a skill `skills/m2t-integration-tests/` ao alterar as integrações de agentes.
+This repository develops `m2t`, the CLI for Magento unit, integration and GraphQL tests, E2E backends, PHP tools, Git and hooks, diagnostics and sandbox management. The Magento application under test lives separately. Preserve the existing OpenSpec skills and `skills/m2t-integration-tests/` when changing agent integrations.
 
-Arquivos ignorados pelo Git ainda podem ser acessíveis a agentes. Evite abrir ou incluir em contexto arquivos locais de credenciais, segredos e chaves, como `.env`, `auth.json` e chaves privadas; use exemplos com valores fictícios quando necessário. Evite também coletar caches e resultados gerados sem necessidade.
+Use English by default for project content and new GitHub issues. Preserve localized site content, intentional test inputs and third-party notices.
 
-## Fluxo de desenvolvimento com IA
+Agents may be able to access Git-ignored files. Avoid opening or including local credentials, secrets and keys such as `.env`, `auth.json` and private keys in context. Use dummy values in examples. Avoid collecting caches and generated results unnecessarily.
 
-Para trabalho orientado por issues, use o AI Engineering Workflow instalado globalmente, conforme as instruções globais do OpenCode. Use as skills, protocolos, templates e scripts dessa instalação; não mantenha uma cópia do pacote neste repositório. Preserve as restrições do projeto, o escopo solicitado e o modo de merge escolhido pelo usuário. A instalação global não inicia execução de issues nem autoriza merge, release ou deploy por si só.
+## AI development workflow
+
+For issue-driven work, use the globally installed AI Engineering Workflow as directed by the global OpenCode instructions. Use its skills, protocols, templates and scripts; keep the package outside this repository. Respect project constraints, requested scope and the user's merge choice. Global installation alone neither starts issue work nor authorizes merges, releases or deployments.
 
 ## Session Progress
 

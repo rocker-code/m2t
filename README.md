@@ -48,11 +48,11 @@ Each integration sandbox has its own database and generated files. M2T can reuse
 
 | Task | What M2T provides |
 | --- | --- |
-| Run Magento tests | Existing PHPUnit suites for [unit and integration](https://github.com/rocker-code/m2t/wiki/Uso-diario) and [GraphQL](docs/wiki/GraphQL.md) |
+| Run Magento tests | Existing PHPUnit suites for [unit and integration](https://github.com/rocker-code/m2t/wiki/Daily-use) and [GraphQL](docs/wiki/GraphQL.md) |
 | Test trusted pushes | [GitHub Actions guide](docs/wiki/CI.md) and [consumer workflow](examples/github-actions/m2t.yml) tested with Magento 2.4.9 unit tests on a clean GitHub-hosted runner. |
 | Test an external client | A local [E2E backend](docs/wiki/E2E.md) with a verified API endpoint |
-| Check PHP and Composer | [Containerized tools and hooks](docs/wiki/Ferramentas-PHP-e-hooks.md), including `m2t exec -- php -v` |
-| Investigate failures | Private logs, JSON status, [run history](docs/wiki/Historico-de-execucoes.md) and [sandbox SQL](docs/wiki/SQL-no-sandbox.md) |
+| Check PHP and Composer | [Containerized tools and hooks](docs/wiki/PHP-tools-and-hooks.md), including `m2t exec -- php -v` |
+| Investigate failures | Private logs, E2E status in JSON, [run history](docs/wiki/Run-history.md) and [sandbox SQL](docs/wiki/SQL-in-the-sandbox.md) |
 | Review changes | [Git commands](docs/git/README.md) in the selected worktree, with project hooks |
 
 By default, `m2t exec` runs project tools on a disposable copy without Git metadata. `--write` lets a tool read and edit your checkout, including local secrets. `--git` grants read-only access to Git metadata unless you also pass `--write`. Combine them only if you authorize changes to both files and Git state.
@@ -87,7 +87,7 @@ Follow https://github.com/rocker-code/m2t/blob/main/README.md to check whether M
 Follow https://github.com/rocker-code/m2t/blob/main/README.md to update M2T to the latest approved stable release. Report the previous and final versions or explain what blocked the update and what to do next.
 ```
 
-> **Public installer pending validation.** Anonymous installation and update on the default stable channel still need verification. Check the [recovery guide](docs/installation-global.md#falhas-migração-e-recuperação) if a download fails.
+> **Public installer pending validation.** At the #98 review, GitHub Latest (`v0.2.2`) lacked the required assets. Default installation and update cannot succeed until a compatible stable release is available and still need anonymous verification. Check the [recovery guide](docs/installation-global.md#failures-migration-and-recovery) if a download fails.
 
 ### Prefer the terminal?
 
@@ -105,9 +105,9 @@ curl -fsSL https://m2t.run/install.sh | sh
 curl -fsSL https://m2t.run/update.sh | sh
 ```
 
-Both select the latest approved stable release. Updates are manual.
+Both request GitHub Latest and require an approved stable release. Updates are manual.
 
-The [CI example](docs/wiki/CI.md) pins **experimental prerelease `0.3.0-rc.4`**. Use it only in disposable development and test environments with trusted code and dependencies. To try it locally, follow the [verified download instructions](docs/installation-global.md#download-verificado-antes-da-execução) and install with `--version 0.3.0-rc.4`.
+The [CI example](docs/wiki/CI.md) pins **experimental prerelease `0.3.0-rc.4`**. Use it only in disposable development and test environments with trusted code and dependencies. To try it locally, follow the [verified download instructions](docs/installation-global.md#verified-download-before-execution) and install with `--version 0.3.0-rc.4`.
 
 ### Check the installation
 
@@ -127,7 +127,7 @@ Project configuration and testing are optional. Ask before creating project file
 m2t unit app/code/Vendor/Module/Test/Unit/Model/PostcodeValidatorTest.php
 ```
 
-Report which test ran, the result and the test count. The first run can take longer while M2T prepares dependencies. If preparation fails, use the reported stage and private log to [diagnose the problem](docs/wiki/Solucao-de-problemas.md).
+Report which test ran, the result and the test count. The first run can take longer while M2T prepares dependencies. If preparation fails, use the reported stage and private log to [diagnose the problem](docs/wiki/Troubleshooting.md).
 
 <details>
 <summary>Try integration and GraphQL tests</summary>
@@ -174,7 +174,7 @@ For example, if Magento lives in `backend/magento`, this minimal configuration u
 
 For `ambiguous_magento_root`, confirm the intended application before selecting it with `--magento-root`. On first setup, `--unit-config`, `--integration-config` and `--graphql-config` select reviewed XML files relative to their suites under `dev/tests`.
 
-On failure, check `error_code`, `guidance`, `created` and `preserved` before retrying. Repeating `init` preserves existing settings. See the [configuration guide](docs/wiki/Configuracao.md) for suite defaults and custom paths.
+On failure, check `error_code`, `guidance`, `created` and `preserved` before retrying. Repeating `init` preserves existing settings. See the [configuration guide](docs/wiki/Configuration.md) for suite defaults and custom paths.
 
 </details>
 
@@ -194,7 +194,7 @@ Yes. Give each agent its own Git worktree and allow enough CPU and memory for bo
 
 **How do I clean up?**
 
-Check `m2t status` first. When you're ready to discard the current worktree's integration instance, use `m2t down`. See [daily use](docs/wiki/Uso-diario.md) for other scopes.
+Check `m2t status` first. When you're ready to discard the current worktree's integration instance, preview `m2t down --scope integration --dry-run`, then confirm `m2t down --scope integration` (`--yes` requires prior approval without a TTY). See [daily use](docs/wiki/Daily-use.md) for other scopes.
 
 ## Open source
 
@@ -204,7 +204,7 @@ M2T is [MIT licensed](LICENSE). See [NOTICE](NOTICE) for third-party terms and t
 
 [Contributing](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Accessibility](ACCESSIBILITY.md)
 
-[Development](docs/wiki/Desenvolvimento.md) · [Command reference](docs/wiki/Comandos.md) · [Troubleshooting](docs/wiki/Solucao-de-problemas.md)
+[Development](docs/wiki/Development.md) · [Command reference](docs/wiki/Commands.md) · [Troubleshooting](docs/wiki/Troubleshooting.md)
 
 <details>
 <summary>Preview and publish the project site</summary>

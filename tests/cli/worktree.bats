@@ -117,7 +117,7 @@ print(json.dumps({k:v for k,v in d.items() if k not in ("project","initialized")
   git init -q "$wt"
   make_application "$wt/src"
   mkdir -p "$wt/.m2t" "$wt/src/app/code/Vendor/Module"
-  sed -n '/^```json$/,/^```$/{ /^```/!p; }' "$M2T_REPO/docs/wiki/Configuracao.md" >"$wt/.m2t/config.json"
+  sed -n '/^```json$/,/^```$/{ /^```/!p; }' "$M2T_REPO/docs/wiki/Configuration.md" >"$wt/.m2t/config.json"
   cd "$wt/src/app/code/Vendor/Module"
   m2t_project paths | python3 -c 'import json,sys
 assert json.load(sys.stdin) == {

@@ -1,39 +1,36 @@
-# API Magento E2E para agentes
+# E2E Magento API for agents
 
-Um agente prepara a API com `m2t e2e` e entrega o endpoint ao executor do
-projeto. A CLI não executa a suíte. Use o mesmo host, usuário, diretório de
-estado, daemon e worktree Git em todas as sessões. A identidade inclui o
-diretório Git comum, o caminho canônico, o escopo e o ID explícito
-(`[A-Za-z0-9][A-Za-z0-9_.-]{0,127}`). Não há ID nem adaptador padrão.
+M2T prepares the backend. A separate project executor runs mobile or other client tests. Keep the same host, user, state directory, daemon and Git worktree across sessions. Identity includes Git common directory, canonical path, scope and explicit ID (`[A-Za-z0-9][A-Za-z0-9_.-]{0,127}`). No default ID or adapter.
 
-**Limite de confiança.** Use Linux amd64, Docker Engine local 28+ com socket
-Unix, Compose v2 com `start --wait`, Python 3, Git, tar e uma versão correspondente
-da CLI e do runner. Configure previamente o acesso do executor ao Composer
-no caminho fixo `$HOME/.composer/auth.json`, inclusive para `up` quente.
-Somente o construtor efêmero recebe esse acesso. Use código revisado e dados
-sintéticos em host confiável: qualquer usuário local pode acessar loopback.
-Não há túnel, suporte a dispositivos remotos nem isolamento de código hostil.
-O relay publica apenas `127.0.0.1` numa porta TCP dinâmica e encaminha para
-o PHP da rede interna. O Magento não escuta na rede compartilhada do banco.
-Minimum, Valkey e RabbitMQ são exclusivos e privados.
+Use Linux amd64, local Docker Engine 28+ over Unix socket, Compose v2 with `start --wait`, Python 3, Git, tar and matching runner and CLI. Preconfigure `$HOME/.composer/auth.json` for the ephemeral builder. Any local user can reach loopback: use reviewed code and synthetic data on a trusted host. No tunnel or remote device support. A dynamic `127.0.0.1` TCP relay forwards to internal PHP. Magento does not listen on the shared database network. Minimum, Valkey and RabbitMQ are private and dedicated.
 
-## Escolha da aplicação
+## Application selection
 
-Use a raiz Git em `--worktree` nos três casos. Mesmo dentro de um módulo,
-o E2E lê apenas `.m2t/config.json` da raiz Git. O `magento_root` explícito
-tem precedência sobre `src/`. Não precisa de `init`, PHPUnit ou arquivos
-de GraphQL funcional. Configuração inválida ou instalação ausente resulta
-em `invalid_config` (78), sem procurar outra aplicação.
+Use the public `m2t` on PATH, the same absolute Git worktree (`$project`),
+executor state and local host throughout. Even from a module, E2E reads only
+the top-level `.m2t/config.json` for that worktree. An explicit `magento_root`
+takes precedence over `src/`. E2E needs no `init`, PHPUnit or functional GraphQL fixtures.
 
-| Configuração do worktree | Aplicação Magento |
+| Worktree settings | Committed Magento application |
 |---|---|
-| Arquivo ausente ou `{"version":1}` | `src/` |
-| `{"version":1,"magento_root":"."}` | Raiz Git |
+| File absent or `{"version":1}` | `src/` |
+| `{"version":1,"magento_root":"."}` | Git root |
 | `{"version":1,"magento_root":"shop/web"}` | `shop/web/` |
 
-## Adaptador v1
+Keep `--worktree` pointed at the Git root in every example. Invalid settings
+or a missing installation fail with `invalid_config` (78), without fallback.
+Use a reviewed `.m2t/e2e/NAME/adapter.json` at the Git root.
+Scenario paths such as `scenarios/catalog.php` start at the adapter directory.
+`demo` uses `fresh`. In `dump` mode, both `docker/db/dump.sql`
+and the template are Git-relative. A template inside Magento is
+`src/app/etc/env.php.template`, `app/etc/env.php.template` or
+`shop/web/app/etc/env.php.template` for the three layouts above.
+Read the project’s adapter names and scenario keys. Use only approved synthetic
+data. Never invent missing inputs, edit files to recover, inspect Docker, read
+successful logs, expose the endpoint outside loopback or use global cleanup.
+`up` requires configured Composer credentials even for compatible reuse.
 
-Versione `.m2t/e2e/NAME/adapter.json`:
+## Versioned adapter
 
 ```json
 {
@@ -44,55 +41,25 @@ Versione `.m2t/e2e/NAME/adapter.json`:
 }
 ```
 
-Os quatro campos são obrigatórios. Não repita chaves nem acrescente comandos,
-serviços ou credenciais. Nome do adaptador, cenário e nome-base do script:
-`[a-z][a-z0-9_-]{0,63}`. Declare pelo menos um cenário; cada arquivo PHP fica
-diretamente em `scenarios/` do adaptador. A CLI executa o script selecionado
-uma vez, como usuário sem privilégios, a partir de `/app/src`, com bootstrap
-Magento normal (`require 'app/bootstrap.php'`). Retorne zero após gravar os
-dados; o agente aguarda também os índices e a prova HTTP. Cenários podem ser
-destrutivos dentro do sandbox. Prefira reset antes de reaplicar.
+All four fields are required. No duplicate keys, commands, services or credentials. Adapter, scenario and script base names match `[a-z][a-z0-9_-]{0,63}`. Declare at least one scenario with PHP directly under `scenarios/`. The selected script runs once unprivileged from `/app/src` using `require 'app/bootstrap.php'`. Return zero after writing data. Wait for indexing and HTTP proof. Scenarios can be destructive; consider authorized reset before reseeding.
 
-`fresh` usa `setup:install`. Para restaurar um dump de teste e aplicar
-configuração e upgrade, substitua `install` por:
+`fresh` uses `setup:install`. For import, configuration and upgrade replace `install` with:
 
 ```json
 {"mode":"dump","dump":"docker/db/dump.sql","template":"src/app/etc/env.php.template"}
 ```
 
-Os caminhos são relativos à raiz Git, em subdiretórios de letras ASCII,
-dígitos, `_` ou `-`; os nomes terminam em `.sql` e `env.php.template`.
-No exemplo de importação, mantenha `docker/db/dump.sql` na raiz Git. Para um
-template dentro do Magento, use `src/app/etc/env.php.template` no layout
-convencional, `app/etc/env.php.template` em `.` e
-`shop/web/app/etc/env.php.template` em `shop/web`. Já o `catalog` do `demo`
-fica em `.m2t/e2e/demo/scenarios/catalog.php` nos três layouts.
-Somente o adaptador `dump` recebe os dois arquivos declarados. A cópia
-privada exclui outras instalações, checkouts aninhados e demais adaptadores.
+Use Git-relative subdirectories with ASCII letters, digits, `_` or `-` and filenames ending in `.sql` and `env.php.template`. `.m2t/e2e/demo/scenarios/catalog.php` stays in place for all layouts. Only dump mode receives those extra files. Follow `render_env` in `runner/bin/m2t-graphql` with a compatible test-only key. The runner controls restricted connections, URLs, storage, search prefix, cache, queues and sessions. Exclude real data, external integrations, secrets and conflicting store overrides. Supported settings: `en_US` or `pt_BR`, `USD` or `BRL`, `UTC`, `America/Sao_Paulo` or `America/New_York`. See [fixtures](https://github.com/rocker-code/m2t/tree/main/tests/fixtures/e2e).
 
-O template segue o contrato de placeholders do validador `render_env` de
-`runner/bin/m2t-graphql`, com chave exclusivamente de teste compatível com
-o dump. O runner controla conexão e conta restrita, URLs, armazenamento,
-prefixo de busca, cache, filas e sessões. Não inclua dados reais, integrações
-externas, segredos nem overrides de lojas conflitantes. Valores aceitos:
-`en_US` ou `pt_BR`, `USD` ou `BRL`, `UTC`, `America/Sao_Paulo` ou
-`America/New_York`. Exemplos completos: [instalação limpa e importação de dump](https://github.com/rocker-code/m2t/tree/main/tests/fixtures/e2e).
+Commit nonempty `composer.json`, `composer.lock`, `app/bootstrap.php`, `bin/magento` and `pub/index.php`. The private copy includes tracked application inputs and selected adapter scripts, excluding other installations, nested checkouts, other adapters, vendor, runtime, `.git`, `env.php`, `.env`, `auth.json`, `generated/`, `var/`, media and generated static files. Avoid links, absolute paths, uncommitted changes and outside dependencies. Keep a fixed revision.
 
-A aplicação selecionada contém `composer.json`, `composer.lock`, `app/bootstrap.php`,
-`bin/magento` e `pub/index.php`, todos versionados e não vazios. A cópia inclui
-entradas versionadas da aplicação, adaptador e scripts declarados; exclui vendor, runtime, `.git`,
-`env.php`, `.env`, `auth.json`, `generated/`, `var/`, mídia e conteúdo estático
-gerado. Não use links, caminhos absolutos, alterações não commitadas em entradas
-selecionadas ou dependências externas à cópia. O checkout permanece intacto.
-Use revisão imutável durante o ciclo. Não precisa de XML funcional nem PHPUnit.
+## Local cycle
 
-## Ciclo local
-
-Com a CLI no PATH, `jq`, `curl` e o adaptador demo já incorporado ao projeto:
+Individual actions below assume the committed demo adapter, `jq`, `curl` and permission to seed. Stop before destructive actions until approved.
 
 ```sh
 set -eu
-project=/copia/git/demo
+project=/path/to/demo
 id=suite-a
 api() { m2t --worktree "$project" e2e "$@" --sandbox-id "$id" --json; }
 ready() {
@@ -109,71 +76,62 @@ data=$(curl --noproxy '*' -fsS --max-time 30 -H 'Content-Type: application/json'
 echo "$data" | jq -e 'has("errors") == false and .data.products.items[0].sku=="demo-70"'
 reply=$(api status)
 test "$url" = "$(echo "$reply" | ready)"
-api reset
 api down --dry-run
-api down --yes
 ```
 
-`up` aguarda o POST de `storeConfig { store_code }` pela URL publicada.
-O limite total é 900 s por padrão (`--timeout` de 1 a 3600 s). `up`
-compatível preserva URL, sessão e dados, sem reinstalar. Ao retomar,
-use `status` uma vez: `stopped` indica ausência, `preparing` uma operação
-ativa, `failed` exige diagnóstico e `ready` confirma o endpoint. Não faça
-polling. `reset` descarta mutações, restaura SQL e arquivos instalados,
-limpa estado transitório e refaz índices. Apenas `down --yes` da seleção
-aposenta uma API ativa. `down --dry-run` apenas mostra o alvo.
+`up` verifies a `storeConfig { store_code }` POST through the published URL. Default timeout 900 seconds, range 1–3600. Compatible reuse preserves port, session and data. `reset` restores installed SQL and files, clears transient state and rebuilds indexes. `--json` returns v1 `action`, `sandbox_id`, `adapter`, `state`, `result`, `base_url`, `graphql_url`, `exit_code`, `error_code` and `guidance`. Unverified URLs are null. Preserve bounded stderr and any indicated private failure log.
 
-`--json` retorna um objeto v1 com `action`, `sandbox_id`, `adapter`, `state`,
-`result`, `base_url`, `graphql_url`, `exit_code`, `error_code` e `guidance`.
-Sem verificação, URLs são nulas. Nunca inicie o cliente em erro. Verifique
-a saída do processo e o resultado do cliente separadamente. Diagnósticos
-limitados ficam em stderr; preserve o log privado indicado em falhas.
+## Handoff and recovery
 
-| Saída | Motivo e ação |
-|---|---|
-| 64, 65 | `usage`, `worktree`: corrija seleção, argumentos ou diretório. |
-| 69 | `timeout`, `readiness`, `seed_failed`: retenha o ID, consulte estado; após mutação parcial só reset autorizado ou retirada. |
-| 70, 76 | `vendor`, `platform`: corrija pré-requisitos do executor. |
-| 73 | `busy`: preserve a operação do proprietário. |
-| 78 | `invalid_config`: peça ao responsável para verificar a configuração e a instalação selecionada. `unexpected`: preserve os dados e encaminhe ao operador. |
-| 78 | `adapter`, `unknown_scenario`, `incompatible`: confira entradas e use outro ID se necessário. `recovery_required`: reset autorizado com baseline íntegro; caso contrário, retirada confirmada e recriação. `ownership`: preserve e escale. |
-| 128 + sinal | `interrupted`: não presuma sucesso; consulte o ID original. |
+```sh
+m2t --worktree "$project" e2e up --adapter demo --sandbox-id "$id" --timeout 900 --json
+m2t --worktree "$project" e2e seed --scenario catalog --sandbox-id "$id" --json
+m2t --worktree "$project" e2e status --sandbox-id "$id" --json
+m2t --worktree "$project" e2e reset --sandbox-id "$id" --json
+m2t --worktree "$project" e2e down --sandbox-id "$id" --dry-run --json
+m2t --worktree "$project" e2e down --sandbox-id "$id" --yes --json
+```
 
-## Recuperação após mudar `magento_root`
+These are individual actions. Choose a unique ID for a new run. `up` waits
+for the host probe. Check process exit 0, `version:1`, `exit_code:0`, correct
+action, adapter and sandbox_id, `result:ok`, `state:ready` and both URLs before
+passing `graphql_url` or `base_url` as data to the consumer's executor.
+Report its outcome separately. Seed once when required. Hand off the exact
+worktree and ID. On resume use **one** `e2e status` by ID: reuse ready data
+without reseeding, leave preparing to the owner, and treat stopped as absent.
+Compatible up retains mutations. Reset only with discard authorization, then
+seed again if needed. Preview and confirm down only for a finished, owned ID.
 
-Em qualquer falha, retenha as duas URLs e informe o código de saída,
-`error_code` e a orientação em inglês de `guidance`. A mudança de raiz
-preserva o ID e os dados originais. Se receber `incompatible` (78), o
-responsável pode restaurar a seleção original e conferir `status` para
-retomar a mesma porta. Para a nova seleção, escolha um ID novo:
+On timeout, failed state, missing URLs or any error, withhold both URLs.
+Report the exit status, `error_code` and English `guidance`. Never poll or
+retry blindly. For `invalid_config` (78), ask the owner to check the top-level
+settings and application. For `unexpected` (78), `busy` (73) or `ownership`
+(78), preserve busy or ambiguous targets and escalate to the operator.
+
+Changing `magento_root` leaves the original ID and data in place. On
+`incompatible` (78), the owner can restore the original selection for reuse.
+For the new selection, use a fresh ID, for example:
 
 ```sh
 m2t --worktree "$project" e2e up --adapter demo --sandbox-id suite-b --json
 ```
 
-Nunca use `reset` para mudar de aplicação. Ele descarta alterações da mesma
-instalação e requer autorização. Para retirar o ambiente anterior, confira
-primeiro o worktree e o ID originais:
+Never use `reset` to switch applications. It discards changes within the same
+installation. A failed seed/reset needs authorized reset with a verified
+baseline or exact retirement. For retirement, preview the **original** ID:
 
 ```sh
 m2t --worktree "$project" e2e down --sandbox-id suite-a --dry-run --json
 ```
 
-O campo `preview` pode acompanhar um erro de entrada (`incompatible` ou
-`invalid_config`). Confira os contêineres e o banco. Preserve alvos ocupados
-ou de propriedade incerta e consulte o operador. Só com autorização explícita
-para o alvo verificado, execute
-`m2t --worktree "$project" e2e down --sandbox-id suite-a --yes --json`
-e confirme `stopped`. A retirada continua disponível com a configuração inválida.
+`preview` can accompany an input error (`incompatible` or `invalid_config`).
+Check the worktree, ID, containers and database. The preview grants no consent.
+Only after explicit authorization for that verified target, retire it with
+`m2t --worktree "$project" e2e down --sandbox-id suite-a --yes --json`.
+Confirm `stopped`. Retirement remains possible with invalid settings.
+
+Other failures: correct `usage` (64) or `worktree` (65); retain ID and diagnose `timeout`, `readiness` or `seed_failed` (69). Check `vendor` (70) and `platform` (76) prerequisites. For `adapter`, `unknown_scenario` or `recovery_required` (78), check inputs and baseline before recovery. For `interrupted` (128 + signal), check the original ID.
 
 ## CI
 
-O [exemplo opt-in](https://github.com/rocker-code/m2t/blob/main/.github/workflows/e2e-consumer-example.yml)
-usa o código revisado em `main`, uma revisão fixa da aplicação de teste, dados sintéticos
-e ID por run/job/tentativa. Configure `M2T_BENCHMARK_TOKEN` somente leitura e
-`COMPOSER_AUTH` em executor privado descartável. O cliente independente pode
-falhar; o finalizador sempre tenta a retirada daquele ID e relata sua própria
-falha. Não publique logs, estado ou credenciais. Se o executor desaparecer,
-preserve o ambiente persistente até confirmar propriedade e ausência de
-operações; retome com a mesma seleção, `status`, prévia e `down --yes` autorizado.
-Nunca retire recursos ambíguos nem substitua a retirada por limpeza global.
+The [opt-in workflow](https://github.com/rocker-code/m2t/blob/main/.github/workflows/e2e-consumer-example.yml) uses reviewed main, a fixed fixture revision, synthetic data and an ID per run/job/attempt. Configure read-only `M2T_BENCHMARK_TOKEN` and `COMPOSER_AUTH` on a disposable private runner. The finalizer attempts exact retirement even after client failure and reports its own failure. Keep logs, credentials and state private. After runner loss, verify ownership and inactivity, resume with the same selection and status, then preview and authorize exact teardown. Preserve uncertain targets.

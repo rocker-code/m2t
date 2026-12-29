@@ -2,7 +2,7 @@
 
 ## Source of truth and material scope change
 
-- Issue: https://github.com/rocker-code/m2t/issues/1 (OPEN); entire body and all comments refreshed, not comments alone. Owner edited scope at **2026-11-08T22:38:05Z**, then coordination confirmed in https://github.com/rocker-code/m2t/issues/1#issuecomment-6728150314. Exact latest body begins “orçamento de desempenho pragmático” and states “trabalhar com o que temos hoje.”
+- Issue: https://github.com/rocker-code/m2t/issues/1 (OPEN); entire body and all comments refreshed, not comments alone. Owner edited scope at **2026-11-08T22:38:05Z**, then coordination confirmed in https://github.com/rocker-code/m2t/issues/1#issuecomment-6728150314. The revised body calls for a pragmatic performance budget using what is available today (English paraphrase).
 - This decision supersedes the capture/cohort prerequisite in comment 6728083387. Exact CPU/service identities, fixed pools, identical allocations, advanced statistics and additional collection are OUT OF SCOPE, not missing approval gates.
 - Before this steering arrived, this session scaffolded and drafted `reproducible-benchmark-environment` only. Those **own uncommitted** proposal/design/spec drafts and CLI metadata were moved intact to private `/tmp/opencode/issue1-environment-superseded-draft` for context, not destroyed or archived as delivered. They are not an active change, not approved, not an implementation prerequisite and not included in this proposal. No other writer's work was overwritten.
 - No existing active change fits the simplified guard. Earlier benchmark-phase/OPcache/worktree changes and archived clock prerequisite were inspected and not duplicated. New change `pragmatic-benchmark-performance-guard` owns the guard, not advanced capture.

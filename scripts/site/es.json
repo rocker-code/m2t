@@ -81,7 +81,7 @@
   "phpunit": "PHPUnit nativo",
   "phpunit_text": "El agente ejecuta tus suites de pruebas y obtiene los resultados nativos de PHPUnit.",
   "structured": "Salida estructurada",
-  "structured_text": "El agente puede consultar los detalles de la ejecución y el estado del entorno en JSON.",
+  "structured_text": "El agente puede consultar los detalles de la ejecución y el estado del entorno E2E en JSON.",
   "diagnostics": "Diagnósticos privados",
   "diagnostics_text": "El agente recibe un resumen y puede consultar los registros detallados si falla una prueba.",
   "concurrency": "Ejecución en paralelo",

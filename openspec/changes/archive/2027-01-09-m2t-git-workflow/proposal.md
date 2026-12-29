@@ -2,28 +2,28 @@
 
 ## Why
 
-Um agente precisa fazer commits e pushes em projetos com hooks PHP, como GrumPHP, mesmo em máquinas sem PHP. O m2t deve fornecer esse ambiente usando o checkout e os hooks já configurados, sem exigir mudanças no fluxo Git do desenvolvedor.
+Agents need to commit and push in projects using PHP hooks such as GrumPHP on machines without PHP. M2T should supply the environment using the existing checkout and hooks without changing the developer's Git workflow.
 
 ## What Changes
 
-- Adicionar `m2t [--worktree <path>] git <subcomando> [args...]` para operar no checkout real com Git e PHP em container, desde `status` e `add` até `commit` e `push`.
-- Executar os hooks existentes, com as dependências do projeto. Preservar o resultado do Git e bloquear a operação se um hook reprovar ou se o caminho de hooks configurado não puder ser usado.
-- Disponibilizar a pasta inteira `~/.composer` em somente leitura nas invocações de `m2t git`. Permitir sua troca exclusivamente em `.m2t/config.json`.
-- Habilitar rede e autenticação SSH somente para o `push` explícito, montando em leitura a chave selecionada (`id_rsa` por padrão, ou `id_ed25519`) e `known_hosts`.
-- Publicar `docs/git/README.md` com exemplos, configuração completa, requisitos e diagnóstico; ensinar o fluxo à skill distribuída.
-- Manter fora do escopo novos transports autenticados, operações remotas além de `push` e alterações nos mounts de `exec`, `unit` e nas suítes de teste.
+- Add `m2t [--worktree <path>] git <subcommand> [args...]` for containerized Git and PHP on the real checkout, from `status` and `add` to `commit` and `push`.
+- Run existing hooks with project dependencies. Preserve Git results and block operations on hook rejection or unusable configured hook paths.
+- Mount all of `~/.composer` read-only for `m2t git`. Allow overrides only in `.m2t/config.json`.
+- Enable networking and SSH authentication only for explicit `push`, mounting the selected key (`id_rsa` by default or `id_ed25519`) and `known_hosts` read-only.
+- Publish `docs/git/README.md` with examples, complete configuration, requirements and diagnostics. Teach the workflow in the distributed skill.
+- Exclude new authenticated transports, remote operations beyond `push` and mount changes for `exec`, `unit` and test suites.
 
 ## Capabilities
 
 ### New Capabilities
 
-- `container-git-workflow`: Git em container para a worktree real, hooks do consumidor, configuração de mounts e push SSH.
+- `container-git-workflow`: containerized Git for the real worktree, consumer hooks, mount configuration and SSH push.
 
 ### Modified Capabilities
 
-- `project-initialization`: reconhecer a seção opcional `git` nos arquivos de configuração v1, mantendo a validação dos caminhos de teste e preservando as opções existentes.
-- `agent-test-guidance`: ensinar agentes a usar o comando Git e o guia público, preservando o resultado e as autorizações do fluxo.
+- `project-initialization`: recognize optional `git` settings in v1 configuration while retaining test path validation and existing options.
+- `agent-test-guidance`: teach agents the Git command and public guide, preserving results and authorization boundaries.
 
 ## Impact
 
-CLI, configuração do projeto, runner, integração com o executor e o preparador de dependências, distribuição de módulos, documentação e testes. A montagem de `.composer` é uma escolha do fluxo `m2t git`; a política de credenciais dos comandos existentes continua valendo.
+CLI, project configuration, runner, executor and dependency preparation integration, module distribution, documentation and tests. Mounting `.composer` is specific to `m2t git`; existing credential policies remain in force.

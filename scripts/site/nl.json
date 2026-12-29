@@ -81,7 +81,7 @@
   "phpunit": "Standaard PHPUnit",
   "phpunit_text": "De agent draait je bestaande suites en krijgt de oorspronkelijke PHPUnit-resultaten.",
   "structured": "Gestructureerde uitvoer",
-  "structured_text": "De agent kan uitvoeringsdetails en omgevingsstatus als JSON lezen.",
+  "structured_text": "De agent kan uitvoeringsdetails en de status van de E2E-omgeving als JSON lezen.",
   "diagnostics": "Privédiagnostiek",
   "diagnostics_text": "De agent krijgt eerst een samenvatting en kan bij mislukte tests uitgebreide logs openen.",
   "concurrency": "Parallel testen",

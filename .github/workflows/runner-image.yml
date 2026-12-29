@@ -421,4 +421,4 @@ jobs:
           echo '{"auths":{}}' > "$home/.docker/config.json"
           env -i HOME="$home" PATH=/usr/bin:/bin DOCKER_CONFIG="$home/.docker" \
             BUILD="$BUILD" BUILD_DIGEST="$BUILD_DIGEST" python3 -IB scripts/release-images.py public
-          echo 'Downloads e pulls anônimos verificados.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Anonymous downloads and pulls verified.' >> "$GITHUB_STEP_SUMMARY"
