@@ -21,12 +21,15 @@ fail() {
 config=$(python3 -IB "$root/scripts/verify-consumer-search.py" fixture "$fixture" "$fixture_revision" "$test_path")
 [[ $(docker version --format '{{.Server.Os}}/{{.Server.Arch}}' 2>/dev/null) =~ ^linux/(amd64|x86_64)$ ]] \
     || fail 'Docker server is unavailable or is not Linux amd64'
-for ref in "$runner" "$search"; do
-    if docker image inspect "$ref" >/dev/null 2>&1; then
-        echo "released images already present: consumer proof requires a clean Docker store" >&2
-        exit 78
-    fi
-done
+require_cold_pair() {
+    local ref
+    for ref in "$runner" "$search"; do
+        if docker image inspect "$ref" >/dev/null 2>&1; then
+            fail 'released images already present: consumer proof requires a clean Docker store' 78
+        fi
+    done
+}
+require_cold_pair
 
 home=$(mktemp -d "${RUNNER_TEMP:?}/m2t-consumer.XXXXXXXX")
 trap 'rm -rf -- "$home"' EXIT
@@ -53,6 +56,7 @@ python3 -IB "$root/scripts/release-images.py" install-candidate "$runner" "$sear
     || fail 'candidate verification or installation failed'
 python3 -IB "$root/scripts/verify-consumer-search.py" installed "$revision" "$runner" "$search" "$checksum" \
     || fail 'installed manifest does not match the release pair'
+require_cold_pair
 
 mkdir -p "$root/consumer-evidence"
 cd "$home"  # Keep the installed entrypoint independent of the release checkout.
