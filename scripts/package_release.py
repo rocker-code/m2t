@@ -4,9 +4,15 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 
 import distribution as dist
+
+LIB = dist.PREFIX + 'scripts/lib/'
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / LIB))
+import compatibility
+import project
 
 
 def sources(repo, pair):
@@ -34,6 +40,10 @@ def sources(repo, pair):
 
 def archive(pair, files):
     manifest = dist.distribution(pair, files)
+    try:
+        compatibility.matrix(files[LIB + 'compatibility.json'])
+    except (KeyError, project.Problem):
+        raise ValueError('invalid_matrix: ' + compatibility.MATRIX_GUIDANCE) from None
     output = io.BytesIO()
     members = {**files, 'distribution.json': json.dumps(manifest, sort_keys=True).encode() + b'\n'}
     with tarfile.open(fileobj=output, mode='w', format=tarfile.USTAR_FORMAT) as tar:
