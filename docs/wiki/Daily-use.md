@@ -1,0 +1,95 @@
+# Daily use
+
+Choose existing files in your initialized project. Check suite capabilities and `$HOME/.composer/auth.json` first. Examples are illustrative.
+
+## Magento unit tests
+
+Use `m2t unit app/code/Vendor/Module/Test/Unit/MyTest.php` or
+`m2t --worktree /path/to/worktree unit --config phpunit.xml.dist
+--junit /tmp/unit.xml app/code/Vendor/Module/Test/Unit --filter testMethod`.
+Paths are relative to `magento_root`; the default config is
+`dev/tests/unit/phpunit.xml.dist`. Use `--config` for a reviewed alternative
+relative to that directory, e.g. the stock XML above if it exists.
+No host PHP/Composer or integration services are needed. Unit reuses its own
+service-free PHP runtime, separate from tool/application mutable workspaces.
+Every invocation receives current source in writable `/app` scratch and a
+read-only installed vendor. Only the short-lived source-copy helper mounts
+`/src`; the persistent test process has no host source, Git, HOME, credential or
+Docker-socket mount. Known runtime-secret files are excluded from `/app`,
+and Composer credentials reach only the isolated builder. This still is not
+a security sandbox for untrusted project code.
+
+Image, vendor hit/build, snapshot, PHPUnit output, duration/status and cleanup
+are retained in a private host log and receipt under
+`$XDG_STATE_HOME/m2t/executions/<id>/`. The caller sees a bounded result.
+A zero-test/skipped-only selection exits 64,
+not success; actual PHPUnit failure status is preserved. A host JUnit is written
+only with `--junit`, including on failure if PHPUnit produced it. Unit runs are
+not in `m2t runs` v1. Normal exit or Ctrl-C discards invocation scratch but keeps
+the runtime and installed dependencies. SIGKILL can leave a detached attributed
+process: the next invocation reconciles only its exact token under workspace
+locking. Unknown liveness blocks reuse instead of killing the container.
+Use `m2t doctor`. Preserve ambiguous state and escalate to a human/operator; read-only diagnostics
+do not authorize manual deletion.
+
+The worktree and Git index are never written; however, keep the checkout stable
+during the snapshot for reproducible evidence.
+
+## Shared vendor cache
+
+Compatible locked inputs can reuse installed dependencies across commands. See [persistent environments](https://github.com/rocker-code/m2t/wiki/Persistent-environments).
+
+## Integration tests
+
+Run from any directory in the initialized Git project. Test paths start at
+`magento_root`, including when Magento lives in `.` or `backend/magento`.
+
+```sh
+m2t test app/code/Vendor/Module/Test/Integration                       # one module
+m2t test app/code/Vendor/Module/Test/Integration --filter SomeTest      # one class or method
+m2t test 'app/code/Vendor/*/Test/Integration'                           # glob, quoted
+m2t test --junit /tmp/report.xml app/code/Vendor/Module/Test/Integration
+m2t --worktree /path/to/other/worktree test app/code/...                # target another worktree
+```
+
+- Supported PHPUnit options go to PHPUnit unchanged, including option values such as
+  `--filter X` or `--group slow`.
+- `integration.phpunit` defaults to `phpunit.xml.dist`. Override it with
+  `--config <file>` relative to `dev/tests/integration`. The installation
+  template defaults to `etc/install-config-mysql.php.dist` under that suite.
+- By default, stderr returns a bounded result or error; selection, stage details,
+  PHPUnit 10+ `Test Started` / outcome events and native PHPUnit diagnostics
+  (including diffs and totals) remain in the private host log, not caller output.
+  `--junit`, `--timings` and exit codes retain their contracts. Tracer warnings
+  also remain in that log; the suite still runs.
+- Typical PHPUnit exits are 0 pass, 1 failures and 2 errors. Also check for
+  [M2T codes](https://github.com/rocker-code/m2t/wiki/Exit-codes). A different runner image can require a new vendor revision.
+  GraphQL rechecks application phases against the selected inputs and backing state.
+- Prefer focused runs (a module directory plus `--filter`). When diagnosing a
+  preparation failure, check a limited excerpt for reuse or recovery guidance.
+- The first run may pull/build the image, prepare vendor and boot services.
+  The caller may see a bounded stage transition, not live preparation or test
+  progress. Keep the announced run ID and [wait for completion](https://github.com/rocker-code/m2t/wiki/Agents#wait-for-a-known-execution).
+  Do not infer a hang, reinstall the skill or reset state merely because cold
+  setup is quiet or slow. Use a limited log excerpt if needed after failure.
+- Edits to the worktree are always picked up: each run tests a fresh snapshot of it.
+- A whole-suite run in one process can need more than the default 4G of PHP memory. If it dies
+  with `Allowed memory size ... exhausted`, rerun with `M2T_PHP_MEMORY_LIMIT=6G` (or `-1`), or
+  split the run by module.
+
+```sh
+m2t test --no-wait --test-memory --timings /tmp/phases.tsv --junit /tmp/module.xml app/code/Vendor/Module/Test/Integration --group slow
+m2t test --config phpunit.xml.dist app/code/Vendor/Module/Test/Integration app/code/Vendor/OtherModule/Test/Integration
+```
+
+Choose fresh host report paths. `--no-wait` returns 73 on contention. Suite settings including `TESTS_CLEANUP` can trigger reinstallation. Per-test PHP allocation deltas are diagnostic; private logs show up to five largest increases and indicate partial or unavailable measurements. Keep peak allocation separate from container memory.
+
+## Integration batches
+
+```sh
+m2t test --manifest manifest.json
+m2t batches show "$batch_id" --json
+m2t test --manifest manifest.json --resume "$batch_id"
+```
+
+Use [manifest and recovery rules](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/batches.md). Resume only verified equivalent inputs. Check terminal state, exit and file coverage; a reported file can have only skips. See [GraphQL](https://github.com/rocker-code/m2t/wiki/GraphQL), [E2E](https://github.com/rocker-code/m2t/wiki/E2E) and the [unit-only consumer CI example](https://github.com/rocker-code/m2t/wiki/CI).

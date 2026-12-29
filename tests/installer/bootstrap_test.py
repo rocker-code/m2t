@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-GUIDES = ('docs/README.quickstart.md', 'docs/installation-global.md', 'docs/wiki/Instalacao.md')
+GUIDES = ('docs/README.quickstart.md', 'docs/installation-global.md', 'docs/wiki/Installation.md')
 COMMAND = runpy.run_path(str(ROOT / 'scripts/smoke-public.py'))['COMMAND']
 README = (ROOT / 'README.md').read_text()
 PIN = '--version 0.3.0-rc.4'
@@ -64,7 +64,7 @@ exit "$STATUS"
                 text = (ROOT / guide).read_text()
                 self.assertIn('```sh\n' + pipe + '\n```', text)
                 self.assertIn(PIN, text)
-                self.assertIn('pendente de validação', text)
+                self.assertIn('pending validation', text)
                 self.assertNotIn('gh auth', text)
 
     def test_initial_transfer(self):

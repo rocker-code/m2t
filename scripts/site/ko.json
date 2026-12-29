@@ -81,7 +81,7 @@
   "phpunit": "기본 PHPUnit",
   "phpunit_text": "에이전트가 기존 테스트 모음을 실행하고 PHPUnit 결과를 그대로 받습니다.",
   "structured": "구조화된 출력",
-  "structured_text": "에이전트는 실행 세부 정보와 환경 상태를 JSON으로 읽을 수 있습니다.",
+  "structured_text": "에이전트는 실행 세부 정보와 E2E 환경 상태를 JSON으로 읽을 수 있습니다.",
   "diagnostics": "비공개 진단",
   "diagnostics_text": "에이전트는 먼저 짧은 요약을 받고 테스트 실패 시 자세한 로그를 열 수 있습니다.",
   "concurrency": "병렬 실행",

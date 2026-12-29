@@ -81,7 +81,7 @@
   "phpunit": "Natives PHPUnit",
   "phpunit_text": "Der Agent führt vorhandene Testsuiten aus und erhält die nativen PHPUnit-Ergebnisse.",
   "structured": "Strukturierte Ausgabe",
-  "structured_text": "Der Agent kann Laufdetails und Umgebungsstatus als JSON lesen.",
+  "structured_text": "Der Agent kann Laufdetails und den Status der E2E-Umgebung als JSON lesen.",
   "diagnostics": "Private Diagnose",
   "diagnostics_text": "Zuerst erhält der Agent eine Kurzfassung. Bei Fehlern kann er ausführliche Protokolle öffnen.",
   "concurrency": "Parallele Ausführung",

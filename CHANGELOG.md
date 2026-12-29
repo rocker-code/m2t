@@ -1,94 +1,98 @@
 # Changelog
 
-## Não lançado
+## Unreleased
+
+### Changed
+
+- Project guides, Wiki sources, benchmark reports and release summaries now use English. The guides distinguish stable installation from experimental pins and explain how to preview cleanup for a single sandbox. The site retains all 16 languages ([#98](https://github.com/rocker-code/m2t/issues/98)).
 
 ## 0.4.1 — 2026-12-29
 
-Esta seção reúne as mudanças desde a versão `0.2.2`. A publicação da `0.4.0` parou antes da verificação no Magento instalado.
+This section covers changes since `0.2.2`. Publication of `0.4.0` stopped before verification on an installed Magento instance.
 
-### Adicionado
+### Added
 
-- [`m2t git`](docs/git/README.md) executa o Git e os hooks PHP no contêiner, sem exigir PHP no host. O comando usa o índice real da worktree selecionada e prepara as dependências do Composer para os hooks de commit ([#87](https://github.com/rocker-code/m2t/pull/87)).
-- O [guia de CI](docs/wiki/CI.md) traz um [workflow de GitHub Actions](examples/github-actions/m2t.yml) para executar testes unitários do Magento a cada push em uma branch protegida. O exemplo informa quantos testes rodaram e falha se nenhum for executado. Use a pré-release experimental `0.3.0-rc.4` apenas em ambientes descartáveis com código e dependências confiáveis ([#94](https://github.com/rocker-code/m2t/issues/94)).
-- O [site do M2T](https://m2t.run/) mostra ao lado do logotipo a versão estável aprovada, com um link para as notas da versão. O site consulta o GitHub a cada hora e omite o número quando não consegue confirmar a versão ([#96](https://github.com/rocker-code/m2t/issues/96)).
-- O [site do M2T](https://m2t.run/) agora oferece 16 idiomas, com leitura da direita para a esquerda em árabe e hebraico. O globo ao lado do GitHub permite trocar de idioma mesmo com o menu de navegação fechado no celular ([#111](https://github.com/rocker-code/m2t/issues/111)).
-- O [site do M2T](https://m2t.run/) ganhou versões em português do Brasil e espanhol, incluindo os prompts para agentes. O seletor de idioma mantém a seção aberta e lembra a escolha quando o navegador permite ([#91](https://github.com/rocker-code/m2t/issues/91)).
-- A página do M2T em inglês mostra como testar mudanças em uma worktree isolada, traz um exemplo de `.m2t/config.json` e oferece prompts copiáveis para configurar o projeto, executar testes e revisar mudanças no Git ([#88](https://github.com/rocker-code/m2t/issues/88)).
-- `m2t test --test-memory` mede a variação de alocação PHP por teste, inclusive em processos isolados do PHPUnit 10.5. O log privado guarda as amostras e lista os cinco maiores aumentos disponíveis, indicando quando a medição é parcial ou indisponível ([#69](https://github.com/rocker-code/m2t/issues/69)).
-- O resultado de uma execução individual de `m2t test` informa o limite efetivo de memória e o pico de alocação do PHP quando disponíveis. O resumo identifica o esgotamento do limite quando confirmado no processo principal do PHPUnit; o erro nativo permanece no log privado ([#68](https://github.com/rocker-code/m2t/issues/68)).
-- `m2t init --json` detecta o Magento em `src/`, na raiz ou em um subdiretório, cria a configuração de teste sem sobrescrever arquivos e informa quais suítes têm os arquivos necessários. Se houver várias instalações, selecione uma com `--magento-root`.
-- `m2t e2e` prepara uma API Magento em `127.0.0.1` para clientes externos, sem exigir PHPUnit. Com um adaptador versionado e `--sandbox-id`, agentes podem retomar a API, aplicar cenários, restaurar os dados iniciais e encerrar apenas o ambiente selecionado. As cinco ações aceitam `--json` ([#70](https://github.com/rocker-code/m2t/issues/70)).
-- `m2t logs` mostra as últimas 100 linhas do log privado da execução mais recente da worktree. Use `m2t logs <id> --tail 30` para consultar um trecho específico ou `m2t logs -f` em outro terminal para acompanhar novas linhas. Agentes só podem acompanhar o log a pedido explícito do usuário ([#55](https://github.com/rocker-code/m2t/issues/55)).
-- `m2t gc selected` usa os IDs dos resumos para remover contêineres descartáveis inativos de `exec` ou parar o OpenSearch ocioso do último teste de integração individual. Use `--dry-run` para conferir cada alvo e `--yes` para confirmar. O próximo `m2t test` compatível retoma a busca com os mesmos dados ([#57](https://github.com/rocker-code/m2t/issues/57)).
+- [`m2t git`](docs/git/README.md) runs Git and PHP hooks in the container without requiring PHP on the host. It uses the selected worktree's real index and prepares Composer dependencies for commit hooks ([#87](https://github.com/rocker-code/m2t/pull/87)).
+- The [CI guide](docs/wiki/CI.md) provides a [GitHub Actions workflow](examples/github-actions/m2t.yml) for Magento unit tests on protected branch pushes. It reports the test count and fails on zero tests. Use experimental prerelease `0.3.0-rc.4` only in disposable environments with trusted code and dependencies ([#94](https://github.com/rocker-code/m2t/issues/94)).
+- The [M2T site](https://m2t.run/) links the approved stable version beside the logo to release notes. Hourly GitHub checks omit the number when verification fails ([#96](https://github.com/rocker-code/m2t/issues/96)).
+- The [M2T site](https://m2t.run/) now supports 16 languages, including right-to-left Arabic and Hebrew. The globe beside GitHub works even with mobile navigation closed ([#111](https://github.com/rocker-code/m2t/issues/111)).
+- The [M2T site](https://m2t.run/) added Brazilian Portuguese and Spanish including agent prompts. Language selection retains the current section and remembers preferences where supported ([#91](https://github.com/rocker-code/m2t/issues/91)).
+- The English landing page illustrates isolated worktree testing and `.m2t/config.json` with copyable project setup, testing and Git review prompts ([#88](https://github.com/rocker-code/m2t/issues/88)).
+- `m2t test --test-memory` measures PHP allocation changes per test, including isolated PHPUnit 10.5 processes. Private logs retain samples, rank up to five largest increases and mark partial or unavailable results ([#69](https://github.com/rocker-code/m2t/issues/69)).
+- Standalone `m2t test` reports effective PHP memory limit and peak allocation when available. The summary flags confirmed exhaustion in the main PHPUnit process and keeps the native error in the private log ([#68](https://github.com/rocker-code/m2t/issues/68)).
+- `m2t init --json` detects Magento under `src/`, at root or in a subdirectory, creates test configuration without overwriting files and reports which suites have the required files. Select among multiple installations with `--magento-root`.
+- `m2t e2e` serves a Magento API on `127.0.0.1` for external clients without PHPUnit. With a versioned adapter and `--sandbox-id`, agents can resume, seed scenarios, restore initial data and retire only that environment. All five actions support `--json` ([#70](https://github.com/rocker-code/m2t/issues/70)).
+- `m2t logs` shows the last 100 private log lines for the worktree's latest execution. Use `m2t logs <id> --tail 30` for an excerpt or `m2t logs -f` in another terminal to follow new lines. Agents may follow only on explicit user request ([#55](https://github.com/rocker-code/m2t/issues/55)).
+- `m2t gc selected` uses summary IDs to remove inactive disposable `exec` containers or stop idle OpenSearch from the last standalone integration test. Preview targets with `--dry-run` and confirm with `--yes`. The next compatible `m2t test` resumes search with the same data ([#57](https://github.com/rocker-code/m2t/issues/57)).
 
-### Alterado
+### Changed
 
-- **Migração para operadores:** após a [configuração única](docs/installation-global.md#entrega-ao-operador-de-release) de `tag-v1`, o envio de uma nova tag de versão protegida por um administrador autoriza a publicação automática. O fluxo testa a busca no Magento instalado antes de concluir a Release e verifica downloads e pulls anônimos. Retomadas usam os artefatos originais. Preserve as proteções de aprovação antigas até migrar. As análises de vulnerabilidades e licenças da release foram adiadas; o mantenedor deve cumprir as obrigações de redistribuição antes de enviar a tag ([#132](https://github.com/rocker-code/m2t/issues/132)).
-- O [runner padrão](docs/wiki/Imagem-do-runner.md) separa a compilação das extensões PHP da imagem usada nos testes. Quem compila extensões como PCOV precisa preparar uma [imagem personalizada](docs/wiki/Ferramentas-PHP-e-hooks.md). O OpenSearch Minimum permanece em `3.10.0-m2t.1`.
-- A preparação da release confere se o inventário de componentes e a proveniência identificam o manifesto de execução de cada imagem. Só versões estáveis verificadas podem atualizar as tags `latest` e `<maior>.<menor>` do runner.
-- O README e o site separam os prompts de instalação e atualização para OpenCode e Codex e oferecem um comando de terminal por ação. Downloads truncados dos scripts não iniciam o instalador. Quem usa os comandos antigos de verificação deve copiar os novos exemplos do [guia de instalação](docs/installation-global.md). A instalação e a atualização anônimas pelo canal estável ainda aguardam validação pública ([#93](https://github.com/rocker-code/m2t/issues/93)).
-- A skill e a documentação orientam agentes a aguardar execuções longas do M2T sem consultas repetidas de progresso, a manter o mesmo ID ao retomar e a verificar o resultado final antes de declarar sucesso ([#67](https://github.com/rocker-code/m2t/issues/67)).
-- **Mudança incompatível:** os scripts de instalação e atualização passam a exigir uma release aprovada com o novo pacote da CLI e da skill. A seleção padrão usa a versão estável; `--version` fixa uma versão exata. Os scripts verificam o runner e o OpenSearch por digest antes da ativação. A instalação da `0.3.0-rc.4` com versão explícita foi validada [sem login no GitHub ou GHCR](docs/wiki/CI.md). As credenciais Composer do Magento continuam obrigatórias para operações que usam dependências privadas ([#77](https://github.com/rocker-code/m2t/issues/77)).
-- A seleção do projeto faz menos consultas ao sistema de arquivos ao preparar os testes. `m2t db:sql` e `m2t reset` deixam de percorrer a árvore da aplicação para calcular exclusões do snapshot.
-- **Mudança incompatível:** `unit`, `test` e `graphql` exigem um projeto inicializado. Execute `m2t init --json`, revise e versione os [arquivos gerados](docs/wiki/Configuracao.md). Os caminhos de teste passam a ser relativos à raiz configurada do Magento. Para GraphQL, remova `--adapter` e `M2T_GRAPHQL_ADAPTER` e forneça um dump sintético compatível com a chave de teste do projeto. O E2E mantém seu próprio adaptador.
-- As integrações locais de agentes em `.agents/`, `.claude/` e `.opencode/` deixam de ser distribuídas pelo repositório; em novos clones, instale as skills e os comandos OpenSpec separadamente. Arquivos locais existentes são preservados.
+- **Operator migration:** after [one-time setup](docs/installation-global.md#release-operator-handoff) of `tag-v1`, an administrator pushing a new protected version tag authorizes automatic publication. The workflow tests installed Magento search before completing the Release and verifies anonymous downloads and pulls. Recovery uses original artifacts. Preserve old approval protections through migration. Release vulnerability and license scans are deferred; maintainers must satisfy redistribution obligations before tagging ([#132](https://github.com/rocker-code/m2t/issues/132)).
+- The [stock runner](docs/wiki/Runner-image.md) separates PHP extension compilation from the test image. Building extensions such as PCOV requires a [custom image](docs/wiki/PHP-tools-and-hooks.md). OpenSearch Minimum remains at `3.10.0-m2t.1`.
+- Release preparation checks that component inventories and provenance identify each runtime manifest. Only verified stable versions may advance runner `latest` and `<major>.<minor>` tags.
+- README and site separate install and update prompts for OpenCode and Codex and give one terminal command per action. Truncated scripts cannot start installation. Replace older verification commands with [current examples](docs/installation-global.md). Anonymous stable installation and update still await public validation ([#93](https://github.com/rocker-code/m2t/issues/93)).
+- The skill and documentation teach agents to wait for long M2T executions without repeated progress queries, resume with the same ID and verify final results before claiming success ([#67](https://github.com/rocker-code/m2t/issues/67)).
+- **Breaking:** installation and update require an approved release containing the new CLI and skill package. Stable is the default; `--version` pins an exact version. Both scripts verify runner and OpenSearch by digest before activation. Explicit `0.3.0-rc.4` installation was verified [without GitHub or GHCR login](docs/wiki/CI.md). Magento Composer credentials remain required for private dependencies ([#77](https://github.com/rocker-code/m2t/issues/77)).
+- Project selection makes fewer filesystem queries during test preparation. `m2t db:sql` and `m2t reset` no longer walk the application tree to compute snapshot exclusions.
+- **Breaking:** `unit`, `test` and `graphql` require initialization. Run `m2t init --json`, review and track the [generated files](docs/wiki/Configuration.md). Test paths are relative to the configured Magento root. Remove GraphQL `--adapter` and `M2T_GRAPHQL_ADAPTER` and supply a synthetic dump compatible with the project test key. E2E retains its own adapter.
+- The repository no longer distributes local agent integrations in `.agents/`, `.claude/` and `.opencode/`. Install OpenSpec skills and commands separately in new clones. Existing local files are preserved.
 
-### Corrigido
+### Fixed
 
-- O fluxo de publicação usa o cabeçalho `Accept` adequado ao baixar o pacote e as imagens originais do GitHub Actions. Isso evita o erro HTTP 415 e preserva a comparação byte a byte dos arquivos já anexados à Release ([#134](https://github.com/rocker-code/m2t/issues/134)).
-- Interromper `m2t logs -f` com Ctrl+C logo após uma nova linha encerra o leitor com código 130, sem interromper o teste nem informar uma falha de acesso.
-- O runner GraphQL reconhece instalações declarativas do Magento 2.4.9 com a tabela `setup_module` vazia e patches aplicados ([#97](https://github.com/rocker-code/m2t/pull/97)).
+- The release workflow sends the appropriate `Accept` header when downloading the original package and images from GitHub Actions. This prevents HTTP 415 errors and preserves byte-for-byte comparison with files already attached to the release ([#134](https://github.com/rocker-code/m2t/issues/134)).
+- Ctrl+C immediately after a new `m2t logs -f` line exits the reader with 130 without stopping the test or reporting an access failure.
+- The GraphQL runner recognizes declarative Magento 2.4.9 installations with empty `setup_module` and applied patches ([#97](https://github.com/rocker-code/m2t/pull/97)).
 
 ## 0.2.2 — 2026-11-30
 
-Inclui as alterações das versões v0.2.0 e v0.2.1 para a distribuição do OpenSearch Minimum pelo instalador oficial.
+Includes v0.2.0 and v0.2.1 changes for OpenSearch Minimum distribution through the installer of that release.
 
-### Corrigido
+### Fixed
 
-- O CLI instalado usa o digest de runtime do OpenSearch Minimum gravado no manifesto, em vez de resolver a tag da receita. A prova de release cruza o JUnit nativo e o registro GraphQL com o contêiner saudável e o ID da imagem publicada; cada falha indica qual condição impediu a promoção ([#61](https://github.com/rocker-code/m2t/issues/61)).
+- The installed CLI used the OpenSearch Minimum runtime digest recorded in the manifest instead of resolving the recipe tag. Release proof cross-checked native JUnit and the GraphQL record against the healthy container and published image ID, identifying each condition blocking promotion ([#61](https://github.com/rocker-code/m2t/issues/61)).
 
 ## 0.2.1 — 2026-11-30
 
-As imagens foram publicadas por versão, mas a validação do instalador não foi concluída e o `latest` permaneceu na v0.1.0. Inclui as alterações da v0.2.0 abaixo.
+Versioned images were published but installer validation did not finish and `latest` remained on v0.1.0. Includes v0.2.0 changes below.
 
-### Corrigido
+### Fixed
 
-- A publicação do OpenSearch Minimum reconhece SBOM e proveniência retornados pelo Buildx tanto no formato de plataforma única quanto no formato por plataforma, preservando a validação do manifesto Linux amd64 ([#61](https://github.com/rocker-code/m2t/issues/61)).
+- OpenSearch Minimum publication recognized Buildx SBOM and provenance in both single-platform and per-platform formats while validating the Linux amd64 manifest ([#61](https://github.com/rocker-code/m2t/issues/61)).
 
 ## 0.2.0 — 2026-11-30
 
-A tag foi criada, mas a publicação das imagens não foi concluída. A v0.2.1 inclui essas alterações.
+The tag was created but image publication did not finish. v0.2.1 includes these changes.
 
-### Alterado
+### Changed
 
-- Os sandboxes de integração e GraphQL usam OpenSearch Minimum 3.10.0 no Docker Linux amd64, com heap de 128 MiB ajustável por `M2T_SEARCH_HEAP`. Para sandboxes legados, use uma seleção nova ou recrie explicitamente a seleção descartável; o M2T preserva o ambiente existente no startup ([#61](https://github.com/rocker-code/m2t/issues/61)).
+- Integration and GraphQL sandboxes adopted OpenSearch Minimum 3.10.0 on Linux amd64 Docker, with 128 MiB heap configurable through `M2T_SEARCH_HEAP`. For legacy sandboxes, use a new selection or explicitly recreate a disposable one; startup preserves existing environments ([#61](https://github.com/rocker-code/m2t/issues/61)).
 
-### Corrigido
+### Fixed
 
-- O sandbox GraphQL prepara os indexadores de catálogo, estoque e busca em tempo real para que a busca encontre os produtos das fixtures nativas. Baselines antigos ou transições de modo interrompidas exigem reset do sandbox GraphQL selecionado ([#60](https://github.com/rocker-code/m2t/issues/60)).
+- GraphQL prepared real-time catalog, inventory and search indexers to find native fixture products. Old baselines and interrupted mode changes required resetting the selected GraphQL sandbox ([#60](https://github.com/rocker-code/m2t/issues/60)).
 
 ## 0.1.0 — 2026-11-26
 
-Primeiro release versionado do M2T.
+First versioned M2T release.
 
-### Adicionado
+### Added
 
-- Ambientes persistentes por worktree e job, com vendor preparado reutilizável, MariaDB compartilhado durável e bancos/contas isolados; fases de instalação, upgrade, DI e indexação são verificadas separadamente ([#45](https://github.com/rocker-code/m2t/issues/45)).
-- `m2t db:sql` executa SQL literal ou via stdin no banco existente do sandbox selecionado pelo worktree, com resultados XML em stdout, lock compartilhado, conta restrita e recuperação conservadora do estado GraphQL ([#47](https://github.com/rocker-code/m2t/issues/47)).
-- `m2t exec -- php -v` executa diretamente no runner, inclusive fora de projetos Composer, sem copiar código nem preparar vendor; seletores explícitos e flags de acesso mantêm o fluxo completo ([#38](https://github.com/rocker-code/m2t/issues/38)).
-- `m2t doctor` apresenta diagnóstico somente de leitura de Docker, Compose, imagem, disponibilidade de credenciais Composer e recursos gerenciados, sem divulgar identificadores ou segredos e sem autorizar limpeza ([#37](https://github.com/rocker-code/m2t/issues/37)).
+- Persistent worktree and job environments with reusable prepared vendor, shared durable MariaDB, isolated databases and accounts, and separate installation, upgrade, DI and indexing checks ([#45](https://github.com/rocker-code/m2t/issues/45)).
+- `m2t db:sql` ran literal or stdin SQL against the existing worktree-selected sandbox database with XML on stdout, shared locking, a restricted account and conservative GraphQL recovery ([#47](https://github.com/rocker-code/m2t/issues/47)).
+- `m2t exec -- php -v` ran directly in the runner even outside Composer projects, skipping code copies and vendor preparation. Explicit selectors and access flags retained the full flow ([#38](https://github.com/rocker-code/m2t/issues/38)).
+- `m2t doctor` provided read-only Docker, Compose, image, Composer credential availability and managed resource diagnostics without disclosing identifiers or secrets or authorizing cleanup ([#37](https://github.com/rocker-code/m2t/issues/37)).
 
-### Alterado
+### Changed
 
-- A imagem do runner é publicada somente em pushes de tags `v*`, após os testes; cada publicação atualiza também `latest`, inclusive para pré-releases. Pushes na `main` e execuções manuais deixam de publicar imagens.
-- Instalação e atualização global baixam `latest`, selecionam CLI, scripts e skill pelo commit declarado na imagem e mantêm o runner fixado por digest. Commits ainda não lançados da `main` não são instalados; falhas de pull ou metadados inválidos preservam a versão ativa.
-- `exec`, `unit`, integração e GraphQL reutilizam preparação válida sem reinstalar dependências a cada comando; SQL verifica propriedade e privilégios sem reparar o ambiente. `down` exige confirmação ou `--yes`, oferece `--dry-run` e preserva dados compartilhados; `reset --scope vendor` força atualização explícita de dependências. Caches legados não são adotados silenciosamente no novo formato ([#45](https://github.com/rocker-code/m2t/issues/45)).
-- O README passa a focar instalação, atualização e primeiro uso; a referência completa, inclusive SQL no sandbox e limitações operacionais, está na Wiki privada verificada ([#32](https://github.com/rocker-code/m2t/issues/32)).
-- `m2t test`, `graphql`, `unit`, `exec` e execuções por manifesto retornam resumos ou erros limitados, sem transmitir saída operacional; diagnósticos completos ficam em logs privados persistentes. Falhas indicam etapa, código e disponibilidade do log, preservando os relatórios e os códigos funcionais ([#46](https://github.com/rocker-code/m2t/issues/46)).
-- Operações que usam vendor agora exigem Python 3 no host e um JSON legível em `$HOME/.composer/auth.json`, mesmo com cache pronto; `COMPOSER_AUTH` e `M2T_COMPOSER_AUTH_FILE` não são mais fontes de credenciais. Configure o arquivo fixo antes de atualizar o M2T; comandos independentes de vendor continuam sem esse requisito ([#35](https://github.com/rocker-code/m2t/issues/35)).
-- A skill de testes para agentes passa a orientar o uso do `m2t` global e dos diagnósticos públicos, sem fallback para script da skill nem limpeza manual de recursos Docker; instalação anterior requer atualização explícita para receber as novas instruções ([#39](https://github.com/rocker-code/m2t/issues/39)).
+- Runner publication moved to tested `v*` tag pushes only. At this release every publication updated `latest`, including prereleases. Main pushes and manual runs stopped publishing images.
+- Global installation and update pulled `latest`, selected CLI, scripts and skill by the image-declared commit and pinned the runner by digest. Unreleased main commits stayed out; pull failure or invalid metadata preserved the active version.
+- `exec`, `unit`, integration and GraphQL reused valid preparation without reinstalling dependencies each time. SQL checked ownership and grants without repair. `down` required confirmation or `--yes`, offered `--dry-run` and preserved shared data. `reset --scope vendor` forced explicit dependency refresh. The new format avoided silent adoption of legacy caches ([#45](https://github.com/rocker-code/m2t/issues/45)).
+- README focused on installation, update and first use. The verified private Wiki held the complete reference including sandbox SQL and operational limits ([#32](https://github.com/rocker-code/m2t/issues/32)).
+- `m2t test`, `graphql`, `unit`, `exec` and manifest runs returned bounded summaries or errors without streaming operational output. Persistent private logs retained full diagnostics. Failures identified stage, code and log availability while preserving reports and functional exit codes ([#46](https://github.com/rocker-code/m2t/issues/46)).
+- Vendor operations began requiring host Python 3 and readable JSON at `$HOME/.composer/auth.json` even on cache hits. `COMPOSER_AUTH` and `M2T_COMPOSER_AUTH_FILE` ceased supplying credentials. The fixed file was required before updating for vendor use; independent commands remained exempt ([#35](https://github.com/rocker-code/m2t/issues/35)).
+- The agent testing skill switched to global `m2t` and public diagnostics without skill script fallback or manual Docker cleanup. Earlier installations needed an explicit update for the new guidance ([#39](https://github.com/rocker-code/m2t/issues/39)).
 
-### Corrigido
+### Fixed
 
-- `m2t doctor` distingue recursos ativos, parados e possivelmente residuais, identifica a origem da incerteza com referências que não expõem dados privados e separa o diagnóstico global do worktree selecionado, sem autorizar limpeza ([#52](https://github.com/rocker-code/m2t/issues/52)).
-- `m2t exec` limpa recursos temporários verificados ao interromper e tenta recuperar volumes órfãos comprovados na próxima execução, preservando caches e recursos ambíguos ou em uso ([#36](https://github.com/rocker-code/m2t/issues/36)).
+- `m2t doctor` distinguished active, stopped and potentially residual resources, identified uncertainty through private-safe references and separated global diagnostics from the selected worktree without authorizing cleanup ([#52](https://github.com/rocker-code/m2t/issues/52)).
+- `m2t exec` cleaned verified temporary resources on interruption and attempted recovery of proven orphan volumes on the next execution while preserving caches and ambiguous or busy resources ([#36](https://github.com/rocker-code/m2t/issues/36)).

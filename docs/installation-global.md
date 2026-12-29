@@ -1,46 +1,30 @@
-# Instalação global do m2t
+# Global M2T installation
 
-A distribuição é por usuário Linux. Instala CLI, scripts, Compose e a skill própria
-uma vez para todos os projetos; cada worktree mantém o isolamento já existente.
+Install the CLI, scripts, Compose definitions and M2T skill once per Linux user. Worktrees retain their separate environments.
 
-**Canal público pendente de validação.** Ainda falta verificar a instalação e
-a atualização anônimas pelo canal estável padrão.
+**Public installer pending validation.** At the #98 review GitHub Latest (`v0.2.2`) had no package or release metadata. Default install and update will fail until a compatible stable release exists. Anonymous stable installation and update still need verification.
 
-Use Linux com Docker Engine Linux amd64, permissão para o daemon, plugin
-Compose v2, Bash, Python 3, Git, curl, `flock` e coreutils (`mktemp`, `tail`,
-`readlink`, `realpath`, `sha256sum`, `timeout`). A distribuição dispensa
-GitHub CLI, tokens, login no registro e credenciais Composer.
+Use Linux with Docker Engine (Linux amd64), daemon access, Compose v2, Bash, Python 3, Git, curl, `flock` and coreutils (`mktemp`, `tail`, `readlink`, `realpath`, `sha256sum`, `timeout`). Public distribution requires no GitHub CLI, token, registry login or Composer credentials.
 
-No OpenCode ou Codex, use os [prompts de instalação e atualização](https://github.com/rocker-code/m2t/blob/main/README.md#getting-started).
-Confira `command -v m2t` e `$HOME/.local/bin/m2t` antes de agir. Se já estiver
-instalado, informe a versão sem atualizar. Peça autorização para instalar se
-estiver ausente. Atualize apenas a pedido e informe as versões anterior e final.
+For OpenCode or Codex use the [setup prompts](https://github.com/rocker-code/m2t/blob/main/README.md#getting-started). Inspect `command -v m2t` and `$HOME/.local/bin/m2t` first. Report an existing version without updating; ask before installing if absent. Only update on request and report both versions.
 
-Instalar pelo terminal:
+Install from the terminal:
 
 ```sh
 curl -fsSL https://m2t.run/install.sh | sh
 ```
 
-Atualizar pelo terminal:
+Update manually:
 
 ```sh
 curl -fsSL https://m2t.run/update.sh | sh
 ```
 
-Sem `pipefail`, um download vazio pode retornar zero. Exija saída com sucesso,
-`m2t: install complete` ou `m2t: update complete` desta execução e `m2t --help`
-funcional. Confira se os dois caminhos resolvem para `skills/m2t-integration-tests/scripts/m2t`
-sob `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active`. Compare versão e revisão
-do `manifest.json` ativo com a mensagem e a release esperada. Em caso de conflito,
-link quebrado ou versão desconhecida, pare e consulte a recuperação. Se faltar
-confirmação, confira a disponibilidade e use o download verificado antes de executar.
-Abra uma nova sessão do agente. Configurar o Magento e executar um teste unitário
-existente são opcionais; peça autorização antes de criar arquivos no projeto.
+Without `pipefail` an empty transfer can exit zero. Require successful exit, a fresh `m2t: install complete` or `m2t: update complete` and working `m2t --help`. Both paths must resolve to `skills/m2t-integration-tests/scripts/m2t` under `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active`. Match its `manifest.json` version and revision to the message and expected release. Stop for recovery on conflicts, broken links or unknown versions. If confirmation is missing, check availability and use the verified download. Start a new agent session. Magento setup and a first existing unit test are optional; obtain permission before creating project files.
 
-## Download verificado antes da execução
+## Verified download before execution
 
-Instalar a CLI e a skill para OpenCode e Codex:
+Install the CLI and OpenCode and Codex skill:
 
 ```sh
 (
@@ -59,7 +43,7 @@ Instalar a CLI e a skill para OpenCode e Codex:
 )
 ```
 
-Atualizar explicitamente pelo script externo:
+Update explicitly using the external script:
 
 ```sh
 (
@@ -78,119 +62,50 @@ Atualizar explicitamente pelo script externo:
 )
 ```
 
-Por padrão, os dois comandos selecionam a release estável aprovada mais recente
-no GitHub. Pré-releases exigem versão explícita. Releases antigas sem pacote
-são incompatíveis.
+Both scripts request GitHub Latest by default and require an approved stable release. Older releases without packages are incompatible. Prereleases require an explicit version.
 
-Para instalar a [pré-release experimental 0.3.0-rc.4](https://github.com/rocker-code/m2t/releases/tag/v0.3.0-rc.4),
-troque `sh "$d/script"` no bloco de instalação por
-`sh "$d/script" --version 0.3.0-rc.4`. Use apenas ambientes descartáveis de
-desenvolvimento e teste, com projetos revisados e dependências confiáveis.
-No [exemplo de CI](wiki/CI.md), o instalador obteve essa versão e as duas
-imagens sem autenticação em um runner limpo do GitHub. A verificação do
-canal estável é independente.
+For [experimental 0.3.0-rc.4](https://github.com/rocker-code/m2t/releases/tag/v0.3.0-rc.4), replace `sh "$d/script"` in the install block with `sh "$d/script" --version 0.3.0-rc.4`. Use only disposable development and test environments with trusted projects and dependencies. The [CI example](wiki/CI.md) obtained that version and both images anonymously on a clean GitHub runner. Stable verification remains separate.
 
-O instalador verifica o pacote, o runner e o OpenSearch por digest antes de
-ativar a versão. Se falhar, confira rede e disponibilidade da release e repita
-o comando. Se necessário, use `export PATH="$HOME/.local/bin:$PATH"`, execute
-`m2t --help` e abra uma nova sessão do agente. Não há atualização automática.
+These blocks download over HTTPS into a private directory. The final marker and closing brace detect truncation without authenticating authorship. Even in a short pipe the shell needs that last brace to invoke installation. Trust in the domain and publisher is essential. The script queries one `rocker-code/m2t` release, resolves the tag to a commit and checks approval and package by asset ID. Redirects are restricted to HTTPS GitHub asset hosts. Both images are pulled by digest even with warm caches; installation starts no services. Check connectivity and release availability before retrying. Updates are manual.
 
+## Files and discovery
 
-Nesta alternativa o download usa HTTPS e um diretório privado. A marca final e
-a chave de fechamento detectam truncamento, sem autenticar o autor. Nos pipes
-curtos, o shell só pode chamar o instalador ao receber essa última chave.
-Em ambos os casos é preciso confiar no domínio e em quem publica o script.
-Após a transferência o script consulta uma única release de `rocker-code/m2t`,
-resolve a tag até o commit e confere a aprovação e o pacote pelos IDs dos
-assets. Só segue redirecionamentos HTTPS para os servidores de assets do GitHub.
-Os dois pulls ocorrem também com cache quente, sem iniciar serviços.
-
-## Arquivos e descoberta
-
-| Destino | Conteúdo |
+| Destination | Contents |
 | --- | --- |
-| `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/versions/` | Pacotes por commit e digest; versões antigas preservadas |
-| `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active` | Ponteiro atômico para a versão ativa |
-| `$HOME/.local/bin/m2t` | Link estável para o CLI ativo |
-| `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/m2t-integration-tests` | Skill global do OpenCode |
-| `$HOME/.codex/skills/m2t-integration-tests` | Skill global do Codex |
+| `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/versions/` | Packages by commit and digest, including older versions |
+| `${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active` | Atomic active version pointer |
+| `$HOME/.local/bin/m2t` | Stable CLI link |
+| `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/m2t-integration-tests` | Global OpenCode skill |
+| `$HOME/.codex/skills/m2t-integration-tests` | Global Codex skill |
 
-Os diretórios XDG, quando definidos, devem ser absolutos. Se necessário, adicione
-`export PATH="$HOME/.local/bin:$PATH"` ao ambiente do seu shell. O instalador
-mostra o caminho absoluto utilizável e não altera arquivos de inicialização.
-Abra uma sessão nova do OpenCode/Codex para descoberta da skill.
+XDG paths must be absolute. If needed, use `export PATH="$HOME/.local/bin:$PATH"`, run `m2t --help` and start a new agent session. The installer reports the absolute path without changing startup files. It serializes installations and checks help and package completeness before switching `active`. Existing processes keep their previous resources. Projects, hooks, caches, run records and third-party skills remain unchanged.
 
-O instalador valida `m2t --help` antes da ativação, serializa instalações e só
-troca `active` quando o pacote está completo. Uma execução já iniciada resolve
-seus próprios recursos e continua usando a versão anterior. Projetos, hooks,
-caches, registros de execução e skills de terceiros não são modificados.
+`M2T_RUNNER_IMAGE` retains runtime precedence. Installation and update always validate the paired default without changing or storing the override. Development checkouts can build the local runner; installed packages omit `runner/`.
 
-`M2T_RUNNER_IMAGE` continua tendo prioridade em cada execução do CLI. Instalar
-ou atualizar sempre valida a imagem padrão correspondente, sem salvar ou alterar
-a variável do usuário. Um checkout de desenvolvimento continua construindo o
-runner local a partir das fontes; o pacote instalado não contém `runner/`.
+## Release format (v1)
 
-## Formato da release (v1)
+Two required assets for `v<version>`:
 
-Os dois assets de `v<versão>` são:
+* `m2t-<version>.tar.gz`: regular files `install.py`, `LICENSE`, `NOTICE`, `docs/git/README.md`, `skills/m2t-integration-tests/` and `distribution.json`. Fields: `schema: 1`, `version` without `v`, full commit `revision`, GHCR digest references `runner` and `search`, `recipe` and `files`. Each `files` key names another file with byte `size`, integer `mode` (420 or 493 for 0644 or 0755) and hexadecimal `sha256`.
+* `m2t-release.json`: approval with `schema: 1`, `tag` including `v`, `revision`, `runner`, `search` and `package` (`name`, compressed byte `size` and `sha256`). Use the Linux amd64 search manifest for `search`; keep the provenance index separately. Exclude CI and fixture data.
 
-* `m2t-<versão>.tar.gz`: arquivos regulares `install.py`, `LICENSE`, `NOTICE`,
-  `docs/git/README.md`, `skills/m2t-integration-tests/` e `distribution.json`. O JSON contém
-  `schema: 1`, `version` sem `v`, `revision` (commit completo), `runner` e
-  `search` (referências GHCR por digest), `recipe` e `files`. Cada chave de
-  `files` é o caminho de outro arquivo com `size` em bytes, `mode` inteiro
-  (420 ou 493, respectivamente 0644 ou 0755) e `sha256` hexadecimal.
-* `m2t-release.json`: aprovação com `schema: 1`, `tag` com `v`, `revision`,
-  `runner`, `search` e `package` (`name`, `size` em bytes e `sha256` dos
-  bytes comprimidos). Use o manifesto Linux amd64 de busca em `search`;
-  guarde o índice de proveniência separadamente. Exclua dados do CI e da fixture.
+Both API SHA-256 digests are required. Publisher trust depends on HTTPS and account control; there is no independent signature.
 
-Os SHA-256 dos dois assets na API são obrigatórios. A confiança no editor
-depende de HTTPS e do controle da conta de publicação; não há assinatura independente.
+## Inventory and redistribution rights
 
-## Inventário e direitos de redistribuição
+[MIT](../LICENSE) covers first-party code. Collective attribution follows skill metadata `author: rocker-code`, `license: MIT` and contributor history since `a149d8b` (2026); see [#77](https://github.com/rocker-code/m2t/issues/77). Keep `LICENSE` and `NOTICE` in the package and runner `/m2t/`. Review sources and both Dockerfiles each release:
 
-A [MIT](../LICENSE) cobre o código próprio. A atribuição coletiva segue
-`author: rocker-code` e `license: MIT` na skill e o histórico dos colaboradores
-desde `a149d8b` (2026). A decisão consta na [issue 77](https://github.com/rocker-code/m2t/issues/77).
-Preserve `LICENSE` e `NOTICE` no pacote e em `/m2t/` no runner.
+* Host: Python installer, CLI, skill, libraries, Compose YAML, test template and search recipe. Uses host tools. No third-party binaries identified. Verify the allowlist excludes caches, credentials, dumps, fixtures, runner sources and other skills.
+* Runner: Debian Bookworm slim, PHP 8.4 CLI with OPcache, Magento extensions, PhpRedis 6.4.0, Composer 2, certificates, MariaDB client, procps, rsync, Git, OpenSSH, tar, unzip, tini, curl, file, patch, xz, bzip2 and dependencies. Check `/usr/local/share/doc/php/` including `Zend/`, `redis/` and `redis/liblzf/`, Composer PHAR `LICENSE` and bundled library credits.
+* Search: Ubuntu 24.04, certificates, curl, OpenSearch Minimum 3.10.0 (Apache-2.0), libraries and bundled JDK. Keep `LICENSE.txt`, `NOTICE.txt` and `jdk/legal/`. Record `jvm.options` and `opensearch.yml` changes. Check exact JDK terms including GPL, applicable Classpath exceptions and third-party components.
 
-Revisão dos arquivos de origem e dos dois Dockerfiles:
+Before tagging, identify applicable terms for actual binaries, dependencies and changes. Check `/usr/share/doc/*/copyright`, preserve notices and verify contribution rights. Where required supply corresponding source, patches and build instructions or a valid offer where permitted. Assign responsibility, an accessible channel and retention period; test recipient access and maintain it for the required term. Stop and consult the rights holder if uncertain. Exclude private data from layers and packages.
 
-| Artefato | Conteúdo e verificações para cada release |
-| --- | --- |
-| Pacote do host | Instalador Python, CLI, skill, bibliotecas próprias, YAML Compose, template com dados de teste e receita de busca. Usa ferramentas do host. Nenhum binário de terceiros identificado no pacote. Verifique o inventário positivo e exclua caches, credenciais, dumps, fixtures, fontes do runner e outras skills. |
-| Runner | Debian Bookworm slim, PHP 8.4 CLI com OPcache, extensões Magento e PhpRedis 6.4.0, Composer 2, certificados, cliente MariaDB, procps, rsync, Git, OpenSSH, tar, unzip, tini, curl, file, patch, xz, bzip2 e dependências. Confira `/usr/local/share/doc/php/` (inclusive `Zend/`, `redis/` e `redis/liblzf/`), `LICENSE` dentro do PHAR do Composer e as atribuições das bibliotecas incorporadas. |
-| Busca | Ubuntu 24.04, certificados e curl, OpenSearch Minimum 3.10.0 (Apache-2.0), bibliotecas e JDK incluído. Preserve `LICENSE.txt`, `NOTICE.txt` e `jdk/legal/`. Registre alterações de `jvm.options` e `opensearch.yml`. Confira a distribuição exata do JDK, inclusive GPL, exceções Classpath aplicáveis e componentes de terceiros. |
+Release vulnerability and license scans remain deferred. Integrity checks including SPDX and SLSA subject binding to Linux amd64 manifests establish neither builder identity, component safety nor redistribution permission. PR and main checks remain independent.
 
-Antes de criar a tag, o mantenedor identifica os termos aplicáveis aos
-binários, dependências e alterações efetivamente redistribuídos. Confira os
-avisos das bases em `/usr/share/doc/*/copyright`, mantenha licenças e atribuições
-e confirme os direitos das contribuições. Quando exigido, entregue o código-fonte
-correspondente às versões distribuídas, patches e instruções de compilação ou
-uma oferta válida se a licença permitir. Defina responsável, canal acessível e
-prazo de retenção, teste a obtenção como destinatário e mantenha o acesso pelo
-prazo exigido. Em caso de dúvida ou pendência, suspenda a publicação e consulte
-o responsável pelos direitos. Não inclua dados privados nas camadas ou no pacote.
+## OpenSearch Minimum recipe
 
-As análises de vulnerabilidades e licenças da release ficam adiadas. O fluxo
-verifica integridade, inclusive a ligação dos sujeitos SPDX e SLSA ao manifesto
-Linux amd64; isso não comprova a identidade do construtor, a segurança dos
-componentes ou autorização para redistribuir. As verificações de PR e `main`
-continuam independentes.
-
-## Receita da imagem OpenSearch Minimum
-
-A receita versionada em `skills/m2t-integration-tests/search/` empacota
-OpenSearch Minimum 3.10.0 Linux amd64 para a variante `3.10.0-m2t.1`.
-O download vem de [artifacts.opensearch.org][opensearch-archive]. O SHA-512
-esperado, comparável ao [checksum upstream][opensearch-checksum], fica em
-`archive.sha512`. A base Ubuntu 24.04 é fixada pelo digest do manifesto amd64
-no Dockerfile. O estágio de extração não faz parte da imagem final, que
-leva apenas o runtime Minimum, o JDK incluído e os arquivos de licença e aviso.
-Atualizações da receita devem ser versionadas independentemente da tag upstream.
-
-Para desenvolver e testar a receita localmente, sem publicar:
+`skills/m2t-integration-tests/search/` packages OpenSearch Minimum 3.10.0 Linux amd64 as `3.10.0-m2t.1`. Compare `archive.sha512` to the [upstream checksum][opensearch-checksum] for the [archive][opensearch-archive]. The Dockerfile pins Ubuntu 24.04 by amd64 manifest digest. The final stage excludes extraction tools and carries the Minimum runtime, bundled JDK and notices. Version recipe changes independently. Test locally without publishing:
 
 ```sh
 docker build --platform linux/amd64 -t m2t-opensearch:dev skills/m2t-integration-tests/search
@@ -198,254 +113,96 @@ tests/search-image-smoke.sh m2t-opensearch:dev
 tests/search-image-smoke.sh --checksum-failure
 ```
 
-O smoke usa uma rede sem interfaces externas e um volume novo exclusivo. A
-imagem é própria para ambientes de teste, sem o plugin Security e sem exposição
-de portas no host; não é um serviço compartilhado.
+Smoke uses an isolated network and fresh dedicated volume. This test-only node has no Security plugin or published ports. Each sandbox owns its node.
 
 [opensearch-archive]: https://artifacts.opensearch.org/releases/core/opensearch/3.10.0/opensearch-min-3.10.0-linux-x64.tar.gz
 [opensearch-checksum]: https://artifacts.opensearch.org/releases/core/opensearch/3.10.0/opensearch-min-3.10.0-linux-x64.tar.gz.sha512
 
-Uma publicação com suporte a Minimum associa a revisão do pacote aos digests do
-runner e de `ghcr.io/rocker-code/m2t-opensearch`. Se faltar o digest emparelhado
-ou a receita não corresponder, o instalador mantém a versão ativa. O pacote e a
-imagem de busca são validados sem iniciar um nó durante a instalação.
+The package revision binds runner and `ghcr.io/rocker-code/m2t-opensearch` digests. Missing pairs or recipe mismatch preserve the active version. Installation validates the package and image without starting a node.
 
-Para versões estáveis e pré-releases, após os testes e a verificação do pacote e dos índices OCI,
-o workflow publica as tags imutáveis do runner (`:<versão>` e `:sha-<sha curto>`)
-e da receita de busca. Um consumidor isolado e somente leitura instala a revisão
-exata pelo instalador oficial, executa o teste de busca com o CLI instalado e
-confere o digest do OpenSearch Minimum em execução. Uma falha bloqueia a promoção.
-É possível revalidar a mesma versão sem sobrescrever tags conflitantes.
+After tests, package and OCI index checks, stable and prerelease workflows publish immutable runner tags (`:<version>` and `:sha-<short-sha>`) and the search recipe tag. An isolated read-only consumer installs the exact candidate, exercises search via the installed CLI and checks the running Minimum digest. Failure blocks promotion. Revalidation must preserve conflicting tags. Only verified stable versions can advance runner `:<major>.<minor>` and `:latest`; prerelease promotion neither reads nor changes them. Search has no `latest`.
 
-Só uma versão estável verificada pode avançar os aliases `:<maior>.<menor>` e
-`:latest` do runner. A promoção de uma pré-release não consulta nem altera
-esses aliases. A imagem de busca não tem alias `latest`.
+### Release operator handoff
 
-### Entrega ao operador de release
+An administrator creating a protected tag authorizes publication. Installer approval means verified `m2t-release.json` for that authorized version. Only tag reviewed, trusted revisions including privileged workflow code and scripts.
 
-A criação da tag protegida por um administrador é a autorização de publicação.
-A aprovação indicada pelo instalador significa que a versão autorizada tem o
-registro `m2t-release.json` verificado. Só marque revisões confiáveis e revisadas,
-inclusive o workflow e seus scripts: eles executam com os privilégios da release.
+#### One-time setup and migration
 
-#### Configuração única e migração
+1. In **Settings → Rules → Rulesets**, audit effective rules, inheritance, exclusions and bypass actors. Require active administrator-only creation bypass without exclusions for [all branches](https://github.com/rocker-code/m2t/settings/rules/30749646) and [all tags](https://github.com/rocker-code/m2t/settings/rules/30649001). [Block updates and deletion](https://github.com/rocker-code/m2t/settings/rules/30648951) of `refs/tags/v*` without bypass. External contributions use fork branches and PRs to `rocker-code/m2t`. Require `test`, read-only fork tokens and no secrets. Fork tags, PRs, main merges and manual runs cannot publish through this workflow.
+2. Audit direct grants, teams, apps, tokens, environments, other workflows, package access and rerun privileges. Restrict recovery to admins. For any independent publication route (including existing tags) or incomplete audit, privately record exposure, block activation and consult the owner. Repeat after changes. The workflow checks protection and target, without inspecting actor permissions or bypass lists.
+3. Allow repository `GITHUB_TOKEN` to publish GHCR and Releases. Confirm public anonymous access to both packages and release assets. Restrict these environments to `v*` tags without delays or manual approvals. Use disposable Linux amd64 runners. Never expose secrets to variables, forks or validation jobs.
 
-1. Em **Settings → Rules → Rulesets**, confirme a aplicação efetiva, inclusive
-   regras herdadas, exclusões e todos os atores com bypass:
-   * [30749646](https://github.com/rocker-code/m2t/settings/rules/30749646): criação de **todas** as branches;
-   * [30649001](https://github.com/rocker-code/m2t/settings/rules/30649001): criação de **todas** as tags;
-   * [30648951](https://github.com/rocker-code/m2t/settings/rules/30648951): atualização e exclusão de `refs/tags/v*` proibidas, sem bypass.
-
-   As duas regras de criação devem estar ativas, sem exclusões e com bypass
-   exclusivo de administradores do repositório. Contribuições externas exigem
-   branches no próprio fork e PR para `rocker-code/m2t`. Mantenha `test`
-   obrigatório e tokens de forks somente leitura, sem envio de segredos.
-   Tags no fork, PRs, merge em `main` e execução manual só validam.
-2. Audite permissões diretas, equipes, apps, tokens, ambientes, outros workflows,
-   acesso aos dois pacotes e quem pode repetir jobs. Restrinja as retomadas aos
-   administradores. Se alguém puder publicar independentemente, inclusive em tag
-   existente, ou se a revisão estiver incompleta, documente a exposição em privado,
-   bloqueie a ativação e resolva com o proprietário antes de afirmar exclusividade.
-   Repita a revisão após mudanças. O workflow verifica a proteção e o destino da
-   tag; não consulta as permissões do autor nem as listas de bypass.
-3. Permita ao `GITHUB_TOKEN` deste repositório publicar em GHCR e criar Releases.
-   Confirme visibilidade pública e acesso anônimo aos dois pacotes, inclusive
-   `ghcr.io/rocker-code/m2t-opensearch`, e aos assets do repositório público.
-   Configure os ambientes abaixo somente para **tags** `v*`, sem espera ou
-   aprovação manual. Use executores Linux amd64 descartáveis. Não exponha os
-   segredos de release em variáveis, forks ou jobs de validação.
-
-   | Ambiente | Segredos específicos e função |
+   | Environment | Secrets and role |
    | --- | --- |
-   | `release-build` | Nenhum. Produz os dois artefatos cifrados. |
-   | `release-images` | `M2T_PACKAGE_KEY` e `M2T_IMAGES_KEY`; escreve imagens. |
-   | `release-consumer` | `M2T_PACKAGE_KEY`, `M2T_FIXTURE_REVISION` (SHA completo inicializado), `M2T_BENCHMARK_TOKEN` (leitura apenas de `rocker-code/m2t-magento-fixture`) e `COMPOSER_AUTH` somente leitura. |
-   | `release-complete` | `M2T_PACKAGE_KEY`; escreve a Release. |
-   | `release-aliases` | Nenhum. Escreve aliases elegíveis. |
+   | `release-build` | None; produces two encrypted artifacts. |
+   | `release-images` | `M2T_PACKAGE_KEY`, `M2T_IMAGES_KEY`; writes images. |
+   | `release-consumer` | `M2T_PACKAGE_KEY`, `M2T_FIXTURE_REVISION` (initialized full SHA), `M2T_BENCHMARK_TOKEN` (read-only `rocker-code/m2t-magento-fixture`) and read-only `COMPOSER_AUTH`. |
+   | `release-complete` | `M2T_PACKAGE_KEY`; writes the Release. |
+   | `release-aliases` | None; writes eligible aliases. |
 
-4. Configure as variáveis de repositório `M2T_PACKAGE_PUBLIC` e `M2T_IMAGES_PUBLIC`
-   com chaves públicas OpenPGP ASCII distintas. Guarde as privadas correspondentes
-   em formato ASCII nos segredos acima, próprias para uso automático. Defina
-   `M2T_RELEASE_TOOLS` como JSON com `buildx` e `skopeo` (SHA-256 hexadecimal
-   dos executáveis revisados em Ubuntu 24.04) e `buildkit` (referência revisada
-   `moby/buildkit@sha256:<digest>`). Defina `M2T_FIXTURE_DIGEST` como o SHA-256
-   hexadecimal do JSON UTF-8 compacto `["rocker-code/m2t-magento-fixture","<sha>"]`
-   sem quebra de linha. Confira os pins após atualizações do executor e preserve
-   os artefatos e as chaves durante a janela de recuperação.
-5. Mantenha intactas as proteções do ambiente antigo `release`. O workflow anterior
-   exige `combined-v1` e a aprovação válida; remover o revisor não o torna automático.
-   Ensaie com **Simulate release delivery** ou `python3 -B -m unittest discover -s tests/installer -p '*_test.py'`:
-   GitHub, GHCR e as escritas são simulados. Após revisar o código, concluir a
-   configuração e reconciliar execuções antigas, ative deliberadamente a variável
-   de repositório `M2T_RELEASE_MODE=tag-v1` para tags futuras. Modo ausente ou
-   legado desabilita o novo caminho. Para pausar, desative o modo **e cancele**
-   as execuções pendentes e em andamento; elas podem conservar variáveis antigas.
+4. Set `M2T_PACKAGE_PUBLIC` and `M2T_IMAGES_PUBLIC` to distinct ASCII OpenPGP public keys; keep corresponding ASCII automation-ready private keys in the secrets above. Set `M2T_RELEASE_TOOLS` JSON with `buildx` and `skopeo` (hex SHA-256 of reviewed Ubuntu 24.04 executables) and `buildkit` (reviewed `moby/buildkit@sha256:<digest>`). Set `M2T_FIXTURE_DIGEST` to hex SHA-256 of compact UTF-8 `["rocker-code/m2t-magento-fixture","<sha>"]` without newline. Review pins after runner upgrades and retain keys and artifacts through recovery.
+5. Preserve old `release` environment protections. Legacy workflows require `combined-v1` and valid approval even after reviewer removal. Rehearse with **Simulate release delivery** or `python3 -B -m unittest discover -s tests/installer -p '*_test.py'` using simulated GitHub, GHCR and writes. After review, setup and reconciliation of earlier runs, enable repository variable `M2T_RELEASE_MODE=tag-v1` for future tags. Missing or legacy mode disables this path. To pause, disable it **and cancel** queued and running jobs that may retain previous values.
 
-#### Publicação e recuperação
+#### Publication and recovery
 
-Após a configuração, a única ação normal é enviar uma nova tag protegida
-`v<versão>` SemVer compatível com tags OCI, sem metadados `+`. `v0.3.0` continua
-excluída. O fluxo serializa entregas, valida evento, revisão e tag, verifica os
-artefatos e reaproveita imagens idênticas. Minimum exige árvore da receita,
-checksum upstream, rótulos e digests compatíveis. A prova GraphQL instalada
-precede a conclusão da Release e a promoção. Notas do rascunho são preservadas.
-Pré-releases só ficam disponíveis por versão explícita. Se qualquer canal for
-mais novo, ambos os aliases e GitHub Latest ficam intactos.
+After setup, push a new protected SemVer `v<version>` compatible with OCI tags (no `+` metadata). `v0.3.0` remains excluded. Delivery serializes through anonymous readback. The [Actions queue](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) holds up to 100 pending runs and cancels new arrivals when full. Check capacity before consecutive pushes; order may vary.
 
-As entregas ocorrem uma por vez até a verificação anônima. A
-[fila do GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
-comporta até 100 execuções pendentes e cancela novas entradas quando cheia.
-Confira a fila antes de enviar tags em sequência. A ordem de execução pode
-diferir da ordem de envio.
+The workflow validates event, revision, tag and artifacts and reuses identical images. Minimum requires matching recipe tree, upstream checksum, labels and digests. Installed GraphQL proof precedes Release completion and promotion. Preserve draft notes. Select prereleases explicitly. A newer channel prevents advancing either alias or GitHub Latest.
 
-* Antes de um build bem-sucedido, corrija a causa e repita o job com falha na
-  execução original. Após o build, **não repita todos os jobs**. A retomada usa
-  as saídas e os IDs originais, nunca um novo build bem-sucedido.
-* Se faltou publicar imagens, repita `publish`. Se a prova ou uma etapa posterior
-  falhou, repita `prove-consumer` nessa mesma execução para gerar nova prova e
-  executar os dependentes. Uma prova anterior não autoriza novas escritas.
-  A retomada compara tags, digests, rascunho e bytes dos assets, completa apenas
-  o que falta e não reverte canais. Em caso de conflito, mudança de tag ou pin,
-  artefato ausente ou expirado, pare e encaminhe ao proprietário. Não mova tags,
-  substitua versões ou apague material publicado para recuperar.
-* O último job instala a versão exata em ambiente limpo e anônimo, baixa os dois
-  assets e faz os dois pulls por digest. Falha significa entrega incompleta mesmo
-  que já existam escritas. Confira acesso público e siga a retomada acima. Mantenha
-  segredos, detalhes da fixture e logs brutos privados. Essa verificação por versão
-  não substitui a prova independente dos dois scripts e duas versões abaixo.
+* Before a successful build fix the cause and rerun the failed job in the original run. Afterwards **never rerun all jobs**: recovery needs original IDs and outputs.
+* Retry `publish` for missing images. For consumer or subsequent failures rerun `prove-consumer` in the same run with dependents. Earlier proof cannot authorize new writes. Recovery compares tags, digests, draft and asset bytes, fills gaps and avoids channel rollback. Escalate conflicts, changed tags or pins and expired or missing artifacts to the owner. Never move tags, replace versions or delete publications for recovery.
+* The final job installs the exact version anonymously in a clean environment, downloads both required assets and pulls both images by digest. Failure means incomplete delivery even after writes. Check public access and resume as above. Keep secrets, fixture details and raw logs private. Exact-version verification leaves the independent two-script, two-version check below outstanding.
 
-### Aposentar sandboxes Full
+### Retire Full sandboxes
 
-Depois de validar a release com Minimum, inventarie os sandboxes Full
-gerenciados por contexto Docker, worktree, escopo e, no GraphQL, token.
-Confirme propriedade e ausência de trabalho ativo em cada seleção.
-Confira a prévia exata do sandbox descartável:
+After Minimum validation inventory managed Full instances by Docker context, worktree, scope and GraphQL token. Verify ownership and inactivity. Preview each disposable target:
 
 ```sh
 m2t --worktree "$worktree" down --scope integration --dry-run
 m2t --worktree "$worktree" down --scope graphql --sandbox-id "$token" --dry-run
 ```
 
-Omita `--sandbox-id` apenas para a seleção GraphQL padrão confirmada. Para
-aposentar a seleção, repita o comando correspondente sem `--dry-run` e
-confirme a remoção; isso descarta os dados exclusivos, inclusive o banco.
-Registre cada resultado e mantenha seleções ativas ou de propriedade
-incerta para verificação posterior. Os comandos de teste não removem
-sandboxes automaticamente. Quando precisar novamente, execute `m2t test`
-ou `m2t graphql` como de costume: o M2T prepara o Minimum com dados novos.
-Também é possível começar em outra worktree ou em um novo token GraphQL.
+Omit the token only for a confirmed default selection. Repeat the approved command without `--dry-run` and confirm (`--yes` without a TTY). This deletes private data including the database. Record outcomes and preserve busy or uncertain selections. Tests do not automatically retire sandboxes. Next `m2t test` or `m2t graphql` prepares fresh Minimum data. A new worktree or GraphQL token is also possible.
 
-## Falhas, migração e recuperação
+## Failures, migration and recovery
 
-Se houver arquivo, diretório ou link de outra instalação em um destino, o processo
-informa o caminho e para. Inspecione-o e mova/remova manualmente apenas a entrada
-antiga desejada; execute o instalador novamente. Não remova diretórios inteiros
-de skills. Falhas de download, publicação ou validação preservam `active`; links
-criados durante uma ativação malsucedida são revertidos.
+On a conflicting file, directory or link, inspect the reported path. Move or remove only the intended obsolete entry and retry. Preserve whole skill directories. Failed download, publication or validation preserves `active`; failed activation rolls back newly created links.
 
-Atualizações não podam versões anteriores. Para retornar a uma versão existente,
-identifique o diretório exato em `versions/` e, sem uma atualização concorrente,
-substitua `active` por um link para `versions/<nome-exato>` usando um link
-temporário seguido de `mv -T` no mesmo diretório. Retenha a versão atual para
-processos em execução e não edite os arquivos de uma versão instalada. Repetir
-a instalação valida o manifesto e os bytes antes de reutilizar um pacote.
-Arquivos regulares regeneráveis `__pycache__/*.pyc` dentro dos diretórios oficiais
-da skill são preservados e não impedem reutilização. Links simbólicos, alterações
-em recursos oficiais e outros arquivos extras continuam sendo rejeitados.
-`manifest.sha256` detecta alterações acidentais do inventário local. Para migrar
-uma instalação anterior, o instalador valida os arquivos pelos hashes de blobs
-Git do manifesto antigo. Se o manifesto ou `runner-image` estiver danificado,
-restaure uma versão íntegra antes de tentar de novo. A CLI global não escolhe
-uma tag móvel como substituta.
+Updates retain older versions. To roll back with no concurrent update, identify the exact `versions/` directory. Create a temporary link to `versions/<exact-name>` beside `active` and replace `active` using `mv -T`. Keep the current version for running processes. Never edit installed files. Reinstallation validates manifests and bytes before reuse. Regenerable regular `__pycache__/*.pyc` files within official skill directories are preserved; symlinks, resource changes and other extras are rejected. `manifest.sha256` detects accidental inventory changes. Legacy migration checks Git blob hashes from the old manifest. Restore intact files before retrying with damaged manifest or `runner-image`; global CLI never substitutes a moving tag.
 
-## Evidências e limites
+## Evidence and limits
 
-### Verificação local de 24/12/2026
+### Local checks on 2026-12-24
 
-| Cenário | Resultado com transferências e Docker simulados |
-| --- | --- |
-| D1 | Passou. Instalação sem credenciais, dois pulls por digest, `--help` real e as duas skills. |
-| D2 | Passou. Segunda versão, repetição e concorrência com dois worktrees e recursos anteriores acessíveis. |
-| D3 | Passou. Transferência incompleta, limite da API, pacote inválido, falha na segunda imagem, interrupção e conflito preservaram a instalação. Recuperação e rollback verificados. |
-| D4 | Passou. Projeto inicializado sem o arquivo Composer retornou 70. O diagnóstico específico ficou no log privado. A falha de pull teve orientação própria. |
+With simulated transfers and Docker:
 
-Passaram 88 testes em `tests/installer`, 18 testes de benchmark e 485 testes
-Bats do runner e da CLI. A simulação rejeitou uma atualização que permaneceu
-na versão fixada. Os testes de release bloquearam escritas no registro sem
-aprovação e confirmaram a recuperação do pacote e dos layouts OCI a partir
-dos artefatos cifrados. As duas entradas passaram em `sh -n`,
-`dash -n` e ShellCheck. O `actionlint` validou o workflow com o rótulo do
-runner Blacksmith configurado. Os testes locais das imagens e das definições
-Compose também passaram. Nenhum job de tag, scan das imagens de release,
-prova autenticada do candidato ou publicação foi executado nesta verificação.
+* D1 passed: credential-free installation, two digest pulls, real help and both skills.
+* D2 passed: second version, repetition and concurrency with two worktrees and accessible old resources.
+* D3 passed: incomplete transfer, API limit, invalid package, second image failure, interruption and conflict preserved installation. Recovery and rollback verified.
+* D4 passed: initialized project without Composer file returned 70 with specific private diagnostics. Pull failure had separate guidance.
 
-### Conferência do Pages (pendente)
+Passed: 88 installer, 18 benchmark and 485 runner/CLI Bats tests. Simulation rejected an update stuck on the pin. Release checks blocked unapproved registry writes and recovered package and OCI layouts from encrypted artifacts. Both entry points passed `sh -n`, `dash -n` and ShellCheck. `actionlint` passed with the Blacksmith label configured. Local image and Compose checks passed. This run excluded tag jobs, release image scans, authenticated candidate proof and publication.
 
-Após a implantação, confirme o SHA do job Pages e use uma cópia limpa dessa
-revisão. Registre o SHA, o status de saída e o JSON de
-`python3 -IB scripts/smoke-public.py --scripts-only`. Sem Docker ou releases,
-esse modo compara os bytes de cada GET HTTPS anônimo com a geração local.
-Exija as duas URLs diretas, HTTP 200, `matched: true` e os dois SHA-256.
-Em caso de divergência, confira o pacote publicado antes de prosseguir.
-Essa comparação não autentica outra resposta recebida depois pelo pipe.
+### Pages check (pending)
 
-### Prova anônima (pendente)
+From a clean checkout of the deployed Pages job SHA record SHA, status and JSON from `python3 -IB scripts/smoke-public.py --scripts-only`. Without Docker or releases this compares anonymous HTTPS GET bytes to local output. Require both direct URLs, HTTP 200, `matched: true` and both SHA-256 values. Investigate deployment differences first. This cannot authenticate later pipe responses.
 
-Após autorização e disponibilização, use uma VM Linux amd64 descartável com
-daemon Docker local novo, Compose instalado no sistema e as ferramentas
-listadas acima. Não monte checkouts de consumidores, fixtures, credenciais,
-configurações do usuário ou helpers. Sem tokens ou login GitHub/GHCR, confira
-independentemente a release **Latest**, a aprovação, a tag e a revisão esperada.
-Escolha outra versão aprovada com os dois assets e ambas as imagens disponíveis
-para a seleção explícita. Na revisão implantada, substitua os dois exemplos:
+### Anonymous proof (pending)
+
+After authorization and availability use a disposable Linux amd64 VM with fresh local Docker daemon, system Compose and prerequisites above. Exclude consumer checkouts, fixtures, credentials, user settings and helpers. Without GitHub/GHCR login or tokens independently verify Latest, approval, tag and expected commit. Choose another approved release with both required assets and images. Replace example versions on the deployed revision:
 
 ```sh
-python3 -IB scripts/smoke-public.py --expect-stable 1.2.1 --version 1.2.0 > prova-anonima.json
+python3 -IB scripts/smoke-public.py --expect-stable 1.2.1 --version 1.2.0 > anonymous-proof.json
 ```
 
-O procedimento exige `docker image ls -a -q` vazio, sem limpar o daemon.
-Cria HOME, XDG e configuração Docker temporários e restringe PATH às ferramentas
-necessárias. Confere os dois scripts publicados. Fora do checkout, executa o
-pipe de instalação, o download verificado com `--version`, o pipe de atualização
-e o mesmo pipe novamente. As duas atualizações devem retornar à identidade
-estável inicial, incluindo o pacote, as imagens e o diretório ativo. Se a
-release estável mudar durante a prova, repita-a em uma VM nova.
-Exija status final zero, as duas comparações e quatro ações com `stage: verified`.
-Registre o SHA implantado, comandos, URLs diretas e URLs canônicas da API por
-ID, status, confirmação nova de cada ação, versões esperada e obtida, revisão,
-SHA-256, destino ativo, digests e resultados das inspeções, `m2t --help` e
-links das duas skills. Compare com os metadados revisados. Se falhar, registre
-ação, etapa, status disponível e próxima ação, sem respostas brutas, URLs
-assinadas, credenciais ou logs privados. Confira rede, publicação e daemon
-antes de repetir em VM nova. O smoke remove o HOME temporário ao sair.
+Require empty `docker image ls -a -q` without cleaning the daemon. Smoke uses temporary HOME, XDG and Docker config and restricted PATH. It verifies both scripts and outside the checkout runs install pipe, verified pinned download and update pipe twice. Both updates must restore the original stable package, images and active directory. If stable changes, retry on a fresh VM.
 
-### Descoberta em sessões novas (pendente)
+Require exit zero, both comparisons and four actions with `stage: verified`. Record deployed SHA, commands, direct and canonical API URLs by ID, status, fresh confirmations, expected and actual versions, revision, SHA-256, active target, digests, inspections, help and both skill links. Compare to reviewed metadata. On failure record action, stage, available status and next step without raw responses, signed URLs, credentials or private logs. Check network, publication and daemon before retrying on another VM. Smoke removes temporary HOME on exit.
 
-Em outra VM descartável nas mesmas condições, faça a sequência manualmente com
-um usuário novo, HOME, XDG e configuração Docker limpos. Mantenha os mesmos
-diretórios, PATH e usuário até terminar todas as sessões. Trabalhe fora de
-checkouts e sem skills locais. Após o pipe de instalação, abra separadamente
-uma sessão nova do OpenCode e outra do Codex. Confira o caminho global da
-skill descoberta em cada uma, peça ao agente para usar o comando público
-`m2t --help` e registre o resultado. Experimente em sessões novas os prompts
-de instalação em inglês, português e espanhol: devem informar a versão atual,
-sem executar instalação ou atualização nem criar arquivos de projeto.
+### Fresh session discovery (pending)
 
-Selecione a outra versão pelo download verificado, execute o pipe de atualização
-e repita a descoberta e o uso em novas sessões dos dois agentes. Repita a
-atualização, confirme novamente a identidade e só então descarte a VM.
-Registre por etapa e por agente a versão do agente, versão e revisão ativas,
-caminho descoberto, comando, status, idioma e resultado do prompt ou impedimento.
+Repeat manually in another disposable VM with fresh user, HOME, XDG and Docker settings. Keep directories, PATH and user constant. Outside checkouts without local skills, after the install pipe start separate fresh OpenCode and Codex sessions. Record global skill path and public `m2t --help` result for each. In new sessions try English, Portuguese and Spanish installation prompts. Expect current version reporting without install, update or project writes.
 
-As simulações locais usam `sh`/`dash`, API e Docker simulados e HOME/XDG
-isolados. Registre separadamente a prova autenticada do candidato, a prova
-anônima do canal público e a descoberta em sessões novas do OpenCode e do Codex.
-As provas reais continuam pendentes.
+Select the other version by verified download, update via pipe, then repeat discovery and usage in new sessions for both agents. Update again and verify identity before discarding the VM. Record each agent version, active version and revision, discovered path, command, status, language, prompt outcome or blocker per stage.
 
-| Agente | Após instalação | Após atualização |
-| --- | --- | --- |
-| OpenCode | Pendente | Pendente |
-| Codex | Pendente | Pendente |
-
-O teste dos links e do texto instalado cobre apenas a entrega dos arquivos.
-Mantenha o aviso público até comprovar instalação e atualização anônimas reais.
+Local simulations use `sh`/`dash`, mock API and Docker and isolated HOME/XDG. Record authenticated candidate, anonymous channel and fresh discovery proofs separately. For both OpenCode and Codex, discovery after installation and after update remains pending. Link and installed text checks establish file delivery only. Keep the public warning until real anonymous install and update succeed.

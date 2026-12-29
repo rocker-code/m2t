@@ -1,22 +1,22 @@
 # Tasks
 
-## 1. Configuração e Git local
+## 1. Configuration and local Git
 
-- [x] 1.1 Reconhecer e validar a seção opcional `git` no `.m2t/config.json` v1, aplicando os padrões e as regras de caminho da mudança. Cobrir config antiga, caminhos alternativos, entradas inválidas e preservação por `init`, sem acesso aos mounts pelos comandos de teste.
-- [x] 1.2 Adicionar o comando `m2t git` ao CLI e reutilizar a seleção de checkout, a tradução de metadados e o ciclo de vida do helper. Verificar saída e status nativos, argumentos literais, status sem Composer, staging na worktree vinculada e ausência de rede e mounts SSH.
-- [x] 1.3 Montar o Composer home completo em leitura no fluxo de Git, com cache gravável gerenciado pelo m2t. Verificar leitura da configuração, rejeição de escrita e diagnóstico de caminho ausente, sem modificar a política de credenciais de `exec` e das suítes.
-- [x] 1.4 Criar `docs/git/README.md` com a sintaxe, a seleção de worktree, os campos de configuração local e exemplos verificados de status, diff e add. Referenciar o guia na documentação de comandos.
+- [x] 1.1 Recognize and validate optional `git` in v1 `.m2t/config.json` with the specified defaults and path rules. Cover legacy config, alternative paths, invalid inputs and preservation by `init`, keeping mounts unavailable to test commands.
+- [x] 1.2 Add `m2t git` to the CLI and reuse checkout selection, metadata translation and helper lifecycle. Verify native output and status, literal arguments, status without Composer, staging in a linked worktree and absence of networking and SSH mounts.
+- [x] 1.3 Mount the entire Composer home read-only for Git with M2T-managed writable cache. Verify configuration reads, write rejection and missing path diagnostics without changing credential policies for `exec` and suites.
+- [x] 1.4 Create `docs/git/README.md` with syntax, worktree selection, local settings and verified status, diff and add examples. Link it from the command reference.
 
-## 2. Hooks e dependências PHP
+## 2. Hooks and PHP dependencies
 
-- [x] 2.1 Reusar a preparação de `vendor` para operações com hooks no fluxo Git, usando a pasta Composer selecionada somente em leitura. Verificar build frio, reuso compatível e separação da autenticação entre esse fluxo e o executor existente.
-- [x] 2.2 Resolver os hooks existentes e executar commit com o ambiente PHP e o índice corretos. Cobrir GrumPHP aprovado e reprovado sem PHP no host, worktree vinculada, hook customizado acessível e caminho inacessível que bloqueia o commit. Incluir no guia exemplos de commit e os limites para hooks dependentes do host.
+- [x] 2.1 Reuse `vendor` preparation for Git operations with hooks using the selected read-only Composer directory. Check cold build, compatible reuse and authentication separation from the existing executor.
+- [x] 2.2 Resolve existing hooks and commit with the correct PHP environment and index. Cover passing and failing GrumPHP without host PHP, linked worktree, accessible custom hook and inaccessible path blocking commit. Document commit examples and limits for host-dependent hooks.
 
-## 3. Push SSH e distribuição
+## 3. SSH push and distribution
 
-- [x] 3.1 Adicionar suporte SSH no runner e habilitar rede e mounts de chave e `known_hosts` apenas para o subcomando direto `push`. Testar com remoto SSH de fixture: push aceito, `pre-push` PHP reprovado sem atualizar refs, chave alternativa, entradas inválidas e ausência de mounts SSH na chamada seguinte. Documentar configuração completa, diagnóstico e comportamento em somente leitura.
-- [x] 3.2 Distribuir os módulos e requisitos do runner pelo fluxo de empacotamento e atualizar `skills/m2t-integration-tests/SKILL.md` com o comando público, a autorização de escrita/publicação e o link para o guia. Verificar que o pacote contém o comando e que a skill aponta para documentação acessível.
+- [x] 3.1 Add runner SSH support and enable networking and key and `known_hosts` mounts only for direct `push`. Test with a fixture SSH remote: accepted push, PHP `pre-push` rejection without ref updates, alternative key, invalid inputs and absence of SSH mounts on the next invocation. Document complete configuration, diagnostics and read-only behavior.
+- [x] 3.2 Ship modules and runner requirements through packaging. Update `skills/m2t-integration-tests/SKILL.md` with the public command, write and publication permissions and guide link. Verify the packaged command and accessible skill documentation.
 
-## 4. Integração
+## 4. Integration
 
-- [x] 4.1 Rodar o fluxo completo `status` → `add` → `commit` → `push` em projeto de fixture sem PHP no host, com hooks PHP e remoto SSH controlado. Verificar os refs esperados e que as pastas e os arquivos montados do dev, bem como os hooks e a configuração Git existentes, permanecem intactos; rodar também as regressões dos fluxos atuais de `exec`, hooks e configuração.
+- [x] 4.1 Run `status` → `add` → `commit` → `push` in a fixture project without host PHP, with PHP hooks and a controlled SSH remote. Verify expected refs and preservation of mounted developer directories and files, existing hooks and Git config. Run regressions for existing `exec`, hook and configuration workflows.

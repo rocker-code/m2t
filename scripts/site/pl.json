@@ -81,7 +81,7 @@
   "phpunit": "Natywny PHPUnit",
   "phpunit_text": "Agent uruchamia istniejące zestawy i otrzymuje natywne wyniki PHPUnit.",
   "structured": "Dane strukturalne",
-  "structured_text": "Agent może odczytać szczegóły wykonania i stan środowiska w formacie JSON.",
+  "structured_text": "Agent może odczytać szczegóły wykonania i stan środowiska E2E w formacie JSON.",
   "diagnostics": "Prywatna diagnostyka",
   "diagnostics_text": "Agent dostaje krótkie podsumowanie i może otworzyć szczegółowe logi po błędzie testu.",
   "concurrency": "Praca równoległa",

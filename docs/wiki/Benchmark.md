@@ -1,94 +1,31 @@
-## Benchmark na pipeline
+# Benchmark
 
-O workflow **M2T benchmark** (`.github/workflows/benchmark.yml`) roda manualmente em
-**Actions → M2T benchmark → Run workflow**. Nesta etapa ele registra tempos; não reprova por
-lentidão. O orçamento de desempenho será tratado na [issue #1](https://github.com/rocker-code/m2t/issues/1).
+Run **Actions → M2T benchmark → Run workflow** manually. The [workflow](https://github.com/rocker-code/m2t/blob/main/.github/workflows/benchmark.yml) needs repository variable `M2T_BENCHMARK_REPOSITORY` (`owner/repository`), `M2T_BENCHMARK_TOKEN` with read-only fixture access for checkout without persisted credentials, and `COMPOSER_AUTH` prepared privately as `$HOME/.composer/auth.json`. It leaves the fixture project's pipeline unchanged.
 
-Configure no repositório M2T os secrets:
+## Current guard
 
-- `M2T_BENCHMARK_TOKEN`: token com leitura de conteúdo no repositório privado da aplicação de teste,
-  usado somente no checkout da aplicação de teste, sem persistir credenciais.
-- `COMPOSER_AUTH` (secret do GitHub): preparado privadamente em `$HOME/.composer/auth.json` no job; o CLI lê somente o arquivo.
+The [versioned policy](https://github.com/rocker-code/m2t/blob/main/tests/benchmark/budget.json) requires `fixture_ref` resolving to `ef8cdede65028640094c534202baf8d237681074`, `opcache_cli=1`, the fixed scenario digest and configured runner `ubuntu-24.04`. Another fixture SHA or `0` is incompatible with this policy. The 35-minute job timeout is separate. The two read tests in `tests/benchmark/EnvironmentTest.php` query installed modules and resolve application configuration.
 
-O benchmark não altera a pipeline da aplicação de teste. Escolha a ref
-em `fixture_ref`; os SHAs do M2T e da aplicação são registrados para reproduzir a medição.
-Para comparar mudanças, use o mesmo SHA da aplicação e considere a variação do runner hospedado.
+1. First execution prepares the instance, image, dependencies, services, snapshot and PHPUnit. Existing caches may reduce preparation.
+2. Repeat uses the same selection and compatible resources with refreshed code. Project `TESTS_CLEANUP` still applies and can trigger reinstallation.
 
-### OPcache no CLI
+Require valid evidence for both runs, including test counts and no skips. Only `repeat.phpunit.seconds` is compared: **30 seconds inclusive**. Above that is `performance_regression`. The [historical reference](https://github.com/rocker-code/m2t/blob/main/docs/benchmark/issue-1-performance-budget.md) measured 19.170, 22.565 and 21.249 seconds. Those observations informed the operational margin.
 
-O workflow oferece a opção `opcache_cli`: **`0`** para referência e **`1`** para o experimento
-(padrão). A imagem e o uso local também têm OPcache ativo por padrão. Para desligar:
+The summary compares wall time, image, vendor, lock wait, services, snapshot, platform, database, installation config and PHPUnit. The benchmark wrapper measures original bootstrap including cleanup, installation when needed and initialization. JUnit supplies case durations. Both are inside PHPUnit total; never add them to it. Reports include exits, tests, failures, skips, cleanup, OPcache and budget outcome, reason, measured time, limit, signed difference, policy and available configuration. Artifacts retained 30 days include TSV, JUnit, logs, runs, metadata, budget JSON and summary. Available image, PHP, CPU, RAM and container observations aid diagnosis. Snapshots do not measure peak memory.
+
+## CLI OPcache
+
+The runner enables CLI OPcache by default (256 MB, comments retained, timestamp validation, `revalidate_freq=0`, 2-second file update protection, JIT off). Mutable `/**/etc/env.php` and `/**/etc/config.php` are excluded. Do not assume bytecode persists across CLI processes. The benchmark validates the requested mode inside PHPUnit after bootstrap. For local diagnosis outside the guard:
 
 ```sh
 M2T_OPCACHE_CLI=0 m2t test app/code/Vendor/Module/Test/Integration
-```
-
-O OPcache usa 256 MB, preserva comentários e mantém a validação de timestamps com
-`revalidate_freq=0`. Arquivos recém-modificados recebem a proteção padrão de 2 segundos.
-Os arquivos mutáveis `/**/etc/env.php` e `/**/etc/config.php`, inclusive no sandbox, são excluídos
-do OPcache: o instalador os regrava durante a instalação e precisa ler a configuração atual.
-JIT permanece desligado. Nenhum cache de bytecode em arquivo é compartilhado entre processos:
-não se presume que o OPcache de um comando CLI sobreviva até o próximo. Alterar o modo pode
-recriar somente o container runner via Compose; não muda a política de cleanup do Magento.
-
-O benchmark verifica o modo **no próprio processo do PHPUnit**, após o bootstrap, e falha se
-o modo real não corresponder ao solicitado. Isso valida o experimento, sem impor tempo máximo.
-O resumo mostra o modo usado e os metadados registram os parâmetros efetivos do PHP.
-
-Para comparar com a [referência inicial](https://github.com/rocker-code/m2t/actions/runs/40447989793),
-use `fixture_ref = dd557d509e3059b342bc74ec3ef4d8c69f638d5d` e `opcache_cli = 1`.
-A referência sem OPcache teve bootstrap de 29,912 s / 31,728 s e PHPUnit de 32,486 s / 34,061 s
-(primeira / repetição). O custo total inicial inclui build/vendor e não isola o efeito do OPcache.
-Para uma comparação controlada, rode também `opcache_cli = 0` na mesma versão nova do M2T e
-mesmo SHA da aplicação; compare principalmente bootstrap e PHPUnit, com mais amostras se necessário.
-Esses números vêm do cenário fixo de dois testes, não da suíte de negócio completa.
-
-O cenário versionado em `tests/benchmark/EnvironmentTest.php` contém **dois testes de leitura**:
-consulta aos módulos instalados no banco e resolução da configuração da aplicação. É uma
-baseline de inicialização e infraestrutura, não um benchmark da suíte completa de negócio.
-
-São feitas duas execuções na mesma instância:
-
-1. **Primeira:** build da imagem, cache de vendor, serviços, snapshot e PHPUnit.
-2. **Repetição:** mesmos containers e vendor, com novo snapshot. O `TESTS_CLEANUP` da aplicação
-   é preservado: na aplicação de teste, `enabled` ainda implica reinstalação do sandbox.
-
-O resumo do GitHub compara o tempo total do comando e cada fase. Um wrapper usado apenas
-no benchmark mede o bootstrap original do PHPUnit, incluindo limpeza, instalação quando
-necessária e inicialização. Não é uma medição isolada da instalação. A soma dos tempos dos
-casos vem do JUnit. Bootstrap e casos são partes do PHPUnit total e não devem ser somados a ele.
-
-Os artefatos (30 dias) incluem TSV por fase, JUnit, logs, JSON das execuções, metadados e o resumo.
-Metadados incluem imagem do runner, PHP/OPcache, configuração tmpfs do banco, CPU, RAM e
-fotografias de consumo dos containers após cada execução; estas **não representam pico de memória**.
-O job falha se a execução falhar, houver testes pulados/faltantes ou relatórios obrigatórios
-estiverem ausentes. O timeout operacional do job não é um orçamento de desempenho do cenário.
-
-Também é possível registrar fases localmente, sem Python no host:
-
-```sh
 m2t test --timings /tmp/m2t-phases.tsv --junit /tmp/m2t-tests.xml app/code/Vendor/Module/Test/Integration
 ```
 
-O relógio shell é **civil, não monotônico**. Host e runner leem nanossegundos
-completos (`date %N`) e truncam explicitamente para milissegundos, preservando
-zeros fracionários (inclusive com uutils 0.12). Uma mudança real para trás mantém
-o sinal negativo no TSV; leitura indisponível/malformada gera `invalid` e warning
-genérico, sem expor a saída bruta. Ambos são rejeitados pelo benchmark, nunca
-corrigidos para zero. O progresso mostra `duration unavailable` sem mudar o
-resultado funcional. Saltos positivos de relógio continuam possíveis; a correção
-não certifica medições antigas nem cria uma baseline ou limite de desempenho.
+The [early comparison](https://github.com/rocker-code/m2t/actions/runs/40447989793) on `dd557d509e3059b342bc74ec3ef4d8c69f638d5d` without OPcache recorded bootstrap 29.912 / 31.728 s and PHPUnit 32.486 / 34.061 s (first / repeat). Build and vendor affect cold totals. Compare matched revisions and repeated samples for mode experiments; this historical workload is outside the current guard.
 
-UTC mantém `.mmmZ` e os schemas run/batch v1. Falha de relógio na telemetria de
-um run apenas avisa e não publica valores fabricados; o status do comando segue
-autoritativo. Queries falham com 1 quando não podem obter a observação exigida.
-Um batch exige evidência: falha inicial não inicia filhos; falha de finalização
-não publica nova conclusão passada e retorna 69 se não houver erro anterior,
-preservando erro de filho e interrupção aplicável. Evidência anterior permanece
-retida, não é promovida a uma conclusão nova verificada.
+## Local timing
 
-`--timings` grava TSV (`phase`, `seconds`, `exit_code`) com as fases concluídas. Em falhas de
-preparação, o arquivo pode ser parcial. `runner_wall` engloba as fases internas do runner;
-estas linhas se sobrepõem e não devem ser somadas. A opção não altera cleanup, isolamento,
-argumentos de testes ou código de saída do PHPUnit. Fora do cenário de benchmark não há wrapper
-de bootstrap: o TSV local mostra o tempo total do PHPUnit, sem separar sua inicialização.
+Host Python 3 and Composer access are required for vendor operations. TSV (`phase`, `seconds`, `exit_code`) can be partial after preparation failure. `runner_wall` overlaps internal phases. Local PHPUnit total lacks the benchmark bootstrap breakdown. Timing flags preserve isolation, cleanup, arguments and native status.
+
+Civil time can jump. Host and runner truncate full `date %N` nanoseconds to milliseconds including fractional zeros on uutils 0.12. Negative intervals remain signed. Unreadable clocks produce `invalid` and generic warnings; both cases fail benchmark validation. `duration unavailable` leaves functional results intact. UTC retains `.mmmZ`; see [run and batch evidence](https://github.com/rocker-code/m2t/wiki/Run-history) for clock failures.

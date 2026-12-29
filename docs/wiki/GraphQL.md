@@ -2,7 +2,7 @@
 
 Use a matching CLI and runner. Remove GraphQL `--adapter` (exit 64) and unset
 `M2T_GRAPHQL_ADAPTER` (exit 78). E2E keeps `e2e up --adapter NAME`, its own
-manifest, scenario and loopback URL. See [E2E](E2E.md).
+manifest, scenario and loopback URL. See [E2E](https://github.com/rocker-code/m2t/wiki/E2E).
 
 `m2t graphql` is separate from `m2t test`: it has a separate Compose project,
 logical durable database/account on the owned shared MariaDB, Valkey, search,
@@ -114,8 +114,11 @@ unchanged. If the per-test tracer cannot activate (including PHPUnit older
 than 10), its warning remains in the log and tests still run. Upgrading the
 runner image changes its ID, so compatible dependency/application phases are
 rechecked. It does not force a source-dump import solely for a new container ID.
-Inspect `m2t status` and `docker logs <verified-container-id>` for readiness errors; use `reset --scope graphql` for an invalid installation
-and `down --scope graphql` for a full teardown. Neither removes vendor caches.
+For readiness errors inspect `m2t status`, `m2t doctor` and a bounded
+`m2t logs <id> --tail 30` excerpt. Only with discard authorization, use
+`reset --scope graphql` for an invalid installation or `down --scope graphql`
+for teardown. Include the same `--sandbox-id` when selected. Preview teardown
+with `--dry-run`, then confirm (`--yes` without a TTY). Both preserve vendor caches.
 Both functional and integration AMQP initialize a private test-only Erlang cookie
 before dropping privileges (GraphQL on tmpfs, integration on its existing data
 volume). Both commands recover **only** an identified cookie `eacces` failure
@@ -129,10 +132,9 @@ PHPUnit session. Functional synchronization removes stale Magento test modules
 left by interrupted fixture deployment; integration keeps its existing test
 module exclusion. If stopping the old session fails, synchronization refuses
 to proceed instead of replacing files still in use.
-For abrupt CI runner loss, `m2t status` identifies labeled instances and
-`m2t gc --idle 0s` removes idle instances after checking locks (and prunes
-unused vendor entries, by its existing policy). Prefer job-scoped `down` when
-retaining compatible shared vendor caches is important.
+After abrupt CI runner loss, confirm ownership and inactivity with the operator.
+Prefer previewed job-scoped teardown. Broad idle collection can affect other
+instances and prune unused vendor entries.
 
 Pre-merge proof must use a candidate image built from the exact Dockerfile;
 the published-image consumer gate remains pending until the merged SHA is
@@ -151,12 +153,16 @@ dispatch the hosted consumer from `main` after merge and publication.
 An existing shared Composer download volume can speed up a new vendor build:
 a fresh sandbox and vendor volume are not proof of an uncached network run.
 Report that cache separately. Hosted cancellation finalizers are best effort;
-an abruptly lost persistent runner needs the documented status/gc recovery.
+an abruptly lost persistent runner needs the scoped recovery above.
 
 ### Fixture approval and rollback
 
-The example and release smoke require repository variables `M2T_FIXTURE_REPOSITORY`
+The example requires repository variables `M2T_FIXTURE_REPOSITORY`
 (`owner/repository`) and `M2T_FIXTURE_REVISION` (a reviewed 40-character commit SHA).
+Without an image input it builds a candidate from main. The separate release
+smoke uses `rocker-code/m2t-magento-fixture`, the `release-consumer` secret
+`M2T_FIXTURE_REVISION` and repository variable `M2T_FIXTURE_DIGEST` as described
+in the [release guide](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#release-operator-handoff).
 Use an authorized, clean, initialized checkout with tracked GraphQL inputs,
 `composer.lock` and Magento's `ProductSearchTest.php` with a passing `testSearch`
 selection. The release check never initializes or repairs the fixture. It checks

@@ -8,12 +8,13 @@ metadata:
   version: "1.0"
 ---
 
-# Magento 2 integration tests with m2t
+# Magento 2 tests and PHP workflows with m2t
 
-`m2t` runs a Magento 2 project's integration suite in an isolated Docker instance per git
-worktree. Concurrent runs in different worktrees never share mutable databases,
-sandboxes or generated code. Compatible immutable vendor revisions may be shared.
-Suite execution never creates `vendor/`, `generated/` or `install-config-mysql.php` there.
+Use `m2t` for unit, integration and functional GraphQL tests, PHP tools,
+Git hooks and E2E backend preparation. Worktrees isolate mutable test databases,
+sandboxes and generated code. The MariaDB service and compatible immutable
+vendor revisions may be shared. Suite execution keeps `vendor/`, `generated/`
+and generated install configuration outside the host checkout.
 
 ## Private logs: summaries first
 
@@ -27,7 +28,7 @@ complete successful logs.
   Inspect only the relevant excerpt. Expand it only for a concrete diagnostic
   need. Protect unredacted output; it may contain secrets or control bytes.
 - **Operator in another terminal:** `m2t logs -f`. Only this separate reader
-  supports streaming. Ctrl+C stops the reader alone.
+  supports streaming. Ctrl+C stops the reader alone (exit 130).
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
@@ -124,7 +125,7 @@ not just findings. An instance-wide finding uses the lowest trustworthy
 ordinal in the first available source: container, volume, then network.
 A finding without an ordinal identifies a probe whose rows could not be trusted. Relay
 the redacted reference, reason, and scope to a human/operator if manual diagnosis
-is needed. Share the [human-operator-only lookup guide](https://github.com/rocker-code/m2t/blob/main/docs/wiki/Doctor-recursos.md)
+is needed. Share the [human-operator-only lookup guide](https://github.com/rocker-code/m2t/blob/main/docs/wiki/Doctor-resources.md)
 with the operator; agents must not run its commands, inspect Docker internals,
 or manually remove resources. An ordinal is not a Docker selector or cleanup
 authorization.
@@ -147,7 +148,9 @@ authorization.
    for this action, match version and revision to the active executable and
    expected release, then verify `m2t --help`. Project configuration and a
    first unit test are optional; ask before creating project files.
-   Public installation and update are pending validation. If confirmation
+   Public installation and update are pending validation. Check GitHub Latest
+   for an eligible stable package first. Never substitute a prerelease without
+   an explicit request. If confirmation
    is missing, check availability and retry with the
    [verified download commands](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md)
    when authorized. Never update automatically. Report
@@ -292,7 +295,7 @@ their authority is never left mounted in the persistent runtime. Catchable
 interruption stops attributed invocation processes, not the runtime. A proven
 orphan token may be reconciled on reuse; unknown process/helper liveness blocks
 the workspace with 73, preserving resources for operator diagnosis.
-shared vendor stays read-only. V2 reuses one compatible installed revision across
+Shared vendor stays read-only. V2 reuses one compatible installed revision across
 exec/unit/integration/GraphQL, including Magento plugins. Recognized inputs and
 local path-package content/targets invalidate it; opaque script/plugin inputs
 are worktree-scoped and require `m2t --worktree /path/to/project reset --scope vendor`
@@ -304,7 +307,7 @@ limits, **not** a security sandbox for untrusted project tools. Stages and nativ
 tool output are retained in a private host log under
 `$XDG_STATE_HOME/m2t/executions/<id>/output.log`; only a bounded result or error
 appears on stderr. `exec` does not create an `m2t runs` test record. The
-[PHP tools reference](https://github.com/rocker-code/m2t/wiki/Ferramentas-PHP-e-hooks)
+[PHP tools reference](https://github.com/rocker-code/m2t/wiki/PHP-tools-and-hooks)
 has more examples; the access and isolation rules needed to operate offline
 are in this skill. Never give `--write --git`
 to a tool without explicitly accepting project and repository edits.
@@ -358,7 +361,7 @@ do not authorize manual deletion.
 The worktree and Git index are never written; however, keep the checkout stable
 during the snapshot for reproducible evidence. Keep the permission, credential
 and `/src` visibility limits described above; see
-[daily use](https://github.com/rocker-code/m2t/wiki/Uso-diario) for further details.
+[daily use](https://github.com/rocker-code/m2t/wiki/Daily-use) for further details.
 
 ### Integration tests
 
@@ -373,7 +376,7 @@ m2t test --junit /tmp/report.xml app/code/Vendor/Module/Test/Integration
 m2t --worktree /path/to/other/worktree test app/code/...                # target another worktree
 ```
 
-- Arguments starting with `-` go to PHPUnit unchanged, including option values such as
+- Supported PHPUnit options go to PHPUnit unchanged, including option values such as
   `--filter X` or `--group slow`.
 - `integration.phpunit` defaults to `phpunit.xml.dist`. Override it with
   `--config <file>` relative to `dev/tests/integration`. The installation
@@ -383,9 +386,9 @@ m2t --worktree /path/to/other/worktree test app/code/...                # target
   (including diffs and totals) remain in the private host log, not caller output.
   `--junit`, `--timings` and exit codes retain their contracts. Tracer warnings
   also remain in that log; the suite still runs.
-- The exit code is PHPUnit's (0 pass, 1 failures, 2 errors) when PHPUnit ran, or one of
-  m2t's own codes below. A new runner image rebuilds vendor and the GraphQL sandbox
-  on the first run after an upgrade; subsequent runs reuse them.
+- Typical PHPUnit exits are 0 pass, 1 failures and 2 errors. Also check for
+  m2t's own codes below. A different runner image can require a new vendor revision.
+  GraphQL rechecks application phases against the selected inputs and backing state.
 - Prefer focused runs (a module directory plus `--filter`). When diagnosing a
   preparation failure, check a limited excerpt for reuse or recovery guidance.
 - The first run may pull/build the image, prepare vendor and boot services.
@@ -408,9 +411,6 @@ risk selection and full-suite policy; reported files/skips are not proof that
 all methods or the full suite passed. Files start at `magento_root`. Manifest
 `config` overrides the same integration XML for every child. Start a new batch
 after changing project settings. GraphQL grouping is not supported.
-
-Lotes de integração: consulte o mesmo contrato bilíngue; seleção e obrigação da
-suíte completa continuam sob responsabilidade do projeto consumidor.
 
 ## Durable run evidence
 
@@ -523,26 +523,17 @@ general GC, teardown, pruning or manual Docker changes, or delete a checkout.
 Another admission revokes the earlier search request. The next compatible
 `m2t test` resumes stopped integration search with its original backing.
 
-### Persistent environment transition (#45)
+### Persistent environments
 
-The approved v2 identity combines the canonical project (Git common directory
-or non-Git Composer root), canonical worktree, scope and optional GraphQL job.
-The local v2 candidate implements persistent runtimes and scoped lifecycle;
-final review and published-image delivery remain separate gates. This is not
-evidence that an installed version already supports these commands.
-Check the installed CLI contract before operating. Select the intended
-worktree explicitly, never infer it from the most recent run or a basename.
-An explicit custom `--composer-dir packages/tool` remains supported outside Git;
-it does not change the selected project owner.
+The canonical project (Git common directory or non-Git Composer root), canonical
+worktree, scope and optional GraphQL job identify an environment. Check the
+installed command contract first. Select the intended worktree explicitly;
+neither the latest run nor a basename proves ownership. An explicit
+`--composer-dir packages/tool` works outside Git without changing project owner.
 
-The target lifecycle separates persistent infrastructure/vendor/application
-state from invocation scratch and process authority. Tool edits must not
-contaminate later runs, and `--write`/`--git` grants never carry over. Teardown
-does not mean removing a Git worktree. Preserve shared resources, other jobs
-and historical evidence; private ownership records are not an agent editing
-interface. The [v2 lifecycle reference](https://github.com/rocker-code/m2t/wiki/Ambientes-persistentes)
-labels target interfaces and migration status; the existing operational rules
-below remain applicable until command migration is delivered.
+Invocation scratch and access grants are temporary. Preserve shared resources,
+other jobs, historical evidence and the Git checkout. Never edit private
+ownership records. See the [lifecycle guide](https://github.com/rocker-code/m2t/wiki/Persistent-environments).
 
 ### Direct sandbox SQL
 
@@ -600,7 +591,7 @@ m2t gc --idle 12h   # potentially removes idle instances; operator-approved hous
 - Legacy-to-v2 transition requires previewed, explicitly confirmed cleanup of
   idle legacy resources, not adoption of tmpfs data. For rollback, preserve v2
   infrastructure/catalog state and never run an older MariaDB against its volume.
-- Each live instance holds about 1.5 GB of RAM. Coordinate optional `m2t gc`
+- Memory use varies by workload. Coordinate optional `m2t gc`
   with owners; never use it as a timeout/orphan recovery action or discard busy
   instances belonging to another run.
 

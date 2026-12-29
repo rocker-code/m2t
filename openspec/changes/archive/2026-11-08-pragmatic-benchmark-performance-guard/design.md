@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md. The owner edited issue #1 at 2026-11-08T22:38:05Z: “trabalhar com o que temos hoje.” The body and coordination comment 6728150314 supersede the advanced capture/cohort prerequisite in comment 6728083387. Historical reports stay untouched; advanced calibration gaps are limitations, not blockers for this implementation.
+See proposal.md. The owner edited issue #1 at 2026-11-08T22:38:05Z: in English paraphrase, work with what we have today. The body and coordination comment 6728150314 supersede the advanced capture/cohort prerequisite in comment 6728083387. Historical reports stay untouched; advanced calibration gaps are limitations, not blockers for this implementation.
 
 Base runtime `3655d402a2221feca7d200e3186951f4c8855eb3` is delivered by PR #22 at `9c20c01d18867b64617f2994551354af44c185a3`. A normal merge of origin/main produced `972ff070a1b1f37c15aa6fbcc25782880710678a`, preserving documentation head `5628e5a79abf07df257b7bac6f1cb44206372cb0`; runtime was already identical. No clock reimplementation is needed.
 
