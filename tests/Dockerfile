@@ -12,3 +12,4 @@ RUN ln -s /opt/bats/bin/bats /usr/local/bin/bats
 RUN mkdir -p /src && chown m2t:m2t /src
 USER m2t
 WORKDIR /code
+HEALTHCHECK CMD bats --version && python3 --version && php --version
