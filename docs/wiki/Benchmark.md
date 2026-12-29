@@ -29,3 +29,5 @@ The [early comparison](https://github.com/rocker-code/m2t/actions/runs/404479897
 Host Python 3 and Composer access are required for vendor operations. TSV (`phase`, `seconds`, `exit_code`) can be partial after preparation failure. `runner_wall` overlaps internal phases. Local PHPUnit total lacks the benchmark bootstrap breakdown. Timing flags preserve isolation, cleanup, arguments and native status.
 
 Civil time can jump. Host and runner truncate full `date %N` nanoseconds to milliseconds including fractional zeros on uutils 0.12. Negative intervals remain signed. Unreadable clocks produce `invalid` and generic warnings; both cases fail benchmark validation. `duration unavailable` leaves functional results intact. UTC retains `.mmmZ`; see [run and batch evidence](https://github.com/rocker-code/m2t/wiki/Run-history) for clock failures.
+
+For P01 and P03 in [Engineering Principles](https://github.com/rocker-code/m2t/wiki/Engineering-Principles), report end-to-end time separately from the repeat PHPUnit budget. Record cache state and invalid attempts before comparing equivalent runs.

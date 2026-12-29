@@ -84,3 +84,5 @@ substitute a newer ID, infer targets from logs or containers, escalate to
 general GC, teardown, pruning or manual Docker changes, or delete a checkout.
 Another admission revokes the earlier search request. The next compatible
 `m2t test` resumes stopped integration search with its original backing.
+
+Use [Engineering Principles](https://github.com/rocker-code/m2t/wiki/Engineering-Principles) to review verdicts, output size and permissions. Record any evidence you could not verify.

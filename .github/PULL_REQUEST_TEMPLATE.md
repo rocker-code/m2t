@@ -4,11 +4,11 @@
 
 ## Verification
 
-<!-- List checks and results. Mention anything you could not run. For docs, check links and rendering. -->
+<!-- List checks, evidence, assumptions and relevant performance, resource and context measurements. Mention anything you could not run. For docs, check links and rendering. -->
 
-## Impact
+## Engineering assessment
 
-<!-- Note compatibility, isolation, permissions or release implications when relevant. -->
+<!-- Identify applicable principle IDs and effects on behavior, compatibility, isolation, permissions and releases. Describe interruption, recovery and trade-offs where relevant. -->
 
 - [ ] I reviewed the diff and removed private data, credentials and sensitive output.
 - [ ] I added or updated tests and documentation where applicable.

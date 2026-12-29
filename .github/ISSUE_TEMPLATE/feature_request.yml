@@ -26,3 +26,10 @@ body:
     attributes:
       label: Workarounds and constraints
       description: Describe any alternatives tried or compatibility and isolation requirements.
+  - type: input
+    id: principles
+    attributes:
+      label: Related engineering principles (optional)
+      description: Include any relevant principle IDs if known.
+    validations:
+      required: false

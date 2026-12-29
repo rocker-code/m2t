@@ -39,3 +39,10 @@ These pages describe the reviewed main checkout. At the #98 review GitHub Latest
 - [Benchmark](https://github.com/rocker-code/m2t/wiki/Benchmark)
 - [Development](https://github.com/rocker-code/m2t/wiki/Development)
 - [Project status](https://github.com/rocker-code/m2t/wiki/Project-status)
+
+## Project Governance
+
+- [Vision and Mission](https://github.com/rocker-code/m2t/wiki/Vision-and-Mission)
+- [Engineering Principles](https://github.com/rocker-code/m2t/wiki/Engineering-Principles)
+- [Product Scope](https://github.com/rocker-code/m2t/wiki/Product-Scope)
+- [Roadmap](https://github.com/rocker-code/m2t/milestones)
