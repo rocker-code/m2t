@@ -15,6 +15,8 @@ TARGETS = ("/checkout", "m2t-runner:dev", "m2t-opensearch:ci")
 SOCKET = Path("/var/run/docker.sock")
 FIELDS = {"Secrets": "RuleID", "Misconfigurations": "ID",
           "Vulnerabilities": "VulnerabilityID", "Licenses": "Name"}
+CLASSES = {"Vulnerabilities": ("os-pkgs", "lang-pkgs"), "Secrets": ("secret",),
+           "Licenses": ("license", "license-file"), "Misconfigurations": ("config",)}
 LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN", "UNRATED")
 # Trivy 0.77.0: aquasecurity/trivy-db@47cac51ea952/pkg/types/status.go
 STATUSES = ("unknown", "not_affected", "affected", "fixed", "under_investigation",
@@ -34,7 +36,7 @@ def reject_constant(_):
 def scan(target, cache):
     checkout = target == TARGETS[0]
     docker = ["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
-              "-e", "HOME=/tmp", "-v", f"{cache}:/cache", "-w", "/tmp"]
+              "-e", "HOME=/cache", "-v", f"{cache}:/cache", "-w", "/cache"]
     options = ["--cache-dir", "/cache", "--timeout", "20m", "--disable-telemetry", "--skip-version-check",
                "--config=", "--ignorefile=", "--secret-config=", "--format", "json"]
     if checkout:
@@ -60,6 +62,34 @@ def text(value):
     return isinstance(value, str) and value.strip()
 
 
+def validate_finding(category, item):
+    require(isinstance(item, dict) and text(item.get(FIELDS[category])))
+    level = item.get("Severity", "")
+    require(isinstance(level, str) and (not level or level in LEVELS))
+    if category == "Vulnerabilities":
+        require(text(item.get("PkgName")) and text(item.get("InstalledVersion")))
+        require(isinstance(item.get("FixedVersion", ""), str))
+        require(item.get("Status", "unknown") in STATUSES)
+    if category == "Misconfigurations":
+        require(item.get("Status") == "FAIL")
+    return level or "UNRATED"
+
+
+def result_findings(result):
+    require(isinstance(result, dict) and text(result.get("Target")))
+    require(any(result.get("Class") in allowed for allowed in CLASSES.values()))
+    for category, allowed in CLASSES.items():
+        entries = result.get(category, [])
+        require(isinstance(entries, list))
+        require(not entries or result["Class"] in allowed)
+        if category == "Misconfigurations" and "MisconfSummary" in result:
+            summary = result["MisconfSummary"]
+            require(isinstance(summary, dict) and type(summary.get("Failures", 0)) is int
+                    and summary.get("Failures", 0) == len(entries))
+        for item in entries:
+            yield category, validate_finding(category, item), item
+
+
 def findings(target, report):
     kind = "filesystem" if target == TARGETS[0] else "container_image"
     require(isinstance(report, dict) and type(report.get("SchemaVersion")) is int and report["SchemaVersion"] == 2)
@@ -69,29 +99,7 @@ def findings(target, report):
     results = report.get("Results", [])
     require(isinstance(results, list))
     for result in results:
-        require(isinstance(result, dict) and text(result.get("Target")))
-        classes = {"Vulnerabilities": ("os-pkgs", "lang-pkgs"), "Secrets": ("secret",),
-                   "Licenses": ("license", "license-file"), "Misconfigurations": ("config",)}
-        require(any(result.get("Class") in allowed for allowed in classes.values()))
-        for category, field in FIELDS.items():
-            entries = result.get(category, [])
-            require(isinstance(entries, list))
-            require(not entries or result["Class"] in classes[category])
-            if category == "Misconfigurations" and "MisconfSummary" in result:
-                summary = result["MisconfSummary"]
-                require(isinstance(summary, dict) and type(summary.get("Failures", 0)) is int
-                        and summary.get("Failures", 0) == len(entries))
-            for item in entries:
-                require(isinstance(item, dict) and text(item.get(field)))
-                level = item.get("Severity", "")
-                require(isinstance(level, str) and (not level or level in LEVELS))
-                if category == "Vulnerabilities":
-                    require(text(item.get("PkgName")) and text(item.get("InstalledVersion")))
-                    require(isinstance(item.get("FixedVersion", ""), str))
-                    require(item.get("Status", "unknown") in STATUSES)
-                if category == "Misconfigurations":
-                    require(item.get("Status") == "FAIL")
-                yield category, level or "UNRATED", item
+        yield from result_findings(result)
 
 
 def decision(target, category, level, item):
@@ -112,7 +120,7 @@ def decision(target, category, level, item):
         # applies to the distribution itself, never its bundled dependencies.
         if (target == "m2t-opensearch:ci" and name == "org.opensearch:opensearch"
                 and item["InstalledVersion"] == "3.10.0"
-                and re.fullmatch(r"\d+\.\d+\.\d+(?:,\s*\d+\.\d+\.\d+)*", fixed)
+                and re.fullmatch(r"\d+\.\d+\.\d+(?:,\s*\d+\.\d+\.\d+)*", fixed, re.ASCII)
                 and "3.10.0" not in re.split(r",\s*", fixed)):
             return "Warning (unsupported search upgrade)", "requires search version change; escalate"
         if level in ("HIGH", "CRITICAL"):
@@ -135,7 +143,7 @@ def example(category, item, action):
             identifier = "advisory"
         for key, label in (("InstalledVersion", "installed"), ("FixedVersion", "candidate")):
             version = item.get(key, "")
-            if re.fullmatch(r"[0-9][0-9.:+~-]{0,23}(?:(?:ubuntu|deb|jre)[0-9.+~-]{0,12})?", version):
+            if re.fullmatch(r"\d[\d.:+~-]{0,23}(?:(?:ubuntu|deb|jre)[\d.+~-]{0,12})?", version, re.ASCII):
                 identifier += f" {label} {version}"
     return f"{identifier}: {action}"
 
@@ -143,8 +151,10 @@ def example(category, item, action):
 def summarize(target, report):
     counts = defaultdict(Counter)
     examples = defaultdict(list)
+    blocked = False
     for category, level, item in findings(target, report):
         disposition, action = decision(target, category, level, item)
+        blocked |= disposition == "Blocker"
         key = disposition, category
         counts[key][level] += 1
         if action:
@@ -164,14 +174,15 @@ def summarize(target, report):
         lines.extend(f"  - {sample}" for _, sample in samples)
         if total > len(samples):
             lines.append(f"  - {total - len(samples)} details omitted")
-    return lines, any(status == "Blocker" for status, _ in counts)
+    return lines, blocked
 
 
 def main():
     failed = False
     lines = ["## Trivy contribution checks"]
-    # The Java database can exceed the per-user quota on a tmpfs /tmp.
-    with tempfile.TemporaryDirectory(prefix="m2t-trivy-", dir=os.getenv("RUNNER_TEMP") or "/var/tmp") as cache:
+    # Use a private directory on disk: the Java database can exceed tmpfs quotas.
+    parent = os.getenv("RUNNER_TEMP") or Path.home()
+    with tempfile.TemporaryDirectory(prefix="m2t-trivy-", dir=parent) as cache:
         for target in TARGETS:
             try:
                 section, blocked = summarize(target, scan(target, cache))

@@ -9,15 +9,16 @@ if [[ "${1:-}" == --checksum-failure ]]; then
     cp "$recipe"/{Dockerfile,archive.sha512,opensearch.yml} "$context/"
     sed -i '1s/^./0/' "$context/archive.sha512"
     rejects() {
+        local expected=$1
         if docker build --progress plain --platform linux/amd64 --target download "$context" > "$context/build.log" 2>&1; then
-            echo "unexpectedly built an image; expected $1" >&2
+            echo "unexpectedly built an image; expected $expected" >&2
             exit 1
         fi
-        grep -F "$1" "$context/build.log" || { echo "missing failure: $1" >&2; exit 1; }
+        grep -F "$expected" "$context/build.log" || { echo "missing failure: $expected" >&2; exit 1; }
     }
     rejects 'opensearch-min-3.10.0-linux-x64.tar.gz: FAILED'
     cp "$recipe/archive.sha512" "$context/"
-    test "$(grep -c '^    replace_jar ' "$recipe/Dockerfile")" = 2
+    [[ $(grep -c '^    replace_jar ' "$recipe/Dockerfile") -eq 2 ]]
     while read -r artifact original replacement checksum; do
         sed "s/$checksum/$(printf '%064d' 0)/" "$recipe/Dockerfile" > "$context/Dockerfile"
         rejects "$artifact-$replacement.jar: FAILED"

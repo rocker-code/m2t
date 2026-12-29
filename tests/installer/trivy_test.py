@@ -34,7 +34,7 @@ def result(category, *items):
 
 
 class TrivyTest(TestCase):
-    def run_scans(self, overrides):
+    def run_scans(self, overrides, *, local=False):
         calls = []
         caches = set()
 
@@ -48,7 +48,13 @@ class TrivyTest(TestCase):
             self.assertIn("--disable-telemetry", args)
             self.assertIn("--ignorefile=", args)
             self.assertNotIn("--ignore-unfixed", args)
-            caches.add(Path(next(x[:-7] for x in args if x.endswith(":/cache"))))
+            cache = Path(next(x[:-7] for x in args if x.endswith(":/cache")))
+            self.assertEqual(cache.parent, Path(directory))
+            self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(args[args.index("-e") + 1], "HOME=/cache")
+            self.assertEqual(args[args.index("-w") + 1], "/cache")
+            self.assertEqual(args[args.index("--cache-dir") + 1], "/cache")
+            caches.add(cache)
             scanners = args[args.index("--scanners") + 1]
             if target == CHECKOUT:
                 self.assertIn(f"{check.ROOT}:/checkout:ro", args)
@@ -67,7 +73,9 @@ class TrivyTest(TestCase):
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / "summary"
             out = io.StringIO()
-            with mock.patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), \
+            with mock.patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary),
+                                 RUNNER_TEMP="" if local else directory,
+                                 HOME=directory if local else str(Path(directory) / "unused")), \
                     mock.patch.object(check, "SOCKET", Path(directory)), \
                     mock.patch.object(subprocess, "run", run), redirect_stdout(out), redirect_stderr(out):
                 status = check.main()
@@ -85,12 +93,20 @@ class TrivyTest(TestCase):
     def test_clean_or_license_only(self):
         empty = report(CHECKOUT)
         del empty["Results"]
-        status, content = self.run_scans({CHECKOUT: empty})
+        status, content = self.run_scans({CHECKOUT: empty}, local=True)
         self.assertEqual(status, 0)
         self.assertEqual(content.count("Clean"), 3)
         status, content = self.run_scans({RUNNER: report(RUNNER, result("Licenses", dict(Name=PRIVATE)))})
         self.assertEqual(status, 0)
         self.assertIn("Information — Licenses: 1", content)
+
+    def test_versions_use_only_ascii_digits(self):
+        item = dict(VULN, PkgName="org.opensearch:opensearch", InstalledVersion="3.10.0",
+                    FixedVersion="3.١١.0")
+        status, content = self.run_scans({SEARCH: report(SEARCH, result("Vulnerabilities", item))})
+        self.assertEqual(status, 1)
+        self.assertIn("installed 3.10.0", content)
+        self.assertNotIn(item["FixedVersion"], content)
 
     def test_errors_preserve_other_results(self):
         for failure in (FileNotFoundError(PRIVATE), subprocess.CalledProcessError(1, PRIVATE),
