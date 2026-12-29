@@ -18,6 +18,7 @@
 
 ### Changed
 
+- Project guides, Wiki sources, benchmark reports and release summaries now use English. The guides distinguish stable installation from experimental pins and explain how to preview cleanup for a single sandbox. The site retains all 16 languages ([#98](https://github.com/rocker-code/m2t/issues/98)).
 - **Operator migration:** after [one-time setup](docs/installation-global.md#release-operator-handoff) of `tag-v1`, an administrator pushing a new protected version tag authorizes automatic publication. The workflow tests installed Magento search before completing the Release and verifies anonymous downloads and pulls. Recovery uses original artifacts. Preserve old approval protections through migration. Release vulnerability and license scans are deferred; maintainers must satisfy redistribution obligations before tagging ([#132](https://github.com/rocker-code/m2t/issues/132)).
 - The [stock runner](docs/wiki/Runner-image.md) separates PHP extension compilation from the test image. Building extensions such as PCOV requires a [custom image](docs/wiki/PHP-tools-and-hooks.md). OpenSearch Minimum remains at `3.10.0-m2t.1`.
 - Release preparation checks that component inventories and provenance identify each runtime manifest. Only verified stable versions may advance runner `latest` and `<major>.<minor>` tags.

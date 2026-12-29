@@ -39,4 +39,10 @@ git -C m2t-wiki status --short
 
 ## English publication (#98)
 
-Baseline Wiki: `8b82343`. Reviewed source revision: pending commit. Separate Wiki candidate: pending staging. Planned inventory: 25 canonical pages and 18 English forwarding pages. Publication and live readback are pending. See the linked PR for final revisions and verification; keep [#98](https://github.com/rocker-code/m2t/issues/98) open until verified.
+| Local verification | Revision |
+| --- | --- |
+| Reviewed `docs/wiki/` sources | `686e127000e02be0ac606859d3602d53007d72c8` |
+| Wiki baseline (candidate parent) | `8b82343be0cb6cea6c9fb9b6a68d82dd7e1554eb` |
+| Unpublished Wiki candidate | `8fc508bb1e3cfe1574d52af5a7fb10146dfe7f05` |
+
+The candidate contains 43 pages: 25 canonical pages matched the reviewed sources byte for byte, and all 18 English forwarding pages linked to their intended destinations. Publication and live readback are pending. Record the actual merge and published revisions and the live verification results in the PR. Keep [#98](https://github.com/rocker-code/m2t/issues/98) open until verified.
