@@ -20,7 +20,33 @@
 
 - [x] 4.1 Verify the Ubuntu, GHSA, OpenSearch and Maven evidence in the design. Revise the search Dockerfile, version and labels together, pin upstream Guava JRE and failureaccess checksums and update `docs/installation-global.md` with provenance and reproduction. Check installed package versions, prior coordinate preservation, recipe identity and installer/publication tests.
 - [x] 4.2 Extend `tests/search-image-smoke.sh` and focused tests to verify every checksum failure independently, missing or ambiguous original JAR rejection, corrected JAR identities, module startup and unchanged runtime invariants. Rescan the final image to prove all three cited CVEs resolved.
-- [ ] 4.3 Obtain independent comparative evidence against `3.10.0-m2t.1` using the design's repeated performance and stability checks and fresh/reused Magento integration and GraphQL workloads. Record identities, measurements, compatibility and review verdict. Stop qualification for missing, inconclusive or adverse evidence.
+- [x] 4.3 Obtain independent comparative evidence against `3.10.0-m2t.1` using the design's repeated performance and stability checks and fresh/reused Magento integration and GraphQL workloads. Record identities, measurements, compatibility and review verdict. Stop qualification for missing, inconclusive or adverse evidence.
+
+### Independent qualification (coordinator, 2026-12-29)
+
+The coordinator qualified the selected workloads. A: `3.10.0-m2t.1`, tree `5aa1b038b5eb403ff19059e54eb0df58d6476eb7`, image `f822122d5923` (861842216 bytes). B: `3.10.0-m2t.2`, tree `7ce219683848ce7b564138f95b276bda66a1d9b6`, image `0b82ccfe94f1` (886727814 bytes). Root layers matched each corresponding CI reference.
+
+ABBA BAAB, fresh Linux amd64 nodes, cores 6–7, two CPUs, default 128 MiB heap, network disabled. Each trial refreshed six bulk updates of 2,000 products with stable IDs. All 50 searches per trial returned 2,000 products.
+
+| Metric per trial | A | B |
+| --- | --- | --- |
+| Ready (s) | 12.46 / 20.54 / 16.07 / 11.97 | 8.40 / 7.40 / 20.86 / 31.45 |
+| Warm median ms per 2,000 updates | 67 / 111 / 130 / 91 | 78 / 94 / 104 / 126 |
+| Search p95 (ms) | 6 / 6 / 5 / 7 | 7 / 5 / 7 / 4 |
+| Cgroup peak (MB) | 442 / 479 / 497 / 409 | 456 / 398 / 484 / 450 |
+
+No errors, restarts, OOMs or consistent regression. Shared-host noise included B's 31.45 s outlier; four earlier cold starts each ranged from 7.16–12.62 s (A) and 8.04–16.40 s (B). These timings provide no latency guarantee.
+
+Public fixture `a6e951db0f1751601f398156a5e264cf63aeb743`, runner `dd098476fe0d`. Eight integrity-verified passes, one unchanged test and two assertions per run. Each pair lists fresh then reused:
+
+| Workload | A | B |
+| --- | --- | --- |
+| GraphQL `ProductSearchTest::testSearchWithFilterWithPageSizeEqualTotalCount` | `run-20261229T161433Z-5e5e1206`, `run-20261229T162400Z-d4c8fd7c` | `run-20261229T162523Z-89ef170c`, `run-20261229T162756Z-de74fc2b` |
+| Integration CatalogSearch Fulltext Model Plugin `CategoryTest` (reindexAll and category deletion invalidation) | `run-20261229T164418Z-d0331b13`, `run-20261229T164744Z-0353e326` | `run-20261229T164418Z-8db3ee6a`, `run-20261229T164741Z-7d762fe8` |
+
+Both integration fixtures initially failed. Disposable fixtures relocated `app/code/Magento` to `app/code/Core` with matching autoload changes for the reserved testmodules mount. They enabled Magento's `TestSetupDeclarationModule1` registration, module.xml and InstallSchema to exercise legacy `setup_module` for integration attestation.
+
+Wider coverage remains limited: GraphQL `testSearch` had the same Luma count failures on both recipes (8 vs 7, 87 vs 3). Standalone `FulltextTest::testReindexAll` reported 8 vs 5 on B; paired diagnosis pending. Disclose these results in review. No full Magento suite claim.
 
 ## 5. Verify integrated validation
 
@@ -34,5 +60,7 @@
 - Runner: 831 dependency warnings, 1,081 license findings. All 144 HIGH/CRITICAL occurrences had no reported fix (104 affected, 38 deferred, two will not fix). Kerberos libraries accounted for 68; SQLite, XML, SSH, Git, curl and MariaDB also contribute. PHP extensions and Git/database workflows depend on these tools and libraries. Keep Bookworm security upgrades enabled, run as the unprivileged user, restrict remote access to trusted hosts and isolate untrusted fixtures from secrets. These controls do not eliminate exposure to malicious inputs. Review the five critical advisories (CVE-2023-6879, CVE-2025-7458, CVE-2026-6653, CVE-2026-60002, CVE-2023-45853) before merge; escalate unacceptable exposure privately and evaluate a supported base replacement if patches remain unavailable. Counts are observations only.
 
 ## Workflow follow-up
+
+- The coordinator reviewed the five critical Bookworm advisories covering image codecs, SQLite, XML, SSH rekeying and minizip. Restrict use to isolated tests with trusted inputs and remotes. Do not use these images in production.
 
 - Verify hosted PR and main results when available, including fork behavior, resource cost and summary safety. Record unavailable events as pending. Never trigger publication to test exclusions.
