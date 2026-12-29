@@ -34,7 +34,7 @@ jobs:
           docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable -x -s bash \
             -e SC2034,SC1091,SC2016 \
             skills/m2t-integration-tests/scripts/m2t skills/m2t-integration-tests/scripts/lib/*.sh \
-            "${shell_bins[@]}" tests/run.sh tests/image-smoke.sh tests/search-image-smoke.sh tests/compose-config.sh \
+            "${shell_bins[@]}" tests/run.sh tests/image-variants.sh tests/image-smoke.sh tests/search-image-smoke.sh tests/compose-config.sh \
             scripts/smoke-released-search.sh scripts/release-evidence.sh tests/live/*.sh
 
       - name: Distribution shell checks
@@ -54,23 +54,17 @@ jobs:
       - name: Check site translations and published files
         run: python3 -B -m unittest discover -s tests/site -p "*_test.py"
 
+      - name: Verify Linux amd64 image variants and upstream manifests
+        run: bash tests/image-variants.sh --ci
+
       - name: Bats suites (runner and CLI)
         run: tests/run.sh
 
-      - name: Runner image smoke test
-        run: tests/image-smoke.sh m2t-runner:dev
-
-      - name: Build and test the Linux amd64 search image locally
-        run: |
-          docker build --platform linux/amd64 -t m2t-opensearch:ci skills/m2t-integration-tests/search
-          tests/search-image-smoke.sh m2t-opensearch:ci
-          tests/search-image-smoke.sh --checksum-failure
-
       - name: Benchmark scenario PHP syntax
-        run: docker run --rm -v "$PWD/tests/benchmark:/benchmark:ro" m2t-runner:dev php -l /benchmark/EnvironmentTest.php
+        run: docker run --rm -v "$PWD/tests/benchmark:/benchmark:ro" "$VALIDATED_RUNNER" php -l /benchmark/EnvironmentTest.php
 
       - name: Compose template renders without host ports
-        run: bash tests/compose-config.sh m2t-runner:dev
+        run: bash tests/compose-config.sh "$VALIDATED_RUNNER"
 
       - name: Trivy contribution checks
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}

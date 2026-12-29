@@ -9,6 +9,15 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class WorkflowAuthTest(unittest.TestCase):
+    def test_variant_validation_is_read_only(self):
+        workflow = (ROOT / '.github/workflows/runner-image.yml').read_text()
+        validation = workflow.split('\n  preflight:')[0]
+        self.assertIn('permissions:\n      contents: read', validation)
+        self.assertIn('bash tests/image-variants.sh', validation)
+        script = (ROOT / 'tests/image-variants.sh').read_text()
+        for forbidden in ('secrets.', 'github.token', ': write', 'docker login', '--push', 'docker push'):
+            self.assertNotIn(forbidden, validation + script)
+
     def test_secret_is_only_exposed_to_private_setup_and_cleaned_last(self):
         for name, run_names in (
             ("benchmark.yml", ("Measure first and repeated execution",)),

@@ -3,9 +3,13 @@
 # Usage: tests/run.sh [bats args...]   (default: every suite under tests/runner and tests/cli)
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-docker build -q -f "$root/runner/Dockerfile" -t m2t-runner:dev "$root" >/dev/null
-docker build -q -f "$root/tests/Dockerfile" -t m2t-test:dev "$root/tests" >/dev/null
-docker run --rm -v "$root":/code:ro m2t-test:dev bash -c '
+if [[ -z ${VALIDATED_RUNNER:-} ]]; then
+  VALIDATED_RUNNER=m2t-runner:dev
+  docker build -q -f "$root/runner/Dockerfile" -t "$VALIDATED_RUNNER" "$root" >/dev/null
+fi
+test_image="m2t-test:${VALIDATED_RUNNER##*:}"
+docker build -q --build-arg RUNNER_IMAGE="$VALIDATED_RUNNER" -f "$root/tests/Dockerfile" -t "$test_image" "$root/tests" >/dev/null
+docker run --rm -v "$root":/code:ro "$test_image" bash -c '
   set -e
   command -v python3 >/dev/null
   export HOME=$(mktemp -d)
@@ -22,4 +26,4 @@ docker run --rm -v "$root":/code:ro m2t-test:dev bash -c '
 if [[ $# -eq 0 ]]; then
   set -- tests/runner tests/cli
 fi
-exec docker run --rm -v "$root":/code:ro m2t-test:dev bats "$@"
+exec docker run --rm -v "$root":/code:ro "$test_image" bats "$@"

@@ -2,6 +2,9 @@
 # Smoke test for the runner image (tasks.md 2.1): required PHP extensions, tools, user, limits.
 set -euo pipefail
 image=${1:-m2t-runner:dev}
+minor=${2:-8.4}
+[[ $minor =~ ^8\.[345]$ ]]
+[[ $(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image") == linux/amd64 ]]
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 required=(bcmath ctype curl dom fileinfo ftp gd iconv intl mbstring openssl pcntl pdo_mysql
   simplexml soap sockets sodium xsl zip xmlwriter redis)
@@ -13,11 +16,12 @@ for ext in "${required[@]}"; do
     status=1
   fi
 done
-docker run --rm "$image" bash -c '
+docker run --rm -e EXPECTED_MINOR="$minor" "$image" bash -c '
   set -e
-  php -r "exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 ? 0 : 1);" || { echo "PHP is not 8.4" >&2; exit 1; }
+  [[ $(php -r "echo PHP_MAJOR_VERSION, \".\", PHP_MINOR_VERSION;") == "$EXPECTED_MINOR" ]] || { echo "PHP is not $EXPECTED_MINOR" >&2; exit 1; }
   [ "$(php -r "echo ini_get(\"memory_limit\");")" = 4G ] || { echo "memory_limit is not 4G" >&2; exit 1; }
-  composer --version 2>/dev/null | grep -q "Composer version 2" || { echo "Composer 2 missing" >&2; exit 1; }
+  composer --version 2>/dev/null | grep -q "^Composer version 2\.10\." || { echo "Composer 2.10 missing" >&2; exit 1; }
+  test ! -e /app/src/vendor/bin/phpunit
   for tool in bash mariadb mariadb-dump rsync tar tini ps pgrep git ssh unzip curl; do
     command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 1; }
   done
@@ -27,7 +31,7 @@ docker run --rm "$image" bash -c '
     echo "build packages present" >&2
     exit 1
   fi
-  for tool in install-php-extensions phpize php-config cc c++ make; do
+  for tool in install-php-extensions phpize php-config cc c++ make phpunit; do
     if command -v "$tool"; then echo "build tool present: $tool" >&2; exit 1; fi
   done
   test -z "$(find /usr -name "*.h" -print -quit)"

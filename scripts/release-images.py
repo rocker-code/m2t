@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -109,6 +110,8 @@ def stage(kind, existing, context, dockerfile, labels, tag):
     else:
         # BuildKit derives statement subjects from the name, even for local OCI output.
         options = [option for name, value in labels.items() for option in ('--label', f'{name}={value}')]
+        if kind in dist.RUNNERS:
+            options.extend(['--build-arg', 'PHP_MINOR=' + dist.RUNNERS[kind]])
         subprocess.run(
             ['docker', 'buildx', 'build', '--platform', 'linux/amd64',
              '--file', str(dockerfile), '--tag', tag, '--output', f'type=oci,dest={layout},tar=false',
@@ -270,6 +273,36 @@ def local_image(kind, repository):
                  config['config']['Labels'], manifest['config']['digest'], sbom, provenance)
 
 
+def runner_tags(name, version, revision):
+    prefix = '' if name == 'php84' else name + '-'
+    return [f'{RUNNER}:{prefix}{version}', f'{RUNNER}:{prefix}sha-{revision[:7]}']
+
+
+def runner_labels(name, version, revision, recipe, search):
+    return {'org.opencontainers.image.source': SOURCE,
+            'org.opencontainers.image.version': version,
+            'org.opencontainers.image.revision': revision,
+            'm2t.kind': 'runner', 'm2t.variant': name,
+            'm2t.search.recipe': recipe, 'm2t.search.image': search}
+
+
+def smoke(kind, image, revision):
+    # Import the verified runtime from this layout, never a mutable registry tag.
+    tag = f'm2t-smoke:{kind}-{revision}-{image.config_digest[7:23]}'
+    subprocess.run(['skopeo', '--override-os', 'linux', '--override-arch', 'amd64', 'copy',
+                    f'oci:{LAYOUTS / kind}', 'docker-daemon:' + tag], check=True)
+    try:
+        # Docker's containerd store exposes a manifest ID, while the classic
+        # store exposes the config ID. Compare the imported config in both.
+        imported = dist.parse(subprocess.check_output(['skopeo', 'inspect', '--raw', 'docker-daemon:' + tag]))
+        dist.require(imported['config']['digest'] == image.config_digest)
+        command = (['tests/search-image-smoke.sh', tag] if kind == 'search' else
+                   ['tests/image-smoke.sh', tag, dist.RUNNERS[kind]])
+        subprocess.run(command, check=True)
+    finally:
+        subprocess.run(['docker', 'image', 'rm', tag], check=True)
+
+
 def prepare():
     version, revision = current_release()
     LAYOUTS.mkdir()
@@ -301,33 +334,38 @@ def prepare():
     if built_tree != source_tree:
         raise ValueError('Minimum image source revision does not match its recipe tree')
 
-    runner_labels = {
-        'org.opencontainers.image.source': SOURCE,
-        'org.opencontainers.image.version': version,
-        'org.opencontainers.image.revision': revision,
-        'm2t.kind': 'runner',
-        'm2t.search.recipe': recipe_version,
-        'm2t.search.image': search.runtime,
-    }
-    runner_tags = [f'{RUNNER}:{version}', f'{RUNNER}:sha-{revision[:7]}']
-    existing = {ref for tag in runner_tags if (ref := resolve(tag))}
-    if len(existing) > 1:
-        raise ValueError('immutable runner tags disagree')
-    stage('runner', next(iter(existing), None), Path('.'), Path('runner/Dockerfile'), runner_labels, runner_tags[0])
-    runner = local_image('runner', RUNNER)
-    if (existing and runner.index not in existing) or not runner_labels.items() <= runner.labels.items():
-        raise ValueError('conflicting runner candidate')
+    policy = subprocess.check_output(['git', 'show', revision + ':' + package_release.LIB + 'compatibility.json'])
+    plan = package_release.image_plan(policy)
+    smoke('search', search, revision)
+    variants = {}
+    for name in plan:
+        if name in dist.UPSTREAM:
+            image_labels(dist.UPSTREAM[name])
+        if name not in dist.RUNNERS:
+            continue
+        labels = runner_labels(name, version, revision, recipe_version, search.runtime)
+        tags = runner_tags(name, version, revision)
+        existing = {ref for tag in tags if (ref := resolve(tag))}
+        if len(existing) > 1:
+            raise ValueError('immutable runner tags disagree')
+        stage(name, next(iter(existing), None), Path('.'), Path('runner/Dockerfile'), labels, tags[0])
+        runner = local_image(name, RUNNER)
+        if (existing and runner.index not in existing) or not labels.items() <= runner.labels.items():
+            raise ValueError('conflicting runner candidate')
+        smoke(name, runner, revision)
+        variants[name] = dict(index=runner.index, runtime=runner.runtime, config=runner.config_digest,
+                              smoke=True, attestations=True)
 
     evidence = Path('release-evidence')
     evidence.mkdir(exist_ok=True)
-    archive = package_release.build('.', evidence, version, revision, runner.index, search.runtime)
-    pair = {'revision': revision, 'runner': runner.index, 'search': search.runtime, 'search_index': search.index,
+    refs = {name: item['index'] for name, item in variants.items()}
+    archive = package_release.build('.', evidence, version, revision, refs, search.runtime)
+    pair = {'revision': revision, 'runner': refs['php84'], 'search': search.runtime, 'search_index': search.index,
             'package_sha256': dist.sha256(archive.read_bytes())}
-    pair.update(recipe=recipe_version, runner_runtime=runner.runtime, runner_config=runner.config_digest,
+    pair.update(recipe=recipe_version, runner_runtime=variants['php84']['runtime'], runner_config=variants['php84']['config'],
+                variants=variants, search_smoke=True, upstream_sha512=upstream_sha,
                 search_config=search.config_digest, search_revision=built_revision, recipe_tree=source_tree)
     (evidence / 'pair.json').write_text(json.dumps(pair, sort_keys=True) + '\n')
-    for name, value in pair.items():
-        output(name, value)
 
 
 def candidate(runner, search, checksum):
@@ -342,23 +380,53 @@ def candidate(runner, search, checksum):
     return data, pair
 
 
+def checked_package(data, pair, approved):
+    files, manifest = dist.verify(data, pair, approved['package_sha256'])
+    variants = approved['variants']
+    refs = {name: item['index'] for name, item in variants.items()}
+    dist.require(dist.verified_catalog(pair, files) == dist.catalog(pair, refs)
+                 and manifest['recipe'] == approved['recipe']
+                 and files[dist.PREFIX + 'search/archive.sha512'].decode().split()[0] == approved['upstream_sha512']
+                 and approved['search_smoke'] is True
+                 and variants['php84']['runtime'] == approved['runner_runtime']
+                 and variants['php84']['config'] == approved['runner_config'])
+    for item in variants.values():
+        dist.require(item.keys() == {'index', 'runtime', 'config', 'smoke', 'attestations'}
+                     and item['smoke'] is True and item['attestations'] is True)
+
+
+def minimum_labels(pair):
+    return {'org.opencontainers.image.source': SOURCE, 'm2t.kind': 'opensearch-minimum',
+            'org.opencontainers.image.revision': pair['search_revision'],
+            'org.opencontainers.image.version': pair['recipe'],
+            'm2t.opensearch.upstream.sha512': pair['upstream_sha512'],
+            'm2t.search.recipe-tree': pair['recipe_tree']}
+
+
 def publish(approved, guard):
     version, revision = current_release()
     runner, search, index = approved['runner'], approved['search'], approved['search_index']
     checksum = approved['package_sha256']
     data, pair = candidate(runner, search, checksum)
-    _, manifest = dist.verify(data, pair, checksum)
+    checked_package(data, pair, approved)
     staged = local_image('search', SEARCH)
-    local_runner = local_image('runner', RUNNER)
     if (staged.index != index or staged.runtime != search
-            or local_runner.index != runner or local_runner.runtime != approved['runner_runtime']
             or staged.config_digest != approved['search_config']
-            or local_runner.config_digest != approved['runner_config'] or manifest['recipe'] != approved['recipe']):
+            or not minimum_labels(approved).items() <= staged.labels.items()):
         raise ValueError('staged images differ from recorded digests')
 
-    # Recheck *both* coordinates under the publication lock before any write.
-    images = [('search', index, [f"{SEARCH}:{manifest['recipe']}"]),
-              ('runner', runner, [f'{RUNNER}:{version}', f'{RUNNER}:sha-{revision[:7]}'])]
+    images = [('search', index, [f"{SEARCH}:{approved['recipe']}"])]
+    for name in dist.RUNNERS:
+        item = approved['variants'][name]
+        local = local_image(name, RUNNER)
+        labels = runner_labels(name, version, revision, approved['recipe'], search)
+        if (local.index != item['index'] or local.runtime != item['runtime']
+                or local.config_digest != item['config'] or not labels.items() <= local.labels.items()):
+            raise ValueError('staged images differ from recorded digests')
+        images.append((name, local.index, runner_tags(name, version, revision)))
+    for ref in dist.UPSTREAM.values():
+        image_labels(ref)
+    # Check the entire coordinate set under the publication lock before any write.
     for _, ref, tags in images:
         if any(resolve(tag) not in (None, ref) for tag in tags):
             raise ValueError('conflicting immutable tag')
@@ -374,27 +442,31 @@ def publish(approved, guard):
 
 def immutable(pair):
     version, revision = current_release()
-    runner = pair['runner']
-    if resolve(f'{RUNNER}:{version}') != runner or resolve(f'{RUNNER}:sha-{revision[:7]}') != runner:
-        raise ValueError('candidate lost its verified immutable runner tags')
-    check_labels(runner, {
-        'org.opencontainers.image.revision': revision,
-        'org.opencontainers.image.version': version,
-        'm2t.search.image': pair['search'],
-        'm2t.search.recipe': pair['recipe'],
-    })
+    for name in ('php84', 'php83', 'php85'):
+        runner = pair['variants'][name]['index']
+        if any(resolve(tag) != runner for tag in runner_tags(name, version, revision)):
+            raise ValueError('candidate lost its verified immutable runner tags')
+        check_labels(runner, runner_labels(name, version, revision, pair['recipe'], pair['search']))
     index = pair['search_index']
     dist.require(resolve(f"{SEARCH}:{pair['recipe']}") == index and search_manifest(index)[0] == pair['search'])
-    check_labels(pair['search'], {'org.opencontainers.image.revision': pair['search_revision'],
-                                  'org.opencontainers.image.version': pair['recipe'],
-                                  'm2t.search.recipe-tree': pair['recipe_tree']})
+    check_labels(pair['search'], minimum_labels(pair))
+
+
+def anonymous(pair):
+    with tempfile.TemporaryDirectory() as config:
+        for ref in [*(item['index'] for item in pair['variants'].values()), pair['search'], *dist.UPSTREAM.values()]:
+            docker = ['docker', '--config', config]
+            subprocess.run([*docker, 'pull', '--platform', 'linux/amd64', ref], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            platform = subprocess.check_output([*docker, 'image', 'inspect', '--format',
+                                                '{{.Os}}/{{.Architecture}}', ref], text=True, stderr=subprocess.DEVNULL)
+            dist.require(platform.strip() == 'linux/amd64')
 
 
 def assets(pair):
     checksum = pair['package_sha256']
     data, identity = candidate(pair['runner'], pair['search'], checksum)
-    _, manifest = dist.verify(data, identity, checksum)
-    dist.require(manifest['recipe'] == pair['recipe'])
+    checked_package(data, identity, pair)
     record = dist.approval(identity, len(data), checksum)
     return {record['package']['name']: data, 'm2t-release.json': json.dumps(record, sort_keys=True).encode() + b'\n'}
 
@@ -412,6 +484,8 @@ def public():
                  and checksum == expected['package_sha256'])
     record = dist.approval(identity, len(data), checksum)
     dist.require(dist.download(paths[1], 16384, binary=True) == json.dumps(record, sort_keys=True).encode() + b'\n')
+    checked_package(data, identity, expected)
+    anonymous(expected)
     return dist.activate(data, identity, checksum, 'install')
 
 

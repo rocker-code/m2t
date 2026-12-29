@@ -26,6 +26,15 @@ import tempfile
 
 RUNNER = 'ghcr.io/rocker-code/m2t-runner'
 SEARCH = 'ghcr.io/rocker-code/m2t-opensearch'
+RUNNERS = {'php83': '8.3', 'php84': '8.4', 'php85': '8.5'}
+# Linux amd64 child manifests, in order: MariaDB 11.8/12.3, RabbitMQ 4.3, Valkey 8.1/9.
+UPSTREAM = {
+    'mariadb118': 'docker.io/library/mariadb@sha256:8ae188b3e7aef0a748fdaa35dbb6274e3c5ebbc0b21a33aca97077f8d52143a5',
+    'mariadb123': 'docker.io/library/mariadb@sha256:535cf0cf5ce7a526af8f544d8ec92f75c4ca349e40fa9ef6a3d69cee7d7c098c',
+    'rabbitmq43': 'docker.io/library/rabbitmq@sha256:451a0eacfb93aae9bbebd496d85e80d5be87b8027cefa2e97f43bee8bcec4ea6',
+    'valkey81': 'docker.io/valkey/valkey@sha256:ce8f4e1029f3b689aa2c296ff4627f0ed7f84e5cf0e31468f4295745ae2d730c',
+    'valkey9': 'docker.io/valkey/valkey@sha256:22f273e7b88e7ff2abfac232b271e59fba00108419728a68208be93ca47cb268',
+}
 PREFIX = 'skills/m2t-integration-tests/'
 VERSION = r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?'
 RECIPE = r'[0-9]+\.[0-9]+\.[0-9]+-m2t\.[0-9]+'
@@ -62,6 +71,8 @@ PREVIOUS_RELEASES = {
 }
 MODES.update({PREFIX + name: 0o644 for name in (
     'compatibility.md', 'scripts/lib/compatibility.py', 'scripts/lib/compatibility.json')})
+CATALOG = PREFIX + 'scripts/lib/image-catalog.json'
+PACKAGE_MODES = {**MODES, CATALOG: 0o644}
 
 
 def require(condition):
@@ -111,15 +122,38 @@ def approved_pair(data, version, revision, size, checksum):
     return pair
 
 
+def catalog(pair, runners):
+    require(isinstance(runners, dict) and runners.keys() == RUNNERS.keys()
+            and runners['php84'] == pair['runner'] and len(set(runners.values())) == len(RUNNERS))
+    for ref in runners.values():
+        identity(pair['version'], pair['revision'], ref, pair['search'])
+    refs = {**runners, **UPSTREAM, 'opensearch3': pair['search']}
+    return dict(schema=2, version=pair['version'], revision=pair['revision'], matrix_revision=1,
+                images={name: dict(ref=ref, platform='linux/amd64') for name, ref in refs.items()})
+
+
+def verified_catalog(pair, files):
+    actual = parse(files[CATALOG])
+    expected = catalog(pair, {name: actual['images'][name]['ref'] for name in RUNNERS})
+    require(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True))
+    policy = parse(files[PREFIX + 'scripts/lib/compatibility.json'])
+    require(type(policy['revision']) is int and policy['revision'] == expected['matrix_revision'])
+    selected = {name for row in policy['profiles'] for name in (row['runner'], *row['services'].values())}
+    require(selected == expected['images'].keys())
+    return expected
+
+
 def distribution(pair, files):
     previous = (pair['version'], pair['revision']) in PREVIOUS_RELEASES
-    require(files.keys() == (PREVIOUS_MODES if previous else MODES).keys())
+    require(files.keys() == (PREVIOUS_MODES if previous else PACKAGE_MODES).keys())
+    if not previous:
+        verified_catalog(pair, files)
     recipe = files[PREFIX + 'search/recipe-version'].decode('ascii')
     require(re.fullmatch(RECIPE + '\n', recipe))
     inventory = {}
     for name, data in files.items():
         require(0 < len(data) <= MAX_FILE)
-        inventory[name] = dict(size=len(data), mode=MODES[name], sha256=sha256(data))
+        inventory[name] = dict(size=len(data), mode=PACKAGE_MODES[name], sha256=sha256(data))
     return dict(pair, recipe=recipe.strip(), files=inventory)
 
 
@@ -132,7 +166,7 @@ def verify(data, pair, checksum):
     # extended metadata records cannot change the interpretation of a path.
     files = {}
     offset = 0
-    modes = {**MODES, 'distribution.json': 0o644}
+    modes = {**PACKAGE_MODES, 'distribution.json': 0o644}
     while raw[offset:offset+512] != bytes(512):
         require(len(files) < len(modes))
         info = tarfile.TarInfo.frombuf(raw[offset:offset+512], 'ascii', 'strict')
@@ -158,7 +192,7 @@ def activate(data, pair, checksum, mode):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-            path.chmod(MODES[name])
+            path.chmod(PACKAGE_MODES[name])
         (root / 'distribution.json').write_text(json.dumps(manifest))
         # Stay in the isolated bootstrap process: an interrupted caller must
         # never leave a detached installer that can still switch active.

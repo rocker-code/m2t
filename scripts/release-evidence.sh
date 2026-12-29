@@ -13,7 +13,7 @@ role=${2:?}
 package=m2t-${BASH_REMATCH[1]}.tar.gz
 case $role in
     package) files=("release-evidence/$package") ;;
-    images) files=(release-images/runner release-images/search) ;;
+    images) files=(release-images/php83 release-images/php84 release-images/php85 release-images/search) ;;
     *) exit 64 ;;
 esac
 case $mode in

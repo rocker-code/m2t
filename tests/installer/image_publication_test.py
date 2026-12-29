@@ -14,7 +14,7 @@ from contextlib import chdir, redirect_stderr, redirect_stdout
 from email.message import Message
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main, mock
-from package_test import resources
+from package_test import resources, runners
 
 ROOT = Path(__file__).resolve().parents[2]
 loader = importlib.util.spec_from_file_location("release_images", ROOT / "scripts/release-images.py")
@@ -40,12 +40,42 @@ LATEST = release.RUNNER + ':latest'
 MANIFEST_TYPE = 'application/vnd.oci.image.manifest.v1+json'
 
 
+def variant_evidence():
+    return dict(variants={name: dict(index=ref, runtime=ref, config=CHECKSUM, smoke=True, attestations=True)
+                          for name, ref in runners(RUNNER).items()},
+                search_smoke=True, search_revision='b'*40, recipe_tree=SHA,
+                upstream_sha512=(ROOT/release.RECIPE/'archive.sha512').read_text().split()[0])
+
+
+def staged_images(pair, version):
+    staged = {'search': mock.Mock(index=SEARCH_INDEX, runtime=SEARCH, config_digest=CHECKSUM,
+                                  labels=release.minimum_labels(pair))}
+    for name, ref in runners(RUNNER).items():
+        staged[name] = mock.Mock(index=ref, runtime=ref, config_digest=CHECKSUM,
+                                 labels=release.runner_labels(name, version, SHA, pair['recipe'], SEARCH))
+    return staged
+
+
 def archive_bytes(**members):
     data = io.BytesIO()
     with zipfile.ZipFile(data, 'w') as archive:
         for name, content in members.items():
             archive.writestr(name, content)
     return data.getvalue()
+
+
+class PlanTest(TestCase):
+    def test_shared_policy(self):
+        package = release.package_release
+        data = package.compatibility.POLICY.read_bytes()
+        plan = package.image_plan(data)
+        self.assertEqual(len(plan), 9)
+        self.assertEqual(plan.count('opensearch3'), 1)
+        self.assertEqual(set(plan) - {'opensearch3', 'php83', 'php84', 'php85'}, set(release.dist.UPSTREAM))
+        for bad in (data.replace(b'8.3', b'8.2'), data.replace(b'php85', b'php84'),
+                    data.replace(b'2.10', b'2.11'), data.replace(b'"revision": 1', b'"revision": 2')):
+            with self.assertRaises(ValueError):
+                package.image_plan(bad)
 
 
 class DownloadTest(TestCase):
@@ -308,20 +338,29 @@ class ImagePublicationTest(TestCase):
                 run.assert_not_called()
 
     def test_candidate_builds_and_checks_search_read_only(self):
-        self.assertIn('docker build --platform linux/amd64 -t m2t-opensearch:ci', self.tests)
-        self.assertIn('tests/search-image-smoke.sh m2t-opensearch:ci', self.tests)
-        self.assertIn('tests/search-image-smoke.sh --checksum-failure', self.tests)
+        self.assertIn('bash tests/image-variants.sh', self.tests)
+        variants = (ROOT / 'tests/image-variants.sh').read_text()
+        self.assertIn('docker build --platform linux/amd64 -t "$tag" "$recipe"', variants)
+        self.assertIn('tests/search-image-smoke.sh "$tag"', variants)
+        self.assertIn('tests/search-image-smoke.sh --checksum-failure', variants)
+        self.assertIn('tests/image-smoke.sh "$tag" "$value"', variants)
         for write in ('packages: write', 'push: true', 'docker/login-action', 'secrets.', 'docker push '):
             self.assertNotIn(write, self.tests)
+            self.assertNotIn(write, variants)
 
     def test_contribution_scan_uses_existing_builds_even_after_failure(self):
         job = self.jobs["test"]
         self.assertIn("permissions:\n      contents: read\n    steps:", job)
         self.assertEqual(job.count("run: tests/run.sh"), 1)
-        self.assertEqual(job.count("docker build "), 1)
+        self.assertEqual(job.count("bash tests/image-variants.sh --ci"), 1)
+        variants = (ROOT / 'tests/image-variants.sh').read_text()
+        self.assertEqual(variants.count("docker build "), 2)
+        self.assertIn('docker tag "$tag" m2t-opensearch:ci', variants)
+        self.assertIn('docker tag "$tag" "m2t-runner:$alias_tag"', variants)
         self.assertEqual(job.lower().count("trivy"), 2)
         before, step = job.split("      - name: Trivy contribution checks\n")
-        self.assertIn("tests/search-image-smoke.sh m2t-opensearch:ci", before)
+        self.assertIn("bash tests/image-variants.sh --ci", before)
+        self.assertIn('tests/search-image-smoke.sh "$tag"', variants)
         guard, command = step.strip().splitlines()
         self.assertEqual(command.strip(), "run: python3 -B scripts/trivy_check.py")
         # Pin the whole expression before exercising its truth table; no fork
@@ -422,10 +461,13 @@ class ImagePublicationTest(TestCase):
             release.prepare()
         tree.side_effect = None
         stage.reset_mock()
+        self.enterContext(mock.patch.object(release, 'smoke'))
+        self.enterContext(mock.patch.object(release, 'image_labels'))
+        tree.side_effect = [SHA, SHA, release.package_release.compatibility.POLICY.read_bytes()]
         with chdir(self.enterContext(TemporaryDirectory())), self.assertRaisesRegex(ValueError, 'runner candidate'):
             release.prepare()  # the search-only fixture cannot double as a runner
         self.assertEqual(stage.call_args_list[0].args[:2], ('search', SEARCH_INDEX))
-        self.assertEqual(stage.call_args_list[1].args[:2], ('runner', None))
+        self.assertEqual(stage.call_args_list[1].args[:2], ('php83', None))
 
     def test_private_fixture_checkout_for_non_root_runner(self):
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -481,7 +523,7 @@ class ImagePublicationTest(TestCase):
         self.assertRegex(self.consumer.split('release-images.py receipt', 1)[1],
                          r'\n      - if: always\(\)\n        run: rm -rf -- .* release-fixture ')
         self.assertIn('install-candidate "$runner" "$search" "$checksum"', smoke)
-        self.assertIn('manifest["package_sha256"]', smoke)
+        self.assertEqual(smoke.count('verify-consumer-search.py" installed'), 2)
         self.assertEqual(smoke.count('verify-consumer-search.py" fixture'), 2)
         self.assertIn('--junit "$home/native.xml"', smoke)
         self.assertLess(smoke.index('installed manifest'), smoke.index('"$m2t" --worktree'))
@@ -512,10 +554,40 @@ class ImagePublicationTest(TestCase):
             run.assert_called_with(['skopeo', 'copy', '--all', '--preserve-digests',
                                     'docker://' + SEARCH_INDEX, 'oci:release-images/search'], check=True)
 
+    def test_preparation_smokes_each_layout_before_packaging(self):
+        _, pair = self.candidate('1.2.3')
+        staged = staged_images(pair, '1.2.3')
+        self.enterContext(mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)))
+        self.enterContext(mock.patch.object(release, 'RECIPE', ROOT / release.RECIPE))
+        self.enterContext(mock.patch.object(release, 'resolve', side_effect=lambda tag:
+                                            SEARCH_INDEX if tag.startswith(release.SEARCH) else None))
+        self.enterContext(mock.patch.object(release, 'image_labels'))
+        self.enterContext(mock.patch.object(release, 'local_image', side_effect=lambda name, repo: staged[name]))
+        for fail in (True, False):
+            with chdir(self.enterContext(TemporaryDirectory())), \
+                    mock.patch.object(subprocess, 'check_output', side_effect=[
+                        SHA, SHA, release.package_release.compatibility.POLICY.read_bytes()]), \
+                    mock.patch.object(release, 'stage') as stage, mock.patch.object(release, 'smoke') as smoke, \
+                    mock.patch.object(release.package_release, 'build') as package:
+                if fail:
+                    smoke.side_effect = [None, None, None, ValueError('wrong minor')]
+                    with self.assertRaisesRegex(ValueError, 'wrong minor'):
+                        release.prepare()
+                    package.assert_not_called()
+                    self.assertFalse(Path('release-evidence/pair.json').exists())
+                else:
+                    package.return_value.read_bytes.return_value = b'archive'
+                    release.prepare()
+                    self.assertEqual(package.call_args.args[4], runners(RUNNER))
+                    frozen = json.loads(Path('release-evidence/pair.json').read_bytes())
+                    self.assertEqual(frozen['variants'], pair['variants'])
+                self.assertEqual([c.args[0] for c in stage.call_args_list], ['search', *release.dist.RUNNERS])
+                self.assertEqual([c.args[0] for c in smoke.call_args_list], ['search', *release.dist.RUNNERS])
+
     def test_publication_rechecks_both_images_and_tags_before_first_write(self):
         candidate, pair = self.candidate('1.2.3')
-        staged = {'search': mock.Mock(index=SEARCH_INDEX, runtime=SEARCH, config_digest=CHECKSUM),
-                  'runner': mock.Mock(index=RUNNER, runtime=RUNNER, config_digest=CHECKSUM)}
+        staged = staged_images(pair, '1.2.3')
+        self.enterContext(mock.patch.object(release, 'image_labels'))
         with mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
                 mock.patch.object(release, 'candidate', return_value=candidate), \
                 mock.patch.object(release, 'local_image', side_effect=lambda kind, repo: staged[kind]), \
@@ -523,9 +595,15 @@ class ImagePublicationTest(TestCase):
                 mock.patch.object(release, 'search_manifest', return_value=(SEARCH, {}, {})), \
                 mock.patch.object(release, 'attach') as attach, \
                 mock.patch.object(release.subprocess, 'run') as write:
-            with mock.patch.object(staged['runner'], 'index', OTHER):
-                with self.assertRaisesRegex(ValueError, 'staged images'):
+            for name in ('php84', 'php85'):
+                with mock.patch.object(staged[name], 'index', OTHER), self.assertRaisesRegex(ValueError, 'staged images'):
                     release.publish(pair, mock.Mock())
+            for change in [dict(smoke=False), dict(attestations=False), dict(index=OTHER)]:
+                with mock.patch.dict(pair['variants']['php83'], change), self.assertRaises(ValueError):
+                    release.publish(pair, mock.Mock())
+            with mock.patch.dict(staged['php85'].labels, {'org.opencontainers.image.revision': 'c'*40}), \
+                    self.assertRaises(ValueError):
+                release.publish(pair, mock.Mock())
             resolve.side_effect = [None, None, OTHER]
             with self.assertRaisesRegex(ValueError, 'conflicting immutable'):
                 release.publish(pair, mock.Mock())
@@ -536,8 +614,8 @@ class ImagePublicationTest(TestCase):
             self.assertEqual(write.call_args_list, [
                 mock.call(['skopeo', 'copy', '--all', '--preserve-digests',
                            'oci:release-images/' + kind, 'docker://' + ref], check=True)
-                for kind, ref in [('search', SEARCH_INDEX), ('runner', RUNNER)]])
-            self.assertEqual([call.args[0] for call in attach.call_args_list], [SEARCH_INDEX, RUNNER])
+                for kind, ref in [('search', SEARCH_INDEX), *runners(RUNNER).items()]])
+            self.assertEqual([call.args[0] for call in attach.call_args_list], [SEARCH_INDEX, *runners(RUNNER).values()])
 
     def test_payload_keys_isolate_package_and_images(self):
         root = Path(self.enterContext(TemporaryDirectory()))
@@ -560,7 +638,7 @@ class ImagePublicationTest(TestCase):
         package = 'm2t-1.2.3.tar.gz'
         archive = self.candidate('1.2.3')[0][0]
         (evidence/package).write_bytes(archive)
-        for kind in ('runner','search'):
+        for kind in (*release.dist.RUNNERS, 'search'):
             (root/'release-images'/kind).mkdir(parents=True)
             (root/'release-images'/kind/'index.json').write_text('PRIVATE_FIXTURE')
         for role, directory in [('package', evidence), ('images', root/'release-images')]:
@@ -573,7 +651,8 @@ class ImagePublicationTest(TestCase):
             self.assertEqual(run('recover', role, role), 0)
         self.assertEqual(list(evidence.iterdir()), [evidence/package])
         self.assertEqual((evidence/package).read_bytes(), archive)
-        self.assertEqual((root/'release-images/runner/index.json').read_text(), 'PRIVATE_FIXTURE')
+        for kind in release.dist.RUNNERS:
+            self.assertEqual((root/'release-images'/kind/'index.json').read_text(), 'PRIVATE_FIXTURE')
 
     def test_wrong_search_recipe_or_digest_cannot_match_labels(self):
         labels = {'m2t.search.image': SEARCH, 'm2t.search.recipe': '3.10.0-m2t.1'}
@@ -584,16 +663,27 @@ class ImagePublicationTest(TestCase):
 
     def candidate(self, version):
         identity = release.dist.identity(version, SHA, RUNNER, SEARCH)
-        data = release.package_release.archive(identity, resources())
+        data = release.package_release.archive(identity, resources(), runners(RUNNER))
         return (data, identity), dict(identity, search_index=SEARCH_INDEX, package_sha256=release.dist.sha256(data),
                                       recipe=(ROOT/release.RECIPE/'recipe-version').read_text().strip(),
-                                      runner_runtime=RUNNER, search_config=CHECKSUM, runner_config=CHECKSUM)
+                                      runner_runtime=RUNNER, search_config=CHECKSUM, runner_config=CHECKSUM,
+                                      **variant_evidence())
+
+    def test_anonymous_pulls_require_every_platform(self):
+        pair = variant_evidence() | {'search': SEARCH}
+        with mock.patch.object(subprocess, 'run') as pull, \
+                mock.patch.object(subprocess, 'check_output', return_value='linux/amd64') as platform:
+            release.anonymous(pair)
+            self.assertCountEqual([call.args[0][-1] for call in pull.call_args_list],
+                                  [SEARCH, *runners(RUNNER).values(), *release.dist.UPSTREAM.values()])
+            platform.return_value = 'linux/arm64'
+            with self.assertRaises(ValueError):
+                release.anonymous(pair)
 
     def test_immutable_labels_and_both_tags_required(self):
         _, pair = self.candidate(RC)
         tags = {release.RUNNER+':'+RC: RUNNER, release.RUNNER+':sha-aaaaaaa': RUNNER}
-        labels = dict(zip(('org.opencontainers.image.version', 'org.opencontainers.image.revision',
-                           'm2t.search.image', 'm2t.search.recipe'), (RC, SHA, SEARCH, pair['recipe'])))
+        labels = release.runner_labels('php84', RC, SHA, pair['recipe'], SEARCH)
         with mock.patch.object(release, 'current_release', return_value=(RC, SHA)), \
                 mock.patch.object(release, 'resolve', side_effect=tags.get), \
                 mock.patch.object(release, 'image_labels', return_value=labels):
@@ -818,9 +908,10 @@ class DeliveryTest(ReleaseScenario):
         ctx = dict(run=123, revision=SHA, fixture=artifacts.fingerprint([artifacts.FIXTURE, SHA]))
         pair = dict(revision=SHA, runner=RUNNER, search=SEARCH, search_index=SEARCH_INDEX,
                     search_config=CHECKSUM, runner_runtime=RUNNER, runner_config=CHECKSUM,
+                    **variant_evidence(),
                     recipe=(ROOT/release.RECIPE/'recipe-version').read_text().strip())
         identity = release.dist.identity('1.0.0', SHA, RUNNER, SEARCH)
-        archive = release.package_release.archive(identity, resources())
+        archive = release.package_release.archive(identity, resources(), runners(identity['runner']))
         pair['package_sha256'] = release.dist.sha256(archive)
         Path('release-evidence').mkdir()
         Path('release-evidence/m2t-1.0.0.tar.gz').write_bytes(archive)
@@ -840,8 +931,8 @@ class DeliveryTest(ReleaseScenario):
         self.enterContext(mock.patch.object(delivery, 'write', side_effect=lambda p,m,d,t: self.put(p,m,d)))
         self.enterContext(mock.patch.object(release, 'search_manifest', return_value=(SEARCH, {}, {})))
         self.enterContext(mock.patch.object(release, 'immutable'))
-        layouts = {'search': mock.Mock(index=SEARCH_INDEX, runtime=SEARCH, config_digest=CHECKSUM),
-                   'runner': mock.Mock(index=RUNNER, runtime=RUNNER, config_digest=CHECKSUM)}
+        layouts = staged_images(pair, '1.0.0')
+        anonymous = self.enterContext(mock.patch.object(release, 'anonymous'))
         self.enterContext(mock.patch.object(release, 'local_image', side_effect=lambda kind, repo: layouts[kind]))
         self.data = release.assets(pair)
         workflow.run(release, 'seal-build')
@@ -858,9 +949,10 @@ class DeliveryTest(ReleaseScenario):
 
         self.tags[release.SEARCH+':'+pair['recipe']] = SEARCH_INDEX
         stage('publish', 'package', 'images')
-        self.assertEqual(self.copy.call_count, 3)  # runner index plus both immutable tags
+        self.assertEqual(self.copy.call_count, 9)  # three runner indexes plus two tags each
         stage('consumer', 'package')
-        proof = dict(pair, fixture=SHA, search_image=CHECKSUM, sandbox='release-123-1',
+        proof = dict(pair, fixture=SHA, search_image=CHECKSUM, runner_image=CHECKSUM, runner_container='runner',
+                     sandbox='release-123-1',
                      passing_search_cases=[], junit=CHECKSUM, run_id='private-id', search_container='container')
         path = Path('consumer-evidence/proof.json')
         path.write_text(json.dumps(proof))
@@ -873,7 +965,7 @@ class DeliveryTest(ReleaseScenario):
         with mock.patch.dict(self.tags, {release.RUNNER+':1.0.0': OTHER}), self.assertRaises(ValueError):
             workflow.run(release, 'publish')
         stage('publish', 'package', 'images')
-        self.assertEqual(self.copy.call_count, 3)
+        self.assertEqual(self.copy.call_count, 9)
         self.assertTrue(all(call.args[0]['builder'] == 1 for call in recovered.call_args_list))
         stage('consumer', 'package')
         path.write_text(json.dumps(dict(proof, passing_search_cases=['testSearch'], sandbox='release-123-2')))
@@ -883,12 +975,16 @@ class DeliveryTest(ReleaseScenario):
                 with self.assertRaises(ValueError):
                     workflow.run(release, action)
         self.assertFalse(self.effects)
+        with mock.patch.object(release, 'anonymous', side_effect=ValueError), self.assertRaises(ValueError):
+            workflow.run(release, 'complete')
+        self.assertFalse(self.effects)
         stage('complete', 'package')
+        anonymous.assert_called_once_with(pair)
         os.environ['RELEASE_ID'] = os.environ['NUMBER']
         stage('promote')
         prepare.assert_not_called()
         self.assertEqual(len(self.effects), 4)  # one draft, two uploads and publication
-        self.assertEqual(self.copy.call_count, 5)  # only the two channel aliases added
+        self.assertEqual(self.copy.call_count, 11)  # only the two default channel aliases added
         self.assertEqual(len(self.assets), 2)
         self.assertEqual(self.tags[LATEST], RUNNER)
         self.assertEqual(self.latest['body'], 'preserve me')
@@ -896,12 +992,17 @@ class DeliveryTest(ReleaseScenario):
             self.assertNotIn(secret, Path('summary').read_text() + os.environ['OBSERVATIONS'])
 
     def test_live_observations_and_proof_binding(self):
-        pair = dict(revision=SHA,runner=RUNNER,search=SEARCH,search_config=CHECKSUM)
+        pair = dict(revision=SHA,runner=RUNNER,search=SEARCH,search_config=CHECKSUM,runner_config=CHECKSUM,
+                    runner_runtime=release.RUNNER + '@sha256:' + '6'*64)
         manifest = dict(pair=pair,context=dict(run=123,revision=SHA,fixture=artifacts.fingerprint([artifacts.FIXTURE,SHA])))
         proof = dict(pair,fixture=SHA,search_image=CHECKSUM,sandbox='release-123-2',passing_search_cases=['testSearch'],
-                     junit=CHECKSUM,run_id='run-id',search_container='container')
+                     junit=CHECKSUM,run_id='run-id',search_container='container',
+                     runner_image=CHECKSUM,runner_container='runner')
         evidence = workflow.observe(proof, manifest, 2)
-        for change in [dict(fixture='f'*40),dict(search_image=OTHER),dict(passing_search_cases=[]),dict(sandbox='release-123-1')]:
+        with mock.patch.dict(proof, runner_image=RUNNER.split('@')[1], search_image=SEARCH.split('@')[1]):
+            self.assertNotEqual(evidence, workflow.observe(proof, manifest, 2))
+        for change in [dict(fixture='f'*40),dict(search_image=OTHER),dict(runner_image=OTHER),
+                       dict(passing_search_cases=[]),dict(sandbox='release-123-1')]:
             with mock.patch.dict(proof,change),self.assertRaises(ValueError):
                 workflow.observe(proof,manifest,2)
         original = workflow.receipt(manifest, 2, evidence)
@@ -917,6 +1018,7 @@ class ConsumerSearchTest(TestCase):
         self.test_path = 'dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php'
         self.cid = 'c' * 64
         self.image = 'sha256:' + 'f' * 64
+        self.runner_image = 'sha256:' + 'a' * 64
         report = b'<testsuites><testsuite><testcase name="testSearchExample"/></testsuite></testsuites>'
         directory = self.enterContext(TemporaryDirectory())
         self.junit = Path(directory) / 'native.xml'
@@ -929,7 +1031,7 @@ class ConsumerSearchTest(TestCase):
             'process': {'instance': 'expected', 'sandbox_id': self.sandbox},
             'tags': {'workflow_run': self.sandbox},
             'selection': {'adapter': None, 'config': 'selected.xml', 'args': [self.test_path, '--filter', 'testSearch']},
-            'environment': {'runner_image': RUNNER, 'search': {
+            'environment': {'runner_image': RUNNER, 'runner_image_id': self.runner_image, 'search': {
                 'reference': SEARCH, 'image_id': self.image, 'container_id': self.cid}},
             'artifacts': [{'name': 'junit.xml', 'status': 'present', 'partial': False,
                            'sha256': hashlib.sha256(report).hexdigest()}],
@@ -944,6 +1046,9 @@ class ConsumerSearchTest(TestCase):
             }},
         }
         self.published = self.image
+        self.runner = deepcopy(self.container)
+        self.runner.update(Id='d'*64, Image=self.runner_image)
+        self.runner['Config']['Labels']['com.docker.compose.service'] = 'runner'
         self.verified = True
 
     def verify(self):
@@ -960,7 +1065,8 @@ class ConsumerSearchTest(TestCase):
     def test_fixture_gate_is_read_only_and_requires_clean_initialized_pin(self):
         root = self.junit.parent / 'fixture'
         app = root / 'shop/web'
-        for name, data in [('composer.json', '{}'), ('composer.lock', '{}'), ('app/bootstrap.php', '<?php'),
+        for name, data in [('composer.json', '{"name":"magento/magento2ce","version":"2.4.9"}'),
+                           ('composer.lock', '{"packages":[]}'), ('app/bootstrap.php', '<?php'),
                            ('bin/magento', '<?php'), (self.test_path, '<?php'),
                            ('dev/tests/api-functional/phpunit_graphql.xml.dist', '<phpunit/>'),
                            ('dev/tests/api-functional/config/install-config-mysql.php.dist', '<?php return [];')]:
@@ -993,14 +1099,19 @@ class ConsumerSearchTest(TestCase):
             consumer_search.fixture_config(root, revision, self.test_path)
 
     def command(self, args, **_):
+        if args[:3] == ('docker', 'image', 'inspect') and args[-1] not in getattr(self, 'store', {RUNNER, SEARCH}):
+            raise subprocess.CalledProcessError(1, args)
         responses = {
             ('m2t', 'runs', '--json', '--limit', '2', '--tag', f'workflow_run={self.sandbox}'):
                 {'runs': [{'run_id': self.run_id}]},
             ('m2t', 'runs', 'show', self.run_id, '--json'): self.record,
             ('m2t', 'runs', 'verify', self.run_id): '',
             ('docker', 'container', 'inspect', self.cid): [self.container],
-            ('docker', 'pull', '--platform', 'linux/amd64', SEARCH): '',
             ('docker', 'image', 'inspect', '--format', '{{.Id}}', SEARCH): self.published,
+            ('docker', 'ps', '--no-trunc', '-q', '--filter', 'label=com.docker.compose.project=expected',
+             '--filter', 'label=com.docker.compose.service=runner'): self.runner['Id'],
+            ('docker', 'container', 'inspect', self.runner['Id']): [self.runner],
+            ('docker', 'image', 'inspect', '--format', '{{.Id}}', RUNNER): self.runner_image,
         }
         if args == ('m2t', 'runs', 'verify', self.run_id) and not self.verified:
             raise subprocess.CalledProcessError(1, args, stderr='private diagnostic')
@@ -1024,9 +1135,42 @@ class ConsumerSearchTest(TestCase):
             self.verify()
 
     def test_wrong_digest_has_a_bounded_failure(self):
+        with mock.patch.dict(self.runner, Image=self.image), self.assertRaisesRegex(SystemExit, 'runner container image ID'):
+            self.verify()
         self.published = 'sha256:' + '0' * 64
         with self.assertRaisesRegex(SystemExit, 'search container image ID does not match the published digest$'):
             self.verify()
+
+    def test_installed_pair_before_or_after_acquisition(self):
+        self.enterContext(mock.patch.object(Path, 'home', return_value=self.junit.parent))
+        base = self.junit.parent / 'data/m2t'
+        root = base / 'versions' / (SHA + '-' + RUNNER.split(':')[-1])
+        root.mkdir(parents=True)
+        (base/'active').symlink_to(root.relative_to(base))
+        files = {root/'runner-image': RUNNER + '\n', root/'search-image': SEARCH + '\n',
+                 root/'manifest.json': json.dumps(dict(revision=SHA, image=RUNNER,
+                                                       search=dict(image=SEARCH), package_sha256=CHECKSUM)),
+                 root/release.dist.CATALOG: json.dumps(release.dist.catalog(
+                     release.dist.identity(RC, SHA, RUNNER, SEARCH), runners(RUNNER)))}
+        for path, data in files.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data)
+        for acquire_at_init in (True, False):
+            with self.subTest(deferred=acquire_at_init):
+                self.store = set() if acquire_at_init else {RUNNER, SEARCH}
+                consumer_search.installed_pair(SHA, RUNNER, SEARCH, CHECKSUM)
+                if acquire_at_init:
+                    with self.assertRaisesRegex(SystemExit, 'cannot inspect the published search digest'):
+                        self.verify()
+                    self.store.update([RUNNER, SEARCH])
+                self.assertEqual(self.verify()['runner_image'], self.runner_image)
+        (root/'runner-image').write_text(OTHER + '\n')
+        with self.assertRaisesRegex(SystemExit, 'installed digest mismatch'):
+            consumer_search.installed_pair(SHA, RUNNER, SEARCH, CHECKSUM)
+        (base/'active').unlink()
+        (base/'active').symlink_to(self.junit.parent)
+        with self.assertRaisesRegex(SystemExit, 'installed version mismatch'):
+            consumer_search.installed_pair(SHA, RUNNER, SEARCH, CHECKSUM)
 
     def test_unverified_run_has_a_bounded_failure(self):
         self.verified = False
@@ -1128,18 +1272,21 @@ class SearchManifestTest(TestCase):
                  'unnamed': lambda s: [dict(s, name=' ')], 'malformed': lambda s: [None],
                  'bad digest': lambda s: [dict(s, digest=None)], 'wrong': lambda s: [wrong],
                  'mixed': lambda s: [s, wrong]}
-        for kind in ('runner', 'search'):
+        real_image = release.local_image
+        for kind in ('php83', 'php84', 'php85', 'search'):
             for predicate in ('SPDX', 'SLSA'):
                 for case, subjects in cases.items():
-                    runner, _, _ = self.layout(layouts / 'runner', release.RUNNER,
-                                               predicate if kind == 'runner' else None, subjects)
-                    index, search, _ = self.layout(layouts / 'search', release.SEARCH,
-                                                   predicate if kind == 'search' else None, subjects)
-                    pair = dict(runner=runner, search=search, search_index=index, package_sha256=CHECKSUM)
+                    self.layout(layouts / kind, SEARCH if kind == 'search' else RUNNER, predicate, subjects)
+                    pair = dict(runner=RUNNER, search=SEARCH, search_index=SEARCH_INDEX, package_sha256=CHECKSUM,
+                                recipe='test', search_config=CHECKSUM, **variant_evidence())
+                    staged = staged_images(pair, '1.2.3')
+                    def load(name, repo):
+                        return real_image(name, repo) if name == kind else staged[name]
                     with self.subTest(kind=kind, predicate=predicate, case=case), \
                             mock.patch.object(release, 'current_release', return_value=('1.2.3', SHA)), \
                             mock.patch.object(release, 'candidate', return_value=(b'', {})), \
-                            mock.patch.object(release.dist, 'verify', return_value=(None, {'recipe': 'test'})), \
+                            mock.patch.object(release, 'checked_package'), \
+                            mock.patch.object(release, 'local_image', side_effect=load), \
                             mock.patch.object(release, 'LAYOUTS', layouts), \
                             mock.patch.object(release.subprocess, 'run') as registry:
                         with self.assertRaisesRegex(ValueError, 'subject'):

@@ -31,7 +31,12 @@ def recover(manifest, role):
 def observe(proof, manifest, attempt):
     pair = manifest['pair']
     require(all(proof[k] == pair[k] for k in ('revision', 'runner', 'search')))
-    require(proof['search_image'] == pair['search_config'] and proof['passing_search_cases']
+    # The live verifier already matched container, run and digest inspection.
+    # Depending on Docker's store, Id identifies the index, manifest or config.
+    require(proof['runner_image'] in (pair['runner_config'], pair['runner'].split('@')[1],
+                                      pair['runner_runtime'].split('@')[1]) and proof['runner_container']
+            and proof['search_image'] in (pair['search_config'], pair['search'].split('@')[1])
+            and proof['passing_search_cases']
             and fingerprint([artifacts.FIXTURE, proof['fixture']]) == manifest['context']['fixture']
             and proof['sandbox'] == f"release-{manifest['context']['run']}-{attempt}"
             and re.fullmatch(artifacts.HEX, proof['junit']) and proof['run_id'] and proof['search_container'])
@@ -125,6 +130,7 @@ def run(images, action):
     guard()
     if action == 'complete':
         recover(manifest, 'package')
+        images.anonymous(pair)
         number = delivery.complete(images, version, revision, pair['runner'], images.assets(pair), put)
         images.output('number', number)
         report(f'Release {number} and two assets verified.')

@@ -24,6 +24,11 @@ def source(name):
     return 'scripts/install.py' if name == 'install.py' else name
 
 
+def runners(default):
+    return {'php83': dist.RUNNER + '@sha256:' + '8'*64, 'php84': default,
+            'php85': dist.RUNNER + '@sha256:' + '9'*64}
+
+
 def resources():
     return {name: (ROOT / source(name)).read_bytes() for name in dist.MODES}
 
@@ -50,7 +55,29 @@ class PackageTest(unittest.TestCase):
         self.revision = self.git('rev-parse', 'HEAD')
 
     def build(self):
-        return package.build(self.root, self.root, VERSION, self.revision, RUNNER, SEARCH)
+        return package.build(self.root, self.root, VERSION, self.revision, runners(RUNNER), SEARCH)
+
+    def test_catalog_integrity(self):
+        self.tag()
+        data = self.build().read_bytes()
+        pair = dist.identity(VERSION, self.revision, RUNNER, SEARCH)
+        files, manifest = dist.verify(data, pair, dist.sha256(data))
+        raw = files[dist.CATALOG]
+        self.assertEqual(manifest['files'][dist.CATALOG], dict(mode=0o644, size=len(raw), sha256=dist.sha256(raw)))
+        catalog = dist.verified_catalog(pair, files)
+        self.assertEqual(len(catalog['images']), 9)
+        self.assertEqual(catalog['images']['opensearch3']['ref'], SEARCH)
+        self.assertEqual(catalog['images']['php84']['ref'], RUNNER)
+        for bad in (b'{', b'{"schema":2,' + raw[1:], raw.replace(b'"ref":', b'"ref":"","ref":'),
+                    raw.replace(b'php83', b'unknown'), raw.replace(b'linux/amd64', b'linux/arm64'),
+                    raw.replace(b'"schema": 2', b'"schema": 2.0'), raw.replace(b'm2t-runner', b'other'),
+                    raw.replace(self.revision.encode(), b'0'*40), raw.replace(RUNNER.encode(), b''),
+                    raw.replace(SEARCH.encode(), (dist.SEARCH+'@sha256:'+'0'*64).encode()),
+                    raw.replace(dist.UPSTREAM['valkey9'].encode(), dist.UPSTREAM['valkey81'].encode())):
+            with self.assertRaises((ValueError, KeyError)):
+                dist.distribution(pair, {**files, dist.CATALOG: bad})
+        with self.assertRaises(ValueError):
+            dist.verify(data + b'x', pair, dist.sha256(data))
 
     def test_corrupt_tagged_policy_blocks_output_even_with_valid_working_copy(self):
         path = self.root / package.LIB / 'compatibility.json'
@@ -119,14 +146,14 @@ except project.Problem as error:
         self.assertEqual(path.name, 'm2t-1.2.0.tar.gz')
         self.assertEqual(path.read_bytes(), self.build().read_bytes())
         with tarfile.open(path, 'r:gz') as tar:
-            self.assertCountEqual(tar.getnames(), [*dist.MODES, 'distribution.json'])
+            self.assertCountEqual(tar.getnames(), [*dist.PACKAGE_MODES, 'distribution.json'])
             self.assertTrue(all(m.isfile() for m in tar))
             manifest = json.load(tar.extractfile('distribution.json'))
             files = manifest.pop('files')
             self.assertEqual(manifest, dict(schema=1, version=VERSION, revision=self.revision,
                                            runner=RUNNER, search=SEARCH, recipe=(
                                                ROOT / dist.PREFIX / 'search/recipe-version').read_text().strip()))
-            self.assertEqual(files.keys(), dist.MODES.keys())
+            self.assertEqual(files.keys(), dist.PACKAGE_MODES.keys())
             for name, expected in resources().items():
                 self.assertEqual(tar.extractfile(name).read(), expected)
                 mode = int(self.git('ls-tree', self.revision, '--', source(name)).split()[0], 8) & 0o777
@@ -164,7 +191,7 @@ except project.Problem as error:
         path = self.build()
         self.assertNotIn(marker, gzip.decompress(path.read_bytes()))
         with tarfile.open(path, 'r:gz') as tar:
-            self.assertCountEqual(tar.getnames(), [*dist.MODES, 'distribution.json'])
+            self.assertCountEqual(tar.getnames(), [*dist.PACKAGE_MODES, 'distribution.json'])
 
     def test_new_skill_file_fails_review_even_when_ignored_locally(self):
         for name in ('extra.md', '__pycache__/a.pyc', 'private.fixture', 'dump.sql', 'auth.json'):

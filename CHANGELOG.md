@@ -4,6 +4,7 @@
 
 ### Added
 
+- Release packages now include a [verified catalog of nine Linux amd64 images](docs/installation-global.md#release-operator-handoff), including PHP 8.3, 8.4 and 8.5 runners. The installed default remains PHP 8.4 with OpenSearch Minimum. Operators must deploy both updated bootstrap scripts before the first catalog release ([#139](https://github.com/rocker-code/m2t/issues/139)).
 - Release builds now validate and bundle an [offline compatibility matrix](skills/m2t-integration-tests/compatibility.md) for Magento `2.4.7-p10`, `2.4.8-p5` and `2.4.9`. The internal resolver checks local Composer metadata and reports conflicting or unsupported versions. Active runner and service defaults stay unchanged ([#138](https://github.com/rocker-code/m2t/issues/138)).
 
 ### Security

@@ -27,6 +27,7 @@ def fixture_config(fixture, revision, test_path):
     """Read-only admission, including inputs Git would normally ignore."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'skills/m2t-integration-tests/scripts/lib'))
     import project
+    import compatibility
     root = Path(fixture).resolve(strict=True)
     git = ('git', '--no-optional-locks', '-C', str(root))
     require(re.fullmatch('[a-f0-9]{40}', revision)
@@ -40,6 +41,7 @@ def fixture_config(fixture, revision, test_path):
         config = project.resolve(root, True)
         project.suite_inputs(root, config, 'graphql', '')
         app = Path(config['magento_root'])
+        require(compatibility.resolve_root(root, app)['magento'] == '2.4.9', 'fixture must be Magento 2.4.9')
         inputs = [project.CONFIG, *project.input_paths(config, 'graphql').values(),
                   str(app / 'composer.lock'), str(app / project.relative(test_path))]
         require(all(project.present(root, name) for name in inputs), 'missing fixture input')
@@ -48,6 +50,23 @@ def fixture_config(fixture, revision, test_path):
         return config['graphql']['phpunit']
     except (OSError, project.Problem):
         require(False, 'invalid initialized fixture inputs')
+
+
+def installed_pair(revision, runner, search, checksum):
+    # The release proof always uses a private HOME with XDG_DATA_HOME=$HOME/data.
+    base = Path.home() / 'data/m2t'
+    root = base / 'active'
+    expected = revision + '-' + runner.split(':')[-1]
+    require(root.is_symlink() and str(root.readlink()) == 'versions/' + expected
+            and root.resolve().parent == base / 'versions', 'installed version mismatch')
+    manifest = json.loads((root / 'manifest.json').read_bytes())
+    catalog = json.loads((root / 'skills/m2t-integration-tests/scripts/lib/image-catalog.json').read_bytes())
+    require((manifest['revision'], manifest['image'], manifest['search']['image'], manifest['package_sha256'])
+            == (revision, runner, search, checksum), 'installed manifest does not match the release pair')
+    require((catalog['revision'], catalog['images']['php84']['ref'], catalog['images']['opensearch3']['ref'])
+            == (revision, runner, search), 'installed catalog does not match the release pair')
+    for name, ref in [('runner', runner), ('search', search)]:
+        require((root / (name + '-image')).read_text() == ref + '\n', 'installed digest mismatch')
 
 
 def verify(m2t, report, revision, runner, search, fixture, fixture_revision, sandbox, test_path, config):
@@ -96,11 +115,24 @@ def verify(m2t, report, revision, runner, search, fixture, fixture_revision, san
     image = container['Image']
     require(re.fullmatch(r'sha256:[a-f0-9]{64}', image) and evidence.get('image_id') == image,
             'search container image ID does not match the GraphQL run')
-    read_command('cannot pull the published Linux amd64 search digest',
-                 'docker', 'pull', '--platform', 'linux/amd64', search, timeout=180)
     published = read_command('cannot inspect the published search digest',
                              'docker', 'image', 'inspect', '--format', '{{.Id}}', search)
     require(published == image, 'search container image ID does not match the published digest')
+
+    runner_id = read_command('cannot locate the GraphQL runner', 'docker', 'ps', '--no-trunc', '-q',
+                             '--filter', 'label=com.docker.compose.project=' + instance,
+                             '--filter', 'label=com.docker.compose.service=runner')
+    require(re.fullmatch('[a-f0-9]{64}', runner_id), 'expected one running GraphQL runner')
+    live, = read_command('cannot inspect the GraphQL runner', 'docker', 'container', 'inspect',
+                         runner_id, decode=json.loads)
+    expected['com.docker.compose.service'] = 'runner'
+    require(live['Id'] == runner_id and live['State']['Running'] is True
+            and expected.items() <= live['Config']['Labels'].items(), 'runner ownership mismatch')
+    published_runner = read_command('cannot inspect the published runner digest',
+                                    'docker', 'image', 'inspect', '--format', '{{.Id}}', runner)
+    require(re.fullmatch(r'sha256:[a-f0-9]{64}', published_runner)
+            and live['Image'] == environment['runner_image_id'] == published_runner,
+            'runner container image ID does not match the published digest')
 
     try:
         junit = Path(report).read_bytes()
@@ -118,6 +150,7 @@ def verify(m2t, report, revision, runner, search, fixture, fixture_revision, san
     require(passing, 'native JUnit has no passing search case')
     return {
         'revision': revision, 'runner': runner, 'search': search, 'search_image': image,
+        'runner_image': published_runner, 'runner_container': runner_id,
         'fixture': fixture_revision, 'config': config, 'passing_search_cases': passing,
         'run_id': run_id, 'search_container': cid, 'junit': junit_hash, 'sandbox': sandbox,
     }
@@ -127,7 +160,9 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == 'fixture':
             print(fixture_config(*sys.argv[2:]))
+        elif sys.argv[1] == 'installed':
+            installed_pair(*sys.argv[2:])
         else:
             print(json.dumps(verify(*sys.argv[1:]), indent=2))
-    except (IndexError, KeyError, TypeError, ValueError):
+    except (IndexError, KeyError, OSError, TypeError, ValueError):
         require(False, 'GraphQL or Docker evidence has an unexpected format')
