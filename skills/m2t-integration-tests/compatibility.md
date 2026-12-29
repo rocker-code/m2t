@@ -1,0 +1,74 @@
+# Magento profile selection
+
+[`compatibility.json`](scripts/lib/compatibility.json) records build targets. Each `versions`
+list is exhaustive; `fixture` identifies the exact patch checked during restore.
+Increment `revision` for policy changes and `schema` for incompatible format changes.
+Keep image digests in release metadata.
+
+| Profile | Coverage | Restored fixture | Root and lock PHP minors | Restore PHP | Project PHPUnit |
+| --- | --- | --- | --- | --- | --- |
+| m247 | 2.4.7-p10 only | [2.4.7-p10](https://github.com/magento/magento2/blob/72561bf80652f57cc642a03e2c9a51d74a285b14/composer.json) | 8.1–8.3 | 8.3.36 | 9.6.15 |
+| m248 | 2.4.8-p5 only | [2.4.8-p5](https://github.com/magento/magento2/blob/870a22c63d9d9b68fa3297962e2d5d5841115814/composer.json) | 8.2–8.4 | 8.4.27 | 10.5.45 |
+| m249 | 2.4.9 only | [2.4.9](https://github.com/magento/magento2/blob/755e34dd689021c5165db9d35ecff74f7dc51527/composer.json) | 8.3–8.5 | 8.4.27 | 12.5.14 |
+
+The [Adobe on-premises rows](https://experienceleague.adobe.com/en/docs/commerce-operations/installation-guide/system-requirements)
+allow PHP 8.3, 8.4 and 8.5 respectively, with Composer CLI 2.10, OpenSearch 3
+and RabbitMQ 4.3 across these patches. The first two share MariaDB 11.8 and
+Valkey 8.1; 2.4.9 calls for MariaDB 12.3 and Valkey 9. Adjacent patches can
+change services: 2.4.7-p9 lists RabbitMQ 4.1. PHPUnit stays project-owned.
+
+Restores passed platform checks and reindex with Composer 2.10.3 (lock freshness
+warnings), MariaDB 11.4.13, OpenSearch 3.10.0 and Valkey 8.1.12. RabbitMQ
+3.13.7 was available; message delivery remains unverified. The target combinations
+still need runtime and suite verification. Selection leaves installed defaults
+including PHP 8.4 for 2.4.9 unchanged. Keep platform checks enabled.
+
+Success requires integer `schema` and `revision`, nonempty `magento`, `profile`,
+`runner` strings and a `services` object with nonempty `db`, `search`, `amqp`
+and `cache` IDs. All fields are required and non-null.
+
+## Resolution rules
+
+Use the existing selected Magento root. Read `composer.json` and any `composer.lock`
+as regular UTF-8 JSON objects up to 2 MiB each. Prefer exact
+`magento/product-community-edition` and `magento/product-enterprise-edition`
+entries in `packages` or `packages-dev`. Both products, a `magento/magento2ce`
+root version and exact product `require` pins must agree. Without a product lock,
+the source version or a single exact requirement supplies the candidate. Other
+application, framework and module versions have no authority.
+
+Product requirements accept numeric `X.Y.Z` with optional `-pN` (positive N),
+bare or with `=` or `==`. Compare components numerically: base < p1 < p9 < p10.
+Bounds (`>`, `>=`, `<`, `<=`, `!=`), `^` and `~` also accept one or two
+components, padding missing numbers with zeros. Caret fixes the prefix through
+the first nonzero component supplied; tilde fixes major and minor for a triple,
+major otherwise. Use `*`, `X.*` or `X.Y.*` for wildcards, commas or spaces for
+AND, `|` or `||` for OR. Ranges and alternatives only check a candidate.
+Unsupported syntax and requirements longer than 1024 characters fail closed.
+
+On failure catch `project.Problem`: `code` and `str(error)` supply nonempty
+strings (code and English guidance), with no profile. Preserve discovery errors.
+For `invalid_metadata`, repair the indicated Composer document; for
+`conflicting_version`, reconcile requirements and locks; for `ambiguous_version`,
+supply exact evidence. Check coverage for `unsupported_version`. Restore the
+reviewed package for `invalid_matrix`.
+
+## Internal entry point
+
+In an isolated host interpreter (`python3 -IB`), prepend the trusted checkout
+or verified package's `skills/m2t-integration-tests/scripts/lib` to `sys.path`.
+Pass the worktree path as data. For a selected 2.4.7-p10 source:
+
+```python
+import compatibility
+
+assert compatibility.resolve(worktree) == {
+    "schema": 1, "revision": 1, "magento": "2.4.7-p10", "profile": "m247",
+    "runner": "php83",
+    "services": {"db": "mariadb118", "search": "opensearch3",
+                 "amqp": "rabbitmq43", "cache": "valkey81"}
+}
+```
+
+Release tooling calls `compatibility.matrix(tagged_bytes)` before assembly.
+The `runner-image` installer tests exercise both copies of the resolver.
