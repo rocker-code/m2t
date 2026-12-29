@@ -41,6 +41,14 @@ MODES = {'LICENSE': 0o644, 'NOTICE': 0o644, GIT_GUIDE: 0o644,
          'install.py': 0o755, PREFIX + 'scripts/m2t': 0o755}
 MODES.update({PREFIX + name: 0o644 for name in RESOURCES})
 MODES.update({PREFIX + 'scripts/lib/' + name: 0o644 for name in LIBRARIES})
+# Published v1 archives with the preceding inventory remain installable.
+PREVIOUS_MODES = MODES.copy()
+PREVIOUS_RELEASES = {
+    ('0.3.0-rc.4', '11eb08a24b0470edf9af65883657ec349f0b8e6b'),
+    ('0.4.2', 'f706134e7838f7228e6c2fa62e83190cb9de1cab'),
+}
+MODES.update({PREFIX + name: 0o644 for name in (
+    'compatibility.md', 'scripts/lib/compatibility.py', 'scripts/lib/compatibility.json')})
 
 
 def require(condition):
@@ -91,7 +99,8 @@ def approved_pair(data, version, revision, size, checksum):
 
 
 def distribution(pair, files):
-    require(files.keys() == MODES.keys())
+    previous = (pair['version'], pair['revision']) in PREVIOUS_RELEASES
+    require(files.keys() == (PREVIOUS_MODES if previous else MODES).keys())
     recipe = files[PREFIX + 'search/recipe-version'].decode('ascii')
     require(re.fullmatch(RECIPE + '\n', recipe))
     inventory = {}

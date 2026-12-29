@@ -52,6 +52,63 @@ class PackageTest(unittest.TestCase):
     def build(self):
         return package.build(self.root, self.root, VERSION, self.revision, RUNNER, SEARCH)
 
+    def test_corrupt_tagged_policy_blocks_output_even_with_valid_working_copy(self):
+        path = self.root / package.LIB / 'compatibility.json'
+        original = path.read_bytes()
+        policy = json.loads(original)
+        policy['profiles'][-1]['services']['cache'] = 'php83'
+        for data in (b'{', json.dumps(policy).encode(), b'{"schema":1,' + original[1:]):
+            path.write_bytes(data)
+            self.tag()
+            path.write_bytes(original)
+            with self.assertRaisesRegex(ValueError, 'invalid_matrix'):
+                self.build()
+            self.assertFalse(list(self.root.glob('*.tar.gz')))
+            self.git('tag', '-d', 'v' + VERSION)
+
+    def test_previous_inventory_is_limited_to_published_revisions(self):
+        files = {name: (ROOT / source(name)).read_bytes() for name in dist.PREVIOUS_MODES}
+        for version, revision in dist.PREVIOUS_RELEASES:
+            pair = dist.identity(version, revision, RUNNER, SEARCH)
+            self.assertEqual(dist.distribution(pair, files)['files'].keys(), files.keys())
+            with self.assertRaises(ValueError):
+                dist.distribution(dict(pair, revision='a' * 40), files)
+
+    def test_isolated_resolver_parity(self):
+        self.tag()
+        unpacked = self.root / 'unpacked'
+        with tarfile.open(self.build(), 'r:gz') as tar:
+            tar.extractall(unpacked, filter='data')
+        app = self.root / 'application'
+        for name in ('bin/magento', 'app/bootstrap.php'):
+            (app / name).parent.mkdir(parents=True)
+            (app / name).touch()
+        (app / '.git').mkdir()
+
+        def resolve(base):
+            code = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import compatibility, project
+try:
+    print(json.dumps(compatibility.resolve(sys.argv[2])))
+except project.Problem as error:
+    print(json.dumps(dict(code=error.code, guidance=str(error))))
+"""
+            return json.loads(subprocess.check_output(
+                [sys.executable, '-IB', '-c', code, base / package.LIB, app], cwd=app))
+
+        for version in ('2.4.7-p10', '2.4.8-p5', '2.4.9', '2.4.7-p9', 'invalid'):
+            (app / 'composer.json').write_text(json.dumps(dict(name='magento/magento2ce', version=version)))
+            expected = resolve(ROOT)
+            self.assertEqual(resolve(unpacked), expected)
+            if version in ('invalid', '2.4.7-p9'):
+                self.assertTrue(expected['guidance'])
+                self.assertEqual(expected['code'], 'invalid_metadata' if version == 'invalid' else 'unsupported_version')
+            else:
+                self.assertEqual(expected['magento'], version)
+                self.assertEqual(expected['revision'], 1)
+
     def test_tagged_resources_and_manifest(self):
         tracked = subprocess.check_output(['git', 'ls-files', '--', dist.PREFIX], cwd=ROOT,
                                           text=True).splitlines()
