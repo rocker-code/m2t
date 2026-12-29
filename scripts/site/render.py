@@ -2,6 +2,7 @@
 import argparse
 from html import escape
 import json
+import os
 from pathlib import Path
 import re
 from string import Template
@@ -59,8 +60,28 @@ def stable_tag():
     return 'v' + pair['version']
 
 
-def render(lang, translations, tag=None):
-    locale = LOCALES[lang]
+def analytics_controls(lang, measurement_id):
+    # Only the dedicated M2T stream may receive production traffic.
+    if measurement_id != 'G-H1EC26H34Z':
+        return '', ''
+    labels = json.loads((SOURCE / 'analytics/labels.json').read_text(encoding='utf-8'))
+    text = {key: escape(labels[lang][key]) for key in labels['en']}
+    preferences = f'''
+        <button type="button" id="preferences" hidden aria-controls="analytics">
+          {text['preferences']} <span></span>
+        </button>'''
+    analytics = f'''
+    <div id="analytics" role="region" aria-labelledby="purpose" hidden
+         data-enabled="{text['enabled']}" data-disabled="{text['disabled']}">
+      <p id="purpose">{text['purpose']}</p>
+      <button type="button" value="yes">{text['accept']}</button>
+      <button type="button" value="no">{text['reject']}</button>
+    </div>
+    <script src="/analytics.js" data-id="{measurement_id}"></script>'''
+    return preferences, analytics
+
+
+def localized_text(locale, translations):
     text = {}
     for key, original in catalog('en').items():
         if not original.strip():
@@ -77,7 +98,29 @@ def render(lang, translations, tag=None):
                 r'https://[a-zA-Z0-9./-]+|m2t git (?:status|diff(?: --cached)?)|m2t --help|~/\.composer/auth\.json|src/',
                 r'<bdi dir="ltr">\g<0></bdi>', text[key],
             )
+    return text
 
+
+def setup_choices(text, analytics, terminal=False):
+    setup = Template((SOURCE / 'setup.html').read_text(encoding='utf-8'))
+
+    prefix = 'command_' if terminal else ''
+    items = []
+    for mode in ('install', 'update'):
+        message = f'curl -fsSL {ORIGIN}/{mode}.sh | sh' if terminal else text[mode + '_prompt']
+        items.append(setup.substitute(
+            marker=' data-install-prompt' if analytics and not terminal and mode == 'install' else '',
+            label=text[prefix + mode + '_label'], tag='code' if terminal else 'p',
+            message=message, action=text[prefix + 'copy'], help=text[prefix + 'help'],
+            copied=text[prefix + 'copied'], manual=text[prefix + 'manual'],
+        ).rstrip())
+    return indent('\n'.join(items), ' ' * 12)
+
+
+def render(lang, translations, tag=None, measurement_id=None):
+    preferences, analytics = analytics_controls(lang, measurement_id)
+    locale = LOCALES[lang]
+    text = localized_text(locale, translations)
     release_link = ''
     if tag:
         label = text['stable_version'].replace('{version}', tag)
@@ -101,20 +144,6 @@ def render(lang, translations, tag=None):
             message=text[task + '_prompt'], outcome=text[task + '_outcome'],
         ).rstrip()
 
-    setup = Template((SOURCE / 'setup.html').read_text(encoding='utf-8'))
-
-    def choices(terminal=False):
-        prefix = 'command_' if terminal else ''
-        items = []
-        for mode in ('install', 'update'):
-            message = f'curl -fsSL {ORIGIN}/{mode}.sh | sh' if terminal else text[mode + '_prompt']
-            items.append(setup.substitute(
-                label=text[prefix + mode + '_label'], tag='code' if terminal else 'p',
-                message=message, action=text[prefix + 'copy'], help=text[prefix + 'help'],
-                copied=text[prefix + 'copied'], manual=text[prefix + 'manual'],
-            ).rstrip())
-        return indent('\n'.join(items), ' ' * 12)
-
     layout = Template((SOURCE / 'index.html').read_text(encoding='utf-8'))
     alternatives = {**LOCALES, 'x-default': LOCALES['en']}
     links = []
@@ -131,13 +160,14 @@ def render(lang, translations, tag=None):
         ),
         stages=indent('\n'.join(stages), ' ' * 16),
         examples=indent('\n'.join(map(prompt, TASKS)), ' ' * 14),
-        setup_prompts=choices(), commands=choices(terminal=True),
+        preferences=preferences, analytics=analytics,
+        setup_prompts=setup_choices(text, analytics), commands=setup_choices(text, analytics, terminal=True),
     )
 
 
-def pages(tag=None):
+def pages(tag=None, measurement_id=None):
     for lang, locale in LOCALES.items():
-        yield SITE / locale.route.lstrip('/') / 'index.html', render(lang, catalog(lang), tag)
+        yield SITE / locale.route.lstrip('/') / 'index.html', render(lang, catalog(lang), tag, measurement_id)
     locations = '\n'.join(f'  <url><loc>{ORIGIN}{locale.route}</loc></url>' for locale in LOCALES.values())
     yield SITE / 'sitemap.xml', f'''<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -150,6 +180,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pages', action='store_true', help='Look up the approved stable release for deployment')
     args = parser.parse_args()
-    for path, content in pages(stable_tag() if args.pages else None):
+    output = pages(stable_tag(), os.getenv('GA_MEASUREMENT_ID')) if args.pages else pages()
+    for path, content in output:
         path.parent.mkdir(exist_ok=True)
         path.write_text(content, encoding='utf-8')
