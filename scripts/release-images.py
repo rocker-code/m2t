@@ -117,12 +117,13 @@ def stage(kind, existing, context, dockerfile, labels, tag):
         )
 
 
-def attach(ref, tags):
+def attach(ref, tags, guard):
     # Preserve the original OCI index (including attached SBOM and provenance).
     # A known missing tag can be created, but a conflicting one is never written.
     for tag in tags:
         existing = resolve(tag)
         if existing is None:
+            guard()
             subprocess.run(['docker', 'buildx', 'imagetools', 'create', '-t', tag, ref], check=True)
         elif existing != ref:
             raise ValueError(f'conflicting immutable tag: {tag}')
@@ -227,6 +228,8 @@ def local_image(kind, repository):
         if not re.fullmatch(DIGEST, digest):
             raise ValueError('invalid local image digest')
         path = layout / 'blobs' / 'sha256' / digest[7:]
+        if path.is_symlink() or descriptor.get('size') != path.stat().st_size:
+            raise ValueError('local image blob checksum mismatch or invalid size')
         with path.open('rb') as stream:
             if hashlib.file_digest(stream, 'sha256').hexdigest() != digest[7:]:
                 raise ValueError('local image blob checksum mismatch')
@@ -252,10 +255,16 @@ def local_image(kind, repository):
             statement = blob(layer)
             if statement['predicateType'] == 'https://spdx.dev/Document':
                 check_subjects(statement, runtime['digest'])
+                if sbom is not None:
+                    raise ValueError('ambiguous SBOM')
                 sbom = statement['predicate']
             elif statement['predicateType'].startswith('https://slsa.dev/provenance/'):
                 check_subjects(statement, runtime['digest'])
+                if provenance:
+                    raise ValueError('ambiguous provenance')
                 provenance['SLSA'] = statement['predicate']
+            else:
+                raise ValueError('unreviewed attestation')
     check_attestations(sbom, provenance)
     return Image(digest_reference(repository, root), digest_reference(repository, runtime),
                  config['config']['Labels'], manifest['config']['digest'], sbom, provenance)
@@ -318,8 +327,8 @@ def prepare():
     archive = package_release.build('.', evidence, version, revision, runner.index, search.runtime)
     pair = {'revision': revision, 'runner': runner.index, 'search': search.runtime, 'search_index': search.index,
             'package_sha256': dist.sha256(archive.read_bytes())}
-    receipt = proof(revision, runner.index, search.runtime, pair['package_sha256'])
-    pair['review_id'] = review_id(receipt, search.index)
+    pair.update(recipe=recipe_version, runner_runtime=runner.runtime, runner_config=runner.config_digest,
+                search_config=search.config_digest, search_revision=built_revision, recipe_tree=source_tree)
     (evidence / 'pair.json').write_text(json.dumps(pair, sort_keys=True) + '\n')
     for name, value in pair.items():
         output(name, value)
@@ -337,39 +346,18 @@ def candidate(runner, search, checksum):
     return data, pair
 
 
-def proof(revision, runner, search, checksum):
-    if (not re.fullmatch(REVISION, revision)
-            or not re.fullmatch(re.escape(RUNNER) + '@' + DIGEST, runner)
-            or not re.fullmatch(re.escape(SEARCH) + '@' + DIGEST, search)
-            or not re.fullmatch('[0-9a-f]{64}', checksum)):
-        raise ValueError('invalid release proof inputs')
-    return dist.sha256('\n'.join((revision, runner, search, checksum)).encode())
-
-
-def review_id(receipt, search_index):
-    if not re.fullmatch(re.escape(SEARCH) + '@' + DIGEST, search_index):
-        raise ValueError('invalid Minimum index')
-    return dist.sha256(('m2t-composition-v2\n' + receipt + '\n' + search_index).encode())
-
-
-def require_review(receipt, search_index, review, scan):
-    if scan != 'success' or review != review_id(receipt, search_index):
-        raise ValueError('missing successful scans or exact composition review')
-
-
-def publish():
+def publish(approved, guard):
     version, revision = current_release()
-    runner = os.environ['RELEASE_RUNNER']
-    search = os.environ['RELEASE_SEARCH']
-    index = os.environ['RELEASE_SEARCH_INDEX']
-    checksum = os.environ['RELEASE_PACKAGE_SHA256']
-    require_review(proof(revision, runner, search, checksum), index,
-                   os.environ.get('COMPOSITION_REVIEW'), os.environ.get('SCAN_RESULT'))
+    runner, search, index = approved['runner'], approved['search'], approved['search_index']
+    checksum = approved['package_sha256']
     data, pair = candidate(runner, search, checksum)
     _, manifest = dist.verify(data, pair, checksum)
     staged = local_image('search', SEARCH)
+    local_runner = local_image('runner', RUNNER)
     if (staged.index != index or staged.runtime != search
-            or local_image('runner', RUNNER).index != runner):
+            or local_runner.index != runner or local_runner.runtime != approved['runner_runtime']
+            or staged.config_digest != approved['search_config']
+            or local_runner.config_digest != approved['runner_config'] or manifest['recipe'] != approved['recipe']):
         raise ValueError('staged images differ from reviewed digests')
 
     # Recheck *both* coordinates under the publication lock before any write.
@@ -380,91 +368,54 @@ def publish():
             raise ValueError('conflicting immutable tag')
     for kind, ref, tags in images:
         if all(resolve(tag) is None for tag in tags):
+            guard()
             subprocess.run(['skopeo', 'copy', '--all', '--preserve-digests',
                             f'oci:{LAYOUTS / kind}', 'docker://' + ref], check=True)
         if kind == 'search' and search_manifest(ref)[0] != search:
             raise ValueError('published Minimum runtime mismatch')
-        attach(ref, tags)
+        attach(ref, tags, guard)
 
 
-def promote(runner, search, checksum, receipt, review, scan, search_index):
+def immutable(pair):
     version, revision = current_release()
-    if receipt != proof(revision, runner, search, checksum):
-        raise ValueError('exact read-only consumer proof missing or mismatched')
-    require_review(receipt, search_index, review, scan)
-    data, pair = candidate(runner, search, checksum)
-    _, manifest = dist.verify(data, pair, checksum)
-    tag = f'{RUNNER}:{version}'
-    if resolve(tag) != runner or resolve(f'{RUNNER}:sha-{revision[:7]}') != runner:
+    runner = pair['runner']
+    if resolve(f'{RUNNER}:{version}') != runner or resolve(f'{RUNNER}:sha-{revision[:7]}') != runner:
         raise ValueError('candidate lost its verified immutable runner tags')
     check_labels(runner, {
         'org.opencontainers.image.revision': revision,
         'org.opencontainers.image.version': version,
-        'm2t.search.image': search,
-        'm2t.search.recipe': manifest['recipe'],
+        'm2t.search.image': pair['search'],
+        'm2t.search.recipe': pair['recipe'],
     })
-
-    major, minor, _, stable, _ = version_key(version)
-    aliases = [f'{RUNNER}:{major}.{minor}', f'{RUNNER}:latest'] if stable else []
-    # Resolve both current aliases before changing either. An older release may
-    # not rewind latest or its own minor channel on a serialized retry.
-    for alias in aliases:
-        current = resolve(alias)
-        if current and current != runner:
-            current_version = image_labels(current).get('org.opencontainers.image.version', '')
-            if version_key(current_version) >= version_key(version):
-                raise ValueError(f'cannot replace a newer or conflicting alias: {alias}')
-    for alias in aliases:
-        if resolve(alias) == runner:
-            continue
-        subprocess.run(['docker', 'buildx', 'imagetools', 'create', '-t', alias, runner], check=True)
-        if resolve(alias) != runner:
-            raise ValueError(f'alias does not resolve to the verified runner: {alias}')
-    return data, dist.approval(pair, len(data), checksum)
+    index = pair['search_index']
+    dist.require(resolve(f"{SEARCH}:{pair['recipe']}") == index and search_manifest(index)[0] == pair['search'])
+    check_labels(pair['search'], {'org.opencontainers.image.revision': pair['search_revision'],
+                                  'org.opencontainers.image.version': pair['recipe'],
+                                  'm2t.search.recipe-tree': pair['recipe_tree']})
 
 
-def handoff(data, record):
-    # Use a fresh directory and the verified bytes still in memory. Never
-    # upload the original evidence directory as a public release payload.
-    directory = Path('operator-handoff')
-    directory.mkdir()
-    (directory / record['package']['name']).write_bytes(data)
-    (directory / 'm2t-release.json').write_text(json.dumps(record, sort_keys=True) + '\n')
+def assets(pair):
+    checksum = pair['package_sha256']
+    data, identity = candidate(pair['runner'], pair['search'], checksum)
+    _, manifest = dist.verify(data, identity, checksum)
+    dist.require(manifest['recipe'] == pair['recipe'])
+    record = dist.approval(identity, len(data), checksum)
+    return {record['package']['name']: data, 'm2t-release.json': json.dumps(record, sort_keys=True).encode() + b'\n'}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    actions = parser.add_subparsers(dest='action', required=True)
-    actions.add_parser('prepare')
-    actions.add_parser('publish')
-    install = actions.add_parser('install-candidate')
-    install.add_argument('runner')
-    install.add_argument('search')
-    install.add_argument('checksum')
-    mark = actions.add_parser('proof')
-    mark.add_argument('revision')
-    for action in (mark, actions.add_parser('promote')):
-        action.add_argument('runner')
-        action.add_argument('search')
-        action.add_argument('checksum')
-    actions.choices['promote'].add_argument('receipt')
+    parser.add_argument('action')
+    parser.add_argument('inputs', nargs='*')
     args = parser.parse_args()
     try:
-        if args.action == 'prepare':
-            prepare()
-        elif args.action == 'publish':
-            publish()
-        elif args.action == 'install-candidate':
-            data, pair = candidate(args.runner, args.search, args.checksum)
-            return dist.activate(data, pair, args.checksum, 'install')
-        elif args.action == 'proof':
-            output('receipt', proof(args.revision, args.runner, args.search, args.checksum))
-        else:
-            handoff(*promote(args.runner, args.search, args.checksum, args.receipt,
-                             os.environ.get('COMPOSITION_REVIEW'), os.environ.get('SCAN_RESULT'),
-                             os.environ['RELEASE_SEARCH_INDEX']))
-    except (ValueError, OSError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as error:
-        print(f'm2t release: {error}', file=sys.stderr)
+        if args.action == 'install-candidate':
+            data, pair = candidate(*args.inputs)
+            return dist.activate(data, pair, args.inputs[2], 'install')
+        import release_workflow
+        release_workflow.run(sys.modules[__name__], args.action)
+    except Exception:
+        print('m2t release: verification failed; consult private evidence', file=sys.stderr)
         return 1
     return 0
 

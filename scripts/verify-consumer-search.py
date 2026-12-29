@@ -119,7 +119,7 @@ def verify(m2t, report, revision, runner, search, fixture, fixture_revision, san
     return {
         'revision': revision, 'runner': runner, 'search': search, 'search_image': image,
         'fixture': fixture_revision, 'config': config, 'passing_search_cases': passing,
-        'run_id': run_id, 'search_container': cid,
+        'run_id': run_id, 'search_container': cid, 'junit': junit_hash, 'sandbox': sandbox,
     }
 
 
