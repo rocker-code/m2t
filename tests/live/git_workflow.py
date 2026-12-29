@@ -225,28 +225,34 @@ git -c diff.mnemonicprefix=false -c diff.noprefix=false --no-pager diff --raw -r
         ssh.mkdir(mode=0o700)
         server_files = self.base / "server"
         server_files.mkdir(mode=0o700)
-        server_key = server_files / "host_key"
         defaults = ssh / "id_rsa"
         alternate = ssh / "id_ed25519"
-        for key, kind in ((server_key, "ed25519"), (defaults, "rsa"), (alternate, "ed25519")):
+        for key, kind in ((defaults, "rsa"), (alternate, "ed25519")):
             self.run_ok("ssh-keygen", "-q", "-t", kind, "-N", "", "-f", key)
         authorized = server_files / "authorized_keys"
         authorized.write_bytes(defaults.with_suffix(".pub").read_bytes() + alternate.with_suffix(".pub").read_bytes())
+        authorized.chmod(0o644)
         container = self.run_ok(
             "docker", "run", "-d", "--network", "bridge",
-            "--mount", f"type=bind,src={server_files},dst=/fixture,readonly",
+            "--mount", f"type=bind,src={authorized},dst=/fixture.pub,readonly",
             self.env["M2T_TEST_SSH_IMAGE"], "bash", "-ec",
-            "git init --bare -q /remote.git; exec /usr/sbin/sshd -D -e -f /dev/null "
-            "-h /fixture/host_key -o AuthorizedKeysFile=/fixture/authorized_keys "
-            "-o StrictModes=no -o PermitRootLogin=prohibit-password -o PasswordAuthentication=no",
+            "umask 077; cp /fixture.pub authorized_keys; ssh-keygen -q -t ed25519 -N '' -f host_key; "
+            "git init --bare -q remote.git; exec /usr/sbin/sshd -D -e -f /dev/null -p 2222 "
+            "-h /home/m2t/host_key -o AuthorizedKeysFile=/home/m2t/authorized_keys "
+            "-o PidFile=/home/m2t/sshd.pid -o PermitRootLogin=no -o AuthenticationMethods=publickey "
+            "-o PasswordAuthentication=no -o KbdInteractiveAuthentication=no",
         ).strip()
         self.addCleanup(self.run_ok, "docker", "rm", "-f", container)
         host = self.run_ok("docker", "inspect", "--format",
                            "{{.NetworkSettings.Networks.bridge.IPAddress}}", container).strip()
         known_hosts = ssh / "known_hosts"
-        known_hosts.write_text(f"{host} {server_key.with_suffix('.pub').read_text()}")
-        self.git(self.linked, "remote", "add", "origin", f"ssh://root@{host}/remote.git")
-        self.run_ok("docker", "exec", container, "test", "-d", "/remote.git")
+        self.run_ok("docker", "exec", container, "bash", "-ec",
+                    "for i in {1..50}; do ssh-keyscan -T 1 -p 2222 -t ed25519 127.0.0.1 && exit 0; "
+                    "sleep .1; done; exit 1")
+        public = self.run_ok("docker", "exec", container, "cat", "host_key.pub")
+        known_hosts.write_text(f"[{host}]:2222 {public}")
+        self.git(self.linked, "remote", "add", "origin", f"ssh://m2t@{host}:2222/home/m2t/remote.git")
+        self.run_ok("docker", "exec", container, "test", "-d", "remote.git")
         return container, defaults, alternate, known_hosts
 
     def test_ssh_push_and_complete_workflow(self):
@@ -286,7 +292,7 @@ exec php -r 'require "vendor/autoload.php"; if (file_exists("reject")) { fwrite(
         self.m2t(self.linked, "push", "origin", "HEAD:refs/heads/delivery")
 
         def remote_ref():
-            return self.run_ok("docker", "exec", container, "git", "--git-dir=/remote.git",
+            return self.run_ok("docker", "exec", container, "git", "--git-dir=/home/m2t/remote.git",
                                "rev-parse", "refs/heads/delivery")
 
         initial = remote_ref()
