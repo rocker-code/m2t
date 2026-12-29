@@ -29,7 +29,7 @@ for ref in "$runner" "$search"; do
 done
 
 home=$(mktemp -d "${RUNNER_TEMP:?}/m2t-consumer.XXXXXXXX")
-trap 'rm -f -- "$home/.composer/auth.json" "$home/docker/config.json"' EXIT
+trap 'rm -rf -- "$home"' EXIT
 export HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" XDG_STATE_HOME="$home/state"
 export DOCKER_CONFIG="$home/docker" GH_CONFIG_DIR="$home/gh"
 mkdir -p "$home/.composer" "$DOCKER_CONFIG/cli-plugins"
@@ -76,5 +76,3 @@ proof=$(python3 "$root/scripts/verify-consumer-search.py" "$m2t" "$home/native.x
 printf '%s\n' "$proof" >"$root/consumer-evidence/proof.json" || fail 'cannot write consumer proof'
 [[ -s $home/phases.tsv ]] || fail 'GraphQL timings were not exported'
 cp "$home/phases.tsv" "$root/consumer-evidence/phases.tsv" 2>/dev/null || fail 'cannot copy GraphQL timings'
-python3 -IB "$root/scripts/release-images.py" proof "$revision" "$runner" "$search" "$checksum" \
-    || fail 'cannot emit promotion receipt'

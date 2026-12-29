@@ -51,6 +51,9 @@ def archive(pair, files):
 def build(repo, destination, version, revision, runner, search):
     pair = dist.identity(version, revision, runner, search)
     data = archive(pair, sources(repo, pair))
+    files, _ = dist.verify(data, pair, dist.sha256(data))
+    dist.require(files == sources(repo, pair))
+    dist.require(files['LICENSE'].startswith(b'MIT License\n') and files['NOTICE'].strip())
     path = Path(destination) / f'm2t-{version}.tar.gz'
     path.write_bytes(data)
     return path

@@ -9,10 +9,20 @@ pull requests e execuções manuais:
    memória;
 4. confere que o template das instâncias não publica portas.
 
-Somente pushes de tags `v*` iniciam a preparação das imagens. O job `prepare`
-verifica e cifra as imagens locais e o pacote com acesso de leitura ao GHCR.
-O job `publish` exige os scans e a aprovação de composição do candidato exato
-antes de enviar qualquer imagem. Pushes na `main`, pull requests e execuções
+**Ativação pendente**: resolva com o proprietário, em privado, qualquer
+acesso independente de publicação. Exija revisor obrigatório sem bypass,
+prove a leitura das regras e conclua o ensaio hospedado. A proteção de tags não impede a criação de
+Releases em tags existentes. Contribua por fork e PR somente leitura.
+
+Com autorização combinada ativa, somente pushes de novas tags protegidas
+`v*` por admins iniciam a preparação das imagens. `build` cifra e envia as
+imagens locais e o pacote com acesso de leitura ao GHCR. `prepare` recupera
+os artefatos para qualificação e pode repetir os scans após corrigir a
+baseline sem reconstruir as imagens.
+O admin confere `summary` e cola o código exato na única aprovação de
+`release`. A automação reconfirma os privilégios do iniciador, solicitante
+da tentativa e revisor e verifica as fontes anônimas antes de enviar
+qualquer imagem. Pushes na `main`, pull requests e execuções
 manuais não publicam imagens.
 
 | Tag de `ghcr.io/rocker-code/m2t-runner` | Quando é publicada |
@@ -26,10 +36,11 @@ e recusa regressões ou digests conflitantes para a mesma versão.
 
 Nos dois casos, o consumidor somente leitura instala o pacote por SHA-256 e
 confere o teste de busca do Magento com o runner e o OpenSearch Minimum
-por digest. A promoção exige recibo, scans e revisão de composição
-(`M2T_COMPOSITION_REVIEW`). O operador recebe
-apenas `m2t-<versão>.tar.gz` e `m2t-release.json` no artefato `operator-handoff`.
-A publicação da release exige autorização separada. Consulte o
+por digest. Somente após essa prova a automação conclui a Release com
+`m2t-<versão>.tar.gz` e `m2t-release.json`, preservando notas do draft.
+Um canal mais novo congela os dois aliases e Latest. Retome desde
+`summary` com os mesmos artefatos válidos, novo código e nova prova.
+Consulte o
 [guia de entrega](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#entrega-ao-operador-de-release).
 
 O instalador global usa **Latest** do GitHub Releases, reservado à versão

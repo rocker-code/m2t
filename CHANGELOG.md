@@ -18,6 +18,7 @@
 
 ### Alterado
 
+- **Migração para operadores:** `M2T_COMPOSITION_REVIEW` deixa de autorizar publicações. O novo fluxo exige uma aprovação administrativa por tentativa, verifica as fontes antes das imagens e permite retomar entregas parciais. Mantenha-o desativado até concluir a revisão de acessos e o ensaio hospedado do [guia de operação](docs/installation-global.md#entrega-ao-operador-de-release) ([#130](https://github.com/rocker-code/m2t/issues/130)).
 - O [runner padrão](docs/wiki/Imagem-do-runner.md) separa a compilação das extensões PHP da imagem usada nos testes. Quem compila extensões como PCOV precisa preparar uma [imagem personalizada](docs/wiki/Ferramentas-PHP-e-hooks.md). O OpenSearch Minimum permanece em `3.10.0-m2t.1`.
 - A preparação da release confere se o inventário de componentes e a proveniência identificam o manifesto de execução de cada imagem. Só versões estáveis verificadas podem atualizar as tags `latest` e `<maior>.<menor>` do runner.
 - O README e o site separam os prompts de instalação e atualização para OpenCode e Codex e oferecem um comando de terminal por ação. Downloads truncados dos scripts não iniciam o instalador. Quem usa os comandos antigos de verificação deve copiar os novos exemplos do [guia de instalação](docs/installation-global.md). A instalação e a atualização anônimas pelo canal estável ainda aguardam validação pública ([#93](https://github.com/rocker-code/m2t/issues/93)).
