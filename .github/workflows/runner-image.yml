@@ -9,11 +9,16 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'm2t-release' || format('validation-{0}', github.ref) }}
-  cancel-in-progress: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
+  # Hold one release lock through public readback, retaining pending tags.
+  group: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'm2t-release' || format('validation-run-{0}', github.run_id) }}
+  queue: max
 
 jobs:
   test:
+    # Superseded validations can be cancelled independently of the release queue.
+    concurrency:
+      group: test-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

@@ -110,6 +110,25 @@ class ImagePublicationTest(TestCase):
         self.build = self.jobs['build']
         self.consumer = self.jobs['prove-consumer']
 
+    def test_three_overlapping_tags_share_one_queue_without_replacement(self):
+        block = self.workflow.split('\nconcurrency:\n', 1)[1].split('\njobs:', 1)[0]
+        policy = dict(line.strip().split(': ', 1) for line in block.splitlines()
+                      if line.strip() and not line.strip().startswith('#'))
+        self.assertEqual(policy['group'], "${{ github.event_name == 'push' && startsWith(github.ref, "
+                         "'refs/tags/v') && 'm2t-release' || format('validation-run-{0}', github.run_id) }}")
+        self.assertNotIn('cancel-in-progress', policy)
+        # GitHub's default single pending slot replaces the middle push.
+        tags = ['v1.0.0', 'v1.1.0', 'v1.2.0']
+        pending = []
+        for tag in tags[1:]:
+            if policy.get('queue', 'single') == 'single':
+                pending.clear()
+            pending.append(tag)
+        self.assertEqual([tags[0], *pending], tags)
+        self.assertEqual(policy['queue'], 'max')
+        self.assertIn('group: test-${{ github.event_name }}-${{ github.ref }}', self.jobs['test'])
+        self.assertIn("cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}", self.jobs['test'])
+
     def test_main_pr_and_manual_validation_remain_available(self):
         for trigger in ("branches: [main]", "tags: ['v*']", "  pull_request:", "  workflow_dispatch:"):
             with self.subTest(trigger=trigger):

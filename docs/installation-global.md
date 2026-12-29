@@ -292,6 +292,12 @@ precede a conclusão da Release e a promoção. Notas do rascunho são preservad
 Pré-releases só ficam disponíveis por versão explícita. Se qualquer canal for
 mais novo, ambos os aliases e GitHub Latest ficam intactos.
 
+As entregas ocorrem uma por vez até a verificação anônima. A
+[fila do GitHub Actions](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+comporta até 100 execuções pendentes e cancela novas entradas quando cheia.
+Confira a fila antes de enviar tags em sequência. A ordem de execução pode
+diferir da ordem de envio.
+
 * Antes de um build bem-sucedido, corrija a causa e repita o job com falha na
   execução original. Após o build, **não repita todos os jobs**. A retomada usa
   as saídas e os IDs originais, nunca um novo build bem-sucedido.
