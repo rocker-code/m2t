@@ -348,11 +348,43 @@ class ImagePublicationTest(TestCase):
             self.assertNotIn(write, self.tests)
             self.assertNotIn(write, variants)
 
+    def test_contribution_scan_uses_existing_builds_even_after_failure(self):
+        job = self.jobs["test"]
+        self.assertIn("permissions:\n      contents: read\n    steps:", job)
+        self.assertEqual(job.count("run: tests/run.sh"), 1)
+        self.assertEqual(job.count("bash tests/image-variants.sh --ci"), 1)
+        variants = (ROOT / 'tests/image-variants.sh').read_text()
+        self.assertEqual(variants.count("docker build "), 2)
+        self.assertIn('docker tag "$tag" m2t-opensearch:ci', variants)
+        self.assertIn('docker tag "$tag" "m2t-runner:$alias_tag"', variants)
+        self.assertEqual(job.lower().count("trivy"), 2)
+        before, step = job.split("      - name: Trivy contribution checks\n")
+        self.assertIn("bash tests/image-variants.sh --ci", before)
+        self.assertIn('tests/search-image-smoke.sh "$tag"', variants)
+        guard, command = step.strip().splitlines()
+        self.assertEqual(command.strip(), "run: python3 -B scripts/trivy_check.py")
+        # Pin the whole expression before exercising its truth table; no fork
+        # condition or implicit success() can exclude a contribution.
+        self.assertEqual(guard, "if: ${{ !cancelled() && (github.event_name == 'pull_request' || "
+                         "(github.event_name == 'push' && github.ref == 'refs/heads/main')) }}")
+        for event, ref, expected in (("pull_request", "refs/pull/1/merge", True),
+                                     ("pull_request", "refs/pull/2/merge", True),
+                                     ("push", "refs/heads/main", True),
+                                     ("push", "refs/tags/v1.0.0", False),
+                                     ("workflow_dispatch", "refs/heads/main", False),
+                                     ("workflow_dispatch", "refs/tags/v1.0.0", False)):
+            expression = guard.removeprefix("if: ${{ ").removesuffix(" }}")
+            expression = expression.replace("github.event_name", repr(event)).replace("github.ref", repr(ref))
+            expression = expression.replace("&&", "and").replace("||", "or")
+            for cancelled in (True, False):
+                self.assertEqual(eval(expression.replace("!cancelled()", str(not cancelled)),
+                                      {"__builtins__": {}}), expected and not cancelled)
+
     def test_release_permissions_and_order(self):
         self.assertEqual(self.workflow.count('uses: actions/checkout'), self.workflow.count('persist-credentials: false'))
         self.assertNotIn('continue-on-error', self.workflow)
         self.assertEqual(self.workflow.count('upload-artifact@'), 2)
-        for obsolete in ('M2T_POLICY_READER', 'trivy', 'BASELINE', 'DIAGNOSTICS', 'release-sources', 'combined-v1'):
+        for obsolete in ('M2T_POLICY_READER', 'BASELINE', 'DIAGNOSTICS', 'release-sources', 'combined-v1'):
             self.assertNotIn(obsolete, self.workflow)
         edges = {'preflight': ['test'], 'build': ['preflight'], 'publish': ['build'],
                  'prove-consumer': ['build', 'publish'], 'complete': ['build', 'prove-consumer'],
@@ -360,6 +392,7 @@ class ImagePublicationTest(TestCase):
         self.assertEqual(set(self.jobs), {'test', *edges})
         for name, needs in edges.items():
             job = self.jobs[name]
+            self.assertNotIn("trivy", job.lower())
             self.assertIn('needs: [' + ', '.join(needs) + ']', job)
             conditions = job.split('if: >-', 1)[1].split('    runs-on:', 1)[0].split('    environment:')[0]
             expected = ["github.repository == 'rocker-code/m2t'", "github.event_name == 'push'",

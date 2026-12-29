@@ -64,5 +64,6 @@ ENV M2T_OPCACHE_CLI=1 \
 
 USER m2t
 WORKDIR /app
+HEALTHCHECK CMD ["php", "-r", "exit(extension_loaded('pdo_mysql') && extension_loaded('redis') ? 0 : 1);"]
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["sleep", "infinity"]

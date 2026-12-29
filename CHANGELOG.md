@@ -7,6 +7,11 @@
 - Release packages now include a [verified catalog of nine Linux amd64 images](docs/installation-global.md#release-operator-handoff), including PHP 8.3, 8.4 and 8.5 runners. The installed default remains PHP 8.4 with OpenSearch Minimum. Operators must deploy both updated bootstrap scripts before the first catalog release ([#139](https://github.com/rocker-code/m2t/issues/139)).
 - Release builds now validate and bundle an [offline compatibility matrix](skills/m2t-integration-tests/compatibility.md) for Magento `2.4.7-p10`, `2.4.8-p5` and `2.4.9`. The internal resolver checks local Composer metadata and reports conflicting or unsupported versions. Active runner and service defaults stay unchanged ([#138](https://github.com/rocker-code/m2t/issues/138)).
 
+### Security
+
+- The `test` check now runs Trivy on pull requests and pushes to `main`. It scans the checkout and both local test images, reports blockers and warnings by target, and keeps secret matches private ([#99](https://github.com/rocker-code/m2t/issues/99)).
+- OpenSearch Minimum `3.10.0-m2t.2` updates Ubuntu security packages and the `transport-grpc` module’s Guava and failureaccess libraries. The SSH test fixture now runs as an unprivileged user.
+
 ## 0.4.2 — 2026-12-29
 
 The [0.4.1 release workflow](https://github.com/rocker-code/m2t/actions/runs/52457573408) published the images but failed during installed CLI verification. It did not complete the release or promote the images. See [0.4.1](#041--2026-12-29) for earlier changes since `0.2.2`.

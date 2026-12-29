@@ -8,14 +8,25 @@ if [[ "${1:-}" == --checksum-failure ]]; then
     trap 'rm -f "$context"/{Dockerfile,archive.sha512,opensearch.yml,build.log}; rmdir "$context"' EXIT
     cp "$recipe"/{Dockerfile,archive.sha512,opensearch.yml} "$context/"
     sed -i '1s/^./0/' "$context/archive.sha512"
-    if docker build --progress plain --platform linux/amd64 --target download "$context" > "$context/build.log" 2>&1; then
-        echo "unexpectedly built an image with a mismatched OpenSearch archive checksum" >&2
-        exit 1
-    fi
-    if ! grep -F 'opensearch-min-3.10.0-linux-x64.tar.gz: FAILED' "$context/build.log"; then
-        tail -n 30 "$context/build.log" >&2
-        exit 1
-    fi
+    rejects() {
+        local expected=$1
+        if docker build --progress plain --platform linux/amd64 --target download "$context" > "$context/build.log" 2>&1; then
+            echo "unexpectedly built an image; expected $expected" >&2
+            exit 1
+        fi
+        grep -F "$expected" "$context/build.log" || { echo "missing failure: $expected" >&2; exit 1; }
+    }
+    rejects 'opensearch-min-3.10.0-linux-x64.tar.gz: FAILED'
+    cp "$recipe/archive.sha512" "$context/"
+    [[ $(grep -c '^    replace_jar ' "$recipe/Dockerfile") -eq 2 ]]
+    while read -r artifact original replacement checksum; do
+        sed "s/$checksum/$(printf '%064d' 0)/" "$recipe/Dockerfile" > "$context/Dockerfile"
+        rejects "$artifact-$replacement.jar: FAILED"
+        for mutation in "rm $artifact-$original.jar" "touch $artifact-extra.jar"; do
+            sed "/^    replace_jar $artifact /i\\    $mutation; \\\\" "$recipe/Dockerfile" > "$context/Dockerfile"
+            rejects "Expected only $artifact-$original.jar"
+        done
+    done < <(awk '$1 == "replace_jar" {print $2, $3, $4, substr($5,1,64)}' "$recipe/Dockerfile")
     exit 0
 fi
 
@@ -67,6 +78,12 @@ if [[ $healthy != true ]]; then
 fi
 
 docker exec "$cid" bash -ec '
+    sha256sum -c - <<EOF
+97b79ec3f2c0a6313a0c2df51ce1abdf8907e6531803467b81efcaaf99b35161  modules/transport-grpc/guava-33.8.0-jre.jar
+cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb  modules/transport-grpc/failureaccess-1.0.3.jar
+EOF
+    jars=(modules/transport-grpc/{guava,failureaccess}-*.jar)
+    test "${#jars[@]}" = 2
     test "$(id -u):$(id -g)" = 10001:10001
     test -x jdk/bin/java
     test -s LICENSE.txt && test -s NOTICE.txt
@@ -99,6 +116,7 @@ import sys
 node, = json.load(sys.stdin)["nodes"].values()
 assert node["version"] == "3.10.0", node["version"]
 assert node["plugins"] == [], node["plugins"]
+assert any(module["name"] == "transport-grpc" for module in node["modules"])
 assert node["os"]["allocated_processors"] == 2, node["os"]
 assert node["settings"]["node.processors"] == "2", node["settings"].get("node.processors")
 assert node["jvm"]["mem"]["heap_init_in_bytes"] == 128 * 1024**2

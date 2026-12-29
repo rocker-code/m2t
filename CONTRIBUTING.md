@@ -26,6 +26,18 @@ M2T runs Magento tests in isolated Docker environments. A useful contribution ca
 
 These checks use test fixtures. Do not supply personal Composer credentials or release secrets to reproduce CI. If a check needs an unavailable tool, describe the limitation in the PR.
 
+### Security checks
+
+Require **`test`** from `runner-image` in branch protection. Pull requests (including forks) and pushes to `main` run digest-pinned Trivy after the existing checks. Tags and manual runs skip scanning. Review workflow and scanner changes against the trusted base branch, especially on forks.
+
+To reproduce privately, use a clean disposable Linux checkout and Docker daemon. Run `bash tests/image-variants.sh --ci` and `python3 -B scripts/trivy_check.py`. The `--ci` option tags the same builds as `m2t-runner:dev` (PHP 8.4), `m2t-runner:php83-ci`, `m2t-runner:php85-ci` and `m2t-opensearch:ci`. The helper scans supported dependencies, secrets, infrastructure configuration and licenses in the checkout, plus vulnerabilities, secrets (including image configuration) and licenses in all four local images. It needs network access for the scanner and databases. A missing target, scan failure or invalid report fails `test`; check the local tags, Docker access and database availability, then rerun. Never post raw reports, scanner diagnostics, matches or source excerpts.
+
+- Any secret, M2T vulnerability or failed infrastructure check blocks at every severity. Remove and rotate exposed credentials. Correct the problem or request explicit private security review via [SECURITY.md](SECURITY.md) before merge. There is no automated waiver.
+- A dependency remains third-party in a fixture lockfile or image. A HIGH or CRITICAL fix candidate blocks while maintainers check vendor advisories, supported versions and affected Magento and M2T tests. Upgrade or remove the component when compatible. Escalate uncertain ownership or compatibility; document evidence if every fix conflicts with a supported version.
+- Review all other warnings, including LOW, UNKNOWN, unrated, incompatible and unfixed issues, for reachability, exposure, mitigation and replacement. Escalate unacceptable risk privately before merge. Licenses are informational. The same policy covers existing and new findings.
+
+The summary counts findings and limits examples. A clean scan cannot establish source safety or Magento compatibility. Keep code review, static analysis and runtime tests.
+
 ## Review and merge
 
 A maintainer may need to approve a workflow run from a fork. Keep your branch up to date, resolve review conversations and wait for the required `test` check. Maintainers use squash merge, so write a title and description that make sense in the project history. A green check alone does not schedule a merge.
