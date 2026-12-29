@@ -86,3 +86,14 @@ observed staged package examples are in `docs/README.quickstart.md`.
 installation metadata and actual Docker digests. No images or releases were
 published. Fixture-owned runner tests need the named state mount, and a retained
 GraphQL runner also needs a compatible search container before admission.
+
+**A6 and regression checks.** Staged installation passed `project_initialization.py`
+(unit, integration, grouped resume and source integrity) and `project_graphql.py`
+(cold, warm and custom XML) for `src`, `.` and `shop/web`. The dependency store,
+GraphQL adapter, inputs, sync and detached checks and DB SQL passed. The base
+also failed the old detached and SQL fixture setup at search and runtime admission;
+the repaired fixtures retain their original assertions. The local gate at
+`5b09e7faec19a0b65bab734683b5dd770ca24552` verified `ev-20261229T210846Z-f2162cca`
+(528 Bats, 162 installer, 18 benchmark, 22 site including four skips, shell,
+PHP syntax and Compose checks). Repeat on final HEAD. Hosted `runner-image / test`
+including variant smoke and Trivy remains a merge prerequisite.

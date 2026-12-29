@@ -20,4 +20,4 @@
 
 - [x] 4.1 Run the design matrix's focused samples first. Check delivered fixture selection, checksums, isolated resources, toolchain and candidate identity before expensive runs.
 - [x] 4.2 Exercise public init against all three pinned stores on isolated cold Docker storage and repeat offline across checkouts. Compare exact observed image operations and identities with requirements, verify zero container starts, and record A1–A7 evidence distinguishing real and simulated results.
-- [ ] 4.3 Run affected live regressions and required repository checks, reconcile failures against the base, and record outstanding hosted gates for final candidate verification.
+- [x] 4.3 Run affected live regressions and required repository checks, reconcile failures against the base, and record outstanding hosted gates for final candidate verification.
