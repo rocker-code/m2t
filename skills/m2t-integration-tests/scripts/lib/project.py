@@ -506,7 +506,14 @@ def findings(project, config, result):
         result["capabilities"][suite] = {"configured": not missing, "missing": missing}
 
 
+def prospective_suites(result, writes):
+    return {suite for suite, info in result["capabilities"].items()
+            if not set(info["missing"]).difference(writes)}
+
+
 def initialize(start, options, result):
+    import compatibility
+    import project_images
     project, _ = locate(start)
     lock = os.open(project, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -516,6 +523,9 @@ def initialize(start, options, result):
             raise Problem("configuration_conflict", "Project changed. Review and retry.")
         config = init_selection(project, initialized, options)
         result["magento_root"] = config["magento_root"]
+        selection = compatibility.resolve_root(project, config["magento_root"])
+        result["runtime"] = dict(magento=selection["magento"], profile=selection["profile"],
+                                 pulled=0, built=0, reused=0)
         for suite in SUITES:
             for name in input_paths(config, suite).values():
                 if present(project, name):
@@ -527,6 +537,8 @@ def initialize(start, options, result):
         if writes:
             owned(os.fstat(lock))
         parents = preflight(project, writes)
+        suites = prospective_suites(result, writes)
+        project_images.prepare(selection, suites, result["runtime"])
         try:
             for name, data in writes.items():
                 if not os.path.samestat(os.fstat(lock), project.lstat()):
@@ -543,7 +555,7 @@ def initialize(start, options, result):
 def init_command(start, args):
     result = {
         "version": 1, "action": "init", "result": "failure", "magento_root": None,
-        "created": [], "preserved": [],
+        "created": [], "preserved": [], "runtime": None,
         "capabilities": {s: {"configured": False, "missing": []} for s in SUITES},
         "exit_code": 78, "error_code": "invalid_config",
         "guidance": "Check project paths and permissions.",
@@ -554,6 +566,8 @@ def init_command(start, args):
         result.update(exit_code=error.status, error_code=error.code, guidance=str(error))
     except (OSError, RecursionError, ValueError):
         pass  # Keep native errors, contents and rejected values out of the result.
+    except Exception:
+        result.update(error_code="init_failed", guidance="Check the M2T installation and retry m2t init.")
     else:
         result.update(result="success", exit_code=0, error_code=None,
                       guidance="Review and version test files. Check missing inputs before execution.")
@@ -563,6 +577,15 @@ def init_command(start, args):
         print(f"m2t: {result['error_code']}: {result['guidance']}", file=sys.stderr)
     else:
         print(f"Magento: {result['magento_root']}")
+        runtime = result["runtime"]
+        print(f"Magento {runtime['magento']} · {runtime['profile']}")
+        if not runtime["pulled"] and not runtime["built"]:
+            print("All required images cached")
+        else:
+            for key, action in (("pulled", "downloaded"), ("built", "built"), ("reused", "reused")):
+                count = runtime[key]
+                if count:
+                    print(f"{count} image{'s' if count != 1 else ''} {action}")
         for key in ("created", "preserved"):
             for name in result[key]:
                 print(f"{key}: {name}")
@@ -627,6 +650,8 @@ def main(action, start, *args):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    sys.modules["project"] = sys.modules[__name__]
     try:
         main(*sys.argv[1:])
     except Problem as error:

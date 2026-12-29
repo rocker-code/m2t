@@ -17,6 +17,8 @@ graphql_inputs() {
   echo '<phpunit/>' >"$suite/phpunit_graphql.xml.dist"
   echo '<?php return [];' >"$suite/config/install-config-mysql.php.dist"
   rm "$M2T_WORKTREE_ARG/.m2t/config.json"
+  init_images "$M2T_WORKTREE_ARG/src"
+  echo '{"packages":[]}' >"$M2T_WORKTREE_ARG/src/composer.lock"
   "$M2T_BIN" --worktree "$M2T_WORKTREE_ARG" init --json >/dev/null
   git init -q "$M2T_WORKTREE_ARG"
   git -C "$M2T_WORKTREE_ARG" add .

@@ -50,3 +50,39 @@ Policy baseline: repository `AGENTS.md`, `openspec/config.yaml` and workflows at
 Delivered fixture: `rocker-code/m2t-magento-fixture#1` closed at `0216215efa40e9216d97b117c570850beca24b7b`. Its README selects `magento-2.4.7`, `magento-2.4.8`, `magento-2.4.9` in independent clones by replacing **all** default store occurrences in the tracked v1 document. Compare against that transformation and verify each `db/<store>/SHA256SUMS`, matching template, dump, source, suite files and untouched lock. Assert exact `2.4.7-p10/m247/php83`, `2.4.8-p5/m248/php84`, `2.4.9/m249/php85`; fixture restore PHP and database versions do not select images.
 
 Before expensive runs verify test discovery, actual candidate checkout/package, tool versions, fixture access and paths, platform, daemon isolation and ownership of disposable clones/storage. Init needs no vendor install or Magento mount. For broader execution checks verify actual mounts, vendor/toolchain parity against locks and isolated sandboxes first. Stop and report unavailable prerequisites. Never empty shared Docker storage. Use verified staged candidate assets for installed proof without publishing; distinguish simulated evidence from real Docker observations. Recheck required local and hosted gates on final clean HEAD.
+
+## Apply evidence
+
+Policy unchanged since planning. Test discovery also found init in the benchmark copy,
+Git settings, publication, dependency snapshot and GraphQL CLI fixtures. Synthetic
+successes now use exact metadata and isolated image stores. The release inventory
+includes `project_images.py` and both generated bootstrap scripts.
+
+**A1–A3 (real Docker).** On Linux amd64, each cold run used a separate empty
+Docker 29 daemon, a clone of the delivered pin and the selected v1 paths above.
+Verified all six checksums per store. Recorded Docker arguments while forwarding to
+the daemon with the candidate build inputs copied to its filesystem. Source HEAD
+was `23d347b20ebd3f6fffeb1f28291d7d719c5cfd0c` with the implementation in the
+working tree. Each result preserved eight files, created none and reported all
+suites configured. Only inspect, build and pull occurred; container lists were
+empty. Each daemon was disconnected from the network before repeating in another
+checkout, which inspected five images and built and pulled zero.
+
+| Magento / profile | Built | Pulled by reviewed child manifest | Verified local candidate ID prefixes (pair, unordered) |
+| --- | --- | --- | --- |
+| 2.4.7-p10 / m247 | php83, opensearch3 | mariadb118, rabbitmq43, valkey81 | `56ab5d8d2f63`, `5cdd5c2ae91c` |
+| 2.4.8-p5 / m248 | php84, opensearch3 | mariadb118, rabbitmq43, valkey81 | `1a56c85a72c3`, `a77d7bc70c52` |
+| 2.4.9 / m249 | php85, opensearch3 | mariadb123, rabbitmq43, valkey9 | `a207894fbcfc`, `dc095b8edb59` |
+
+**A3–A7 (controlled Docker responses).** `distribution_test.py` exercises the
+installed CLI across lock and release changes, offline hits, interrupted pulls,
+removal, identity conflicts and invalid metadata. Its source test changes a dirty
+Dockerfile. `init.bats` covers file recovery, rejection, concurrent processes
+sharing a recording store, planned templates, output and redaction. Complete
+observed staged package examples are in `docs/README.quickstart.md`.
+
+**Live prerequisites.** Local staged PHP 8.4.29 / Composer 2.10.3 and Minimum
+3.10.0-m2t.2 were built from the selected checkout, with isolated synthetic
+installation metadata and actual Docker digests. No images or releases were
+published. Fixture-owned runner tests need the named state mount, and a retained
+GraphQL runner also needs a compatible search container before admission.

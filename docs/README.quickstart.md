@@ -50,6 +50,68 @@ Allow time for images, vendor and services. Suite configuration controls cleanup
 
 `init` creates only `.m2t/config.json` and `.m2t/templates/env.php.template`. For GraphQL, review and track both with permission, along with the selected XML and installation config under `dev/tests/api-functional` and a compatible synthetic dump using the fixed test key. Unset `M2T_GRAPHQL_ADAPTER`.
 
+### Init results
+
+Init now requires Docker and an exact supported Magento patch in the selected
+application's Composer metadata. Existing v1 files need no migration. Init checks
+the runner even if no suite is available. Integration or GraphQL adds MariaDB,
+OpenSearch Minimum and RabbitMQ; GraphQL also adds Valkey. A planned template
+counts toward availability. No containers start. Run `m2t init` again after
+switching branches or restoring missing inputs.
+
+The JSON v1 envelope adds `runtime`. Allow extra fields when parsing v1.
+Before resolution it is null. Otherwise `magento` and `profile` identify the
+selection, and `pulled`, `built` and `reused` are disjoint nonnegative counts
+of unique verified images. Source checkouts build selected M2T candidates.
+On failure counts describe completed work only. Exit 0 confirms verified images;
+`capabilities` reports file presence. Neither proves that tests pass.
+
+Observed `m2t init --json` with a staged package and cached runner (exit 0):
+
+```json
+{
+  "version": 1, "action": "init", "result": "success", "magento_root": ".",
+  "created": [".m2t/templates/env.php.template", ".m2t/config.json"],
+  "preserved": ["dev/tests/unit/phpunit.xml.dist"],
+  "runtime": {"magento": "2.4.8-p5", "profile": "m248", "pulled": 0, "built": 0, "reused": 1},
+  "capabilities": {
+    "unit": {"configured": true, "missing": []},
+    "integration": {"configured": false, "missing": ["dev/tests/integration/phpunit.xml.dist", "dev/tests/integration/etc/install-config-mysql.php.dist"]},
+    "graphql": {"configured": false, "missing": ["dev/tests/api-functional/phpunit_graphql.xml.dist", "dev/tests/api-functional/config/install-config-mysql.php.dist", "db/dump.sql"]}
+  },
+  "exit_code": 0, "error_code": null,
+  "guidance": "Review and version test files. Check missing inputs before execution."
+}
+```
+
+Observed unsupported version (exit 78, before file inspection):
+
+```json
+{
+  "version": 1, "action": "init", "result": "failure", "magento_root": ".",
+  "created": [], "preserved": [], "runtime": null,
+  "capabilities": {
+    "unit": {"configured": false, "missing": []},
+    "integration": {"configured": false, "missing": []},
+    "graphql": {"configured": false, "missing": []}
+  },
+  "exit_code": 78, "error_code": "unsupported_version",
+  "guidance": "Check the exact Magento patch against M2T compatibility.json."
+}
+```
+
+Invalid arguments exit 64 and an invalid worktree exits 65. Setup errors exit
+78. Resolve `ambiguous_magento_root` with `--magento-root`. Check `guidance` for
+`docker_unavailable`, `invalid_catalog`, `image_lock_failed`, `download_failed`,
+`build_failed`, `image_mismatch` or `init_failed`. Correct the cause and retry;
+verified progress survives. Never substitute a mutable image tag.
+
+For execution callers, `scripts/lib/project_images.py` in the skill exposes
+`resolve_and_prepare(project, app, suites)` for a canonical project path, selected
+relative application and validated suite names. It returns the current selection,
+role records (`ref`, `platform`, immutable local `id`) and counts. Resolve again
+at each use. Keep these records out of project configuration.
+
 ```sh
 m2t graphql app/code/Vendor/Module/Test/ApiFunctional/GraphQl/AddToCartTest.php
 m2t down --scope graphql --dry-run

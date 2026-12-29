@@ -6,7 +6,7 @@ tmp=$(mktemp -d /tmp/opencode/m2t-graphql-render.XXXXXX)
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp/src/app/etc" "$tmp/src/bin"
 touch "$tmp/src/bin/magento" "$tmp/src/app/bootstrap.php"
-echo '{}' >"$tmp/src/composer.json"
+echo '{"name":"magento/magento2ce","version":"2.4.8-p5"}' >"$tmp/src/composer.json"
 "$(dirname "$0")/../../bin/m2t" --worktree "$tmp" init --json >/dev/null
 template=$tmp/.m2t/templates/env.php.template
 render() {

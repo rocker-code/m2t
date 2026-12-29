@@ -20,8 +20,9 @@ change services: 2.4.7-p9 lists RabbitMQ 4.1. PHPUnit stays project-owned.
 Restores passed platform checks and reindex with Composer 2.10.3 (lock freshness
 warnings), MariaDB 11.4.13, OpenSearch 3.10.0 and Valkey 8.1.12. RabbitMQ
 3.13.7 was available; message delivery remains unverified. The target combinations
-still need runtime and suite verification. Selection leaves installed defaults
-including PHP 8.4 for 2.4.9 unchanged. Keep platform checks enabled.
+still need suite verification. `m2t init` prepares the selected images.
+Execution defaults, including standalone PHP 8.4, stay unchanged.
+Keep platform checks enabled.
 
 Success requires integer `schema` and `revision`, nonempty `magento`, `profile`,
 `runner` strings and a `services` object with nonempty `db`, `search`, `amqp`

@@ -4,6 +4,8 @@ import tempfile
 import unittest
 import json
 import io
+import os
+import shutil
 import subprocess
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
@@ -306,7 +308,11 @@ class ReportsTest(unittest.TestCase):
                            'dev/tests/integration/etc/install-config-mysql.php.dist'):
                 (app / marker).parent.mkdir(parents=True, exist_ok=True)
                 (app / marker).write_text('<?php return [];')
-            (app / 'composer.json').write_text('{}')
+            (app / 'composer.json').write_text('{"name":"magento/magento2ce","version":"2.4.8-p5"}')
+            docker = Path(directory) / 'docker'
+            shutil.copyfile(Path(__file__).parents[1] / 'cli/init-docker.py', docker)
+            docker.chmod(0o755)
+            self.enterContext(patch.dict(os.environ, HOME=directory, PATH=directory + os.pathsep + os.environ['PATH']))
             cli = Path(__file__).resolve().parents[2] / 'bin/m2t'
             subprocess.run([cli, '--worktree', checkout, 'init', '--json'], check=True, capture_output=True)
             (checkout / '.m2t/config.json').write_text(json.dumps({
