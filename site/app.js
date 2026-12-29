@@ -20,13 +20,25 @@ function preferredLanguage() {
   }
 }
 
+function localeURL(link, override = "") {
+  const destination = new URL(location.origin);
+  destination.pathname = link.pathname;
+  destination.search = override;
+  destination.hash = location.hash;
+  return destination.href;
+}
+
+let redirecting = false;
 if (location.pathname === "/") {
   if (new URLSearchParams(location.search).get("lang") === "en") {
     // One navigation only, even if an older preference is still readable.
     history.replaceState(null, "", "/" + location.hash);
   } else {
     const choice = preferredLanguage();
-    if (choice && choice.pathname !== "/") location.replace(choice.pathname + location.hash);
+    if (choice && choice.pathname !== "/") {
+      redirecting = true;
+      location.replace(localeURL(choice));
+    }
   }
 }
 
@@ -42,7 +54,7 @@ for (const link of languages) {
       // Direct locale paths still work. English needs to bypass detection once.
     }
     const override = !saved && link.lang === "en" ? "?lang=en" : "";
-    location.assign(link.pathname + override + location.hash);
+    location.assign(localeURL(link, override));
   });
 }
 
@@ -145,6 +157,9 @@ function enableCopy(panel) {
     help.textContent = "";
     try {
       await navigator.clipboard.writeText(message.textContent);
+      if (panel.dataset.installPrompt !== undefined) {
+        panel.dispatchEvent(new Event("install-prompt-copied", { bubbles: true }));
+      }
       help.textContent = panel.dataset.copied || document.body.dataset.copied;
     } catch {
       if (!message.isConnected) return;
