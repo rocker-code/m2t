@@ -199,3 +199,24 @@ The features section SHALL provide a static CI resource block in all 16 supporte
 - **WHEN** readers tab to and activate the links on desktop or mobile
 - **THEN** both links have visible keyboard focus and their labels wrap without clipping or horizontal scrolling
 - **AND** Arabic and Hebrew preserve right-to-left layout and reading order with left-to-right technical literals
+
+### Requirement: Optional, consent-based site measurement
+Only a configured Pages build on the exact HTTPS production origin SHALL offer localized GA4 analytics. Collection SHALL require explicit consent and be independent of locale preference. The site SHALL remain usable without analytics. The CLI, installation scripts and developer environments SHALL remain outside the measurement boundary.
+
+#### Scenario: Choose or withdraw consent
+- **WHEN** a visitor has not made a choice, rejects analytics or cannot persist a choice
+- **THEN** the site makes no Google tag or analytics requests and buffers no interactions
+- **WHEN** a visitor accepts through the localized prompt or footer preferences
+- **THEN** the current page initializes the M2T stream once and preserves the choice across localized routes
+- **WHEN** a visitor withdraws consent
+- **THEN** measurement stops and the site's GA4 cookies are cleared
+
+#### Scenario: Measure installation interest
+- **WHEN** a consenting visitor copies the agent installation prompt successfully
+- **THEN** the site reports one installation prompt copy without sending clipboard contents
+- **AND** failed copies, task examples, terminal commands and updates do not count
+- **AND** repository, documentation and explicit language changes are measured separately from page loads and scroll depth
+
+#### Scenario: Disable tracking
+- **WHEN** the stream ID is missing or unexpected, or a local preview is rendered
+- **THEN** neither a consent prompt nor the analytics script reference appears in generated pages
