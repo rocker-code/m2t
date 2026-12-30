@@ -11,7 +11,21 @@ ROOT = Path(__file__).resolve().parents[2]
 class WorkflowAuthTest(unittest.TestCase):
     def test_variant_validation_is_read_only(self):
         workflow = (ROOT / '.github/workflows/runner-image.yml').read_text()
-        validation = workflow.split('\n  preflight:')[0]
+        validation, gate = workflow.split('\n  preflight:')[0].split('\n  compatibility:')
+        self.assertEqual(gate.count('github.token'), 1)
+        self.assertIn('actions: read', gate)
+        self.assertNotIn('secrets.', gate)
+        self.assertNotIn(': write', gate)
+        self.assertLess(gate.index('test "$TRUSTED" = true'), gate.index('actions/checkout'))
+        condition = "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository"
+        self.assertEqual(validation.count(condition), 2)
+        self.assertIn(condition, gate)
+        self.assertIn('fail-fast: false', validation)
+        self.assertIn("ref: ${{ env.MATRIX_SHA }}", validation)
+        self.assertIn("github.event.pull_request.head.sha || github.sha", validation)
+        self.assertIn('persist-credentials: false', gate)
+        self.assertIn('path: ${{ runner.temp }}/cell/result.json', validation)
+        self.assertNotIn('pull_request_target', workflow)
         self.assertIn('permissions:\n      contents: read', validation)
         self.assertIn('bash tests/image-variants.sh', validation)
         script = (ROOT / 'tests/image-variants.sh').read_text()

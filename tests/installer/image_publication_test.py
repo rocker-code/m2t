@@ -293,7 +293,7 @@ class ArtifactTest(ReleaseScenario):
 class ImagePublicationTest(TestCase):
     def setUp(self):
         self.workflow = (ROOT / ".github/workflows/runner-image.yml").read_text()
-        self.tests = self.workflow.split("\n  preflight:\n")[0]
+        self.tests = self.workflow.split("\n  native:\n")[0]
         import re
         self.jobs = dict(re.findall(r'^  ([\w-]+):\n((?:    .*\n|\n)+)', self.workflow.split('jobs:\n')[1], re.M))
         self.build = self.jobs['build']
@@ -324,7 +324,9 @@ class ImagePublicationTest(TestCase):
                 self.assertIn(trigger, self.tests)
         self.assertIn("run: tests/run.sh", self.tests)
         self.assertNotIn('contents: write', self.tests)
-        self.assertNotIn('upload-artifact', self.tests)
+        self.assertEqual(self.tests.count('upload-artifact@'), 5)
+        self.assertEqual(self.tests.count("if: env.TRUSTED == 'true'"), 5)
+        self.assertEqual(self.tests.count("path: ${{ runner.temp }}/variants/"), 5)
         self.assertIn('persist-credentials: false', self.tests)
         self.assertNotIn('pull_request_target', self.workflow)
         for event, ref in (('push', 'refs/heads/main'), ('workflow_dispatch', 'refs/tags/v1.2.0'),
@@ -341,7 +343,9 @@ class ImagePublicationTest(TestCase):
     def test_candidate_builds_and_checks_search_read_only(self):
         self.assertIn('bash tests/image-variants.sh', self.tests)
         variants = (ROOT / 'tests/image-variants.sh').read_text()
-        self.assertIn('docker build --platform linux/amd64 -t "$tag" "$recipe"', variants)
+        producer = (ROOT / 'tests/live/matrix_images.py').read_text()
+        self.assertIn('images.source(ROOT, {role: name})', producer)
+        self.assertIn('["docker", "build", "--platform", images.PLATFORM, *args]', producer)
         self.assertIn('tests/search-image-smoke.sh "$tag"', variants)
         self.assertIn('tests/search-image-smoke.sh --checksum-failure', variants)
         self.assertIn('tests/image-smoke.sh "$tag" "$value"', variants)
@@ -355,7 +359,7 @@ class ImagePublicationTest(TestCase):
         self.assertEqual(job.count("run: tests/run.sh"), 1)
         self.assertEqual(job.count("bash tests/image-variants.sh --ci"), 1)
         variants = (ROOT / 'tests/image-variants.sh').read_text()
-        self.assertEqual(variants.count("docker build "), 2)
+        self.assertEqual(variants.count('python3 -B "$matrix" build "$name"'), 2)
         self.assertIn('docker tag "$tag" m2t-opensearch:ci', variants)
         self.assertIn('docker tag "$tag" "m2t-runner:$alias_tag"', variants)
         self.assertEqual(job.lower().count("trivy"), 2)
@@ -384,13 +388,16 @@ class ImagePublicationTest(TestCase):
     def test_release_permissions_and_order(self):
         self.assertEqual(self.workflow.count('uses: actions/checkout'), self.workflow.count('persist-credentials: false'))
         self.assertNotIn('continue-on-error', self.workflow)
-        self.assertEqual(self.workflow.count('upload-artifact@'), 2)
+        self.assertEqual(self.workflow.split('\n  preflight:')[1].count('upload-artifact@'), 2)
         for obsolete in ('M2T_POLICY_READER', 'BASELINE', 'DIAGNOSTICS', 'release-sources', 'combined-v1'):
             self.assertNotIn(obsolete, self.workflow)
-        edges = {'preflight': ['test'], 'build': ['preflight'], 'publish': ['build'],
+        edges = {'preflight': ['test', 'compatibility'], 'build': ['preflight'], 'publish': ['build'],
                  'prove-consumer': ['build', 'publish'], 'complete': ['build', 'prove-consumer'],
                  'promote': ['build', 'prove-consumer', 'complete'], 'public': ['build', 'promote']}
-        self.assertEqual(set(self.jobs), {'test', *edges})
+        self.assertEqual(set(self.jobs), {'test', 'native', 'compatibility', *edges})
+        self.assertIn('needs: [test, native]\n    if: always()', self.jobs['compatibility'])
+        self.assertIn("test '${{ needs.native.result }}' = success", self.jobs['compatibility'])
+        self.assertIn('python3 -B tests/live/matrix_gate.py', self.jobs['compatibility'])
         for name, needs in edges.items():
             job = self.jobs[name]
             self.assertNotIn("trivy", job.lower())

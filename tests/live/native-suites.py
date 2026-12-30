@@ -21,24 +21,46 @@ CASES = {
 }
 
 
-def verify(path, suite, failing):
+def verify(path, suite, failing, *, summary=True):
     _, expected, method = CASES[suite]
-    cases = ET.parse(path).findall(".//testcase")
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 1048576:
+        raise ValueError("missing or unsafe JUnit")
+    root = ET.parse(path).getroot()
+    if root.tag not in ("testsuites", "testsuite") or any(
+            element.tag in ("error", "skipped", "incomplete") for element in root.iter()):
+        raise ValueError("unexpected report")
+    cases = root.findall(".//testcase")
     count = 3 if suite == "test" else 1
     if len(cases) != count:
         raise ValueError(f"expected {count} native cases; observed {len(cases)}")
+    failures = len(root.findall(".//failure"))
+    if bool(failures) != failing or failures != sum(len(c.findall("failure")) for c in cases):
+        raise ValueError("inconsistent failure count")
     assertions = 0
     for index, case in enumerate(cases):
         name = method if count == 1 else f"{method} with data set #{index}"
         if case.get("class") != expected or case.get("name") != name:
             raise ValueError("unexpected native class, method or dataset")
-        if any(case.find(node) is not None for node in ("skipped", "error", "incomplete")):
+        if any(node.tag not in ("failure", "system-out", "system-err") for node in case):
             raise ValueError("unexecuted or errored native case")
-        if (case.find("failure") is not None) != failing or int(case.get("assertions", "0")) <= 0:
+        if len(case.findall("failure")) > 1 or int(case.get("assertions", "0")) <= 0:
             raise ValueError("unexpected assertion outcome")
         assertions += int(case.get("assertions"))
-    print(json.dumps(dict(suite=suite, method=method, count=count, assertions=assertions,
-                          failing=failing, junit=str(path))))
+    maximum = {"unit": 2, "test": 3, "graphql": 39}[suite]
+    if assertions > maximum or (not failing and assertions != maximum):
+        raise ValueError("unexpected assertion count")
+    for group in root.iter():
+        if group.tag not in ("testsuite", "testsuites"):
+            continue
+        leaves = group.findall(".//testcase")
+        totals = dict(tests=len(leaves), assertions=sum(int(c.get("assertions")) for c in leaves),
+                      failures=len(group.findall(".//failure")), skipped=0, errors=0, incomplete=0)
+        if not leaves or any(int(group.get(k, v)) != v for k, v in totals.items()):
+            raise ValueError("inconsistent native report")
+    if summary:
+        print(json.dumps(dict(suite=suite, method=method, count=count, assertions=assertions,
+                              failing=failing, junit=str(path))))
+    return assertions
 
 
 def main():
@@ -49,6 +71,7 @@ def main():
     parser.add_argument("--sandbox-id")
     parser.add_argument("--cli", type=Path, default=Path(__file__).resolve().parents[2] / "bin/m2t")
     parser.add_argument("--fail-unit", action="store_true", help="inject and restore a known failing assertion")
+    parser.add_argument("--matrix", action="store_true", help="preserve native exit for compatibility checks")
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
     config = json.loads((root / ".m2t/config.json").read_bytes())
@@ -86,7 +109,9 @@ def main():
             if source.read_bytes() != changed:
                 raise RuntimeError("unexpected fixture edit; preserve the worktree")
             source.write_bytes(contents)
-    if status != int(args.fail_unit):
+    if args.matrix and status:
+        raise SystemExit(status)
+    if status != int(args.fail_unit) or (args.matrix and args.fail_unit):
         raise SystemExit(f"unexpected native CLI exit {status}")
     verify(args.report, args.suite, args.fail_unit)
 
