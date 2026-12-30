@@ -233,7 +233,7 @@ m2t_services_ready() {
     if [[ -n ${M2T_SUITE_RUNTIME:-} ]]; then
       python3 -B "$M2T_HOME/lib/runtime_environment.py" --worktree "$M2T_WORKTREE" --scope "$M2T_SCOPE" \
         --job "${M2T_SANDBOX_ID:-}" --composer-dir "$M2T_MAGENTO_ROOT" \
-        --infrastructure "$M2T_TMP/shared-infrastructure.json" || return "$?"
+        --verify-services <"$M2T_TMP/shared-infrastructure.json" || return "$?"
     fi
     if [[ -n ${M2T_MINIMUM_IMAGE:-} ]]; then
       M2T_SEARCH_EVIDENCE=$(m2t_search_service check) || return "$?"

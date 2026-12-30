@@ -4,6 +4,27 @@
 bats_require_minimum_version 1.5.0
 load helpers
 
+@test "service verification consumes a private record on stdin and rejects file arguments" {
+  python3 -B - "$M2T_HOME/lib" <<'PY'
+import io, sys
+sys.path.insert(0, sys.argv[1])
+import runtime_environment as runtime
+runtime.identity = lambda *args: {}
+runtime.verify = lambda expected: None
+seen = []
+runtime.service_versions = lambda expected, database: seen.append(database)
+sys.argv = ["runtime_environment.py", "--worktree", ".", "--scope", "integration", "--verify-services"]
+for bad in ("", "[]", "{}", '{"container":42}'):
+    sys.stdin = io.StringIO(bad)
+    assert runtime.main() == 78
+assert not seen
+sys.stdin = io.StringIO('{"container":"abc123"}')
+assert runtime.main() == 0 and seen == ["abc123"]
+PY
+  run -2 python3 -B "$M2T_HOME/lib/runtime_environment.py" --worktree . --scope integration --infrastructure unused
+  [[ $output == *"unrecognized arguments"* ]]
+}
+
 @test "service probes require the selected image and exact version components" {
   python3 -B - "$M2T_HOME/lib" <<'PY'
 import json, os, sys

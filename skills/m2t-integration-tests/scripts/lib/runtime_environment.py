@@ -109,14 +109,16 @@ def main():
     parser.add_argument("--scope", required=True)
     parser.add_argument("--job", default="")
     parser.add_argument("--idle", action="store_true")
-    parser.add_argument("--infrastructure")
+    parser.add_argument("--verify-services", action="store_true")
     args = parser.parse_args()
     try:
         expected = identity(args.worktree, args.scope, args.job, args.composer_dir)
         assert_quiet(expected) if args.idle else verify(expected)
-        if args.infrastructure:
-            with open(args.infrastructure) as stream:
-                service_versions(expected, json.load(stream)["container"])
+        if args.verify_services:
+            record = json.load(sys.stdin)
+            if not isinstance(record, dict) or not isinstance(record.get("container"), str):
+                raise ValueError("invalid database service record")
+            service_versions(expected, record["container"])
     except subprocess.SubprocessError:
         print("m2t: cannot verify service versions; check selected service health and retry", file=sys.stderr)
         return 69
