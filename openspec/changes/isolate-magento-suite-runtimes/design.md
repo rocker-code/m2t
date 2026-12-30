@@ -32,9 +32,28 @@ Keep profile resolution common to checkout and installed suites, with no second 
 - Release proof: `scripts/smoke-released-search.sh` and `scripts/verify-consumer-search.py` bind a live runner to the published php84 pair; m249 selects php85. Keep release verification independent and unchanged. Check the actual release fixture and pair before integration; escalate any incompatible binding for explicit review before delivery. Never introduce a silent fallback, weaken the verifier or claim release proof from candidate runs.
 - Fixture restore and synthetic tests can hide incompatibility. Use clean disposable Linux amd64 roots, no personal credentials. Check `db/<store>/SHA256SUMS` for all six inputs per row before editing only `.m2t/config.json` fields `magento_root`, `graphql.dump` and `graphql.env_template` together per pinned README. Keep XML and install selectors. Reconfirm selected source, lock, dump and template hashes after selection. Stop on producer drift or unresolvable platform constraints.
 
+## Engineering assessment for delivery
+
+The approved proposal at `25fced4` selects the runtime automatically from
+the existing v1 inputs (P04, P11, P12). The user-facing contract is the
+selected native Magento test, its exit status and its evidence (P03).
+The installed release smoke alone selects the verified catalog PHP 8.4
+runner for the existing 2.4.9 release pair. Ordinary 2.4.9 execution uses
+PHP 8.5. Both paths check the lock and installed runtime.
+
+For P01 and P08, compare the same filtered case before and after dependency
+publication, separating image preparation from suite elapsed time. Record
+the concurrent load and storage scope. Retaining incompatible generations
+costs disk and can increase peak memory when stores overlap. It lets the
+previous selection remain recoverable without reopening its database files
+under a different engine (P02, P06, P07, P09). Reuse compatible immutable
+dependencies and database processes; retain separate writable data. Preview
+scoped teardown and refuse ambiguous ownership. For P05 and P10 keep raw
+output and credentials private; report counts, versions and run identifiers.
+
 ## Evidence matrix
 
-All pending. Run focused samples before broad checks. Paths below are relative to each selected Magento root; use exact method filters and verify datasets against each pin. These are discovery candidates; record proven equivalents if patch differences require them.
+Paths below are relative to each selected Magento root; use exact method filters and verify datasets against each pin. These are discovery candidates; record proven equivalents if patch differences require them.
 
 | R1 command | Native path | Class, method filter and expected outcome |
 | --- | --- | --- |
