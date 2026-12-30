@@ -20,3 +20,5 @@ The integration Compose template is `skills/m2t-integration-tests/scripts/compos
 * Shared durable MariaDB uses internal networking without host SQL ports. Only ephemeral administrative helpers receive server credentials. GraphQL has its own HTTP process and mutable services. Unit and PHP tools run without application services. Read-only status and doctor do not start the stack.
 
 See [identity and lifecycle](https://github.com/rocker-code/m2t/wiki/Persistent-environments).
+
+Describe the affected ownership and recovery boundaries when reviewing a design. See [Engineering Principles](https://github.com/rocker-code/m2t/wiki/Engineering-Principles) and [Product Scope](https://github.com/rocker-code/m2t/wiki/Product-Scope).
