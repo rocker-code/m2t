@@ -7,6 +7,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      exercise:
+        description: Exercise native failed-job recovery on issue-122-matrix only
+        type: boolean
+        default: false
 
 concurrency:
   # Hold one release lock through public readback, retaining pending tags.
@@ -15,6 +20,12 @@ concurrency:
 
 jobs:
   test:
+    outputs:
+      catalog: ${{ steps.variants.outputs.catalog }}
+      attempt: ${{ steps.variants.outputs.attempt }}
+    env:
+      MATRIX_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      TRUSTED: ${{ github.repository == 'rocker-code/m2t' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # Superseded validations can be cancelled independently of the release queue.
     concurrency:
       group: test-${{ github.event_name }}-${{ github.ref }}
@@ -25,6 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.TRUSTED == 'true' && env.MATRIX_SHA || github.sha }}
           persist-credentials: false
 
       - name: ShellCheck
@@ -55,7 +67,15 @@ jobs:
         run: python3 -B -m unittest discover -s tests/site -p "*_test.py"
 
       - name: Verify Linux amd64 image variants and upstream manifests
-        run: bash tests/image-variants.sh --ci
+        id: variants
+        env:
+          BUILD_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [[ "$TRUSTED" == true ]]; then
+            test "$(git rev-parse HEAD)" = "$MATRIX_SHA"
+            export MATRIX_EXPORT="$RUNNER_TEMP/variants"
+          fi
+          bash tests/image-variants.sh --ci
 
       - name: Bats suites (runner and CLI)
         run: tests/run.sh
@@ -70,14 +90,137 @@ jobs:
         if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         run: python3 -B scripts/trivy_check.py
 
-  preflight:
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.TRUSTED == 'true'
+        with:
+          name: matrix-${{ github.run_id }}-${{ github.run_attempt }}-catalog
+          path: ${{ runner.temp }}/variants/catalog.json
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.TRUSTED == 'true'
+        with:
+          name: matrix-${{ github.run_id }}-${{ github.run_attempt }}-php83
+          path: ${{ runner.temp }}/variants/php83.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.TRUSTED == 'true'
+        with:
+          name: matrix-${{ github.run_id }}-${{ github.run_attempt }}-php84
+          path: ${{ runner.temp }}/variants/php84.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.TRUSTED == 'true'
+        with:
+          name: matrix-${{ github.run_id }}-${{ github.run_attempt }}-php85
+          path: ${{ runner.temp }}/variants/php85.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.TRUSTED == 'true'
+        with:
+          name: matrix-${{ github.run_id }}-${{ github.run_attempt }}-opensearch3
+          path: ${{ runner.temp }}/variants/opensearch3.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+
+  native:
     needs: [test]
+    if: >-
+      github.repository == 'rocker-code/m2t' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      needs.test.outputs.catalog != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        store:
+          - {line: '2.4.7', runner: php83}
+          - {line: '2.4.8', runner: php84}
+          - {line: '2.4.9', runner: php85}
+        suite:
+          - {id: unit, label: Unit}
+          - {id: integration, label: Integration}
+          - {id: graphql, label: GraphQL}
+    name: Magento ${{ matrix.store.line }} — ${{ matrix.suite.label }} Tests
+    env:
+      MATRIX_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BUILD_ATTEMPT: ${{ needs.test.outputs.attempt }}
+      CATALOG: ${{ needs.test.outputs.catalog }}
+      MATRIX_EXERCISE: ${{ inputs.exercise }}
+      LINE: ${{ matrix.store.line }}
+      SUITE: ${{ matrix.suite.id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.MATRIX_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: matrix-${{ github.run_id }}-${{ env.BUILD_ATTEMPT }}-{catalog,${{ matrix.store.runner }},opensearch3}
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - name: Verify candidate and native selection
+        run: python3 -B tests/live/matrix_cell.py "$RUNNER_TEMP/cell" "$RUNNER_TEMP/images" "$LINE" "$SUITE"
+      - name: Finish owned cleanup
+        if: always()
+        run: python3 -B tests/live/matrix_cell.py "$RUNNER_TEMP/cell" "$RUNNER_TEMP/images" "$LINE" "$SUITE" --cleanup
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: magento-v1-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.LINE }}-${{ env.SUITE }}
+          path: ${{ runner.temp }}/cell/result.json
+          if-no-files-found: error
+          retention-days: 90
+
+  compatibility:
+    name: Magento compatibility
+    needs: [test, native]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      MATRIX_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      BUILD_ATTEMPT: ${{ needs.test.outputs.attempt }}
+      CATALOG: ${{ needs.test.outputs.catalog }}
+    steps:
+      - name: Require trusted candidate
+        env:
+          TRUSTED: ${{ github.repository == 'rocker-code/m2t' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: test "$TRUSTED" = true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.MATRIX_SHA }}
+          persist-credentials: false
+      - name: Reconcile every attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B tests/live/matrix_gate.py
+          test '${{ needs.test.result }}' = success
+          test '${{ needs.native.result }}' = success
+
+  preflight:
+    needs: [test, compatibility]
     if: >-
       github.repository == 'rocker-code/m2t' && github.event_name == 'push' &&
       github.event.created && !github.event.deleted && !github.event.forced && github.ref_protected &&
       startsWith(github.ref, 'refs/tags/v') && github.ref != 'refs/tags/v0.3.0' &&
       vars.M2T_RELEASE_MODE == 'tag-v1' &&
-      needs.test.result == 'success'
+      needs.test.result == 'success' && needs.compatibility.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

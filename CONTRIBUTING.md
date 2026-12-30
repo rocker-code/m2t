@@ -30,6 +30,8 @@ These checks use test fixtures. Do not supply personal Composer credentials or r
 
 Require **`test`** from `runner-image` in branch protection. Pull requests (including forks) and pushes to `main` run digest-pinned Trivy after the existing checks. Tags and manual runs skip scanning. Review workflow and scanner changes against the trusted base branch, especially on forks.
 
+For trusted revisions, also verify **`Magento compatibility`** and its nine native checks. See [Magento compatibility](docs/wiki/Magento-Matrix.md) for required settings, fork validation, local reproduction and failed-job recovery.
+
 To reproduce privately, use a clean disposable Linux checkout and Docker daemon. Run `bash tests/image-variants.sh --ci` and `python3 -B scripts/trivy_check.py`. The `--ci` option tags the same builds as `m2t-runner:dev` (PHP 8.4), `m2t-runner:php83-ci`, `m2t-runner:php85-ci` and `m2t-opensearch:ci`. The helper scans supported dependencies, secrets, infrastructure configuration and licenses in the checkout, plus vulnerabilities, secrets (including image configuration) and licenses in all four local images. It needs network access for the scanner and databases. A missing target, scan failure or invalid report fails `test`; check the local tags, Docker access and database availability, then rerun. Never post raw reports, scanner diagnostics, matches or source excerpts.
 
 - Any secret, M2T vulnerability or failed infrastructure check blocks at every severity. Remove and rotate exposed credentials. Correct the problem or request explicit private security review via [SECURITY.md](SECURITY.md) before merge. There is no automated waiver.

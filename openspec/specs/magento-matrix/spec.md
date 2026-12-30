@@ -1,0 +1,58 @@
+# magento-matrix Specification
+
+## Purpose
+Verify the candidate CLI and images against pinned Magento stores and require complete, attributable native test results before promotion.
+
+## Requirements
+
+### Requirement: Independent candidate checks
+M2T SHALL run nine independently retryable GitHub-hosted Linux amd64 jobs on trusted pull requests, main pushes, protected release candidates and manual validation. Each `Magento <line> — <suite> Tests` check MUST exercise the exact candidate CLI and corresponding verified images, with fail-fast disabled. Only proven suites MAY be enabled.
+
+#### Scenario: C1 Complete matrix
+- **WHEN** an eligible revision runs
+- **THEN** 2.4.7-p10, 2.4.8-p5 and 2.4.9 each execute Unit, Integration and GraphQL on separate disposable stores with a common verified candidate catalog built once per unique owned variant in the validation context
+- **AND** an operator can reproduce a single check locally without a release, agent or interactive input
+
+#### Scenario: C4 Untrusted code
+- **WHEN** a fork, untrusted revision or missing prerequisite prevents trusted execution
+- **THEN** no secret, write permission or passing compatibility verdict is granted and a maintainer can validate the reviewed immutable revision through a trusted read-only run
+
+### Requirement: Verified native outcomes
+Each check SHALL verify the public fixture revision and matching source, lock, template and dump selection, initialize through `m2t --worktree <root> init --json` without runtime overrides, and verify the exact resolved patch, profile and image identities. Success MUST require successful completion, correct observed runtime and fresh job-owned evidence matching the selected native cases and assertions.
+
+#### Scenario: C1 Representative execution
+- **WHEN** the candidate runs `unit`, `test` or `graphql` with its selected path, filter and JUnit destination
+- **THEN** Unit verifies website ID 2 without services, Integration exercises all three store loads on its own schema, or GraphQL verifies products, filters and aggregations against its own seeded searchable catalog
+- **AND** each job isolates state, credentials, reports and caches by run, job and attempt and performs bounded always-run owned cleanup preserving the original failure
+
+#### Scenario: C3 Invalid evidence
+- **WHEN** the process fails or the report is absent, stale, malformed, empty, skipped, incomplete, duplicated, mismatched or contradicts the execution or assertion outcome
+- **THEN** the cell cannot pass and reports a bounded safe reason
+
+#### Scenario: C5 Wrong inputs
+- **WHEN** the store, selection, candidate or runner differs from the expected row
+- **THEN** the check rejects it before testing and peers can continue
+
+### Requirement: Required compatibility verdict
+The stable `Magento compatibility` check SHALL require all nine successful jobs with unique matching proof before protected publication or promotion. It MUST fail closed on missing, conflicting, expired or incomplete evidence and preserve independent installed consumer verification and release authorization.
+
+#### Scenario: C2 Partial rerun
+- **WHEN** a native assertion fails and that job is retried
+- **THEN** peers finish independently and promotion remains blocked until the latest execution passes with fresh proof
+- **AND** untouched successes count only within the same trusted run, revision, fixture, matrix and candidate build
+
+#### Scenario: C6 Interrupted or replayed execution
+- **WHEN** a newer attempt cancels, skips or loses a cell, or evidence belongs to another run, build or SHA
+- **THEN** that evidence cannot satisfy the gate and earlier success cannot mask the loss
+
+#### Scenario: C7 Independent release
+- **WHEN** the protected release proceeds after compatibility succeeds
+- **THEN** the installed release proof separately verifies its revision, image pair and search result before completion and alias promotion
+
+### Requirement: Safe reporting contract
+M2T SHALL provide a bounded versioned result for each check through read-only Actions evidence. Consumers MUST be able to validate repository, workflow, event, revision, fixture, build, run, producing attempt, suite, exact patch, observed runtime, UTC timestamp, count, status and canonical source link without trusting arbitrary artifact text.
+
+#### Scenario: C6 Partial main results
+- **WHEN** a consumer reads one trusted main run with failed, running, cancelled or absent jobs
+- **THEN** those states remain distinguishable from verified passes and from each other even if a job could not upload evidence
+- **AND** no raw test output, paths, private fixture inputs or credentials are published

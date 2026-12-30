@@ -1,0 +1,260 @@
+"""Run one isolated native selection. Only allowlisted evidence leaves this job."""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import signal
+import subprocess
+import sys
+import time
+import traceback
+import xml.etree.ElementTree as ET
+
+from matrix_images import ROOT, images, inspect, load, require, validate
+
+FIXTURE = "0216215efa40e9216d97b117c570850beca24b7b"
+ROWS = {"2.4.7": ("2.4.7-p10", "m247", "php83", "9.6.15"),
+        "2.4.8": ("2.4.8-p5", "m248", "php84", "10.5.45"),
+        "2.4.9": ("2.4.9", "m249", "php85", "12.5.14")}
+SUITES = {"unit": ("Unit", "unit", 1, 2), "integration": ("Integration", "test", 3, 3),
+          "graphql": ("GraphQL", "graphql", 1, 39)}
+NATIVE = Path(__file__).with_name("native-suites.py")
+CLI = ROOT / "bin/m2t"
+RUNS = "https://github.com/rocker-code/m2t/actions/runs/"
+
+
+def run(*cmd, cwd=ROOT, timeout=120):
+    return subprocess.check_output(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                   timeout=timeout, text=True).strip()
+
+
+def fixture(root, line, *, prepare=False):
+    if prepare:
+        run("git", "init", "-q", root)
+        run("git", "fetch", "--depth=1", "https://github.com/rocker-code/m2t-magento-fixture.git",
+            FIXTURE, cwd=root, timeout=600)
+        run("git", "checkout", "--detach", FIXTURE, cwd=root, timeout=300)
+        (root / ".git").chmod(0o700)
+    require(run("git", "rev-parse", "HEAD", cwd=root) == FIXTURE
+            and run("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=root) == "HEAD")
+    path = root / ".m2t/config.json"
+    config = json.loads(run("git", "show", "HEAD:.m2t/config.json", cwd=root))
+    app = "magento-" + line
+    config["magento_root"] = app
+    config["graphql"].update(dump=f"db/{app}/dump.sql",
+                             env_template=f".m2t/templates/{app}/env.php.template")
+    if prepare:
+        require(not run("git", "status", "--porcelain", cwd=root))
+        path.write_text(json.dumps(config) + "\n")
+    require(json.loads(path.read_bytes()) == config
+            and run("git", "status", "--porcelain", "--untracked-files=all", cwd=root)
+            == "M .m2t/config.json")
+    run("sha256sum", "-c", f"db/{app}/SHA256SUMS", cwd=root)
+    selection = images.compatibility.resolve_root(root, app)
+    require((selection["schema"], selection["revision"]) == (1, 1)
+            and tuple(selection[k] for k in ("magento", "profile", "runner")) == ROWS[line][:3])
+    return selection
+
+
+def initialize(root, line, folder, catalog):
+    selection = fixture(root, line, prepare=True)
+    for name in (selection["runner"], "opensearch3"):
+        load(folder, name, catalog[name])
+    result = json.loads(run(CLI, "--worktree", root, "init", "--json", timeout=1500))
+    runtime = result["runtime"]
+    require(result["result"] == "success" and not result["created"]
+            and result["magento_root"] == "magento-" + line and runtime["built"] == 0
+            and (runtime["magento"], runtime["profile"]) == ROWS[line][:2])
+    require(fixture(root, line) == selection)
+    return selection
+
+
+def identities(selection, suite, catalog):
+    ids = {}
+    roles = images.catalog.requirements(selection, {suite})
+    for role, (ref, labels, build) in images.source(ROOT, roles).items():
+        image = images.inspect(ref)
+        images.catalog.verify(image, ref, labels)
+        if build:
+            require(image["Id"] == catalog[roles[role]]["id"])
+        ids[role] = image["Id"]
+    return ids
+
+
+def observe(home, line, ids, suite, status, token):
+    log, = (home / ".local/state/m2t").glob("*/*/output.log")
+    if suite == "unit":
+        receipt = dict(row.split("=", 1) for row in (log.parent / "result").read_text().splitlines())
+        require(receipt["execution"] == log.parent.name and receipt["status"] == str(status))
+    else:
+        run(CLI, "runs", "verify", log.parent.name)
+        receipt = json.loads(run(CLI, "runs", "show", log.parent.name, "--json"))
+        require(receipt["kind"] == suite and receipt["terminal"] is True
+                and receipt["state"] == ("failed" if status else "passed")
+                and receipt["exit_code"] == status and receipt["code"]["head"] == FIXTURE
+                and receipt["code"]["worktree"] == str(home.parent / "fixture"))
+        if suite == "graphql":
+            require(receipt["process"]["sandbox_id"] == token)
+    output = log.read_text(errors="replace")
+    (php, composer, magento, phpunit), = re.findall(
+        r"m2t: PHP ([\d.]+) Composer ([\d.]+) Magento ([\w.-]+) PHPUnit ([\d.]+)", output)
+    require(magento == ROWS[line][0] and phpunit == ROWS[line][3])
+    services = {}
+    for role, version, image in re.findall(r"m2t: (db|cache|amqp|search) ([\d.]+) (sha256:[a-f0-9]{64})", output):
+        require(image == ids[role])
+        services[role] = version
+    require(services.keys() == ids.keys() - {"runner"})
+    return dict(profile=ROWS[line][1], php=php, composer=composer, phpunit=phpunit,
+                images=ids, services=services)
+
+
+def seeded(root):
+    # The application HTTP service stops after the test. Query the same
+    # functional index from its runner on the private application network.
+    runner = run("docker", "ps", "-q", "--filter", "label=m2t.worktree=" + str(root),
+                 "--filter", "label=com.docker.compose.service=runner")
+    require(re.fullmatch("[0-9a-f]{12}", runner))
+    response = run("docker", "exec", runner, "curl", "-fsS", "--max-time", "15",
+                   "http://search:9200/m2t_functional_*/_search?q=sku:24-MB01&_source=sku")
+    require(any(hit["_source"]["sku"] == "24-MB01" for hit in json.loads(response)["hits"]["hits"]))
+
+
+def cleanup(root, suite, token):
+    if suite == "unit":
+        return
+    args = [CLI, "--worktree", root, "down", "--scope", suite]
+    if suite == "graphql":
+        args += ["--sandbox-id", token]
+    for mode in ("--dry-run", "--yes"):
+        run(*args, mode, timeout=120)
+
+
+def native(command, log, timeout=2400):
+    with log.open("xb") as out, subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT,
+                                                 stdin=subprocess.DEVNULL, start_new_session=True) as proc:
+        try:
+            return proc.wait(timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(30)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+            return 124 if isinstance(error, subprocess.TimeoutExpired) else 130
+
+
+def exercise(line, suite, attempt):
+    return (line, suite, attempt) == ("2.4.9", "unit", 1) and (
+        os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+        and os.environ.get("GITHUB_REF") == "refs/heads/issue-122-matrix"
+        and os.environ.get("MATRIX_EXERCISE") == "true")
+
+
+def cell(work, folder, line, suite, retry_cleanup=False):
+    run_id, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
+    token = f"matrix-{run_id}-{attempt}-{line}-{suite}"
+    root = work / "fixture"
+    home = work / "home"
+    auth = home / ".composer/auth.json"
+    os.environ.update(HOME=str(home), GIT_TERMINAL_PROMPT="0")
+    for key in list(os.environ):
+        if key.startswith(("XDG_", "M2T_", "COMPOSER_", "GH_", "DOCKER_CONFIG", "SSH_", "GIT_CONFIG_")) \
+                or key in ("GITHUB_TOKEN", "GIT_ASKPASS"):
+            del os.environ[key]
+    marker = work / "active"
+    if retry_cleanup:
+        if marker.exists():
+            require(marker.read_text() == token)
+            cleanup(root, suite, token)
+            marker.unlink()
+        auth.unlink(missing_ok=True)
+        return 0
+    work.mkdir(mode=0o700)
+    record = dict(schema=1, sha=os.environ["MATRIX_SHA"], fixture=FIXTURE, runId=run_id, attempt=attempt,
+                  buildAttempt=int(os.environ["BUILD_ATTEMPT"]), catalog=os.environ["CATALOG"],
+                  line=line, magento=None, suite=suite, status="error", executed=0, assertions=0,
+                  runtime=None, runUrl=RUNS + str(run_id))
+    status = 1
+    stage = "setup"
+    start = time.monotonic()
+    try:
+        home.mkdir(mode=0o700)
+        auth.parent.mkdir(mode=0o700)
+        auth.touch(mode=0o600, exist_ok=False)
+        auth.write_text("{}")
+        require(auth.stat().st_mode & 0o777 == 0o600)
+        require(not run("docker", "ps", "-aq") and not run("docker", "volume", "ls", "-q"))
+        catalog = validate((folder / "catalog.json").read_bytes(), record["catalog"])
+        stage = "init"
+        selection = initialize(root, line, folder, catalog)
+        ids = identities(selection, suite, catalog)
+        require(inspect("opensearch3") == catalog["opensearch3"]["id"])
+        print(f"setup {time.monotonic()-start:.1f}s")
+        stage = "native"
+        report = work / "native.xml"
+        _, command, count, _ = SUITES[suite]
+        args = [sys.executable, "-B", NATIVE, root, command, report, "--cli", CLI, "--matrix"]
+        if suite == "graphql":
+            args += ["--sandbox-id", token]
+        injected = exercise(line, suite, attempt)
+        if injected:
+            args += ["--fail-unit"]
+        marker.write_text(token)
+        started = time.time_ns()
+        status = native(args, work / "private.log")
+        print(f"native {(time.time_ns()-started)/1e9:.1f}s exit {status}")
+        stage = "evidence"
+        require(status in (0, 1) and report.lstat().st_mtime_ns >= started and (not injected or status == 1))
+        require(fixture(root, line) == selection and identities(selection, suite, catalog) == ids)
+        observation = observe(home, line, ids, suite, status, token)
+        assertions = runpy.run_path(str(NATIVE))["verify"](report, command, bool(status), summary=False)
+        duration = sum(float(c.attrib["time"]) for c in ET.parse(report).iter("testcase"))
+        print(f"JUnit leaves {duration:.3f}s")
+        for timings in (home / ".local/state/m2t/runs").glob("*/timings.tsv"):
+            for line_item in timings.read_text().splitlines()[:80]:
+                if re.fullmatch(r"(services|vendor|install|preparation|phpunit|http_readiness|targeted_index|source_dump|hygiene|phpunit_process)\t[0-9.]{1,12}\t0", line_item):
+                    print(line_item)
+        if suite == "graphql":
+            seeded(root)
+        record.update(status="failed" if status else "passed", magento=selection["magento"],
+                      runtime=observation, executed=count, assertions=assertions)
+        stage = "cleanup"
+    except (Exception, KeyboardInterrupt) as exc:
+        print(f"{stage}: {type(exc).__name__}")
+        (work / "diagnostic.log").write_text(traceback.format_exc())
+        status = status or 1
+    finally:
+        before = time.monotonic()
+        try:
+            auth.unlink(missing_ok=True)
+            if marker.exists():
+                cleanup(root, suite, token)
+                marker.unlink()
+        except (Exception, KeyboardInterrupt):
+            status = status or 1
+            if record["status"] == "passed":
+                record.update(status="error", executed=0, assertions=0)
+        record["timestamp"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        (work / "result.json").write_text(json.dumps(record))
+        print(f"cleanup {time.monotonic()-before:.1f}s")
+        message = f"{line} {suite}: {record['status']} ({record['executed']} executed; last phase: {stage})"
+        print(message)
+        if "GITHUB_STEP_SUMMARY" in os.environ:
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
+                print(message, file=stream)
+    return status
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("line", choices=ROWS)
+    parser.add_argument("suite", choices=SUITES)
+    parser.add_argument("--cleanup", action="store_true")
+    args = parser.parse_args()
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    sys.exit(cell(args.work.resolve(), args.folder.resolve(), args.line, args.suite, args.cleanup))

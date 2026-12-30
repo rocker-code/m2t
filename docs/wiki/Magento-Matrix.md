@@ -1,0 +1,123 @@
+# Magento compatibility
+
+Use a disposable Linux amd64 Docker daemon, a clean candidate checkout
+and Python 3.11 or later. Keep the temporary directory on the same path
+on the Docker host. Never use a shared daemon or a release environment.
+
+```bash
+set -eu
+export MATRIX_SHA=$(git rev-parse HEAD)
+export GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 BUILD_ATTEMPT=1 GITHUB_EVENT_NAME=local
+work=$(mktemp -d)
+export MATRIX_EXPORT=$work/images
+bash tests/image-variants.sh --ci
+export CATALOG=$(sha256sum "$MATRIX_EXPORT/catalog.json" | cut -d' ' -f1)
+```
+
+The validation producer checks immutable upstream manifests and builds
+php83, php84, php85 and opensearch3 once using the CLI source labels.
+It retains the contribution aliases, image smokes and checksum negatives.
+Each selected tar is bound to the producer's catalog digest, run, build
+attempt, platform, source inputs and Docker ID. Hosted transfers expire
+after one day; repeat the complete build and matrix after expiry.
+Protected publication uses its own build and never imports these images.
+
+## Reproduce a cell
+
+Continue on a **fresh disposable daemon** with the same checkout and
+transfer directory. Supply no personal credentials. For example:
+
+```bash
+python3 -B tests/live/matrix_cell.py "$work/cell" "$MATRIX_EXPORT" 2.4.9 unit
+```
+
+Replace the line and suite with any row and column below. Each invocation
+requires a new work directory, run/attempt identity and dedicated daemon.
+The job fetches the public store anonymously, writes a private empty Composer
+auth object, verifies the input checksums and runs the candidate's `init --json`.
+It checks the loaded IDs before and after initialization. The CLI checks the
+mounted inputs, installed packages against the lock, PHP, Composer, PHPUnit
+and selected services before the native case. A missing prerequisite fails
+the job. No stable installation or secret fallback is supported.
+
+| Line | Patch | Unit | Integration | GraphQL |
+| --- | --- | --- | --- | --- |
+| 2.4.7 | 2.4.7-p10 | PHP 8.3 | PHP 8.3 | PHP 8.3 |
+| 2.4.8 | 2.4.8-p5 | PHP 8.4 | PHP 8.4 | PHP 8.4 |
+| 2.4.9 | 2.4.9 | PHP 8.5 | PHP 8.5 | PHP 8.5 |
+
+The suite IDs are `unit`, `integration` and `graphql`. See [native
+selections](../../skills/m2t-integration-tests/compatibility.md#reproduce-a-native-selection)
+for exact paths and filters. Expected cases/assertions are 1/2, 3/3 and
+1/39 respectively. GraphQL also checks the seeded SKU `24-MB01`.
+The installed release check separately exercises the PHP 8.4 pair.
+
+After interruption, repeat the same command with `--cleanup` to finish
+the owned selection's preview and confirmed teardown. Preserve uncertain
+resources for diagnosis. Retire the disposable daemon and its private
+directory after use. Never share its volumes with another job.
+
+## Required checks and retries
+
+On trusted upstream PR heads, main pushes, version tags and manual
+dispatches, expect `Magento <line> — <label> Tests` for each combination
+in the table, for example `Magento 2.4.9 — GraphQL Tests`. Keep `test`
+required. After verifying the checks on the repository, require
+`Magento compatibility` from GitHub Actions on main, with up-to-date
+branches and reviewed workflow changes. Enable read-only contents,
+Actions read for reconciliation and hosted Linux amd64 runners. Preserve
+protected release environments and their independent approvals.
+
+Forks retain contribution checks. For fork validation, review the exact
+commit and workflow against trusted base policy first. An authorized
+maintainer can transfer that immutable SHA to an approved upstream
+validation branch, verify its SHA again, then open an upstream PR for
+the same commit. Verify check association with the reviewed head before
+merging; never substitute a manual run for a main push. A missing or
+skipped result cannot establish compatibility.
+
+Use **Run workflow** on `runner-image.yml` to reproduce the matrix.
+The opt-in recovery exercise is restricted to the issue branch on its
+first dispatch attempt. It changes one disposable unit assertion, restores
+the source, and requires the resulting failed check and blocked gate.
+Use `gh run rerun <run-id> --job <numeric-job-id>` on a failed native
+check to rerun it and its dependents. For a changed SHA, rebuilt producer,
+expired image or changed fixture, repeat the entire validation. Existing
+protected release retry restrictions still apply.
+
+## Reading v1 results
+
+With contents and Actions read, select one upstream `runner-image.yml`
+push on `main`. Verify repository, event, workflow, SHA and latest attempt
+through the Actions API. On a clean checkout at that SHA with hosted file
+modes (`umask 022` before checkout; mode bits enter the runner input digest), use
+`tests/live/matrix_gate.py` as the reference reader. List all attempt jobs
+and run artifacts, rejecting truncated inventories. For each exact job
+name use its latest scheduled occurrence, even if cancelled. A partial
+retry may copy a completed success under a new job ID. Retain the original
+attempt only when both successes have identical start and finish times
+and runner ID, and execution ended before the copied job was created.
+Verify the latest successful `test` producer, its unique
+`matrix-<runId>-<buildAttempt>-catalog/catalog.json` and SHA-256. Require
+the same build attempt and catalog digest for all results. Verify artifact
+origin, creation time within the job, digest, size and expiry. Catalog
+and result retention is 90 days. Never display arbitrary artifact text.
+
+Each `magento-v1-<runId>-<attempt>-<line>-<suite>/result.json` has the
+following exact fields (illustrative identities):
+
+```json
+{"schema":1,"sha":"1111111111111111111111111111111111111111","fixture":"0216215efa40e9216d97b117c570850beca24b7b","runId":123,"attempt":2,"buildAttempt":1,"catalog":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","line":"2.4.9","magento":"2.4.9","suite":"unit","status":"passed","executed":1,"assertions":2,"timestamp":"2026-12-30T03:00:00Z","runtime":{"profile":"m249","php":"8.5.14","composer":"2.10.3","phpunit":"12.5.14","images":{"runner":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"services":{}},"runUrl":"https://github.com/rocker-code/m2t/actions/runs/123"}
+```
+
+Runtime image IDs cover runner plus DB (`db`), `search`, `amqp` for
+Integration and GraphQL, plus `cache` for GraphQL. `services` contains
+the observed versions for the same non-runner roles. `passed` requires
+the successful authoritative job and complete expected execution.
+`failed` means a verified assertion failure (for example the unit exercise
+has 1 execution and 1 assertion); `error` covers setup or unproved outcomes
+with zero counts, and null Magento/runtime when unobserved. Use positive
+integer IDs, nonnegative integer counts, UTC completion time and the
+canonical upstream link. Derive `running` and `cancelled` from the job.
+Missing, conflicting, expired or invalid evidence yields `unavailable`
+even if an earlier attempt passed. Never combine runs.
