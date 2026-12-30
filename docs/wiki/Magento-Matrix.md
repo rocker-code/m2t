@@ -89,11 +89,15 @@ protected release retry restrictions still apply.
 
 With contents and Actions read, select one upstream `runner-image.yml`
 push on `main`. Verify repository, event, workflow, SHA and latest attempt
-through the Actions API. On a clean checkout at that SHA, use
+through the Actions API. On a clean checkout at that SHA with hosted file
+modes (`umask 022` before checkout; mode bits enter the runner input digest), use
 `tests/live/matrix_gate.py` as the reference reader. List all attempt jobs
 and run artifacts, rejecting truncated inventories. For each exact job
-name use its latest scheduled occurrence, even if cancelled. Verify the
-latest successful `test` producer, its unique
+name use its latest scheduled occurrence, even if cancelled. A partial
+retry may copy a completed success under a new job ID. Retain the original
+attempt only when both successes have identical start and finish times
+and runner ID, and execution ended before the copied job was created.
+Verify the latest successful `test` producer, its unique
 `matrix-<runId>-<buildAttempt>-catalog/catalog.json` and SHA-256. Require
 the same build attempt and catalog digest for all results. Verify artifact
 origin, creation time within the job, digest, size and expiry. Catalog

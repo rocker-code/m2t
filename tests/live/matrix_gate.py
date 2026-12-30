@@ -16,6 +16,17 @@ CELLS = {f"Magento {line} — {label} Tests": (line, suite)
          for line in ROWS for suite, (label, *_) in SUITES.items()}
 
 
+def carried_success(previous, job):
+    # Partial retries can copy untouched checks into the new attempt with
+    # new check IDs, but the actual execution predates the copied record.
+    return (previous is not None and job["status"] == previous["status"] == "completed"
+            and job["conclusion"] == previous["conclusion"] == "success"
+            and job.get("runner_id") is not None and job["runner_id"] == previous["runner_id"]
+            and job["started_at"] == previous["started_at"]
+            and job["completed_at"] == previous["completed_at"]
+            and timestamp(job["completed_at"]) < timestamp(job["created_at"]))
+
+
 def inventory(run, attempt, sha):
     require(1 <= attempt <= 50)
     latest = {}
@@ -30,7 +41,8 @@ def inventory(run, attempt, sha):
             if name in CELLS or name == "test":
                 require(name not in seen)
                 seen.add(name)
-                latest[name] = job
+                if not carried_success(latest.get(name), job):
+                    latest[name] = job
     return latest
 
 

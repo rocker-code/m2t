@@ -241,6 +241,24 @@ class Gate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.inventory(42, 1, "a"*40)
 
+    def test_copied_successes_in_partial_retry_inventory(self):
+        # Actions run 52676149836, attempt 2: new check IDs for completed
+        # peers and producer, with unchanged original runner and times.
+        first = dict(self.job, id=10, runner_id=31, created_at="2026-12-30T00:59:59Z")
+        producer = dict(first, name="test", id=11, runner_id=32)
+        copied = dict(first, id=20, run_attempt=2, created_at="2026-12-30T02:00:00Z")
+        build = dict(copied, name="test", id=21, runner_id=32)
+        for changes, expected in (({}, 1), (dict(conclusion="cancelled"), 2),
+                                  (dict(conclusion="skipped"), 2), (dict(runner_id=33), 2),
+                                  (dict(started_at="2026-12-30T02:00:01Z",
+                                        completed_at="2026-12-30T02:03:00Z"), 2)):
+            pages = [dict(jobs=[first, producer], total_count=2),
+                     dict(jobs=[dict(copied, **changes), build], total_count=2)]
+            with patch.object(gate, "read", side_effect=pages):
+                latest = gate.inventory(42, 2, "a"*40)
+            self.assertEqual(latest["test"]["run_attempt"], 1)
+            self.assertEqual(latest[first["name"]]["run_attempt"], expected)
+
     def test_absent_duplicate_expired(self):
         item = dict(name="magento-v1-42-1-2.4.9-unit", expired=True,
                     workflow_run=dict(id=42, head_sha="a"*40))
