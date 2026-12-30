@@ -21,6 +21,15 @@ setup() {
   [ "$stderr" = 'm2t: warning: per-test progress disabled (activation failed)' ]
 }
 
+@test "a PHPUnit 9 autoloader without the event API preserves native output and exit" {
+  printf '<?php namespace PHPUnit\\Runner; final class Version {}\n' >"$BATS_TEST_TMPDIR/vendor/autoload.php"
+  printf '<?php echo "native result"; exit(1);\n' >"$BATS_TEST_TMPDIR/vendor/bin/phpunit"
+  run --separate-stderr php -d auto_prepend_file=/m2t/lib/m2t-live-progress.php "$BATS_TEST_TMPDIR/vendor/bin/phpunit"
+  [ "$status" -eq 1 ]
+  [ "$output" = 'native result' ]
+  [ "$stderr" = 'm2t: warning: per-test progress disabled (activation failed)' ]
+}
+
 @test "the stub event API emits native identities and no diagnostic messages" {
   cat >"$BATS_TEST_TMPDIR/vendor/autoload.php" <<'PHP'
 <?php
