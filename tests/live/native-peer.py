@@ -30,6 +30,15 @@ def main():
         service = current["com.docker.compose.service"]
         if service in services or not labels.items() <= current.items() or info["Id"] != container:
             raise ValueError("ambiguous GraphQL owner")
+        if service == "runner":
+            mounts = {m["Destination"]: m for m in info["Mounts"]}
+            if (mounts["/src"]["RW"] or mounts["/src"]["Source"] != str(root)
+                    or mounts["/app/src/vendor"]["RW"]):
+                raise ValueError("unexpected source or dependency mount")
+            for target in ("/app", "/app/src/generated", "/app/src/var", "/m2t/state"):
+                mount = mounts[target]
+                if not mount["RW"] or not mount["Name"].startswith(current["m2t.instance"] + "_"):
+                    raise ValueError("unexpected writable volume")
         services[service] = dict(id=container, image=info["Image"], started=info["State"]["StartedAt"],
                                  environment=current["m2t.environment"],
                                  volumes={m["Destination"]: m["Name"] for m in info["Mounts"] if m["Type"] == "volume"})
@@ -51,7 +60,9 @@ def main():
     if not any("product" in row["index"] and int(row["docs.count"]) > 0 for row in indexes):
         raise ValueError("peer product index missing")
     files = output("docker", "exec", runner, "sha256sum", "/app/src/composer.lock",
-                   "/app/src/vendor/composer/installed.json", "/app/src/app/etc/config.php")
+                   "/app/src/vendor/composer/installed.json", "/app/src/app/etc/config.php",
+                   "/app/src/generated/code/Psr/Log/LoggerInterface/Proxy.php",
+                   "/m2t/state/baseline.attestation")
     print(json.dumps(dict(services=services, sql=database, indexes=sorted(indexes, key=lambda row: row["index"]),
                           php=output("docker", "exec", runner, "php", "-r", "echo PHP_VERSION;"),
                           files=hashlib.sha256(files.encode()).hexdigest()), sort_keys=True))
