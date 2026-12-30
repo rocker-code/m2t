@@ -97,8 +97,9 @@ print(code, end='')
         self.routes[url] = (path, code)
         (self.root / path).write_bytes(body if isinstance(body, bytes) else json.dumps(body).encode())
 
-    def release(self, version=VERSION, revision=REVISION, runner=RUNNER, asset_id=10, annotated=False):
-        self.pair = dist.identity(version, revision, runner, SEARCH)
+    def release(self, version=VERSION, revision=REVISION, runner=RUNNER, asset_id=10, annotated=False,
+                search=SEARCH):
+        self.pair = dist.identity(version, revision, runner, search)
         tag = 'v' + version
         self.tag_url = dist.API + '/git/ref/tags/' + tag
         obj = dict(type='commit', sha=revision)
@@ -395,7 +396,10 @@ if args[0] == 'pull':
     (root / args[-1].split(':')[-1]).touch()
     sys.exit()
 if args[:2] == ['image', 'inspect']:
+    if os.environ.get('DAEMON_DOWN'):
+        sys.exit('Cannot connect to Docker: SENSITIVE_RESPONSE')
     if os.environ.get('COLD') and not (root / args[-1].split(':')[-1]).exists():
+        print('Error response from daemon: No such image: ' + args[-1], file=sys.stderr)
         sys.exit(1)
     if args[-1] == 'custom:runtime' or '-f' in args:
         print('sha256:' + '3' * 64)
@@ -425,6 +429,14 @@ sys.exit(2)
                                'm2t.opensearch.upstream.sha512': self.files[recipe + '/archive.sha512'].decode().split()[0]})
             self.images[ref] = dict(Os='linux', Architecture='amd64', Id=ref.split('@')[1],
                                     RepoDigests=[ref], Config=dict(Labels=labels))
+        for name, ref in runners(p['runner']).items():
+            image = json.loads(json.dumps(self.images[p['runner']]))
+            image.update(Id=ref.split('@')[1], RepoDigests=[ref])
+            image['Config']['Labels']['m2t.variant'] = name
+            self.images[ref] = image
+        for ref in dist.UPSTREAM.values():
+            self.images[ref] = dict(Os='linux', Architecture='amd64', Id=ref.split('@')[1],
+                                    RepoDigests=[ref.removeprefix('docker.io/').removeprefix('library/')])
         self.save_images()
 
     def save_images(self):
@@ -902,6 +914,100 @@ except ValueError as error:
         self.assertNotRegex(empty.stdout + empty.stderr, b'SENSITIVE_RESPONSE|Traceback')
         self.assertIn(b'retry', empty.stderr)
 
+    def test_source_candidate_tracks_dirty_inputs_and_returns_immutable_id(self):
+        import project_images
+        work = self.root / 'checkout'
+        for name in ('runner/Dockerfile', '.dockerignore', 'LICENSE', 'NOTICE',
+                     'scripts/distribution.py', package.LIB + 'common.sh'):
+            (work / name).parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(ROOT / name, work / name)
+        subprocess.run(['git', 'init', '-q', work], check=True)
+        subprocess.run(['git', '-C', work, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+                        'commit', '--allow-empty', '-qm', 'fixture'], check=True)
+        docker = self.bin / 'docker'
+        shutil.copyfile(ROOT / 'tests/cli/init-docker.py', docker)
+        counts = dict(built=0, pulled=0, reused=0)
+
+        def prepare():
+            with patch.dict(os.environ, self.env):
+                record = project_images.prepare({'runner': 'php83'}, {'unit'}, counts, work)['runner']
+            self.assertEqual(record['ref'], record['id'])
+            self.assertRegex(record['id'], '^sha256:[0-9a-f]{64}$')
+            return record
+
+        first = prepare()
+        self.assertEqual(first, prepare())
+        (work / 'runner/Dockerfile').write_text('# changed')
+        self.assertNotEqual(first, prepare())
+        self.assertEqual(counts, dict(built=2, reused=1, pulled=0))
+
+    def test_init_verifies_only_selected_images_and_retries(self):
+        self.success(self.invoke())
+        working = self.root / 'store'
+        subprocess.run(['git', 'init', '-q', working], check=True)
+        for name, text in {
+            'bin/magento': '', 'app/bootstrap.php': '', 'composer.json': '{}',
+            'dev/tests/api-functional/phpunit_graphql.xml.dist': '<phpunit/>',
+            'dev/tests/api-functional/config/install-config-mysql.php.dist': '<?php return [];',
+            'db/dump.sql': 'fixture',
+        }.items():
+            (working / name).parent.mkdir(parents=True, exist_ok=True)
+            (working / name).write_text(text)
+
+        def init(version, error=None, **env):
+            lock = dict(packages=[dict(name='magento/product-community-edition', version=version)])
+            (working / 'composer.lock').write_text(json.dumps(lock))
+            self.log.write_text('')
+            result = self.tool('--worktree', working, 'init', '--json', COLD='1', **env)
+            self.assertEqual(result.stderr, b'')
+            self.assertNotIn(b'SENSITIVE', result.stdout)
+            data = json.loads(result.stdout)
+            self.assertEqual((data['error_code'], result.returncode, data['exit_code']),
+                             (error, 78 if error else 0, 78 if error else 0))
+            self.assertNotRegex(self.log.read_text(), r'docker (run|build|create|start|rm|system) ')
+            return data['runtime']
+
+        refs = runners(RUNNER)
+        old = '2.4.7-p10'
+        init(old, 'docker_unavailable', DAEMON_DOWN='1')
+        self.assertEqual(self.pulls(), [])
+        partial = init(old, 'download_failed', FAIL_PULL=SEARCH)
+        self.assertEqual(partial, dict(profile='m247', magento=old, pulled=2, reused=0, built=0))
+        self.assertEqual(self.pulls(), [refs['php83'], dist.UPSTREAM['mariadb118'], SEARCH])
+        self.assertFalse((working / '.m2t').exists())
+        self.assertEqual(init(old)['reused'], 2)
+        self.assertEqual(self.pulls(), [SEARCH, dist.UPSTREAM['rabbitmq43'], dist.UPSTREAM['valkey81']])
+        config = (working / '.m2t/config.json').read_bytes()
+        self.assertEqual(init(old, FAIL_PULL='1')['reused'], 5)
+        self.assertEqual(self.pulls(), [])
+        self.assertEqual(init('2.4.8-p5')['reused'], 4)
+        self.assertEqual(self.pulls(), [RUNNER])
+        self.assertEqual(init('2.4.9')['reused'], 2)
+        self.assertEqual(self.pulls(), [refs['php85'], dist.UPSTREAM['mariadb123'], dist.UPSTREAM['valkey9']])
+        (self.root / SEARCH.split(':')[-1]).unlink()
+        self.assertEqual(init('2.4.9')['pulled'], 1)
+        self.assertEqual(self.pulls(), [SEARCH])
+        for name, field, wrong in ((refs['php85'], 'Architecture', 'arm64'),
+                                   (refs['php85'], 'Config', self.images[RUNNER]['Config']),
+                                   (dist.UPSTREAM['valkey9'], 'RepoDigests', []),
+                                   (SEARCH, 'RepoDigests', [RUNNER])):
+            previous = self.images[name][field]
+            self.images[name][field] = wrong
+            self.save_images()
+            init('2.4.9', 'image_mismatch')
+            self.assertEqual(self.pulls(), [])
+            self.images[name][field] = previous
+        self.save_images()
+        changed = dist.RUNNER + '@sha256:' + '7'*64
+        self.release('1.2.1', 'd'*40, changed)
+        self.success(self.invoke('update'))
+        self.assertEqual(init('2.4.8-p5')['pulled'], 1)
+        self.assertEqual(self.pulls(), [changed])
+        (self.active.resolve() / dist.CATALOG).write_text('{}')
+        init('2.4.8-p5', 'invalid_catalog')
+        self.assertNotIn('docker ', self.log.read_text())
+        self.assertEqual((working / '.m2t/config.json').read_bytes(), config)
+
     def test_installed_init_and_update_require_resources(self):
         self.success(self.invoke())
         working = self.root / 'isolated'
@@ -913,6 +1019,7 @@ except ValueError as error:
             (app / name).touch()
         suite.mkdir(parents=True)
         (suite / 'custom.xml').write_text('<phpunit bootstrap="custom.php"/>')
+        (app / 'composer.json').write_text('{"name":"magento/magento2ce","version":"2.4.8-p5"}')
         before = self.log.read_bytes()
         result = subprocess.run([self.cli, '--worktree', working, 'init', '--magento-root',
                                  'backend/magento', '--integration-config', 'custom.xml', '--json'],
@@ -926,7 +1033,7 @@ except ValueError as error:
         self.assertEqual(json.loads((working / '.m2t/config.json').read_text())['integration']['phpunit'],
                          'custom.xml')
         self.assertTrue((working / '.m2t/templates/env.php.template').is_file())
-        self.assertEqual(self.log.read_bytes(), before)
+        self.assertEqual(self.log.read_bytes(), before + f'docker image inspect -- {RUNNER}\n'.encode())
 
     def test_foreign_destinations_preserved(self):
         for kind in ('file', 'directory', 'symlink'):

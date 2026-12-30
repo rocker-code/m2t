@@ -7,7 +7,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 module=$tmp/shop/app/code/Sample/Example
 mkdir -p "$module"/{etc,Test,Setup/Patch/Data} "$tmp/shop/bin" "$tmp/db" "$tmp/shop/dev/tests/api-functional/config"
 touch "$tmp/shop/bin/magento" "$tmp/shop/app/bootstrap.php"
-echo '{}' >"$tmp/shop/composer.json"
+echo '{"name":"magento/magento2ce","version":"2.4.8-p5"}' >"$tmp/shop/composer.json"
 echo '<?php return [];' >"$tmp/shop/dev/tests/api-functional/config/install-config-mysql.php.dist"
 echo '<phpunit/>' >"$tmp/shop/dev/tests/api-functional/phpunit_graphql.xml.dist"
 echo 'synthetic' >"$tmp/db/dump.sql"

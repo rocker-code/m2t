@@ -9,7 +9,8 @@ setup() {
   suites=$app/dev/tests
   git init -q "$wt"
   make_application "$app"
-  for command in docker php composer mysql mariadb psql magento; do
+  init_images "$app"
+  for command in php composer mysql mariadb psql magento; do
     printf '#!/bin/sh\ntouch "$DOCKER_LOG"\nexit 99\n' >"$STUB_BIN/$command"
     chmod +x "$STUB_BIN/$command"
   done
@@ -32,6 +33,76 @@ stock() {
   for folder in integration/etc api-functional/config; do
     echo '<?php return ["test" => "fixture"];' >"$suites/$folder/install-config-mysql.php.dist"
   done
+}
+
+@test "selected application and pending template determine exact image set" {
+  stock
+  make_application "$wt/other"
+  mkdir "$wt/db"
+  touch "$wt/db/dump.sql"
+  run -0 "$M2T_BIN" init --magento-root backend/magento --json
+  python3 -c 'import json,sys
+assert json.load(sys.stdin)["runtime"]==dict(magento="2.4.8-p5",profile="m248",built=2,pulled=3,reused=0)' <<<"$output"
+  grep -q 'PHP_MINOR=8.4' "$HOME/operations"
+  grep -q 'valkey/valkey@' "$HOME/operations"
+  run -0 "$M2T_BIN" init
+  [[ "$output" == *"All required images cached"* ]]
+  [ "$(grep -Ec '^(build|pull)' "$HOME/operations")" = 5 ]
+}
+
+@test "unsupported and conflicting versions fail before acquisition" {
+  sed -i s/2.4.8-p5/2.4.6/ "$app/composer.json"
+  run -78 "$M2T_BIN" init --json
+  check_json 78 unsupported_version
+  echo '{"packages":[{"name":"magento/product-community-edition","version":"2.4.9"}]}' >"$app/composer.lock"
+  run -78 "$M2T_BIN" init --json
+  check_json 78 conflicting_version
+  [ ! -e "$HOME/operations" ]
+  [ ! -e "$wt/.m2t" ]
+}
+
+@test "separate projects serialize overlapping misses and retain their own profiles" {
+  stock
+  other=$BATS_TEST_TMPDIR/second
+  cp -a "$wt" "$other"
+  sed -i s/2.4.8-p5/2.4.7-p10/ "$other/backend/magento/composer.json"
+  "$M2T_BIN" init --json >"$HOME/first" &
+  pid=$!
+  "$M2T_BIN" --worktree "$other" init --json >"$HOME/second"
+  wait "$pid"
+  grep -q m248 "$HOME/first"
+  grep -q m247 "$HOME/second"
+  [ "$(grep -c '^build ' "$HOME/operations")" = 3 ]
+  [ "$(grep -c '^pull ' "$HOME/operations")" = 2 ]
+  ! cmp -s "$wt/.m2t/templates/env.php.template" "$other/.m2t/templates/env.php.template"
+}
+
+@test "failed candidate build leaves project unpublished and retry reports singular counts" {
+  FAIL=php84 run -78 --separate-stderr "$M2T_BIN" init --json
+  check_json 78 build_failed
+  [ -z "$stderr" ]
+  [ ! -e "$wt/.m2t" ]
+  run -0 "$M2T_BIN" init
+  [[ "$output" == *"1 image built"*created:* ]]
+}
+
+@test "malformed Docker evidence and unexpected errors never publish or leak" {
+  printf '#!/bin/sh\necho SENSITIVE\n' >"$STUB_BIN/docker"
+  run -78 --separate-stderr "$M2T_BIN" init --json
+  check_json 78 image_mismatch
+  [ -z "$stderr" ]
+  run -78 --separate-stderr python3 -IB - "$M2T_SCRIPTS/lib" <<'PY'
+import sys
+sys.path.insert(0,sys.argv[1])
+import project,project_images
+def fail(*args):
+    raise RuntimeError("SENSITIVE")
+project_images.prepare=fail
+project.init_command(".", ["--json"])
+PY
+  check_json 78 init_failed
+  [ -z "$stderr" ]
+  [ ! -e "$wt/.m2t" ]
 }
 
 @test "read-only suites: only two project files, no index, mode or source changes" {
@@ -116,6 +187,7 @@ PY
   run -0 "$M2T_BIN" init
   template=.m2t/templates/env.php.template
   make_application "$BATS_TEST_TMPDIR/other"
+  init_images "$BATS_TEST_TMPDIR/other"
   run -0 "$M2T_BIN" --worktree "$BATS_TEST_TMPDIR/other" init
   cd "$wt"
   python3 - "$template" "$BATS_TEST_TMPDIR/other/$template" <<'PY'
@@ -145,6 +217,7 @@ PY
 
 @test "noninteractive init help and selectors require no runtime or project execution" {
   run -0 "$M2T_BIN" init --help <&-
+  [ ! -e "$HOME/operations" ]
   [[ "$output" == *--magento-root*--unit-config*--integration-config*--graphql-config* ]]
   [[ "$output" == *permission*".m2t/config.json"*".m2t/templates/env.php.template"* ]]
   [[ "$output" == *"created, preserved"*missing*"file presence only"* ]]
@@ -174,6 +247,7 @@ PY
   run -78 "$M2T_BIN" init --magento-root .. <&-
   run -78 "$M2T_BIN" init --unit-config ../foo.xml <&-
   run -78 "$M2T_BIN" init --integration-config missing.xml <&-
+  [ ! -e "$HOME/operations" ]
   [ ! -e "$wt/.m2t" ]
 }
 
@@ -254,7 +328,7 @@ check_json() {
 raw=sys.stdin.read()
 assert len(raw)<32768 and not any(x in raw.lower() for x in ("base64:", "sensitive", "passed", "ready"))
 d=json.loads(raw)
-assert d.keys()==set("version action result magento_root created preserved capabilities exit_code error_code guidance".split())
+assert d.keys()==set("version action result magento_root created preserved capabilities exit_code error_code guidance runtime".split())
 assert d["version"]==1 and d["action"]=="init" and d["guidance"]
 assert d["exit_code"]==int(sys.argv[1]) and (d["error_code"] or "")==sys.argv[2]
 assert d["result"]==("failure" if d["exit_code"] else "success")
@@ -307,4 +381,5 @@ assert not d["created"] and all(s["configured"] for s in d["capabilities"].value
   echo sensitive >"$wt/.m2t/config.json"
   run -78 "$M2T_BIN" init --json
   check_json 78 invalid_config
+  [ ! -e "$HOME/operations" ]
 }

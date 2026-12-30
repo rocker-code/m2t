@@ -9,6 +9,7 @@
 
 ### Changed
 
+- **Breaking:** `m2t init` now requires Docker and an exact supported Magento version. It verifies the selected runner and services for available suites before writing files, reuses cached images offline and reports [image counts in JSON v1](docs/README.quickstart.md#init-results). Existing project files need no migration ([#141](https://github.com/rocker-code/m2t/issues/141)).
 - [Global installation and updates](docs/installation-global.md) for catalog releases now verify the CLI, skills and image metadata without Docker. `m2t --version` reports the installed release. Runtime commands verify cached images and pull only missing digests; standalone `m2t exec -- php -v` defaults to PHP 8.4. Historical installers still pull both images during setup ([#140](https://github.com/rocker-code/m2t/issues/140)).
 
 ### Security

@@ -163,6 +163,7 @@ PY
   cd "$BATS_TEST_TMPDIR/project"
   make_application src
   make_application backend/magento
+  init_images backend/magento
   mkdir -p src/app/etc db
   touch src/app/etc/env.php db/dump.sql
   chmod 000 src/app/etc/env.php db/dump.sql
