@@ -27,13 +27,13 @@ def carried_success(previous, job):
             and timestamp(job["completed_at"]) < timestamp(job["created_at"]))
 
 
-def inventory(run, attempt, sha):
+def inventory(run, attempt, sha, *, fetch=None):
     require(1 <= attempt <= 50)
     latest = {}
     for number in range(1, attempt + 1):
-        page = read(f"actions/runs/{run}/attempts/{number}/jobs?per_page=100")
+        page = (fetch or read)(f"actions/runs/{run}/attempts/{number}/jobs?per_page=100")
         jobs = page["jobs"]
-        require(jobs and len(jobs) == page["total_count"])
+        require(jobs and len(jobs) == page["total_count"] <= 100)
         seen = set()
         for job in jobs:
             name = job["name"]
@@ -46,14 +46,15 @@ def inventory(run, attempt, sha):
     return latest
 
 
-def artifact(items, name, filename, job):
+def artifact(items, name, filename, job, *, fetch=None, now=None):
     item, = [a for a in items if a["name"] == name]
     origin = item["workflow_run"]
     require(origin["id"] == job["run_id"] and origin["head_sha"] == job["head_sha"]
-            and item["expired"] is False and timestamp(item["expires_at"]) > time.time()
+            and item["expired"] is False and timestamp(item["expires_at"]) > (time.time() if now is None else now)
             and timestamp(job["started_at"]) <= timestamp(item["created_at"]) <= timestamp(job["completed_at"])
             and type(item["id"]) is int and item["id"] > 0 and 0 < item["size_in_bytes"] <= 65536)
-    with read(f"actions/artifacts/{item['id']}/zip", binary=True, accept="application/vnd.github+json") as response:
+    with (fetch or read)(f"actions/artifacts/{item['id']}/zip", binary=True,
+                         accept="application/vnd.github+json") as response:
         data = response.read(65537)
     require(len(data) == item["size_in_bytes"] and item["digest"] == "sha256:" + hashlib.sha256(data).hexdigest())
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -108,26 +109,51 @@ def check(record, line, suite, job, catalog, binding):
     return status
 
 
-def outcome(job, items, line, suite, catalog, binding):
+def evidence(job, items, line, suite, catalog, binding, **options):
     if not job:
-        return "unavailable"
+        return "unavailable", None
     if job["conclusion"] == "cancelled":
-        return "cancelled"
+        return "cancelled", None
     if job["status"] in ("queued", "in_progress", "waiting", "pending"):
-        return "running"
-    if job["status"] != "completed" or not catalog:
-        return "unavailable"
+        return "running", None
+    if job["status"] != "completed" or not catalog or job["conclusion"] not in ("success", "failure"):
+        return "unavailable", None
     try:
         name = f"magento-v1-{job['run_id']}-{job['run_attempt']}-{line}-{suite}"
-        raw = artifact(items, name, "result.json", job)
-        return check(json.loads(raw, object_pairs_hook=unique), line, suite, job, catalog, binding)
+        raw = artifact(items, name, "result.json", job, **options)
+        record = json.loads(raw, object_pairs_hook=unique)
+        return check(record, line, suite, job, catalog, binding), record
     except Exception:
-        return "unavailable"
+        return "unavailable", None
+
+
+def results(context, attempt, *, checksum=None, fetch=None, now=None):
+    """Use only the authoritative producer. The gate also pins its build and digest."""
+    run, sha = context["runId"], context["sha"]
+    jobs = inventory(run, attempt, sha, fetch=fetch)
+    page = (fetch or read)(f"actions/runs/{run}/artifacts?per_page=100")
+    items = page["artifacts"]
+    require(len(items) == page["total_count"] <= 100)
+    producer = jobs.get("test", {})
+    build = producer.get("run_attempt")
+    binding = dict(schema=1, sha=sha, runId=run, buildAttempt=build)
+    catalog = None
+    if (producer.get("status") == "completed" and producer["conclusion"] == "success"
+            and context.get("buildAttempt", build) == build):
+        try:
+            raw = artifact(items, f"matrix-{run}-{build}-catalog", "catalog.json", producer,
+                           fetch=fetch, now=now)
+            binding["catalog"] = hashlib.sha256(raw).hexdigest() if checksum is None else checksum
+            catalog = validate(raw, binding["catalog"], expected=dict(context, buildAttempt=build))
+        except Exception:
+            pass
+    return {name: evidence(jobs.get(name), items, *cell, catalog, binding, fetch=fetch, now=now)
+            for name, cell in CELLS.items()}
 
 
 def reconcile():
     context = identity()
-    run, sha, build = context["runId"], context["sha"], context["buildAttempt"]
+    run, sha = context["runId"], context["sha"]
     attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
     meta = read(f"actions/runs/{run}")
     require(meta["repository"]["full_name"] == meta["head_repository"]["full_name"] == REPO
@@ -135,20 +161,7 @@ def reconcile():
             and meta["event"] == context["event"] and meta["head_sha"] == sha and meta["run_attempt"] == attempt)
     if os.environ.get("GITHUB_ACTIONS") != "true":
         require(meta["event"] == "push" and meta["head_branch"] == "main")
-    jobs = inventory(run, attempt, sha)
-    page = read(f"actions/runs/{run}/artifacts?per_page=100")
-    items = page["artifacts"]
-    require(len(items) == page["total_count"])
-    binding = dict(schema=1, sha=sha, runId=run, buildAttempt=build, catalog=os.environ["CATALOG"])
-    producer = jobs.get("test", {})
-    catalog = None
-    if producer.get("conclusion") == "success" and producer["run_attempt"] == build:
-        try:
-            raw = artifact(items, f"matrix-{run}-{build}-catalog", "catalog.json", producer)
-            catalog = validate(raw, binding["catalog"])
-        except Exception:
-            pass
-    return {name: outcome(jobs.get(name), items, *cell, catalog, binding) for name, cell in CELLS.items()}
+    return {name: status for name, (status, _) in results(context, attempt, checksum=os.environ["CATALOG"]).items()}
 
 
 if __name__ == "__main__":

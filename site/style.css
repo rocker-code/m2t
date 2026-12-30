@@ -285,6 +285,25 @@ small::before { content: ""; width: 30px; height: 3px; background: var(--accent)
 .grid article { padding: 30px 0; border-top: 1px solid var(--line); }
 .grid i { mask: none; background: none; font-size: 26px; margin-bottom: 24px; }
 .grid h3 { font-size: 21px; }
+#compatibility { margin-top: 48px; scroll-margin-top: 24px; }
+#compatibility a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+#compatibility table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+#compatibility caption { text-align: start; color: #bdbdbf; padding-block: 8px 20px; }
+#compatibility :is(th, td) {
+  text-align: start;
+  border-block: 1px solid var(--line);
+  padding: 14px 6px;
+  hyphens: auto;
+}
+#compatibility thead { background: #151515; }
+#compatibility summary::after { content: "+"; color: var(--accent); }
+#compatibility details[open] summary::after { content: "−"; }
+#compatibility ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 20px; padding: 0; }
+#compatibility li { list-style: none; font-size: 15px; color: #bdbdbf; }
+#compatibility strong { color: white; }
+@media (max-width: 600px) {
+  #compatibility :is(th, td) { padding: 12px 2px; font-size: 14px; }
+}
 .demo, .setup { display: grid; grid-template-columns: 36% 58%; gap: 6%; margin-top: 48px; align-items: start; }
 .demo { margin-top: 58px; }
 #choices[hidden] + div { grid-column: 1/-1; }

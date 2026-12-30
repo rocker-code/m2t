@@ -60,8 +60,13 @@ def build(name):
     print(ref)
 
 
+def revision():
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                   stderr=subprocess.DEVNULL, text=True).strip()
+
+
 def identity():
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    sha = revision()
     require(sha == os.environ["MATRIX_SHA"] and re.fullmatch("[0-9a-f]{40}", sha))
     require(int(os.environ["GITHUB_RUN_ID"]) > 0 and int(os.environ["BUILD_ATTEMPT"]) > 0)
     return dict(schema=1, sha=sha, runId=int(os.environ["GITHUB_RUN_ID"]),
@@ -86,11 +91,11 @@ def export(folder):
         print("attempt=" + str(catalog["buildAttempt"]), file=out)
 
 
-def validate(raw, checksum):
+def validate(raw, checksum, *, expected=None):
     require(len(raw) < 32768 and hashlib.sha256(raw).hexdigest() == checksum)
     catalog = json.loads(raw, object_pairs_hook=unique)
     variants = catalog.pop("variants")
-    require(catalog == identity() and set(variants) == set(OWNED)
+    require(catalog == (identity() if expected is None else expected) and set(variants) == set(OWNED)
             and all(type(catalog[key]) is int for key in ("schema", "runId", "buildAttempt")))
     for name, item in variants.items():
         require(re.fullmatch(r"sha256:[0-9a-f]{64}", item["id"])

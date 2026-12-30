@@ -1,5 +1,37 @@
 # Magento compatibility
 
+## Read the public report
+
+The [results table](https://m2t.run/#compatibility) and README image share
+one snapshot. The date is the UTC start date of the **main push run**. Open
+the run to check its SHA and attempts. Expand the table's runtime details
+for the versions observed in each selection. These representative tests
+cover only the listed selections. [Profile coverage](../../skills/m2t-integration-tests/compatibility.md)
+and validation of an installed release are separate.
+
+| State | Meaning at refresh |
+| --- | --- |
+| Passed | A successful job and verified v1 result agree on the selection, runtime and exact case/assertion counts below. |
+| Stale | A verified pass reached seven days (168 hours) since that cell's UTC result timestamp. Retrying another job does not reset its age. |
+| Failed | The job failed and its result verifies an assertion failure. |
+| Error | Setup, execution or cleanup failed with zero reported counts. Unobserved versions are omitted. |
+| Running / Cancelled | The authoritative job is queued or active, or was cancelled. No result upload is required. |
+| Unavailable | No trusted result: for example, skipped, missing, expired, conflicting, malformed or unknown evidence. |
+
+Pages checks the latest upstream `runner-image.yml` push on `main` against
+the current checkout and rechecks the identity after collection. A failing
+aggregate can still have verified peers. A changed attempt invalidates the
+snapshot; a rebuilt producer invalidates older results. There is no fallback
+to an earlier run. Failures and cancellations keep their labels as they age;
+invalid or expired evidence cannot establish even a stale pass.
+
+Pages builds on main pushes and on an hourly schedule. The first build may
+precede the tests. Results and age labels change only on a successful
+publication. Image caches can lag; compare the run ID with the linked table
+and [workflow](https://github.com/rocker-code/m2t/actions/workflows/runner-image.yml).
+
+## Prepare a local reproduction
+
 Use a disposable Linux amd64 Docker daemon, a clean candidate checkout
 and Python 3.11 or later. Keep the temporary directory on the same path
 on the Docker host. Never use a shared daemon or a release environment.

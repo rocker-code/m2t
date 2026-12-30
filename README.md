@@ -57,6 +57,14 @@ Each integration sandbox has its own database and generated files. M2T can reuse
 
 By default, `m2t exec` runs project tools on a disposable copy without Git metadata. `--write` lets a tool read and edit your checkout, including local secrets. `--git` grants read-only access to Git metadata unless you also pass `--write`. Combine them only if you authorize changes to both files and Git state.
 
+### Magento compatibility on main
+
+[![Representative Magento tests on main by patch and suite. Read the results table for text and runtime versions.](https://m2t.run/compatibility.svg)](https://m2t.run/#compatibility)
+
+[Results table and runtimes](https://m2t.run/#compatibility) · [Current source run](https://m2t.run/compatibility-run.html) · [Workflow](https://github.com/rocker-code/m2t/actions/workflows/runner-image.yml)
+
+These checks cover only the selections shown. See [supported profiles](skills/m2t-integration-tests/compatibility.md) and [release availability](https://github.com/rocker-code/m2t/releases) separately. Pages refreshes on main pushes and hourly; cached images can lag. Compare run IDs. [Status and freshness rules](docs/wiki/Magento-Matrix.md#read-the-public-report)
+
 ## Task prompts
 
 **Check a change**
@@ -106,6 +114,8 @@ curl -fsSL https://m2t.run/update.sh | sh
 ```
 
 Both request GitHub Latest and require an approved stable release. Updates are manual.
+Check the installed version first: [v0.4.2](https://github.com/rocker-code/m2t/blob/v0.4.2/docs/installation-global.md)
+predates the catalog, pulls both images during setup and lacks automatic profile selection.
 
 The [CI example](docs/wiki/CI.md) pins **experimental prerelease `0.3.0-rc.4`**. Use it only in disposable development and test environments with trusted code and dependencies. To try it locally, follow the [verified download instructions](docs/installation-global.md#verified-download-before-execution) and install with `--version 0.3.0-rc.4`.
 
@@ -119,7 +129,7 @@ The [CI example](docs/wiki/CI.md) pins **experimental prerelease `0.3.0-rc.4`**.
 
 Project configuration and testing are optional. Ask before creating project files.
 
-1. In the target worktree, follow [Project configuration](#project-configuration) if the project is new or reports `project_not_initialized`. Resolve any inputs listed in `capabilities.unit.missing` before running the test.
+1. In the target worktree, follow [Project configuration](#project-configuration) if the project is new or reports `project_not_initialized`. With a catalog CLI, `m2t init --json` selects the profile from the exact Magento version in the manifest and lock. Check `runtime.magento`, `runtime.profile` and `capabilities.unit.missing` before running the test.
 2. Configure `$HOME/.composer/auth.json` locally for commands that need Composer dependencies, even on cache hits. Keep credentials out of the repository and chat.
 3. Pick an existing unit test. Replace the example path below with its path relative to `magento_root`.
 
@@ -127,7 +137,7 @@ Project configuration and testing are optional. Ask before creating project file
 m2t unit app/code/Vendor/Module/Test/Unit/Model/PostcodeValidatorTest.php
 ```
 
-Report which test ran, the result and the test count. The first run can take longer while M2T prepares dependencies. If preparation fails, use the reported stage and private log to [diagnose the problem](docs/wiki/Troubleshooting.md).
+Report which test ran, the result and the test count. The first run can take longer while M2T prepares dependencies. If preparation fails, use the reported stage and private log to [diagnose the problem](docs/wiki/Troubleshooting.md). After a [branch switch or interrupted download](docs/wiki/Troubleshooting.md#switch-branches-and-retry-a-download), recheck the selected runtime before retrying.
 
 <details>
 <summary>Try integration and GraphQL tests</summary>
@@ -153,7 +163,7 @@ With explicit permission to create project files, run this in the target worktre
 m2t init --json
 ```
 
-Init requires Docker and an [exact supported Magento version](skills/m2t-integration-tests/compatibility.md).
+With a catalog CLI, init requires Docker and an [exact supported Magento version](skills/m2t-integration-tests/compatibility.md).
 It checks the selected runner and services for available suites, downloads missing
 images and reuses verified local images offline. A source checkout builds selected
 M2T candidates. See the [runtime result and examples](docs/README.quickstart.md#init-results).
@@ -224,7 +234,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory site
 
 Open <http://127.0.0.1:8000/>, <http://127.0.0.1:8000/pt-br/> or <http://127.0.0.1:8000/es/>. The root follows your saved choice or browser preferences. Choose English in the language menu to stay at the root.
 
-Stop the server with Ctrl+C. Commit the generated files with their sources. Local generation works offline and omits the version link.
+Stop the server with Ctrl+C. Commit the generated files with their sources. Local generation works offline, omits the version link and marks live results unavailable. The full results table, README image and source-run destination are generated only during Pages packaging. Keep those deployment outputs out of Git.
 
 With GitHub Actions selected in **Settings → Pages**, the [Pages workflow](.github/workflows/pages.yml) publishes the static files and licenses in `site/` on pushes to `main` and hourly from `main`. Pull requests, tags and pushes to other branches do not deploy the site.
 

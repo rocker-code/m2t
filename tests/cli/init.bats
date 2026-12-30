@@ -61,6 +61,28 @@ assert json.load(sys.stdin)["runtime"]==dict(magento="2.4.8-p5",profile="m248",b
   [ ! -e "$wt/.m2t" ]
 }
 
+@test "switching branches reselects the runner and preserves verified images and project files" {
+  git -C "$app" add composer.json
+  git -C "$wt" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm m248
+  git -C "$wt" branch newer
+  git -C "$wt" switch -qc older
+  sed -i s/2.4.8-p5/2.4.7-p10/ "$app/composer.json"
+  git -C "$wt" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qam m247
+  run -0 "$M2T_BIN" init --json
+  [[ "$output" == *m247* ]]
+  cp "$wt/.m2t/config.json" "$HOME/original"
+  git -C "$wt" switch -q newer
+  run -0 "$M2T_BIN" init --json
+  [[ "$output" == *m248* ]]
+  run -0 "$M2T_BIN" init --json
+  python3 -c 'import json,sys
+response=json.load(sys.stdin)
+assert response["result"]=="success" and response["runtime"]==dict(
+    magento="2.4.8-p5",profile="m248",built=0,pulled=0,reused=1)' <<<"$output"
+  cmp "$wt/.m2t/config.json" "$HOME/original"
+  [ "$(grep -c '^build ' "$HOME/operations")" = 2 ]
+}
+
 @test "separate projects serialize overlapping misses and retain their own profiles" {
   stock
   other=$BATS_TEST_TMPDIR/second

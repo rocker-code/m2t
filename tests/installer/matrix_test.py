@@ -205,7 +205,7 @@ class Gate(unittest.TestCase):
 
     def state(self, job, record):
         with patch.object(gate, "artifact", return_value=json.dumps(record).encode()):
-            return gate.outcome(job, [], "2.4.9", "unit", self.catalog, self.binding)
+            return gate.evidence(job, [], "2.4.9", "unit", self.catalog, self.binding)[0]
 
     def test_evidence_is_bound_and_allowlisted(self):
         self.assertEqual(self.state(self.job, self.record), "passed")
@@ -259,12 +259,40 @@ class Gate(unittest.TestCase):
             self.assertEqual(latest["test"]["run_attempt"], 1)
             self.assertEqual(latest[first["name"]]["run_attempt"], expected)
 
+    def test_gate_and_report_share_authoritative_build(self):
+        context = dict(schema=1, runId=42, sha="a"*40, event="push")
+        first = dict(self.job, runner_id=1)
+        producer = dict(first, name="test")
+        copied = dict(producer, run_attempt=2, created_at="2026-12-30T02:00:00Z")
+        raw = b"catalog"
+        checksum = hashlib.sha256(raw).hexdigest()
+        record = json.dumps(dict(self.record, catalog=checksum)).encode()
+        for retry, expected in [([copied], "passed"), ([dict(copied, runner_id=2)], "unavailable"),
+                                ([dict(copied, conclusion="skipped")], "unavailable"),
+                                ([dict(copied, name=first["name"], conclusion="cancelled")], "cancelled")]:
+            pages = [dict(jobs=[first, producer], total_count=2), dict(jobs=retry, total_count=1),
+                     dict(artifacts=[], total_count=0)]
+            with patch.object(gate, "artifact", side_effect=[raw, record]), \
+                    patch.object(gate, "validate", return_value=self.catalog):
+                state, checked = gate.results(context, 2, fetch=unittest.mock.Mock(side_effect=pages))[first["name"]]
+            self.assertEqual(state, expected)
+            self.assertEqual(checked is not None, expected == "passed")
+            repo = dict(full_name=gate.REPO)
+            meta = dict(repository=repo, head_repository=repo, path=".github/workflows/runner-image.yml",
+                        event="push", head_branch="main", head_sha=first["head_sha"], id=42, run_attempt=2)
+            with patch.object(gate, "identity", return_value=dict(context, buildAttempt=1)), \
+                    patch.dict(os.environ, GITHUB_RUN_ATTEMPT="2", CATALOG=checksum), \
+                    patch.object(gate, "read", side_effect=[meta, *pages]), \
+                    patch.object(gate, "artifact", side_effect=[raw, record]), \
+                    patch.object(gate, "validate", return_value=self.catalog):
+                self.assertEqual(gate.reconcile()[first["name"]], expected)
+
     def test_absent_duplicate_expired(self):
         item = dict(name="magento-v1-42-1-2.4.9-unit", expired=True,
                     workflow_run=dict(id=42, head_sha="a"*40))
         for items in ([], [item], [item, item]):
-            self.assertEqual(gate.outcome(self.job, items, "2.4.9", "unit",
-                                          self.catalog, self.binding), "unavailable")
+            self.assertEqual(gate.evidence(self.job, items, "2.4.9", "unit",
+                                           self.catalog, self.binding), ("unavailable", None))
 
     def test_artifact_origin_digest_and_retry(self):
         data = BytesIO()
@@ -279,8 +307,8 @@ class Gate(unittest.TestCase):
                               (dict(created_at="2025-01-01T01:10:00Z"), "unavailable"),
                               (dict(workflow_run=dict(id=43)), "unavailable")):
             with patch.object(gate, "read", return_value=BytesIO(raw)):
-                self.assertEqual(gate.outcome(self.job, [dict(item, **change)], "2.4.9", "unit",
-                                              self.catalog, self.binding), state)
+                self.assertEqual(gate.evidence(self.job, [dict(item, **change)], "2.4.9", "unit",
+                                               self.catalog, self.binding)[0], state)
         newer = dict(self.job, run_attempt=2)
         self.assertEqual(self.state(newer, self.record), "unavailable")
         self.assertEqual(self.state(newer, dict(self.record, attempt=2)), "passed")
