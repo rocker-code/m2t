@@ -4,6 +4,39 @@
 bats_require_minimum_version 1.5.0
 load helpers
 
+@test "service probes require the selected image and exact version components" {
+  python3 -B - "$M2T_HOME/lib" <<'PY'
+import json, os, sys
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+import runtime_environment as runtime
+
+container = "a" * 64
+image = "sha256:" + "b" * 64
+runtime.docker = lambda command, *args: container if command == "ps" else image
+def probe(command, **kwargs):
+    assert command[:3] == ["docker", "exec", container]
+    assert kwargs["timeout"] == 15 and kwargs["check"]
+    return SimpleNamespace(stdout=output)
+runtime.subprocess.run = probe
+for role, version, good, bad in [
+    ("db", "11.8", "mariadbd Ver 11.8.6-MariaDB", "11.80.6"),
+    ("amqp", "4.3", "4.3.9", "4.30.0"),
+    ("cache", "9", "Valkey server v=9.2.2", "v=8.1.12"),
+    ("search", "3", '{"version":{"number":"3.10.0"}}', '{"version":{"number":"30.1"}}'),
+]:
+    for selected, output, valid in [(image, good, True), (image, bad, False), ("wrong", good, False)]:
+        os.environ["M2T_SUITE_RUNTIME"] = json.dumps({
+            "images": {role: {"id": selected}}, "versions": {role: version}})
+        try:
+            runtime.service_versions({"digest": "test"}, container)
+        except ValueError:
+            assert not valid
+        else:
+            assert valid
+PY
+}
+
 setup() {
   common_setup
   load_libs

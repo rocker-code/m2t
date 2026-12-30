@@ -98,7 +98,7 @@ m2t_cmd_unit() {
   m2t_stage_end "$status"
   if ((status == 0)); then
     m2t_stage_start 'unit runtime verification'
-    m2t_php_command /app env "M2T_SUITE_RUNTIME=$M2T_SUITE_RUNTIME" m2t-verify-suite || status=$?
+    m2t_php_command /app m2t-verify-suite || status=$?
     m2t_stage_end "$status"
   fi
   if ((status == 0)); then
