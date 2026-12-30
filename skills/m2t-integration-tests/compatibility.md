@@ -42,6 +42,20 @@ resources and investigate ownership before cleanup.
 
 ## Reproduce a native selection
 
+Observed on the pinned store copies with Composer 2.10.3, RabbitMQ 4.3.9
+and OpenSearch 3.10.0. Unit used only the runner, integration added MariaDB,
+RabbitMQ and OpenSearch, and GraphQL also used Valkey.
+
+| Magento | PHP | PHPUnit | MariaDB | Valkey |
+| --- | --- | --- | --- | --- |
+| 2.4.7-p10 | 8.3.38 | 9.6.15 | 11.8.10 | 8.1.13 |
+| 2.4.8-p5 | 8.4.29 | 10.5.45 | 11.8.10 | 8.1.13 |
+| 2.4.9 | 8.5.14 | 12.5.14 | 12.3.4 | 9.2.2 |
+
+Each row passed the three selections below: 5 cases, 44 assertions,
+zero skips. Coverage is limited to these cases. Actual runner image IDs
+depend on the build or installed release.
+
 Use a disposable copy of [the fixture at `0216215`](https://github.com/rocker-code/m2t-magento-fixture/tree/0216215efa40e9216d97b117c570850beca24b7b)
 on Linux amd64 with private state and an isolated Docker daemon. From the
 fixture root, run `sha256sum -c db/magento-*/SHA256SUMS`. Select one store
