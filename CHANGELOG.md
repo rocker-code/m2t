@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## 0.4.3 — 2026-12-30
+
 ### Added
 
+- The website offers a reversible [analytics choice](docs/site-analytics.md) in all 16 languages. Analytics loads only after consent and does not run in the CLI or installer ([#145](https://github.com/rocker-code/m2t/pull/145)).
 - The README and [localized compatibility table](https://m2t.run/#compatibility) show verified Magento results for `main`, with the tested revision, runtime versions and source run. The [troubleshooting guide](docs/wiki/Troubleshooting.md#switch-branches-and-retry-a-download) explains branch changes and interrupted image downloads ([#123](https://github.com/rocker-code/m2t/issues/123)).
 - Trusted revisions now run [nine native Magento checks](docs/wiki/Magento-Matrix.md) covering Unit, Integration and GraphQL on 2.4.7, 2.4.8 and 2.4.9. Maintainers can retry individual checks. Release promotion requires successful results for all nine ([#122](https://github.com/rocker-code/m2t/issues/122)).
 - Release packages now include a [verified catalog of nine Linux amd64 images](docs/installation-global.md#release-operator-handoff), including PHP 8.3, 8.4 and 8.5 runners. The installed default remains PHP 8.4 with OpenSearch Minimum. Operators must deploy both updated bootstrap scripts before the first catalog release ([#139](https://github.com/rocker-code/m2t/issues/139)).
