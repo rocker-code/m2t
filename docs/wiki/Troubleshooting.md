@@ -15,3 +15,51 @@ Keep the worktree, command, scope, job, original exit, stage and ID. Run `m2t do
 | Interrupted reader (130) | The producer continues. Check its original ID. For an interrupted producer preserve partial evidence and verify liveness separately. |
 
 After correcting the cause, authorize [scoped recovery](https://github.com/rocker-code/m2t/wiki/Common-workflows) only if the selected environment needs rebuilding. Preserve busy, ambiguous and neighboring resources. Escalate unresolved findings to a human operator.
+
+## Switch branches and retry a download
+
+Check the active global CLI version and revision using the
+[installation checks](https://github.com/rocker-code/m2t/blob/main/README.md#check-the-installation).
+Install only with permission. Updates require an explicit request. The example
+below uses the catalog CLI on `main`. Earlier releases such as `v0.4.2` need
+Docker during installation and lack the `runtime` fields. Check the installed
+release's instructions before relying on automatic selection.
+
+Suppose you move from Magento `2.4.7-p10` to `2.4.8-p5` in a worktree.
+Check that the intended branch, Magento root, `composer.json` and
+`composer.lock` belong together. Preserve local edits. With permission to
+create missing project files, run from that worktree:
+
+```sh
+m2t init --json
+```
+
+1. **Check the selection.** Expect exit 0, `result: success`, `runtime.magento`
+   `2.4.8-p5` and `runtime.profile` `m248`. Inspect the relevant suite's
+   `missing` list. On `unsupported_version`, check the exact
+   [profile list](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/compatibility.md).
+   Restore matching inputs with the project owner if they conflict. Never
+   substitute a neighboring patch or bypass platform checks.
+2. **Recover an interrupted pull.** For `docker_unavailable`, check daemon
+   access and Compose v2. For `download_failed`, check connectivity, registry
+   availability and disk space. After interruption, confirm the earlier
+   process has stopped. Correct the cause and repeat `m2t init --json` in
+   the same worktree. Missing images download on demand; verified images can
+   be reused. Keep incomplete results and diagnostics private.
+3. **Read the counts.** For example, `reused: 5`, `pulled: 0`, `built: 0`
+   under `runtime` on success means all five required images were cached.
+   Counts depend on configured suites. Share only the patch, profile and
+   counts. On failure they describe completed work only. A cache hit says
+   nothing about installed dependencies or test success.
+4. **Run the selected test.** Follow the [unit example](https://github.com/rocker-code/m2t/blob/main/README.md#run-your-first-unit-test)
+   with an existing test path. `unit`, `test` and `graphql` resolve the
+   runtime again. Keep mutable state separate by worktree, suite and GraphQL
+   job. A changed lock or runner can select another generation; an engine
+   change gets separate database storage. Leave earlier generations and
+   resources of uncertain ownership intact.
+
+For `2.4.9`, distinguish the historical PHP 8.4 restore, consumer unit CI
+and installed PHP 8.4 smoke from the PHP 8.5 native suite selection on
+`main`. Check [matrix scope](https://github.com/rocker-code/m2t/blob/main/docs/wiki/Magento-Matrix.md)
+and the [source workflow](https://github.com/rocker-code/m2t/actions/workflows/runner-image.yml)
+for the tested revision.

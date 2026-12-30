@@ -1,6 +1,7 @@
 """Run the Pages build against the installer's anonymous GitHub fixture."""
 import json
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,8 @@ sys.path.insert(0, str(ROOT / 'tests/installer'))
 from distribution_test import PublicRelease, dist
 
 LATEST = dist.API + '/releases/latest'
+SITE = runpy.run_path(str(ROOT / 'scripts/site/render.py'))
+from matrix_report import Snapshot
 
 
 class WorkflowTest(unittest.TestCase):
@@ -19,9 +22,15 @@ class WorkflowTest(unittest.TestCase):
         triggers = workflow.split('on:\n', 1)[1].split('\nconcurrency:')[0]
         self.assertRegex(triggers, r"^  push:\n    branches: \[main\]\n  schedule:\n    - cron: '\d+ \* \* \* \*'\n$")
         package, deploy = workflow.split('  deploy:')
-        self.assertIn("if: ${{ github.ref == 'refs/heads/main' }}", package)
+        self.assertIn("if: ${{ github.repository == 'rocker-code/m2t' && github.ref == 'refs/heads/main' }}", package)
         self.assertIn('needs: package', deploy)
-        self.assertIn('permissions:\n      contents: read\n    steps:', package)
+        self.assertIn('permissions:\n      contents: read\n      actions: read\n    steps:', package)
+        self.assertIn('ref: ${{ github.sha }}\n          persist-credentials: false', package)
+        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', package)
+        self.assertNotIn('write', package)
+        self.assertNotIn('git push', package)
+        self.assertEqual(workflow.count('github.token'), 1)
+        self.assertIn('GH_TOKEN: ${{ github.token }}', package)
         self.assertIn('permissions:\n      pages: write\n      id-token: write\n    environment:', deploy)
         steps = ['python3 scripts/render-bootstrap.py', 'git diff --exit-code -- scripts/install.sh scripts/update.sh',
                  'cp scripts/install.sh scripts/update.sh site/', 'python3 scripts/site/render.py --pages',
@@ -35,6 +44,11 @@ class PagesTest(PublicRelease):
         super().setUp()
         shutil.copytree(ROOT / 'scripts/site', self.root / 'scripts/site')
         shutil.copy(ROOT / 'scripts/distribution.py', self.root / 'scripts')
+        shutil.copy(ROOT / 'scripts/release_artifacts.py', self.root / 'scripts')
+        for directory in ('tests/live', 'skills/m2t-integration-tests/scripts/lib'):
+            (self.root / directory).mkdir(parents=True)
+            for path in (ROOT / directory).glob('*.py'):
+                shutil.copy(path, self.root / directory)
         (self.root / 'site').mkdir()
 
     def render(self, **env):
@@ -51,16 +65,66 @@ class PagesTest(PublicRelease):
         self.assertEqual(requests.count(LATEST), 1)
         if tag:
             self.assertEqual(requests, [LATEST, self.tag_url, self.meta['assets'][1]['url']])
-        for original in (ROOT / 'site').rglob('index.html'):
+        for original, content in SITE['pages'](tag, snapshot=Snapshot('', 0, '', {})):
             page = self.root / original.relative_to(ROOT)
-            if tag:
+            self.assertEqual(page.read_bytes(), content.encode())
+            if tag and page.name == 'index.html':
                 html = page.read_text()
                 self.assertEqual(html.count('/releases/tag/'), 1)
                 self.assertIn(f'href="{dist.RELEASES}/tag/{tag}"', html)
                 self.assertIn(f'>{tag}</a>', html)
                 self.assertNotIn('SENSITIVE_RESPONSE', html)
-            else:
-                self.assertEqual(page.read_bytes(), original.read_bytes())
+
+    def test_one_collection_recovers_without_leaking_into_release_or_git(self):
+        self.stub('git', '''
+import os, sys
+assert sys.argv[1:] == ['rev-parse', 'HEAD'] and 'GH_TOKEN' not in os.environ
+print('a'*40)
+''')
+        # Keep the release fixture's real curl stub, checking its environment too.
+        curl = self.bin / 'curl'
+        curl.write_text(curl.read_text().replace('args = sys.argv', "assert 'GH_TOKEN' not in os.environ\nargs = sys.argv"))
+        (self.root / 'sitecustomize.py').write_text('''
+import io, json, os, urllib.request
+
+def open_fixture(request, timeout):
+    assert timeout <= 10 and 'GH_TOKEN' not in os.environ
+    assert request.unredirected_hdrs['Authorization'] == 'Bearer SENSITIVE_RESPONSE'
+    assert 'Authorization' not in request.headers
+    path = request.full_url.split('/repos/rocker-code/m2t/')[1]
+    with open('reads', 'a') as log:
+        print(path, file=log)
+    if os.environ.get('OFFLINE'):
+        raise OSError('SENSITIVE_RESPONSE')
+    repo = dict(full_name='rocker-code/m2t')
+    meta = dict(repository=repo, head_repository=repo, path='.github/workflows/runner-image.yml',
+                id=42, run_attempt=1, head_sha='a'*40, head_branch='main', event='push', created_at='2026-01-01T00:00:00Z')
+    job = dict(name='Magento 2.4.7 — Unit Tests', run_id=42, head_sha='a'*40, run_attempt=1,
+               status='in_progress', conclusion=None)
+    data = {'git/ref/heads/main': dict(ref='refs/heads/main', object=dict(sha='a'*40, type='commit')),
+            'actions/workflows/runner-image.yml/runs?branch=main&event=push&per_page=1': dict(workflow_runs=[meta]),
+            'actions/runs/42/attempts/1/jobs?per_page=100': dict(jobs=[job], total_count=1),
+            'actions/runs/42/artifacts?per_page=100': dict(artifacts=[], total_count=0)}
+    response = io.BytesIO(json.dumps(data[path]).encode())
+    response.headers = {}
+    return response
+
+urllib.request.urlopen = open_fixture
+''')
+        env = dict(GH_TOKEN='SENSITIVE_RESPONSE', PYTHONPATH=str(self.root))
+        self.build(self.meta['tag_name'], OFFLINE='1', **env)
+        result = self.render(FAIL_URL=LATEST, **env)
+        self.success(result)
+        self.assertNotIn(b'SENSITIVE_RESPONSE', result.stdout + result.stderr)
+        self.assertEqual(len((self.root / 'reads').read_text().splitlines()), 7)
+        for path in (self.root / 'site').rglob('*'):
+            if path.is_file() and path.name != 'sitemap.xml':
+                self.assertIn('42', path.read_text())
+                self.assertNotIn('SENSITIVE_RESPONSE', path.read_text())
+        html = (self.root / 'site/index.html').read_text()
+        self.assertIn('<td>Running</td>', html)
+        self.assertNotIn('/releases/tag/', html)
+        self.assertIn('>Running<', (self.root / 'site/compatibility.svg').read_text())
 
     def test_refresh_omission_and_recovery(self):
         self.build(self.meta['tag_name'])

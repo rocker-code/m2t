@@ -22,6 +22,7 @@ class Locale(NamedTuple):
 
 
 SOURCE = Path(__file__).resolve().parent
+sys.path.insert(0, str(SOURCE))
 SITE = SOURCE.parents[1] / 'site'
 ORIGIN = 'https://m2t.run'
 LOCALES = {
@@ -90,7 +91,7 @@ def localized_text(locale, translations):
         text[key] = escape(value if value.strip() else original)
 
     if locale.direction == 'rtl':
-        for key in ('ci_text', 'ci_yaml'):
+        for key in ('ci_text', 'ci_yaml', 'matrix_title'):
             text[key] = re.sub(r'GitHub Actions|Magento|RC4|YAML', r'<bdi dir="ltr">\g<0></bdi>', text[key])
         # Isolate punctuation in inline literals without adding clipboard characters.
         for key in ('install_prompt', 'update_prompt', 'changes_prompt', 'notice', 'answer_5', 'answer_7'):
@@ -117,10 +118,15 @@ def setup_choices(text, analytics, terminal=False):
     return indent('\n'.join(items), ' ' * 12)
 
 
-def render(lang, translations, tag=None, measurement_id=None):
+def render(lang, translations, tag=None, measurement_id=None, snapshot=None):
     preferences, analytics = analytics_controls(lang, measurement_id)
     locale = LOCALES[lang]
     text = localized_text(locale, translations)
+    if snapshot is None:
+        matrix = f'<p>{text["matrix_unavailable"]}</p>'
+    else:
+        import results
+        matrix = results.table(snapshot, text)
     release_link = ''
     if tag:
         label = text['stable_version'].replace('{version}', tag)
@@ -160,14 +166,18 @@ def render(lang, translations, tag=None, measurement_id=None):
         ),
         stages=indent('\n'.join(stages), ' ' * 16),
         examples=indent('\n'.join(map(prompt, TASKS)), ' ' * 14),
-        preferences=preferences, analytics=analytics,
+        preferences=preferences, analytics=analytics, matrix=matrix,
         setup_prompts=setup_choices(text, analytics), commands=setup_choices(text, analytics, terminal=True),
     )
 
 
-def pages(tag=None, measurement_id=None):
+def pages(tag=None, measurement_id=None, snapshot=None):
+    if snapshot is not None:
+        import results
+        yield SITE / 'compatibility.svg', results.image(snapshot)
+        yield SITE / 'compatibility-run.html', results.destination(snapshot)
     for lang, locale in LOCALES.items():
-        yield SITE / locale.route.lstrip('/') / 'index.html', render(lang, catalog(lang), tag, measurement_id)
+        yield SITE / locale.route.lstrip('/') / 'index.html', render(lang, catalog(lang), tag, measurement_id, snapshot)
     locations = '\n'.join(f'  <url><loc>{ORIGIN}{locale.route}</loc></url>' for locale in LOCALES.values())
     yield SITE / 'sitemap.xml', f'''<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -176,11 +186,17 @@ def pages(tag=None, measurement_id=None):
 '''
 
 
+def deployment():
+    from matrix_report import collect
+    snapshot = collect(os.environ.pop('GH_TOKEN', ''))
+    return pages(stable_tag(), os.getenv('GA_MEASUREMENT_ID'), snapshot)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--pages', action='store_true', help='Look up the approved stable release for deployment')
+    parser.add_argument('--pages', action='store_true', help='Look up main results and the stable release for deployment')
     args = parser.parse_args()
-    output = pages(stable_tag(), os.getenv('GA_MEASUREMENT_ID')) if args.pages else pages()
+    output = deployment() if args.pages else pages()
     for path, content in output:
         path.parent.mkdir(exist_ok=True)
         path.write_text(content, encoding='utf-8')

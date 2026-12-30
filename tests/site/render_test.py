@@ -5,10 +5,13 @@ from pathlib import Path
 import re
 import runpy
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = runpy.run_path(str(ROOT / 'scripts/site/render.py'))
+import matrix_report as report
+import results
 NAMES = {
     'en': 'English', 'pt-BR': 'Português (Brasil)', 'es': 'Español', 'de': 'Deutsch',
     'fr': 'Français', 'it': 'Italiano', 'nl': 'Nederlands', 'pl': 'Polski',
@@ -41,6 +44,68 @@ class Page(HTMLParser):
 
 
 class RenderTest(unittest.TestCase):
+    def test_localized_matrix_and_readme_agree(self):
+        future = {'static': ('Static',), 'rest': ('REST',), 'soap': ('SOAP',), 'functional': ('Functional',)}
+        for count in (3, 4, 7):
+            extra = dict(list(future.items())[:count-3])
+            with patch.dict(report.gate.SUITES, extra):
+                self.compare_surfaces(extra, count)
+
+    def compare_surfaces(self, extra, count):
+        cells = {}
+        for suite in report.gate.SUITES:
+            for line, (version, profile, runner, phpunit) in report.gate.ROWS.items():
+                versions = (('profile', profile), ('php', '8.' + runner[-1] + '.14'),
+                            ('composer', '2.10.3'), ('phpunit', phpunit))
+                cells[line, suite] = report.Cell('passed', version, versions)
+        snapshot = report.Snapshot('a'*40, 42, '2026-12-30', cells)
+        image = results.image(snapshot)
+        self.assertEqual(image.count('>Passed<'), count * 3)
+        english = SITE['catalog']('en')
+        english.update({'matrix_' + key: value[0] for key, value in extra.items()})
+        complete = results.table(snapshot, english)
+        self.assertEqual(complete.count('<td>Passed</td>'), count * 3)
+        for version, *_ in report.gate.ROWS.values():
+            self.assertIn('>' + version + '<', complete)
+            self.assertIn('>' + version + '<', image)
+        for key, status in zip(cells, [*results.STATES, '<unknown>']):
+            cells[key] = report.Cell(status)
+        cells['2.4.9', 'graphql'] = report.Cell('passed', '2.4.9', (
+            ('profile', 'm249'), ('php', '8.5.14'), ('composer', '2.10.3'), ('phpunit', '12.5.14'),
+            ('cache', '9.2.2'), ('db', '12.3.4'), ('search', '3.10.0'), ('amqp', '4.3.9')))
+        svg = results.image(snapshot)
+        for lang in NAMES:
+            text = SITE['catalog'](lang)
+            text.update({'matrix_' + key: value[0] for key, value in extra.items()})
+            with patch.dict(SITE['render'].__globals__, catalog=lambda lang: english):
+                html = SITE['render'](lang, text, 'v1.3.0', snapshot=snapshot)
+            article = html.split('id="compatibility">')[1].split('</article>')[0]
+            page = Page(article)
+            self.assertEqual(len(page.find('th', scope='col')), 4)
+            self.assertEqual(len(page.find('th', scope='row')), count)
+            self.assertEqual(len(page.find('td')), count * 3)
+            self.assertEqual(len(page.find('caption')), 1)
+            self.assertIn(snapshot.url, article)
+            self.assertIn(snapshot.url, results.destination(snapshot))
+            for label in (snapshot.sha[:12], snapshot.date, '42', '2.4.9'):
+                self.assertIn(label, svg)
+                self.assertIn(label, article)
+            for code in results.STATES:
+                self.assertEqual(svg.count(f'>{code.capitalize()}<'),
+                                 article.count(f'<td>{escape(text["matrix_" + code])}</td>'))
+            for literal in ('<bdi dir="ltr">main ·', 'm249', 'PHP 8.5.14', 'Composer 2.10.3',
+                            'PHPUnit 12.5.14', 'MariaDB 12.3.4', 'OpenSearch 3.10.0',
+                            'RabbitMQ 4.3.9', 'Valkey 9.2.2', text['matrix_runtime'], text['matrix_run']):
+                self.assertIn(literal, article)
+            self.assertNotIn('unknown', article + svg)
+            self.assertIn('/releases/tag/v1.3.0', html)
+            self.assertIn({'pt-BR': '30/12/2026', 'ar': '30/12/2026', 'de': '30.12.2026',
+                           'ja': '2026年12月30日'}.get(lang, 'UTC'), article)
+            missing = results.table(report.Snapshot('', 0, '', {}), text)
+            self.assertIn(text['matrix_workflow'], missing)
+            self.assertNotIn('actions/runs/', missing)
+            self.assertEqual(missing.count('<td>' + text['matrix_unavailable'] + '</td>'), count * 3)
+
     def test_ci_links(self):
         guide = 'docs/wiki/CI.md'
         workflow = 'examples/github-actions/m2t.yml'

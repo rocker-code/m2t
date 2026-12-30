@@ -12,21 +12,25 @@ concurrency:
 
 jobs:
   package:
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.repository == 'rocker-code/m2t' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Stage the reviewed bootstraps at the domain root
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 scripts/render-bootstrap.py
           git diff --exit-code -- scripts/install.sh scripts/update.sh
           cp scripts/install.sh scripts/update.sh site/
-      - name: Render the site with the approved stable release when available
+      - name: Render main results and the approved stable release when available
         env:
+          GH_TOKEN: ${{ github.token }}
           GA_MEASUREMENT_ID: ${{ vars.GA_MEASUREMENT_ID }}
         run: python3 scripts/site/render.py --pages
       - uses: actions/upload-pages-artifact@v5

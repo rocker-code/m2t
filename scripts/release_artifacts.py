@@ -34,20 +34,23 @@ def timestamp(text):
     return int(date.timestamp())
 
 
-def read(path, *, binary=False, paged=False, accept=None):
-    token = os.environ['GH_TOKEN']
+def read(path, *, binary=False, paged=False, accept=None, token=None, timeout=90, limit=None):
+    if token is None:
+        token = os.environ['GH_TOKEN']
     url = f'https://api.github.com/repos/{REPO}/{path}'
     request = urllib.request.Request(url)
     # Never forward authorization on the storage redirect.
     request.add_unredirected_header('Authorization', 'Bearer ' + token)
     if accept or binary:
         request.add_header('Accept', accept or 'application/octet-stream')
-    response = urllib.request.urlopen(request, timeout=90)
+    response = urllib.request.urlopen(request, timeout=timeout)
     if binary:
         return response
     with response:
         require(paged or 'rel="next"' not in response.headers.get('Link', ''))
-        return parse(response.read())
+        data = response.read() if limit is None else response.read(limit + 1)
+        require(limit is None or len(data) <= limit)
+        return parse(data)
 
 
 def file_hash(path):
