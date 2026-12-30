@@ -1,0 +1,95 @@
+"""Run a pinned native case on an already selected disposable v1 fixture.
+
+Use a clean disposable Docker daemon and a private HOME. The caller owns the
+fixture copy, report directory and sandbox lifecycle across invocations.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import xml.etree.ElementTree as ET
+
+
+CASES = {
+    "unit": ("app/code/Magento/Store/Test/Unit/Model/StoreTest.php",
+             r"Magento\Store\Test\Unit\Model\StoreTest", "testSetWebsite"),
+    "test": ("dev/tests/integration/testsuite/Magento/Store/Model/StoreTest.php",
+             r"Magento\Store\Model\StoreTest", "testLoad"),
+    "graphql": ("dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php",
+                r"Magento\GraphQl\Catalog\ProductSearchTest", "testFilterProductsByDropDownCustomAttribute"),
+}
+
+
+def verify(path, suite, failing):
+    _, expected, method = CASES[suite]
+    cases = ET.parse(path).findall(".//testcase")
+    count = 3 if suite == "test" else 1
+    if len(cases) != count:
+        raise ValueError(f"expected {count} native cases; observed {len(cases)}")
+    assertions = 0
+    for index, case in enumerate(cases):
+        name = method if count == 1 else f"{method} with data set #{index}"
+        if case.get("class") != expected or case.get("name") != name:
+            raise ValueError("unexpected native class, method or dataset")
+        if any(case.find(node) is not None for node in ("skipped", "error", "incomplete")):
+            raise ValueError("unexecuted or errored native case")
+        if (case.find("failure") is not None) != failing or int(case.get("assertions", "0")) <= 0:
+            raise ValueError("unexpected assertion outcome")
+        assertions += int(case.get("assertions"))
+    print(json.dumps(dict(suite=suite, method=method, count=count, assertions=assertions,
+                          failing=failing, junit=str(path))))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("suite", choices=CASES)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("--sandbox-id")
+    parser.add_argument("--cli", type=Path, default=Path(__file__).resolve().parents[2] / "bin/m2t")
+    parser.add_argument("--fail-unit", action="store_true", help="inject and restore a known failing assertion")
+    args = parser.parse_args()
+    root = args.root.resolve(strict=True)
+    config = json.loads((root / ".m2t/config.json").read_bytes())
+    store = config["magento_root"]
+    if (not re.fullmatch(r"magento-2\.4\.[789]", store)
+            or config["graphql"]["dump"] != f"db/{store}/dump.sql"
+            or config["graphql"]["env_template"] != f".m2t/templates/{store}/env.php.template"):
+        parser.error("select the three matching fixture inputs")
+    if args.report.exists() or args.report.is_symlink():
+        parser.error("a fresh JUnit destination is required")
+    if (args.suite == "graphql") != bool(args.sandbox_id):
+        parser.error("provide a dedicated sandbox ID for GraphQL only")
+    relative, _, method = CASES[args.suite]
+    source = root / store / relative
+    contents = source.read_bytes()
+    command = [args.cli.resolve(), "--worktree", root, args.suite, "--junit", args.report]
+    if args.sandbox_id:
+        command.extend(["--sandbox-id", args.sandbox_id])
+    command.extend([relative, "--filter", f"/::{method}(?: with data set #\\d+)?$/"])
+    if args.fail_unit:
+        if args.suite != "unit" or source.resolve() != source:
+            parser.error("only a disposable native unit file may be modified")
+        pin = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
+        if pin != "0216215efa40e9216d97b117c570850beca24b7b":
+            parser.error("unexpected fixture revision")
+        before = b"$this->assertEquals(2, $model->getWebsiteId());"
+        if contents.count(before) != 1:
+            parser.error("unexpected native assertion")
+        changed = contents.replace(before, before.replace(b"(2,", b"(999,"))
+        source.write_bytes(changed)
+    try:
+        status = subprocess.run(command, check=False).returncode
+    finally:
+        if args.fail_unit:
+            if source.read_bytes() != changed:
+                raise RuntimeError("unexpected fixture edit; preserve the worktree")
+            source.write_bytes(contents)
+    if status != int(args.fail_unit):
+        raise SystemExit(f"unexpected native CLI exit {status}")
+    verify(args.report, args.suite, args.fail_unit)
+
+
+if __name__ == "__main__":
+    main()

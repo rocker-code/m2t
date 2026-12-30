@@ -53,4 +53,9 @@ setup() {
   [[ $status == 1 ]]
   run /m2t/bin/m2t-junit-executable "$BATS_TEST_TMPDIR/missing.xml"
   [[ $status == 1 ]]
+  for outcome in failure error incomplete; do
+    printf '<testsuite><testcase name="case"><%s/></testcase></testsuite>' "$outcome" >"$report"
+    run /m2t/bin/m2t-junit-executable "$report"
+    [[ $status == 1 ]]
+  done
 }

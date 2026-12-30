@@ -114,6 +114,25 @@ setup() {
   done
 }
 
+@test "integration resume fingerprint includes source modules and excludes nested checkouts" {
+  core="$M2T_WORKTREE/src/app/code/Magento/Store"
+  mkdir -p "$core/etc" "$core/Nested"
+  touch "$core/etc/module.xml" "$core/Model.php"
+  git -C "$M2T_WORKTREE" add src
+  git -C "$M2T_WORKTREE" -c user.name=Test -c user.email=test@example.invalid commit -qm core
+  M2T_SNAPSHOT_SKIP=app/code/Magento/Store/Nested
+  m2t_run_fingerprint_capture "$M2T_WORKTREE"
+  first=$F_FINGERPRINT
+  [[ $F_IDENTITY == clean && -n $first ]]
+  ! m2t_run_runtime_path app/code/Magento/Store/Model.php
+  echo ignored >"$core/Nested/Inner.php"
+  m2t_run_fingerprint_capture "$M2T_WORKTREE"
+  [[ $F_FINGERPRINT == "$first" ]]
+  echo changed >"$core/Model.php"
+  m2t_run_fingerprint_capture "$M2T_WORKTREE"
+  [[ $F_IDENTITY == dirty && $F_FINGERPRINT != "$first" ]]
+}
+
 @test "ignored copied input yields unavailable without revealing its name" {
   printf 'private-input\nsrc/auth.json\n' >"$M2T_WORKTREE/.git/info/exclude"
   printf runtime >"$M2T_WORKTREE/src/auth.json"

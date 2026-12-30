@@ -110,7 +110,7 @@ print(d["name"])
   m2t_search_service preflight || return "$?"
   m2t_timing_record prerequisites
   m2t_stage_start 'runner image'
-  m2t_ensure_runner_image
+  m2t_ensure_runner_image integration
   m2t_stage_end
   m2t_timing_record image
   if [[ -n $held_lock ]]; then
@@ -144,6 +144,9 @@ print(d["name"])
   m2t_stage_start 'snapshot sync'
   m2t_compose exec -T -u root -e M2T_MAGENTO_ROOT -e M2T_CONFIG_DIGEST -e M2T_SNAPSHOT_SKIP \
     -e M2T_SUITE_DIGEST -e M2T_INTEGRATION_XML -e M2T_INTEGRATION_INSTALL runner m2t-sync || status=$?
+  if ((status == 0)); then
+    m2t_compose exec -T -e M2T_SUITE_RUNTIME runner m2t-verify-suite || status=$?
+  fi
   m2t_stage_end "$status"
   m2t_timing_record snapshot "$status"
   if ((status != 0)); then

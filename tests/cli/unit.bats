@@ -7,6 +7,25 @@ setup() {
   stub_installed_dependency
   make_initialized_worktree "$BATS_TEST_TMPDIR/wt"
   cd "$BATS_TEST_TMPDIR/wt"
+  init_images src
+  echo '{"packages":[]}' >src/composer.lock
+  export STUB_SUITE_IMAGES=1
+}
+
+@test "unit rejects conflicting overrides and unsupported Magento before dependency use" {
+  stub_docker 'exit 0'
+  run -78 env M2T_RUNNER_IMAGE=untrusted:latest "$M2T_BIN" unit app/code
+  grep -Fq 'Unset M2T_RUNNER_IMAGE' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
+  echo '{"name":"magento/magento2ce","version":"2.4.6"}' >src/composer.json
+  run -78 "$M2T_BIN" unit app/code
+  grep -Fq 'Check the exact Magento patch' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
+  echo '{"packages":[{"name":"magento/product-community-edition","version":"2.4.9"}]}' >src/composer.lock
+  before=$(sha256sum src/composer.* .m2t/config.json)
+  run -78 "$M2T_BIN" unit app/code
+  grep -Fq 'Reconcile Magento versions' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
+  [ "$before" = "$(sha256sum src/composer.* .m2t/config.json)" ]
+  [ ! -e "$BATS_TEST_TMPDIR/dependency-use.lock" ]
+  [ ! -e "$HOME/operations" ]
 }
 
 @test "unit needs a path and rejects conflicting config/report flags before Docker" {
@@ -114,7 +133,8 @@ exit 0'
 @test "unit-only nested application selects its own configured XML before Docker" {
   git init -q
   make_application site/magento
-  echo '{}' >site/magento/composer.lock
+  cp src/composer.json site/magento/composer.json
+  cp src/composer.lock site/magento/composer.lock
   echo '{"version":1,"magento_root":"site/magento","unit":{"phpunit":"review.xml"}}' >.m2t/config.json
   stub_docker 'if [[ $1 == image ]]; then echo image-id; fi'
   cd site/magento/app/code
@@ -128,6 +148,17 @@ exit 0'
   run -0 "$M2T_BIN" unit app/code --filter 'a .* method'
   grep -F 'm2t-unit --config review.xml -- app/code --filter a .* method' "$DOCKER_LOG"
   ! grep -E 'compose .*up|services|db:|search:' "$DOCKER_LOG"
+}
+
+@test "runtime verification failure never launches PHPUnit or exports stale XML" {
+  stub_docker '
+if [[ " $* " == *" m2t-verify-suite "* ]]; then exit 78; fi
+exit 0'
+  report="$BATS_TEST_TMPDIR/report.xml"
+  run -78 "$M2T_BIN" unit --junit "$report" app/code/Test.php
+  [ ! -e "$report" ]
+  grep -F 'm2t-verify-suite' "$DOCKER_LOG"
+  ! grep -E ' m2t-unit |cat /app/unit-junit.xml' "$DOCKER_LOG"
 }
 
 @test "a failing PHPUnit retains its status while exporting only the requested report" {

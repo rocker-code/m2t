@@ -19,10 +19,77 @@ change services: 2.4.7-p9 lists RabbitMQ 4.1. PHPUnit stays project-owned.
 
 Restores passed platform checks and reindex with Composer 2.10.3 (lock freshness
 warnings), MariaDB 11.4.13, OpenSearch 3.10.0 and Valkey 8.1.12. RabbitMQ
-3.13.7 was available; message delivery remains unverified. The target combinations
-still need suite verification. `m2t init` prepares the selected images.
-Execution defaults, including standalone PHP 8.4, stay unchanged.
-Keep platform checks enabled.
+3.13.7 was available; message delivery remains unverified. These restore
+versions are historical. `m2t init` prepares the selected images.
+`unit`, `test` and `graphql` resolve the selected root and package again on
+each invocation. Standalone `exec` still defaults to PHP 8.4. The installed
+release smoke test independently verifies the approved PHP 8.4 and Minimum
+pair for 2.4.9; ordinary 2.4.9 suites select PHP 8.5.
+
+For development, `M2T_RUNNER_IMAGE`, `M2T_DB_IMAGE`, `M2T_AMQP_IMAGE` and
+`M2T_VALKEY_IMAGE` may pin the exact selected reference or its verified
+local image ID. Unset conflicting pins before switching stores. Restore
+the matching manifest and lock together on version or platform errors.
+Use `m2t logs` for private diagnostics. Never bypass Composer platform checks.
+
+An engine change creates separate database storage. A changed application,
+lock, runner or GraphQL baseline can create another writable generation.
+Review `m2t --worktree <root> status` and preview
+`m2t --worktree <root> down --scope graphql --sandbox-id <token> --dry-run`
+before removing all generations owned by that selection. Use
+`--scope integration` without a token for integration. Preserve ambiguous
+resources and investigate ownership before cleanup.
+
+## Reproduce a native selection
+
+Observed on the pinned store copies with Composer 2.10.3, RabbitMQ 4.3.9
+and OpenSearch 3.10.0. Unit used only the runner, integration added MariaDB,
+RabbitMQ and OpenSearch, and GraphQL also used Valkey.
+
+| Magento | PHP | PHPUnit | MariaDB | Valkey |
+| --- | --- | --- | --- | --- |
+| 2.4.7-p10 | 8.3.38 | 9.6.15 | 11.8.10 | 8.1.13 |
+| 2.4.8-p5 | 8.4.29 | 10.5.45 | 11.8.10 | 8.1.13 |
+| 2.4.9 | 8.5.14 | 12.5.14 | 12.3.4 | 9.2.2 |
+
+Each row passed the three selections below: 5 cases, 44 assertions,
+zero skips. Coverage is limited to these cases. Actual runner image IDs
+depend on the build or installed release.
+
+Use a disposable copy of [the fixture at `0216215`](https://github.com/rocker-code/m2t-magento-fixture/tree/0216215efa40e9216d97b117c570850beca24b7b)
+on Linux amd64 with private state and an isolated Docker daemon. From the
+fixture root, run `sha256sum -c db/magento-*/SHA256SUMS`. Select one store
+as described in its README. For example, `magento-2.4.7` requires
+`db/magento-2.4.7/dump.sql` and
+`.m2t/templates/magento-2.4.7/env.php.template`. Change `magento_root`,
+`graphql.dump` and `graphql.env_template` together. Preserve the selected
+XML and installation paths. Use a fresh report directory and dedicated token:
+
+```sh
+set -eu
+root=$PWD
+reports=$(mktemp -d)
+token="native-${reports##*/}"
+m2t --worktree "$root" init --json
+m2t --worktree "$root" unit --junit "$reports/unit.xml" \
+  app/code/Magento/Store/Test/Unit/Model/StoreTest.php --filter '/::testSetWebsite$/'
+m2t --worktree "$root" test --junit "$reports/integration.xml" \
+  dev/tests/integration/testsuite/Magento/Store/Model/StoreTest.php \
+  --filter '/::testLoad with data set #\d+$/'
+m2t --worktree "$root" graphql --sandbox-id "$token" --junit "$reports/graphql.xml" \
+  dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php \
+  --filter '/::testFilterProductsByDropDownCustomAttribute$/'
+```
+
+Check each exit status and fresh report. Expect one website assignment,
+three store-load datasets (ID 1, `default`, `nostore`) and one product
+filter case checking three products and their aggregations. Reject errors,
+failures, incomplete or skipped cases. PHPUnit 9 retains native output
+without the PHPUnit 10+ event tracer. The fixture's category tree includes
+an extra category, so the dropdown case avoids a fixed category count.
+The release smoke keeps its own fixture and filter.
+
+## Profile result
 
 Success requires integer `schema` and `revision`, nonempty `magento`, `profile`,
 `runner` strings and a `services` object with nonempty `db`, `search`, `amqp`

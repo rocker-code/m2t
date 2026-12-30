@@ -108,7 +108,7 @@ m2t_cmd_graphql() {
   fi
   m2t_timing_start
   m2t_stage_start 'runner image'
-  m2t_ensure_runner_image
+  m2t_ensure_runner_image graphql
   m2t_stage_end
   m2t_timing_record image
   m2t_select_persistent_environment graphql "$sandbox_id" "$no_wait" || return "$?"
@@ -140,6 +140,9 @@ m2t_cmd_graphql() {
       m2t_compose exec -T -u root -e M2T_MAGENTO_ROOT -e M2T_CONFIG_DIGEST -e M2T_SNAPSHOT_SKIP \
         -e M2T_GRAPHQL_DUMP -e M2T_GRAPHQL_TEMPLATE -e M2T_GRAPHQL_XML -e M2T_GRAPHQL_INSTALL \
         -e M2T_SUITE_DIGEST runner m2t-sync || status=$?
+      if ((status == 0)); then
+        m2t_compose exec -T -e M2T_SUITE_RUNTIME runner m2t-verify-suite || status=$?
+      fi
       m2t_timing_record snapshot "$status"
     fi
     m2t_stage_end "$status"

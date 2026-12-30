@@ -20,7 +20,7 @@ import shared_database as shared  # noqa: E402
 
 
 def main():
-    state = Path(tempfile.mkdtemp(prefix="m2t-shared-db-test-", dir="/tmp/opencode"))
+    state = Path(tempfile.mkdtemp(prefix="m2t-shared-db-test-", dir=os.getenv("TMPDIR", "/tmp/opencode")))
     compose = SCRIPTS / "compose/shared-database.yaml"
     request = os.environ.get("M2T_DB_IMAGE", "mariadb:11.4")
     image = shared.resolve_image(request)

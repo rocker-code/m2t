@@ -369,13 +369,16 @@ def remove(state, snapshot):
     # external scoped client). Admit the entire selection before any new intent
     # or selected-resource mutation. Stopped-server retries still retain intents.
     databases = [entry for entry in records if entry["database"] is not None]
-    if databases:
-        observed = shared_database.existing(state, require_running=False)
+    servers = {}
+    for entry in databases:
+        engine = entry["environment"]["identity"].get("engine")
+        if engine not in servers:
+            servers[engine] = shared_database.existing(state, require_running=False, engine=engine)
+        observed = servers[engine]
         if observed["observed_state"].get("Status") == "running":
             from database_sql import assert_sessions_quiet
             admin = db.Admin(observed)
-            for entry in databases:
-                assert_sessions_quiet(admin, entry["environment"])
+            assert_sessions_quiet(admin, entry["environment"])
     intents = [(entry, *deletion_record(state, entry)) for entry in records]
     legacy_intents = []
     if snapshot["legacy"]:
@@ -397,36 +400,37 @@ def remove(state, snapshot):
     application_entries = [value for value in intents
                            if value[0]["environment"]["identity"]["scope"] in APPLICATION
                            and (value[0]["database"] is not None or value[0]["resources"])]
-    infrastructure = None
-    if application_entries:
+    groups = {}
+    for item in application_entries:
+        entry = item[0]
+        if entry["database"] is None:
+            raise ValueError("application resources lack database host provenance; preserve them")
+        groups.setdefault(entry["environment"]["identity"].get("engine"), []).append(item)
+    for engine, entries in groups.items():
         # Read-only lookup never starts or provisions shared infrastructure.
         # A stopped server still permits durable intents before a failed check.
-        infrastructure = shared_database.existing(state, require_running=False)
-        for entry, path, _, _ in application_entries:
-            if entry["database"] is not None:
-                database_lifecycle.intent(path, entry["environment"], infrastructure)
+        infrastructure = servers[engine]
+        for entry, path, _, _ in entries:
+            database_lifecycle.intent(path, entry["environment"], infrastructure)
         if infrastructure["observed_state"].get("Status") != "running":
             raise RuntimeError("shared database stopped; exact deletion intents retained")
         with db.infrastructure_lock(state, infrastructure) as private:
             admin = db.Admin(infrastructure)
             # Validate every selected DB before the first selected DB/resource
             # deletion. An absent host receipt can never select a server name.
-            for entry, path, _, _ in application_entries:
+            for entry, path, _, _ in entries:
                 expected = entry["environment"]
-                if entry["database"] is None:
-                    raise ValueError("application resources lack database host provenance; preserve them")
-                else:
-                    deletion = json.loads(read_private(path / "database-deletion.json"))
-                    database_lifecycle.preflight(admin, private, path, expected, infrastructure, deletion)
+                deletion = json.loads(read_private(path / "database-deletion.json"))
+                database_lifecycle.preflight(admin, private, path, expected, infrastructure, deletion)
     for item in snapshot["resources"]:
         verify_snapshot(item)
     external_references(snapshot["resources"])
-    if infrastructure is not None:
+    for engine, entries in groups.items():
+        infrastructure = servers[engine]
         with db.infrastructure_lock(state, infrastructure) as private:
             admin = db.Admin(infrastructure)
-            for entry, path, _, _ in application_entries:
-                if entry["database"] is not None:
-                    database_lifecycle.remove_locked(admin, private, path, entry["environment"], infrastructure)
+            for entry, path, _, _ in entries:
+                database_lifecycle.remove_locked(admin, private, path, entry["environment"], infrastructure)
     # No broad Compose down, label sweep, anonymous-volume removal or host path
     # deletion. Snapshot identities are revalidated immediately before use.
     for kind in ("container", "network", "volume"):

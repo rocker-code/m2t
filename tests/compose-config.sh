@@ -11,6 +11,7 @@ export M2T_ENVIRONMENT_DIGEST=ci M2T_DB_ENV_FILE="$scratch/database.env"
 export M2T_RUNNER_IMAGE="${1:-m2t-runner:dev}"
 export M2T_MINIMUM_IMAGE=m2t-opensearch:ci M2T_MINIMUM_HEAP=128m
 export M2T_RUNNER_IMAGE_ID=ci M2T_SHARED_DB_NETWORK=m2t-ci-database-network
+export M2T_AMQP_IMAGE=rabbitmq:4.3 M2T_VALKEY_IMAGE=valkey/valkey:9
 export M2T_SANDBOX_ID=example
 export M2T_SHARED_DB_ID=ci M2T_SHARED_DB_CONFIG=ci M2T_SHARED_DB_IMAGE=mariadb:11.4
 export M2T_SHARED_DB_PROJECT=m2t-ci-database M2T_SHARED_DB_PASSWORD_FILE="$scratch/password"
@@ -38,6 +39,12 @@ for template in ('instance', 'graphql', 'e2e'):
             ['docker', 'compose', '-p', 'm2t-ci', '-f', str(compose / (template + '.yaml')),
              'config', '--format', 'json'], text=True, env=dict(os.environ, M2T_MINIMUM_HEAP=heap)))
         search = rendered['services']['search']
+        if template != 'e2e':
+            services = rendered['services']
+            assert set(services) == {'runner', 'search', 'amqp'} | ({'valkey'} if template == 'graphql' else set())
+            assert services['amqp']['image'] == os.environ['M2T_AMQP_IMAGE']
+            if template == 'graphql':
+                assert services['valkey']['image'] == os.environ['M2T_VALKEY_IMAGE']
         assert search['image'] == os.environ['M2T_MINIMUM_IMAGE']
         assert search['environment']['OPENSEARCH_JAVA_OPTS'] == f'-Xms{heap} -Xmx{heap} -XX:ActiveProcessorCount=2'
         assert float(search['cpus']) == 2 and search.get('entrypoint') is None

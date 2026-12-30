@@ -230,6 +230,11 @@ m2t_services_ready() {
       m2t_error "services phase failed after $duration; cause: $cause; recovery attempted: $actions"
     fi
   else
+    if [[ -n ${M2T_SUITE_RUNTIME:-} ]]; then
+      python3 -B "$M2T_HOME/lib/runtime_environment.py" --worktree "$M2T_WORKTREE" --scope "$M2T_SCOPE" \
+        --job "${M2T_SANDBOX_ID:-}" --composer-dir "$M2T_MAGENTO_ROOT" \
+        --verify-services <"$M2T_TMP/shared-infrastructure.json" || return "$?"
+    fi
     if [[ -n ${M2T_MINIMUM_IMAGE:-} ]]; then
       M2T_SEARCH_EVIDENCE=$(m2t_search_service check) || return "$?"
       m2t_run_update search

@@ -70,10 +70,15 @@ PY
 
 m2t_php_command() {
   local workdir=$1 status=0 pid
+  local -a runtime_env=()
   shift
+  if [[ $1 == m2t-verify-suite ]]; then
+    runtime_env=(-e M2T_SUITE_RUNTIME)
+  fi
   m2t_php_begin || return "$M2T_EX_CONFIG"
   trap 'exit 130' INT TERM HUP
   docker exec -i -u "$M2T_PHP_UID:$M2T_PHP_GID" \
+    "${runtime_env[@]}" \
     -e "M2T_INVOCATION_TOKEN=$M2T_PHP_TOKEN" \
     -e HOME=/home/exec -e COMPOSER_HOME=/home/exec -e COMPOSER_CACHE_DIR=/home/exec/cache \
     -e GIT_CONFIG_NOSYSTEM=1 -e GIT_CONFIG_GLOBAL=/dev/null \

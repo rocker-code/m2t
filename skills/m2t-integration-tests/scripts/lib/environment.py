@@ -23,13 +23,39 @@ def digest(value):
     ).hexdigest()
 
 
+def project_inputs(root, directory):
+    files = [root / directory / name for name in ("composer.json", "composer.lock")]
+    files.append(root / ".m2t/config.json")
+    return digest([directory, *(hashlib.sha256(path.read_bytes()).hexdigest() for path in files)])
+
+
+def selected_database(state, expected, directory):
+    """SQL is read-only discovery: never prepare images or guess between generations."""
+    owner = expected["identity"]
+    matches = []
+    current = None
+    for stored in list_owned(state, owner["worktree"])["records"]:
+        value = stored["identity"]
+        if (value["scope"], value["job"]) != (owner["scope"], owner["job"]):
+            continue
+        if "generation" in value:
+            if current is None:
+                current = project_inputs(Path(owner["worktree"]), directory)
+            if value["inputs"] == current:
+                matches.append(record_for(value))
+    if current is None:
+        return expected
+    if len(matches) != 1:
+        raise ValueError("no unique compatible SQL selection")
+    return matches[0]
+
+
 def identity(worktree, scope, job, composer_dir=None):
     root = Path(worktree).resolve(strict=True)
     if not root.is_dir():
         raise ValueError("environment root must be a directory")
     # Selection may use a custom Composer directory without a root/src manifest.
-    # The project root remains the owner; directory identity belongs to vendor
-    # revisions, not to this environment's mutable workspace identity.
+    # The canonical root owns every generation, including after a root switch.
     selected_manifest = None
     if composer_dir is not None:
         relative = Path(composer_dir)
@@ -54,11 +80,22 @@ def identity(worktree, scope, job, composer_dir=None):
             raise ValueError("non-Git environment requires a Composer project root")
         project = {"kind": "composer", "path": str(root)}
     value = {"version": 2, "project": project, "worktree": str(root), "scope": scope, "job": job}
+    if scope in ("unit", "integration", "graphql") and "M2T_SUITE_RUNTIME" in os.environ:
+        runtime = json.loads(os.environ["M2T_SUITE_RUNTIME"])
+        value.update(generation=digest(runtime), inputs=project_inputs(root, composer_dir),
+                     engine=runtime["images"].get("db", {}).get("id", ""))
     return record_for(value)
 
 
 def record_for(value):
-    if set(value) != {"version", "project", "worktree", "scope", "job"}:
+    fields = {"version", "project", "worktree", "scope", "job"}
+    if "generation" in value:
+        fields.update(("generation", "inputs", "engine"))
+        if (value["scope"] not in ("unit", "integration", "graphql")
+                or not all(re.fullmatch("[a-f0-9]{64}", value[key]) for key in ("generation", "inputs"))
+                or not re.fullmatch("" if value["scope"] == "unit" else "sha256:[a-f0-9]{64}", value["engine"])):
+            raise ValueError("invalid environment generation")
+    if set(value) != fields:
         raise ValueError("invalid stored identity fields")
     scope = value["scope"]
     job = value["job"]
@@ -84,6 +121,8 @@ def record_for(value):
     database = f"m2t_{project_id[:8]}_{worktree_id[:12]}_{suffix}"
     if job:
         database += "_" + digest(job)[:8]
+    if "generation" in value:
+        database += "_" + full[:16]
     return {
         "identity": value, "digest": full, "project_id": project_id,
         "worktree_id": worktree_id, "name": "m2t-v2-" + full[:24],
@@ -254,7 +293,7 @@ def ensure(state, expected):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("operation", choices=("identity", "ensure", "verify", "list", "resolve"))
+    parser.add_argument("operation", choices=("identity", "database", "ensure", "verify", "list", "resolve"))
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--scope")
     parser.add_argument("--job", default="")
@@ -270,6 +309,8 @@ def main():
             print(json.dumps(list_owned(Path(args.state), args.worktree), sort_keys=True))
             return 0
         expected = identity(args.worktree, args.scope, args.job, args.composer_dir)
+        if args.operation == "database":
+            expected = selected_database(Path(args.state), expected, args.composer_dir)
         path = Path(args.state) / "environments-v2" / expected["name"]
         if args.operation == "ensure":
             path = ensure(Path(args.state), expected)

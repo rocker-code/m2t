@@ -61,7 +61,7 @@ require_cold_pair
 mkdir -p "$root/consumer-evidence"
 cd "$home"  # Keep the installed entrypoint independent of the release checkout.
 m2t="$home/.local/bin/m2t"
-"$m2t" --worktree "$fixture" graphql --sandbox-id "$sandbox" --tag "workflow_run=$sandbox" \
+M2T_RELEASE_PAIR_RUNNER="$runner" "$m2t" --worktree "$fixture" graphql --sandbox-id "$sandbox" --tag "workflow_run=$sandbox" \
     --junit "$home/native.xml" --timings "$home/phases.tsv" "$test_path" --filter testSearch \
     || fail 'installed CLI GraphQL search failed' "$?"
 python3 -IB "$root/scripts/verify-consumer-search.py" installed "$revision" "$runner" "$search" "$checksum" \

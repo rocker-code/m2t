@@ -47,11 +47,20 @@ m2t_integration_phase_prepare() {
   fi
 }
 
+m2t_integration_setup_present() {
+  local modules
+  modules=$(m2t_phase_sql -e 'SELECT COUNT(*) FROM setup_module') || return 1
+  if [[ $modules == 0 ]]; then
+    # Declarative installs record applied patches instead of legacy module versions.
+    modules=$(m2t_phase_sql -e 'SELECT COUNT(patch_name) FROM patch_list') || return 1
+  fi
+  [[ $modules =~ ^[1-9][0-9]*$ ]]
+}
+
 m2t_integration_phase_stage() {
-  local schema modules backing
-  modules=$(m2t_phase_sql -e 'SELECT COUNT(*) FROM setup_module') \
-    || m2t_die "$M2T_EX_SERVICE" 'integration bootstrap did not leave a verified Magento setup schema'
-  [[ $modules =~ ^[1-9][0-9]*$ ]] || m2t_die "$M2T_EX_SERVICE" 'integration setup/module schema is empty'
+  local schema backing
+  m2t_integration_setup_present ||
+    m2t_die "$M2T_EX_SERVICE" 'integration bootstrap did not leave a verified Magento setup schema'
   schema=$(m2t_phase_schema) || m2t_die "$M2T_EX_SERVICE" 'cannot verify completed integration schema'
   if [[ ${M2T_INTEGRATION_DI_PENDING:-1} == 1 ]]; then
     backing=$(php /m2t/bin/m2t-generated-state.php capture-empty /app/src/generated "$M2T_PHASE_STATE/operation-generated.json") \

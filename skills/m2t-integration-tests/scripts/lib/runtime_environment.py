@@ -2,12 +2,44 @@
 
 import argparse
 import json
+import os
+import re
+import subprocess
 import sys
 
 sys.dont_write_bytecode = True
 from environment import identity
 from shared_database import docker
 from integration_operation import ReadinessError
+
+
+def service_versions(expected, database):
+    runtime = json.loads(os.environ["M2T_SUITE_RUNTIME"])
+    probes = {
+        "db": ("mariadbd", "--version"),
+        "amqp": ("rabbitmq-diagnostics", "-q", "server_version"),
+        "cache": ("valkey-server", "--version"),
+        "search": ("curl", "-fsS", "http://localhost:9200/"),
+    }
+    for role, image in runtime["images"].items():
+        if role == "runner":
+            continue
+        service = "valkey" if role == "cache" else role
+        container = database if role == "db" else docker(
+            "ps", "-q", "--filter", "label=m2t.environment=" + expected["digest"],
+            "--filter", "label=com.docker.compose.service=" + service)
+        if not re.fullmatch("[a-f0-9]{12,64}", container):
+            raise ValueError("missing selected service")
+        if docker("inspect", "--format", "{{.Image}}", container) != image["id"]:
+            raise ValueError("service image changed")
+        result = subprocess.run(["docker", "exec", container, *probes[role]], capture_output=True,
+                                check=True, timeout=15, text=True).stdout
+        if role == "search":
+            result = json.loads(result)["version"]["number"]
+        version = re.search(r"\b\d+\.\d+(?:\.\d+)?\b", result)
+        if not version or not (version[0] + ".").startswith(runtime["versions"][role] + "."):
+            raise ValueError("service version changed")
+        print(f"m2t: {role} {version[0]} {image['id']}", file=sys.stderr)
 
 
 def verify(expected):
@@ -34,8 +66,20 @@ def verify(expected):
         labels = inspected.get("Config", {}).get("Labels", {})
         if not all(labels.get(key) == value for key, value in wanted.items()):
             raise ValueError("application container ownership mismatch")
-        if labels.get("com.docker.compose.service") not in services:
+        service = labels.get("com.docker.compose.service")
+        if service not in services:
             raise ValueError("unexpected application service")
+        if "M2T_SUITE_RUNTIME" in os.environ:
+            role = {"http": "runner", "valkey": "cache"}.get(service, service)
+            images = json.loads(os.environ["M2T_SUITE_RUNTIME"])["images"]
+            if inspected["Image"] != images[role]["id"]:
+                raise ValueError("unexpected live service image")
+            if service == "runner":
+                mounts = {m["Destination"]: m for m in inspected["Mounts"]}
+                if (mounts["/src"]["Source"] != expected["identity"]["worktree"]
+                        or mounts["/src"]["RW"] or mounts["/app/src/vendor"]["RW"]
+                        or mounts["/app"]["Name"] != project + "_app"):
+                    raise ValueError("unexpected application mounts")
     all_volumes = set(docker("volume", "ls", "--format", "{{.Name}}").splitlines())
     all_networks = set(docker("network", "ls", "--format", "{{.Name}}").splitlines())
     for kind, candidates, existing in (
@@ -65,10 +109,19 @@ def main():
     parser.add_argument("--scope", required=True)
     parser.add_argument("--job", default="")
     parser.add_argument("--idle", action="store_true")
+    parser.add_argument("--verify-services", action="store_true")
     args = parser.parse_args()
     try:
         expected = identity(args.worktree, args.scope, args.job, args.composer_dir)
         assert_quiet(expected) if args.idle else verify(expected)
+        if args.verify_services:
+            record = json.load(sys.stdin)
+            if not isinstance(record, dict) or not isinstance(record.get("container"), str):
+                raise ValueError("invalid database service record")
+            service_versions(expected, record["container"])
+    except subprocess.SubprocessError:
+        print("m2t: cannot verify service versions; check selected service health and retry", file=sys.stderr)
+        return 69
     except ReadinessError:
         print("m2t: runner PHP/helper readiness failed or timed out; preserve runtime", file=sys.stderr)
         return 69

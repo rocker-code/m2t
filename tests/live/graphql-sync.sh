@@ -4,7 +4,7 @@ set -euo pipefail
 image=${1:?pass the candidate image}
 M2T_HOME=$(cd "$(dirname "$0")/../../skills/m2t-integration-tests/scripts" && pwd)
 source "$M2T_HOME/lib/worktree.sh"
-tmp=$(mktemp -d /tmp/opencode/m2t-graphql-sync.XXXXXX)
+tmp=$(mktemp -d "${TMPDIR:-/tmp/opencode}/m2t-graphql-sync.XXXXXX")
 cleanup() {
   docker run --rm --network none --user root -v "$tmp:/v" "$image" \
     chown -R "$(id -u):$(id -g)" /v >/dev/null 2>&1 || true
@@ -180,3 +180,13 @@ for root in backend/magento .; do
   done
 done
 echo 'Root and nested layouts isolate application, template and dump across receiver reuse'
+
+core=$tmp/src/app/code/Magento/Store
+mkdir -p "$core/etc" "$core/Nested/.git"
+touch "$core/etc/module.xml" "$core/Nested/private.php" "$core/private.sql"
+printf '{"version":1,"magento_root":".","graphql":{"dump":"app/code/Magento/Store/private.sql"}}\n' >"$tmp/src/.m2t/config.json"
+m2t_select_worktree
+run_sync integration
+copied=$tmp/app/src/app/code/Magento/Store
+[[ -f $copied/etc/module.xml && ! -e $copied/Nested && ! -e $copied/private.sql ]]
+echo 'Integration copies source modules without nested checkouts or private inputs'

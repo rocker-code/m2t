@@ -39,6 +39,7 @@ final class M2tEffectivePhpunit
             $attribute->ownerElement->setAttribute($attribute->name, self::resolve($base, $attribute->value));
         }
         foreach ($xpath->query('//testsuite/directory | //testsuite/file | //testsuite/exclude'
+            . ' | //extensions/extension/arguments/directory | //extensions/extension/arguments/file'
             . ' | //source//directory | //source//file | //filter//directory | //filter//file'
             . ' | //coverage//directory | //coverage//file | //php/includePath') as $node) {
             $resolved = self::resolve($base, trim($node->textContent));

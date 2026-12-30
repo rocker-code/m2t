@@ -22,10 +22,19 @@ elif [[ ${M2T_SCOPE:-integration} == unit ]]; then
   phase="unit snapshot"
 else
   phase="integration snapshot"
-  # Integration keeps its separately deployed Magento test modules intact.
-  mounts+=(/app/code/Magento)
+  # A source distribution delivers core code on the test-module volume.
+  # Keep it in the normal preflight and filtered copy, protecting only the mount root.
+  if [[ -f $app/app/code/Magento/Store/etc/module.xml ]]; then
+    [[ $(realpath -e "$app/app/code/Magento") == "$app/app/code/Magento" ]] ||
+      m2t_die "$M2T_EX_CONFIG" 'unsafe Magento module source'
+  else
+    extra+=(app/code/Magento)
+  fi
 fi
 skipped=("${runtime[@]}" /.git "${mounts[@]}" "${extra[@]/#//}")
+if [[ ${M2T_SCOPE:-integration} == integration ]]; then
+  mounts+=(/app/code/Magento)
+fi
 m2t_snapshot_preflight "$phase" "$M2T_EX_CONFIG" "$app" "$prefix" "${skipped[@]}"
 
 # Keep only the mounted application and its runtime volumes across synchronizations.

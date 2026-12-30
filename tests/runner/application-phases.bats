@@ -134,7 +134,9 @@ $xml = '<phpunit bootstrap="framework/custom &amp; safe.php" executionOrder="ran
     . '<file>specific.php</file><exclude>ignored</exclude></testsuite></testsuites>'
     . '<source><include><directory>../../app/code</directory></include></source>'
     . '<filter><whitelist><file>../relative.php</file></whitelist></filter>'
-    . '<extensions><bootstrap class="Example"/></extensions>'
+    . '<extensions><bootstrap class="Example"/><extension class="Legacy"><arguments>'
+    . '<directory>allure/allure.config.php</directory><string>literal</string>'
+    . '</arguments></extension></extensions>'
     . '<php><const name="CUSTOM" value="preserved"/><const name="TESTS_BASE_URL" value="http://magento.url"/>'
     . '<includePath>../../lib</includePath></php></phpunit>';
 file_put_contents($source, $xml);
@@ -147,6 +149,8 @@ assert(hash_file('sha256', $source) === $before && (fileperms($source) & 0777) =
 $unit = simplexml_load_file("$state/unit.xml");
 assert((string)$unit['bootstrap'] === "$base/framework/custom & safe.php");
 assert((string)$unit['executionOrder'] === 'random');
+assert((string)$unit->extensions->extension->arguments->directory === "$base/allure/allure.config.php");
+assert((string)$unit->extensions->extension->arguments->string === 'literal');
 assert((string)$unit->testsuites->testsuite['name'] === 'selected');
 assert((string)$unit->testsuites->testsuite->directory['suffix'] === 'Test.php');
 assert((string)$unit->testsuites->testsuite->file === "$base/specific.php");

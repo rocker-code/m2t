@@ -197,10 +197,7 @@ case $phase in
     m2t_timing_record phpunit_process "$status"
     # PHPUnit 10 places counts on child testsuites, not necessarily on the root.
     # PHPUnit can exit 0 for an empty filter; skipped-only suites are not proof either.
-    if ((status == 0)) && ! php -r '
-      $x=@simplexml_load_file("/m2t/out/junit.xml");
-      exit($x && count($x->xpath("//testcase[not(skipped)]")) > 0 ? 0 : 1);
-    '; then
+    if ((status == 0)) && ! m2t-junit-executable /m2t/out/junit.xml; then
       m2t_error 'PHPUnit discovered zero tests; not a successful GraphQL validation'
       status=64
     fi

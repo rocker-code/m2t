@@ -984,6 +984,28 @@ except ValueError as error:
         self.assertEqual(self.pulls(), [RUNNER])
         self.assertEqual(init('2.4.9')['reused'], 2)
         self.assertEqual(self.pulls(), [refs['php85'], dist.UPSTREAM['mariadb123'], dist.UPSTREAM['valkey9']])
+        import project_images
+        from project import Problem
+
+        def suite(name='graphql', **env):
+            with patch.dict(os.environ, {**self.env, **env}):
+                return project_images.suite_images(working, '.', name, self.active.resolve())
+
+        normal = suite()
+        legacy = suite(M2T_RELEASE_PAIR_RUNNER=RUNNER)
+        self.assertEqual(normal['images']['runner']['ref'], refs['php85'])
+        self.assertEqual(legacy['images']['runner']['ref'], RUNNER)
+        self.assertEqual(legacy['versions']['runner'], '8.4')
+        self.assertEqual(normal['versions']['runner'], '8.5')
+        self.assertEqual(suite(), normal)
+        self.assertEqual(suite(M2T_RUNNER_IMAGE=refs['php85']), normal)
+        self.assertEqual(suite(M2T_RUNNER_IMAGE=normal['images']['runner']['id']), normal)
+        self.assertEqual(list(suite('unit')['images']), ['runner'])
+        for name, env in [('unit', dict(M2T_RELEASE_PAIR_RUNNER=RUNNER)),
+                          ('graphql', dict(M2T_RELEASE_PAIR_RUNNER=refs['php85'])),
+                          ('graphql', dict(M2T_RUNNER_IMAGE=RUNNER))]:
+            with self.assertRaises(Problem):
+                suite(name, **env)
         (self.root / SEARCH.split(':')[-1]).unlink()
         self.assertEqual(init('2.4.9')['pulled'], 1)
         self.assertEqual(self.pulls(), [SEARCH])
@@ -1003,6 +1025,9 @@ except ValueError as error:
         self.success(self.invoke('update'))
         self.assertEqual(init('2.4.8-p5')['pulled'], 1)
         self.assertEqual(self.pulls(), [changed])
+        self.assertEqual(suite('unit')['images']['runner']['ref'], changed)
+        with self.assertRaises(Problem):
+            suite(M2T_RELEASE_PAIR_RUNNER=changed)
         (self.active.resolve() / dist.CATALOG).write_text('{}')
         init('2.4.8-p5', 'invalid_catalog')
         self.assertNotIn('docker ', self.log.read_text())

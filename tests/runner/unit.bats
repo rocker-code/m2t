@@ -34,6 +34,24 @@ SH
   printf '{"packages":[],"packages-dev":[],"content-hash":"", "platform":{}}\n' >/app/src/composer.lock
 }
 
+@test "suite proof checks actual PHP, Composer, Magento and installed PHPUnit before execution" {
+  mkdir -p /app/src/vendor/composer
+  echo '{"name":"magento/magento2ce","version":"2.4.8-p5"}' >/app/src/composer.json
+  echo '{"packages":[],"packages-dev":[{"name":"phpunit/phpunit","version":"10.5.45"}]}' >/app/src/composer.lock
+  echo '{"packages":[{"name":"phpunit/phpunit","version":"10.5.45"}]}' >/app/src/vendor/composer/installed.json
+  printf '#!/bin/sh\necho "PHPUnit 10.5.45 by test"\n' >/app/src/vendor/bin/phpunit
+  export M2T_SUITE_RUNTIME='{"inputs":{},"versions":{"runner":"8.4","composer":"2.10"},"selection":{"magento":"2.4.8-p5"}}'
+  run -0 bash -c 'cd /app/src && php /m2t/bin/m2t-verify-suite.php'
+  [[ $output == *"Magento 2.4.8-p5 PHPUnit 10.5.45"* ]]
+  for change in '8.4 8.5' '2.10 2.9' '2.4.8-p5 2.4.9'; do
+    read -r expected mismatch <<<"$change"
+    run -1 env M2T_SUITE_RUNTIME="${M2T_SUITE_RUNTIME/$expected/$mismatch}" bash -c 'cd /app/src && php /m2t/bin/m2t-verify-suite.php'
+  done
+  echo '{"packages":[]}' >/app/src/vendor/composer/installed.json
+  run -1 bash -c 'cd /app/src && php /m2t/bin/m2t-verify-suite.php'
+  rm /app/src/vendor/composer/installed.json
+}
+
 @test "non-TTY PHPUnit output is visible before a delayed failure" {
   touch /app/src/test.php
   m2t-unit -- test.php --filter DELAY >"$BATS_TEST_TMPDIR/stdout" 2>"$BATS_TEST_TMPDIR/stderr" &
