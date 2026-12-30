@@ -150,6 +150,17 @@ exit 0'
   ! grep -E 'compose .*up|services|db:|search:' "$DOCKER_LOG"
 }
 
+@test "runtime verification failure never launches PHPUnit or exports stale XML" {
+  stub_docker '
+if [[ " $* " == *" m2t-verify-suite "* ]]; then exit 78; fi
+exit 0'
+  report="$BATS_TEST_TMPDIR/report.xml"
+  run -78 "$M2T_BIN" unit --junit "$report" app/code/Test.php
+  [ ! -e "$report" ]
+  grep -F 'm2t-verify-suite' "$DOCKER_LOG"
+  ! grep -E ' m2t-unit |cat /app/unit-junit.xml' "$DOCKER_LOG"
+}
+
 @test "a failing PHPUnit retains its status while exporting only the requested report" {
   stub_docker '
 case $1 in

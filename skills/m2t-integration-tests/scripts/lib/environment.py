@@ -33,15 +33,21 @@ def selected_database(state, expected, directory):
     """SQL is read-only discovery: never prepare images or guess between generations."""
     owner = expected["identity"]
     matches = []
+    current = None
     for stored in list_owned(state, owner["worktree"])["records"]:
         value = stored["identity"]
         if (value["scope"], value["job"]) != (owner["scope"], owner["job"]):
             continue
-        if "generation" in value and value["inputs"] == project_inputs(Path(owner["worktree"]), directory):
-            matches.append(record_for(value))
-    if len(matches) > 1:
-        raise ValueError("ambiguous SQL selection")
-    return matches[0] if matches else expected
+        if "generation" in value:
+            if current is None:
+                current = project_inputs(Path(owner["worktree"]), directory)
+            if value["inputs"] == current:
+                matches.append(record_for(value))
+    if current is None:
+        return expected
+    if len(matches) != 1:
+        raise ValueError("no unique compatible SQL selection")
+    return matches[0]
 
 
 def identity(worktree, scope, job, composer_dir=None):
@@ -49,8 +55,7 @@ def identity(worktree, scope, job, composer_dir=None):
     if not root.is_dir():
         raise ValueError("environment root must be a directory")
     # Selection may use a custom Composer directory without a root/src manifest.
-    # The project root remains the owner; directory identity belongs to vendor
-    # revisions, not to this environment's mutable workspace identity.
+    # The canonical root owns every generation, including after a root switch.
     selected_manifest = None
     if composer_dir is not None:
         relative = Path(composer_dir)

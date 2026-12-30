@@ -13,7 +13,7 @@ m2t_unit_cleanup() {
 }
 
 m2t_cmd_unit() {
-  local config='' junit='' paths=0 arg value status=0
+  local config='' junit='' paths=0 arg value status=0 launched=0
   local -a args=()
   while (($#)); do
     arg=$1; shift
@@ -97,15 +97,18 @@ m2t_cmd_unit() {
   fi
   m2t_stage_end "$status"
   if ((status == 0)); then
-    docker exec -u 10001:10001 -e M2T_SUITE_RUNTIME "$container" m2t-verify-suite || status=$?
+    m2t_stage_start 'unit runtime verification'
+    m2t_php_command /app env "M2T_SUITE_RUNTIME=$M2T_SUITE_RUNTIME" m2t-verify-suite || status=$?
+    m2t_stage_end "$status"
   fi
   if ((status == 0)); then
     m2t_stage_start 'unit PHPUnit'
+    launched=1
     local -a command=(m2t-unit --config "$config" -- "${args[@]}")
     m2t_php_command /app "${command[@]}" || status=$?
     m2t_stage_end "$status"
   fi
-  if [[ -n $junit ]]; then
+  if [[ -n $junit && $launched == 1 ]]; then
     if docker exec "$container" test -s /app/unit-junit.xml; then
       local tmp
       tmp=$(mktemp "$(dirname -- "$junit")/.m2t-unit.XXXXXXXX") || m2t_die "$M2T_EX_CONFIG" 'cannot create JUnit destination'

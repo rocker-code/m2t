@@ -48,6 +48,12 @@ old = select("php83", "b")
 pair = select("php84", "a")
 peer = select("php85", "a", "job2")
 assert first == select("php85", "a")
+try:
+    environment.selected_database(state, first, "src")
+except ValueError:
+    pass
+else:
+    raise AssertionError("ambiguous generation selected")
 (root/"src/composer.lock").write_text('{"packages":[]}')
 changed = select("php85", "a")
 for key in ("name", "account", "database"):
