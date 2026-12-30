@@ -196,12 +196,18 @@ M2T_RUN_RUNTIME=(.git vendor generated var dev/tests/integration/tmp app/etc/env
   auth.json .env nginx.conf dev/tests/integration/etc/install-config-mysql.php
   dev/tests/api-functional/config/install-config-mysql.php)
 
+m2t_run_excludes_test_modules() {
+  [[ ${R[kind]:-integration} == integration &&
+    ! -f $1/${M2T_MAGENTO_ROOT:-src}/app/code/Magento/Store/etc/module.xml ]]
+}
+
 m2t_run_runtime_path() {
   local path=$1 skip
   for skip in "${M2T_RUN_RUNTIME[@]}"; do
     [[ $path != "$skip" && $path != "$skip/"* ]] || return 0
   done
-  [[ ${R[kind]:-integration} == integration && ( $path == app/code/Magento || $path == app/code/Magento/* ) ]]
+  [[ $path == app/code/Magento || $path == app/code/Magento/* ]] &&
+    m2t_run_excludes_test_modules "${M2T_WORKTREE:-}"
 }
 
 # Git has already restricted the inventory to the two snapshot sources.
@@ -262,7 +268,7 @@ m2t_run_fingerprint_capture() {
   [[ $root != . ]] || prefix=''
   local -a scope=("$root") private_inputs=(.m2t/config.json) extra=()
   IFS=: read -ra extra <<<"${M2T_SNAPSHOT_SKIP:-}"
-  [[ ${R[kind]:-integration} != integration ]] || extra+=(app/code/Magento)
+  if m2t_run_excludes_test_modules "$worktree"; then extra+=(app/code/Magento); fi
   for skip in "${M2T_RUN_RUNTIME[@]}" "${extra[@]}"; do
     scope+=(":(exclude,literal)$prefix$skip")
   done
