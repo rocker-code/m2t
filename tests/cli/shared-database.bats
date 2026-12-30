@@ -46,6 +46,9 @@ assert first["name"] != second["name"]
 changed = shared.expected_record(root, "daemon-a", "sha256:" + "2" * 64)
 assert first["name"] == changed["name"]
 assert first["config_digest"] != changed["config_digest"]
+other = changed["configuration"]["image"]
+engines = [shared.expected_record(root, "daemon-a", key, key) for key in (image, other)]
+assert len({record["name"] for record in [first, *engines]}) == 3
 base = root / "infrastructure"
 base.mkdir(mode=0o700)
 shared.resources = lambda record: {"container": [], "volume": [], "network": []}

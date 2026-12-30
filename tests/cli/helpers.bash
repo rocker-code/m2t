@@ -61,6 +61,9 @@ stub_docker() {
   cat >"$STUB_BIN/docker" <<STUB
 #!/usr/bin/env bash
 printf '%s\n' "\$*" >>"$DOCKER_LOG"
+if [[ \${STUB_SUITE_IMAGES:-0} == 1 && ( \$1 == build || "\$1 \$2 \$3" == 'image inspect --' ) ]]; then
+  exec /usr/bin/python3 /code/tests/cli/init-docker.py "\$@"
+fi
 if [[ \${STUB_PHP_RUNTIME:-0} == 1 && " \$* " == *" m2t-php-process "* ]]; then
   exit "\${STUB_PHP_PROCESS_STATUS:-0}"
 fi

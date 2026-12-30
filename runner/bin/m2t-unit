@@ -61,11 +61,6 @@ status=0
 m2t_stage_end "$status"
 if ((status != 0)); then exit "$status"; fi
 [[ -s /app/unit-junit.xml ]] || m2t_die "$M2T_EX_USAGE" 'PHPUnit returned success without a JUnit receipt; no executable tests proven'
-php -r '
-  $dom = new DOMDocument();
-  if (!@$dom->load($argv[1], LIBXML_NONET)) exit(2);
-  $cases = (new DOMXPath($dom))->query("//testcase[not(skipped) and not(incomplete)]");
-  if ($cases === false) exit(2);
-  echo "m2t: executable unit tests: ", $cases->length, PHP_EOL;
-  exit($cases->length > 0 ? 0 : 1);
-' /app/unit-junit.xml || m2t_die "$M2T_EX_USAGE" 'no executable unit tests selected (empty filter or skipped-only selection)'
+count=$(m2t-junit-executable /app/unit-junit.xml --count) ||
+  m2t_die "$M2T_EX_USAGE" 'no executable unit tests selected (empty filter or skipped-only selection)'
+m2t_log "executable unit tests: $count"

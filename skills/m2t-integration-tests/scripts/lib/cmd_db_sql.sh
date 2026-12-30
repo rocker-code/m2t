@@ -58,7 +58,7 @@ m2t_cmd_db_sql() {
   fi
   # Identity is read-only; unlike m2t_lock_environment, this must never ensure
   # missing ownership. Keep both descriptors open through adapter accounting.
-  identity=$(m2t_environment identity "$scope" "$M2T_WORKTREE" "$sandbox_id" "$M2T_MAGENTO_ROOT") || return "$?"
+  identity=$(m2t_environment database "$scope" "$M2T_WORKTREE" "$sandbox_id" "$M2T_MAGENTO_ROOT") || return "$?"
   IFS=$'\t' read -r worktree_id name environment_digest < <(
     python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["worktree_id"]+"\t"+d["name"]+"\t"+d["digest"])' <<<"$identity"
   )

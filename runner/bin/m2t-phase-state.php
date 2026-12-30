@@ -250,7 +250,8 @@ final class M2tPhaseState
             throw new RuntimeException('unsafe application phase directory');
         }
         $files = [];
-        $excluded = static fn (string $path): bool => ($scope === 'integration' && $path === 'src/app/code/Magento')
+        $sourceTree = is_file("$application/app/code/Magento/Store/etc/module.xml");
+        $excluded = static fn (string $path): bool => ($scope === 'integration' && !$sourceTree && $path === 'src/app/code/Magento')
             || (bool) preg_match(
             '~(?:^|/)(?:Test|tests|Fixtures?|vendor|generated|var|\.git)(?:/|$)~', $path
         ) || in_array(basename($path), ['env.php', 'auth.json', '.env'], true);

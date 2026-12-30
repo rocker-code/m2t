@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=m2t-lib.sh
+source /m2t/bin/m2t-lib.sh
+cd /app/src
+m2t_check_platform "$PWD"
+php /m2t/bin/m2t-verify-suite.php ||
+  m2t_die "$M2T_EX_CONFIG" 'Selected runtime or installed packages differ from the project lock. Restore the selected inputs and rerun init.'

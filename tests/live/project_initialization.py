@@ -69,7 +69,8 @@ def fixture(root, layout):
 
 def clean(state, store):
     if (state / "shared-infrastructure-v2").exists():
-        resources = shared.verify_resources(shared.existing(state, require_running=False))
+        engine = shared.resolve_image(distribution_test.dist.UPSTREAM["mariadb118"])
+        resources = shared.verify_resources(shared.existing(state, require_running=False, engine=engine))
         for kind, command in (("container", ["rm", "-f"]), ("network", ["network", "rm"]),
                               ("volume", ["volume", "rm"])):
             for name in resources[kind]:
@@ -149,6 +150,7 @@ def main():
                     log, = set(logs.glob("*/output.log")) - previous
                     text = log.read_text()
                     assert "phpunit.xml.dist" in text
+                    assert "Magento 2.4.8-p5 PHPUnit 10." in text
                     if suite == "test":
                         assert f"integration installation {'pending' if phase == 'cold' else 'reused'}:" in text
                     elif phase == "warm":

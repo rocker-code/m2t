@@ -7,7 +7,9 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compatibility
 import image_catalog as catalog
 from project import Problem
@@ -124,9 +126,21 @@ def obtain(ref, build, role):
     return inspect(ref), 'pulled'
 
 
-def prepare(selection, suites, counts, root=ROOT):
+def prepare(selection, suites, counts, root=ROOT, *, execution=False):
     """Return verified role records. Update progress only after verification."""
     planned = targets(selection, suites, root)
+    if execution:
+        variables = {'runner': 'M2T_RUNNER_IMAGE', 'db': 'M2T_DB_IMAGE',
+                     'amqp': 'M2T_AMQP_IMAGE', 'cache': 'M2T_VALKEY_IMAGE'}
+        for role, variable in variables.items():
+            override = os.environ.get(variable)
+            if role in planned and override and override != planned[role][0]:
+                if not re.fullmatch('sha256:[0-9a-f]{64}', override):
+                    raise Problem('incompatible_override', f'Unset {variable} or use the exact selected reference.')
+                # Resolve only the policy reference. Never fetch an override supplied by the caller.
+                local = inspect(planned[role][0])
+                if not local or local.get('Id') != override:
+                    raise Problem('incompatible_override', f'Unset {variable} or use the verified local image ID.')
     verified = {}
     records = {}
     try:
@@ -158,7 +172,56 @@ def prepare(selection, suites, counts, root=ROOT):
     return records
 
 
-def resolve_and_prepare(project, app, suites, root=ROOT):
+def resolve_and_prepare(project, app, suites, root=ROOT, *, execution=False):
     selection = compatibility.resolve_root(project, app)
+    if execution and 'M2T_RELEASE_PAIR_RUNNER' in os.environ:
+        # B5 proves the installed legacy pair independently of normal m249 runs.
+        try:
+            if (suites != {'graphql'} or selection['magento'] != '2.4.9'
+                    or root.parent.name != 'versions'
+                    or os.environ['M2T_RELEASE_PAIR_RUNNER'] != catalog.read(root, 'php84')['ref']):
+                raise ValueError
+        except ValueError:
+            raise Problem('invalid_release_pair', 'Restore the installed release pair or unset M2T_RELEASE_PAIR_RUNNER.') from None
+        selection = dict(selection, runner='php84')
     counts = dict(pulled=0, built=0, reused=0)
-    return selection, prepare(selection, suites, counts, root), counts
+    return selection, prepare(selection, suites, counts, root, execution=execution), counts
+
+
+def suite_images(project, app, suite, root=ROOT):
+    fingerprints = {}
+    paths = {'composer.json': Path(app) / 'composer.json', 'composer.lock': Path(app) / 'composer.lock'}
+    if suite == 'graphql':
+        for name, key in [('dump.sql', 'M2T_GRAPHQL_DUMP'), ('env.php.template', 'M2T_GRAPHQL_TEMPLATE')]:
+            if key in os.environ:
+                paths[name] = Path(os.environ[key])
+    for name, path in paths.items():
+        source_path = project / path
+        if source_path.resolve() != source_path or not source_path.is_file():
+            raise Problem('invalid_input', f'Restore the regular selected {name} file and retry.')
+        h = hashlib.sha256()
+        with source_path.open('rb') as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                h.update(chunk)
+        fingerprints[name] = h.hexdigest()
+    selection, images, _ = resolve_and_prepare(project, app, {suite}, root, execution=True)
+    policy = compatibility.document(compatibility.POLICY.read_bytes())
+    row = next(p for p in policy['profiles'] if p['id'] == selection['profile'])
+    roles = catalog.requirements(selection, {suite})
+    roles['composer'] = row['composer']
+    versions = {role: policy['variants'][role][name] for role, name in roles.items()}
+    return dict(selection=selection, images=images, versions=versions,
+                package=str(root), inputs=fingerprints, heap=os.environ.get('M2T_SEARCH_HEAP') or '128m')
+
+
+if __name__ == '__main__':
+    try:
+        runtime = suite_images(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+        images = runtime['images']
+        print(json.dumps(runtime, separators=(',', ':')))
+        print(images['runner']['ref'], images['runner']['id'],
+              *(images.get(role, {}).get('ref', '') for role in ('db', 'amqp', 'cache')))
+    except Problem as error:
+        sys.exit(f'm2t: {error}')
+    except (OSError, ValueError, KeyError, StopIteration, TypeError):
+        sys.exit('m2t: Restore the verified compatibility policy and retry.')

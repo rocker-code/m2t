@@ -104,7 +104,7 @@ def check_activity(state, expected):
     assert_clients_quiet(path, expected)
     if not (path / "database.json").exists():
         return
-    infrastructure = shared.existing(state, require_running=False)
+    infrastructure = shared.existing(state, require_running=False, engine=expected["identity"].get("engine"))
     if infrastructure["observed_state"].get("Status") == "running":
         verifier = Verifier(infrastructure, expected)
         assert_sessions_quiet(verifier, expected)
@@ -156,7 +156,7 @@ def verify(state, expected):
         info = directory.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("invalid environment directory")
-    infrastructure = shared.existing(state)
+    infrastructure = shared.existing(state, engine=expected["identity"].get("engine"))
     verifier = Verifier(infrastructure, expected)
     host, _, _ = operation.owner(verifier, path, expected, infrastructure, allow_empty=False)
     assert_clients_quiet(path, expected)
@@ -290,6 +290,8 @@ def main():
     started = False
     try:
         expected = environment.identity(args.worktree, args.scope, args.job, args.composer_dir)
+        if not args.check_idle:
+            expected = environment.selected_database(args.state, expected, args.composer_dir)
         if expected["digest"] != args.environment:
             raise ValueError("SQL identity moved after lock selection")
         if args.check_idle:

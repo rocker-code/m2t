@@ -28,6 +28,35 @@ setup() {
   [ "${#M2T_INSTANCE}" -le 63 ]
 }
 
+@test "runtime switches retain independently addressable database and application generations" {
+  make_initialized_worktree "$M2T_WORKTREE_ARG"
+  python3 - "$M2T_HOME/lib" "$M2T_WORKTREE_ARG" "$XDG_STATE_HOME" <<'PY'
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import environment
+root, state = map(Path, sys.argv[2:])
+state.mkdir()
+def select(runner, engine, job="job1"):
+    os.environ["M2T_SUITE_RUNTIME"] = json.dumps({
+        "images": {"db": {"id": "sha256:" + engine * 64}, "runner": {"id": runner}}})
+    record = environment.identity(root, "graphql", job, "src")
+    environment.ensure(state, record)
+    return record
+first = select("php85", "a")
+old = select("php83", "b")
+pair = select("php84", "a")
+peer = select("php85", "a", "job2")
+assert first == select("php85", "a")
+(root/"src/composer.lock").write_text('{"packages":[]}')
+changed = select("php85", "a")
+for key in ("name", "account", "database"):
+    assert len({item[key] for item in (first, old, pair, peer, changed)}) == 5
+assert len(environment.list_owned(state, root)["records"]) == 5
+assert environment.selected_database(state, first, "src") == changed
+PY
+}
+
 @test "invalid identity is rejected before docker is touched" {
   for token in '../other' '/root' '*bad' 'a b' '=bad'; do
     run --separate-stderr m2t_select_graphql_instance "$token"

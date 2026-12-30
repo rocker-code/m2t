@@ -21,8 +21,24 @@ Restores passed platform checks and reindex with Composer 2.10.3 (lock freshness
 warnings), MariaDB 11.4.13, OpenSearch 3.10.0 and Valkey 8.1.12. RabbitMQ
 3.13.7 was available; message delivery remains unverified. The target combinations
 still need suite verification. `m2t init` prepares the selected images.
-Execution defaults, including standalone PHP 8.4, stay unchanged.
-Keep platform checks enabled.
+`unit`, `test` and `graphql` resolve the selected root and package again on
+each invocation. Standalone `exec` still defaults to PHP 8.4. The installed
+release smoke test independently verifies the approved PHP 8.4 and Minimum
+pair for 2.4.9; ordinary 2.4.9 suites select PHP 8.5.
+
+For development, `M2T_RUNNER_IMAGE`, `M2T_DB_IMAGE`, `M2T_AMQP_IMAGE` and
+`M2T_VALKEY_IMAGE` may pin the exact selected reference or its verified
+local image ID. Unset conflicting pins before switching stores. Restore
+the matching manifest and lock together on version or platform errors.
+Use `m2t logs` for private diagnostics. Never bypass Composer platform checks.
+
+An engine change creates separate database storage. A changed application,
+lock, runner or GraphQL baseline can create another writable generation.
+Review `m2t --worktree <root> status` and preview
+`m2t --worktree <root> down --scope graphql --sandbox-id <token> --dry-run`
+before removing all generations owned by that selection. Use
+`--scope integration` without a token for integration. Preserve ambiguous
+resources and investigate ownership before cleanup.
 
 Success requires integer `schema` and `revision`, nonempty `magento`, `profile`,
 `runner` strings and a `services` object with nonempty `db`, `search`, `amqp`

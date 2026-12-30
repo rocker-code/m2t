@@ -135,7 +135,14 @@ def minimum(skill, source):
 
 def resolve(skill, source=None):
     heap = preflight(os.environ)
-    reference, image = minimum(skill, source)
+    if 'M2T_SUITE_RUNTIME' in os.environ:
+        selected = json.loads(os.environ['M2T_SUITE_RUNTIME'])['images']['search']
+        reference = selected['ref']
+        image = inspect_image(reference)
+        if image['Id'] != selected['id']:
+            raise ValueError('Selected OpenSearch image changed; retry m2t init')
+    else:
+        reference, image = minimum(skill, source)
     return {
         'reference': reference,
         'image_id': image['Id'],

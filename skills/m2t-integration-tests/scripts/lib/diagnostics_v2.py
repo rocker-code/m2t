@@ -134,6 +134,7 @@ def collect(state, worktree=None):
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
         infra = None
         result["shared_database"] = {"state": "unavailable-or-conflicting", "disk_usage": "unknown"}
+    servers = {None: infra}
     for stored in environment.registry(state):
         expected = {key: value for key, value in stored.items() if key != "path"}
         if worktree is not None and expected["identity"]["worktree"] != worktree:
@@ -157,6 +158,10 @@ def collect(state, worktree=None):
                             or not re.fullmatch(r"[a-f0-9]{64}", host.get("infrastructure", ""))):
                         raise ValueError("database identity mismatch")
                     entry["database_host_state"] = host.get("state") if host.get("state") in ("pending", "ready") else "invalid"
+                    engine = expected["identity"].get("engine")
+                    if engine not in servers:
+                        servers[engine] = shared.existing(state, require_running=False, engine=engine)
+                    infra = servers[engine]
                     entry["infrastructure_binding"] = (
                         "matched" if infra and host.get("infrastructure") == infra["namespace"] else "unverified")
                 else:

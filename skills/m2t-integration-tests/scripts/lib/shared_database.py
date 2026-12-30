@@ -49,8 +49,15 @@ def resolve_image(request):
     return image
 
 
-def expected_record(state, daemon, image):
-    namespace = digest({"version": 2, "state": str(state.resolve()), "daemon": daemon})
+def namespace_for(state, daemon, engine):
+    owner = {"version": 2, "state": str(state.resolve()), "daemon": daemon}
+    if engine:
+        owner.update(engine=engine, arguments=SERVER_ARGUMENTS)
+    return digest(owner)
+
+
+def expected_record(state, daemon, image, engine=None):
+    namespace = namespace_for(state, daemon, engine)
     configuration = {"version": 2, "image": image, "arguments": SERVER_ARGUMENTS}
     return {
         "version": 2, "namespace": namespace, "name": "m2t-shared-" + namespace[:24],
@@ -174,7 +181,12 @@ def prepare(state, compose_file, image_request, timeout):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise ValueError("invalid infrastructure lock")
         fcntl.flock(lock, fcntl.LOCK_EX)
-        record = expected_record(state, daemon, image)
+        engine = None
+        if "M2T_SUITE_RUNTIME" in os.environ:
+            engine = json.loads(os.environ["M2T_SUITE_RUNTIME"])["images"]["db"]["id"]
+            if engine != image:
+                raise ValueError("selected database image changed")
+        record = expected_record(state, daemon, image, engine)
         private = create_record(base, record)
         verify_resources(record)
         env = dict(os.environ)
@@ -201,12 +213,12 @@ def prepare(state, compose_file, image_request, timeout):
         return {**record, "container": found["container"][0], "path": str(private)}
 
 
-def existing(state, require_running=True):
+def existing(state, require_running=True, engine=None):
     """Read-only installed infrastructure selection: never pull/start/provision."""
     daemon = docker("info", "--format", "{{.ID}}")
     if not daemon:
         raise ValueError("Docker daemon identity unavailable")
-    namespace = digest({"version": 2, "state": str(state.resolve()), "daemon": daemon})
+    namespace = namespace_for(state, daemon, engine)
     base = state / "shared-infrastructure-v2"
     private = base / ("m2t-shared-" + namespace[:24])
     for path in (base, private):
@@ -222,7 +234,9 @@ def existing(state, require_running=True):
     image = record["configuration"]["image"]
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", image):
         raise ValueError("invalid installed database image identity")
-    checked_record(private / "ownership.json", expected_record(state, daemon, image))
+    if engine and image != engine:
+        raise ValueError("stored database engine mismatch")
+    checked_record(private / "ownership.json", expected_record(state, daemon, image, engine))
     found = verify_resources(record)
     container = found["container"][0] if len(found["container"]) == 1 else None
     observed = json.loads(docker("inspect", container))[0]["State"] if container else {}

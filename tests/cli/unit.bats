@@ -7,6 +7,25 @@ setup() {
   stub_installed_dependency
   make_initialized_worktree "$BATS_TEST_TMPDIR/wt"
   cd "$BATS_TEST_TMPDIR/wt"
+  init_images src
+  echo '{"packages":[]}' >src/composer.lock
+  export STUB_SUITE_IMAGES=1
+}
+
+@test "unit rejects conflicting overrides and unsupported Magento before dependency use" {
+  stub_docker 'exit 0'
+  run -78 env M2T_RUNNER_IMAGE=untrusted:latest "$M2T_BIN" unit app/code
+  grep -Fq 'Unset M2T_RUNNER_IMAGE' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
+  echo '{"name":"magento/magento2ce","version":"2.4.6"}' >src/composer.json
+  run -78 "$M2T_BIN" unit app/code
+  grep -Fq 'Check the exact Magento patch' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
+  echo '{"packages":[{"name":"magento/product-community-edition","version":"2.4.9"}]}' >src/composer.lock
+  before=$(sha256sum src/composer.* .m2t/config.json)
+  run -78 "$M2T_BIN" unit app/code
+  grep -Fq 'Reconcile Magento versions' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
+  [ "$before" = "$(sha256sum src/composer.* .m2t/config.json)" ]
+  [ ! -e "$BATS_TEST_TMPDIR/dependency-use.lock" ]
+  [ ! -e "$HOME/operations" ]
 }
 
 @test "unit needs a path and rejects conflicting config/report flags before Docker" {
@@ -114,7 +133,8 @@ exit 0'
 @test "unit-only nested application selects its own configured XML before Docker" {
   git init -q
   make_application site/magento
-  echo '{}' >site/magento/composer.lock
+  cp src/composer.json site/magento/composer.json
+  cp src/composer.lock site/magento/composer.lock
   echo '{"version":1,"magento_root":"site/magento","unit":{"phpunit":"review.xml"}}' >.m2t/config.json
   stub_docker 'if [[ $1 == image ]]; then echo image-id; fi'
   cd site/magento/app/code

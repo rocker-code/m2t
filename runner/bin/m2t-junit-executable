@@ -6,8 +6,16 @@ declare(strict_types=1);
 // executable testcases instead of trusting aggregate attributes.
 $file = $argv[1] ?? '';
 $dom = new DOMDocument();
-if ($file === '' || !@$dom->load($file, LIBXML_NONET)) {
+if ($file === '' || !@$dom->load($file, LIBXML_NONET) || $dom->doctype
+    || !in_array($dom->documentElement->tagName, ['testsuite', 'testsuites'], true)) {
     exit(1);
 }
-$cases = (new DOMXPath($dom))->query('//testcase[not(skipped) and not(incomplete)]');
+$xpath = new DOMXPath($dom);
+if ($xpath->query('//failure | //error')->length > 0) {
+    exit(1);
+}
+$cases = $xpath->query('//testsuite/testcase[not(skipped) and not(incomplete)]');
+if ($cases && ($argv[2] ?? '') === '--count') {
+    echo $cases->length, PHP_EOL;
+}
 exit($cases !== false && $cases->length > 0 ? 0 : 1);

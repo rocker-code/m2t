@@ -484,7 +484,7 @@ m2t_cmd_batch() {
   m2t_vendor_preflight
   m2t_require_docker
   m2t_search_service preflight || return "$?"
-  m2t_ensure_runner_image
+  m2t_ensure_runner_image integration
   M2T_SCOPE=integration
   export M2T_SCOPE
   local legacy_lock_instance=$M2T_INSTANCE

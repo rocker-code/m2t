@@ -2,8 +2,8 @@
 
 ## 1. Freeze inputs and route suites
 
-- [ ] 1.1 Compare AGENTS.md, CONTRIBUTING.md, installed develop WORKTREES/TEST_STRATEGY and design producer pins with current policy, package and fixture. Verify all 18 checksums, v1 selectors, XML, native methods and lock versions; record differences and resolve the release pair risk before delivery without weakening release proof.
-- [ ] 1.2 Route every suite through current root, active package and #141 role records. Extend focused CLI and installer tests for source and packaged selection, package changes, explicit valid overrides and R3 conflicts, unsupported versions and incompatible locks. Verify bounded English hints, no incompatible reuse and unchanged files; document errors and supported overrides.
+- [x] 1.1 Compare AGENTS.md, CONTRIBUTING.md, installed develop WORKTREES/TEST_STRATEGY and design producer pins with current policy, package and fixture. Verify all 18 checksums, v1 selectors, XML, native methods and lock versions; record differences and resolve the release pair risk before delivery without weakening release proof.
+- [x] 1.2 Route every suite through current root, active package and #141 role records. Extend focused CLI and installer tests for source and packaged selection, package changes, explicit valid overrides and R3 conflicts, unsupported versions and incompatible locks. Verify bounded English hints, no incompatible reuse and unchanged files; document errors and supported overrides.
 - [ ] 1.3 Bind verified roles to suite launches and Compose, including grouped paths. Exercise compose-config, init and unit samples for exact services, no new ports, service-free unit and R6 selective missing-image recovery or bounded timeout. Verify actual runtime, lock/platform, installed Magento and service mismatches fail before success.
 
 ## 2. Protect mutable state

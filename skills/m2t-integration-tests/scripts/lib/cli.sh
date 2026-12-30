@@ -189,6 +189,7 @@ m2t_require_docker() {
 }
 
 m2t_main() {
+  unset M2T_SUITE_RUNTIME
   # E2E owns even selector failures, before normal project resolution/capture.
   local -a original=("$@")
   M2T_WORKTREE_ARG=
