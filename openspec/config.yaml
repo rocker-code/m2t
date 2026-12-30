@@ -30,3 +30,11 @@ schema: spec-driven
 #     archive:
 #       guidance:
 #         - Summarize the archive outcome before finishing
+
+rules:
+  proposal:
+    - Identify applicable engineering principle IDs, user impact and affected contracts.
+  design:
+    - Assess relevant performance, resource, context, isolation, privacy and recovery costs. Explain trade-offs and compatibility.
+  tasks:
+    - Include acceptance checks for affected principles, failure paths and relevant measurements. Record evidence and remaining assumptions.

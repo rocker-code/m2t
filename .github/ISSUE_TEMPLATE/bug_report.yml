@@ -39,3 +39,10 @@ body:
       description: Include only a short redacted error excerpt if helpful.
     validations:
       required: true
+  - type: input
+    id: principles
+    attributes:
+      label: Related engineering principles (optional)
+      description: Include any relevant principle IDs if known.
+    validations:
+      required: false
