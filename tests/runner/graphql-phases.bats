@@ -11,16 +11,24 @@
     esac
   }
   local mock_modules=222 mock_patches=0 module_status=0 patch_status=1
+  source /m2t/bin/m2t-integration-phases.sh
+  m2t_phase_sql() { dbsql "$@"; }
+  m2t_integration_setup_present
   m2t_graphql_setup_present
   mock_modules=0 mock_patches=190 patch_status=0
+  m2t_integration_setup_present
   m2t_graphql_setup_present
   mock_patches=0
+  run m2t_integration_setup_present
+  [ "$status" -eq 1 ]
   run m2t_graphql_setup_present
   [ "$status" -eq 1 ]
   mock_patches=190 patch_status=1
   run m2t_graphql_setup_present
   [ "$status" -eq 1 ]
   module_status=1 patch_status=0
+  run m2t_integration_setup_present
+  [ "$status" -eq 1 ]
   run m2t_graphql_setup_present
   [ "$status" -eq 1 ]
   module_status=0 mock_modules=''

@@ -2,7 +2,7 @@
 # Verify the image's baseline marker rejects partial/corrupt state before reuse.
 set -euo pipefail
 image=${1:?pass the candidate image}
-tmp=$(mktemp -d /tmp/opencode/m2t-graphql-state.XXXXXX)
+tmp=$(mktemp -d "${TMPDIR:-/tmp/opencode}/m2t-graphql-state.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 chmod 0755 "$tmp"
 printf 'test baseline\n' >"$tmp/baseline.sql"

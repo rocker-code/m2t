@@ -254,6 +254,12 @@ def client(infrastructure, expected, host, runner=None, environment_path=None):
                 input="SELECT COUNT(*) FROM setup_module;", text=True,
                 capture_output=True,
             )
+            if not probe.returncode and probe.stdout.strip() == "0":
+                probe = scoped_run(
+                    infrastructure, expected, environment_path, config,
+                    ["--batch", "--skip-column-names", expected["database"]],
+                    input="SELECT COUNT(patch_name) FROM patch_list;", text=True, capture_output=True,
+                )
             if probe.returncode or not probe.stdout.strip().isdigit() or int(probe.stdout.strip()) < 1:
                 raise ValueError("functional installation unavailable")
             result = subprocess.run(
