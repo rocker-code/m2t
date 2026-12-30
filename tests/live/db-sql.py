@@ -47,7 +47,7 @@ def main():
             root = fixture / ("project-" + str(index))
             suite = root / "src/dev/tests/integration"
             (suite / "etc").mkdir(parents=True, exist_ok=True)
-            (root / "src/composer.json").write_text("{}")
+            (root / "src/composer.json").write_text('{"name":"magento/magento2ce","version":"2.4.8-p5"}')
             if scope == "integration":
                 (root / "src/bin").mkdir()
                 (root / "src/app").mkdir()
@@ -267,6 +267,12 @@ def main():
         admin.query("CREATE TABLE " + db.identifier(functional["database"]) + ".setup_module (name VARCHAR(20));"
                     "INSERT INTO " + db.identifier(functional["database"]) + ".setup_module VALUES ('fixture');")
         image = env["M2T_RUNNER_IMAGE"]
+        # Runtime admission requires an owned, writable named state mount.
+        state_volume = functional["name"] + "_state"
+        shared.docker("volume", "create", "--label", "m2t.environment=" + functional["digest"],
+                      "--label", "m2t.instance=" + functional["name"], "--label", "m2t.worktree=" + str(root),
+                      "--label", "com.docker.compose.project=" + functional["name"],
+                      "--label", "com.docker.compose.volume=state", state_volume)
         runner = shared.docker(
             "run", "-d", "--name", functional["name"] + "-runner-1",
             "--label", "m2t.environment=" + functional["digest"],
@@ -275,6 +281,7 @@ def main():
             "--label", "com.docker.compose.project=" + functional["name"],
             "--label", "com.docker.compose.service=runner",
             "--mount", f"type=bind,src={root},dst=/src,readonly",
+            "--mount", f"type=volume,src={state_volume},dst=/m2t/state",
             "-e", "M2T_DB_HOST=m2t-database", "-e", "M2T_DB_NAME=" + functional["database"],
             "-e", "M2T_DB_USER=" + functional["account"], image,
         )
@@ -328,6 +335,7 @@ def main():
                 found = json.loads(shared.docker("inspect", container))[0]
                 assert found["Config"]["Labels"]["m2t.environment"] == owner
                 shared.docker("rm", "-f", container)
+            shared.docker("volume", "rm", state_volume)
             resources = shared.verify_resources(infra)
             for container in resources["container"]:
                 shared.docker("rm", "-f", container)

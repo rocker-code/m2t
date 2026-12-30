@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import tempfile
 import unittest
@@ -22,7 +23,7 @@ class GitSettingsTest(unittest.TestCase):
         self.env = {**os.environ, "HOME": str(self.home)}
 
     def call(self, action, *args):
-        return subprocess.run([sys.executable, "-I", PROJECT, action, self.project, *args],
+        return subprocess.run([sys.executable, "-IB", PROJECT, action, self.project, *args],
                               env=self.env, text=True, capture_output=True)
 
     def write(self, **git):
@@ -72,6 +73,11 @@ class GitSettingsTest(unittest.TestCase):
             marker = self.project / "src" / name
             marker.parent.mkdir(parents=True, exist_ok=True)
             marker.touch()
+        (self.project / "src/composer.json").write_text('{"name":"magento/magento2ce","version":"2.4.8-p5"}')
+        docker = self.home / "docker"
+        shutil.copyfile(Path(__file__).parents[1] / "cli/init-docker.py", docker)
+        docker.chmod(0o755)
+        self.env["PATH"] = str(self.home) + os.pathsep + self.env["PATH"]
         template = self.config.parent / "templates/env.php.template"
         template.parent.mkdir()
         template.write_text("<?php return ['key' => '0123456789abcdef0123456789abcdef'];\n")

@@ -17,6 +17,22 @@ common_setup() {
   export PATH=$STUB_BIN:/usr/local/bin:/usr/bin:/bin
 }
 
+init_images() {
+  echo '{"name":"magento/magento2ce","version":"2.4.8-p5"}' >"$1/composer.json"
+  cp /code/tests/cli/init-docker.py "$STUB_BIN/docker"
+  chmod +x "$STUB_BIN/docker"
+  # /code is a read-only bind mount; a linked checkout's Git directory is outside it.
+  cat >"$STUB_BIN/git" <<'SH'
+#!/bin/sh
+if [ "$*" = "-C /code rev-parse HEAD" ]; then
+  echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+else
+  exec /usr/bin/git "$@"
+fi
+SH
+  chmod +x "$STUB_BIN/git"
+}
+
 make_application() {
   mkdir -p "$1/bin" "$1/app/code" "$1/dev/tests/unit"
   touch "$1/bin/magento" "$1/app/bootstrap.php"

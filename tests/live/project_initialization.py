@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Installed CLI + local runner + real PHPUnit. Synthetic application, no consumer checkout.
 
-Run with M2T_TEST_RUNNER_IMAGE set to a matching local build and
+Run with M2T_TEST_RUNNER_IMAGE set to a staged php84 repository@sha256 and
 M2T_TEST_SEARCH_DIGEST set to its packaged OpenSearch Minimum repository@sha256.
 """
 import hashlib
@@ -57,6 +57,9 @@ def fixture(root, layout):
         path.write_text(contents)
     for name in ("composer.json", "composer.lock", "BatchPassTest.php"):
         shutil.copyfile(ROOT / "tests/fixtures/phpunit10" / name, app / name)
+    manifest = app / "composer.json"
+    manifest.write_text(json.dumps(dict(json.loads(manifest.read_bytes()),
+                                        name="magento/magento2ce", version="2.4.8-p5")))
     (app / "SecondTest.php").write_text((app / "BatchPassTest.php").read_text().replace("BatchPass", "Second"))
     if layout == "shop/web":
         (root / "src").mkdir()
@@ -90,10 +93,11 @@ def install():
     # from PATH before invoking the installed entry point.
     package = distribution_test.DistributionTest()
     package.setUp()
-    package.data["tree"]["tree"].append(package.recipe_item)
-    package.save()
-    labels = {"m2t.search.image": search, "m2t.search.recipe": distribution_test.RECIPE}
-    package.success(package.invoke(SEARCH_LABELS=json.dumps(labels)))
+    labels = json.loads(subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image]))
+    package.release(labels["org.opencontainers.image.version"], labels["org.opencontainers.image.revision"],
+                    os.environ["M2T_TEST_RUNNER_IMAGE"], search=search)
+    package.success(package.invoke())
     base = Path(tempfile.mkdtemp(prefix="m2t-layout-", dir="/tmp/opencode"))
     print("private test directory:", base, flush=True)
     state = base / "state/m2t"

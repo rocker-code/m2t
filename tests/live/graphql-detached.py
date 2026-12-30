@@ -21,6 +21,8 @@ import diagnostics_v2
 import environment
 import shared_database as shared
 import runtime_environment
+import search_ownership
+import search_runtime
 
 SNAPSHOT = r'''
 $v=[];
@@ -42,7 +44,7 @@ def main():
                  "src/bin", "db"):
         (root / name).mkdir(parents=True, exist_ok=True)
     files = {
-        "src/composer.json": '{"name":"fixture/graphql","require":{}}',
+        "src/composer.json": '{"name":"magento/magento2ce","version":"2.4.8-p5","require":{}}',
         "src/composer.lock": '{"packages":[],"packages-dev":[]}',
         "db/dump.sql": "fixture baseline",
         "src/app/bootstrap.php": "<?php",
@@ -66,16 +68,31 @@ def main():
     db.provision(state, expected, infra)
     image = shared.docker("image", "inspect", "--format", "{{.Id}}",
                           os.environ.get("M2T_TEST_RUNNER_IMAGE", "m2t-runner:dev"))
-    labels = {"m2t.instance": expected["name"], "m2t.environment": expected["digest"],
-              "m2t.worktree": str(root), "com.docker.compose.project": expected["name"]}
+    labels = search_ownership.labels_for(expected)
     volume = expected["name"] + "_app"
     flags = [item for key, value in labels.items() for item in ("--label", key + "=" + value)]
+    # Admission validates existing search ownership before checking runner activity.
+    desired = search_runtime.resolve(SCRIPTS.parent, ROOT)
+    network = expected["name"] + "_default"
+    backing = expected["name"] + "_search"
+    shared.docker("network", "create", "--internal", *flags, "--label", "com.docker.compose.network=default", network)
+    shared.docker("volume", "create", *flags, "--label", "com.docker.compose.volume=search",
+                  "--label", "m2t.search.storage=minimum-v1", backing)
+    search = shared.docker(
+        "create", "--name", expected["name"] + "-search-1", *flags,
+        "--label", "com.docker.compose.service=search", "--network", network, "--cpus", "2",
+        "--env", "OPENSEARCH_JAVA_OPTS=" + search_runtime.jvm_options(desired["heap"]),
+        "--volume", backing + ":/usr/share/opensearch/data", desired["reference"],
+    )
     shared.docker("volume", "create", *flags, "--label", "com.docker.compose.volume=app", volume)
+    state_volume = expected["name"] + "_state"
+    shared.docker("volume", "create", *flags, "--label", "com.docker.compose.volume=state", state_volume)
     runner = shared.docker(
         "run", "-d", "--name", expected["name"] + "-runner-1", *flags,
         "--label", "com.docker.compose.service=runner", "--network", infra["name"] + "-network",
         "--env-file", str(path / "database.env"),
         "--mount", f"type=bind,src={root},dst=/src,readonly",
+        "--mount", f"type=volume,src={state_volume},dst=/m2t/state",
         "--mount", f"type=volume,src={volume},dst=/app", image,
     )
     success = False
@@ -132,10 +149,16 @@ def main():
         print("private GraphQL detached fixture: " + str(base), file=sys.stderr)
         if success:
             runtime_environment.assert_quiet(expected)
+            observed = search_ownership.observe(expected, desired, search_runtime.inspect_image(desired["reference"]))
+            assert observed["container_id"] == search
+            shared.docker("rm", search)
+            shared.docker("volume", "rm", backing)
+            shared.docker("network", "rm", observed["network_id"])
             shared.docker("rm", "-f", runner)
             found = json.loads(shared.docker("volume", "inspect", volume))[0]
             assert all(found["Labels"].get(key) == value for key, value in labels.items())
             shared.docker("volume", "rm", volume)
+            shared.docker("volume", "rm", state_volume)
             resources = shared.verify_resources(infra)
             for container in resources["container"]:
                 shared.docker("rm", "-f", container)

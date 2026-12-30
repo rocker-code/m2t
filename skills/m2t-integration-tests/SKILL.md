@@ -74,7 +74,9 @@ Use the evidence for the announced execution:
 `unit`, `test` (including groups and resume) and `graphql` need `.m2t/config.json`.
 On `project_not_initialized` (78), report the prerequisite unless you have
 explicit permission to create project files. Only with that authorization,
-use the installed `m2t init --json` in the intended project. For example:
+use the installed `m2t init --json` in the intended project. This requires Docker
+and exact supported Magento metadata. It can download missing images or build
+selected source candidates. It starts no services. For example:
 
 ```sh
 m2t --worktree /path/to/worktree init --magento-root backend/magento --integration-config custom.xml --json
@@ -93,6 +95,11 @@ Check `version:1`, `action:init`, `result:success` and `exit_code:0`. Inspect
 consult runtime credentials or claim tests passed from init. On failure check
 `error_code`, `guidance`, `created` and `preserved` before retrying. Restore
 a missing initialized template from version control to keep the same test key.
+
+`runtime` is null before resolution. Otherwise inspect `magento`, `profile`
+and verified image counts `pulled`, `built` and `reused`. Counts on failure
+show partial progress. Fix Docker access or download errors and retry. For
+`image_mismatch`, report the failed verification; never substitute a tag.
 
 Review the only two generated files, `.m2t/config.json` and `.m2t/templates/env.php.template`,
 for versioning across CI and worktrees. `created` lists new files and `preserved`

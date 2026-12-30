@@ -1,4 +1,4 @@
-"""Read verified installed metadata and acquire the two managed runtime images."""
+"""Read verified installed metadata and verify runtime image identities."""
 import hashlib
 import json
 from pathlib import Path
@@ -10,6 +10,16 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import search_runtime as runtime
+
+
+def requirements(selection, suites):
+    roles = {'runner': selection['runner']}
+    if 'integration' in suites or 'graphql' in suites:
+        for role in ('db', 'search', 'amqp'):
+            roles[role] = selection['services'][role]
+    if 'graphql' in suites:
+        roles['cache'] = selection['services']['cache']
+    return roles
 
 
 def regular(package, name):
@@ -63,33 +73,52 @@ def read(package, image_id):
         raise ValueError('invalid installed image metadata; restore a verified M2T version') from error
 
 
-def acquire(package, image_id):
-    try:
-        pair, images, (recipe, tree, checksum) = metadata(package)
-        ref = images[image_id]['ref']
-        if image_id == 'php84':
-            wanted = {
-                'm2t.kind': 'runner', 'm2t.variant': image_id,
-                'org.opencontainers.image.version': pair['version'],
-                'org.opencontainers.image.revision': pair['revision'],
-                'm2t.search.image': pair['search'], 'm2t.search.recipe': recipe,
-            }
-        elif image_id == 'opensearch3':
-            wanted = {
-                'm2t.kind': 'opensearch-minimum', 'org.opencontainers.image.version': recipe,
-                'm2t.search.recipe-tree': tree, 'm2t.opensearch.upstream.sha512': checksum,
-                'm2t.opensearch.upstream.version': recipe.split('-')[0],
-            }
-        else:
-            raise ValueError('unsupported runtime')
-        image = runtime.local_or_pull(ref, allow_pull=True)
+def minimum_labels(inputs):
+    recipe, tree, checksum = inputs
+    return {
+        'm2t.kind': 'opensearch-minimum', 'org.opencontainers.image.version': recipe,
+        'm2t.search.recipe-tree': tree, 'm2t.opensearch.upstream.sha512': checksum,
+        'm2t.opensearch.upstream.version': recipe.split('-')[0],
+    }
+
+
+def release_labels(pair, inputs, image_id):
+    if image_id in ('php83', 'php84', 'php85'):
+        return {
+            'm2t.kind': 'runner', 'm2t.variant': image_id,
+            'org.opencontainers.image.version': pair['version'],
+            'org.opencontainers.image.revision': pair['revision'],
+            'm2t.search.image': pair['search'], 'm2t.search.recipe': inputs[0],
+        }
+    return minimum_labels(inputs) if image_id == 'opensearch3' else {}
+
+
+def aliases(ref):
+    # Docker familiar names omit the default registry and official library.
+    return {ref, ref.removeprefix('docker.io/'), ref.removeprefix('docker.io/library/')}
+
+
+def verify(image, ref, wanted):
+    if (not re.fullmatch(runtime.DIGEST, image['Id'])
+            or image['Os'] != 'linux' or image['Architecture'] != 'amd64'):
+        raise ValueError('unexpected image platform or ID')
+    if '@' in ref and (not isinstance(image['RepoDigests'], list)
+                       or not aliases(ref).intersection(image['RepoDigests'])):
+        raise ValueError('unexpected repository digest')
+    if wanted:
         labels = image['Config']['Labels']
-        if (image['Os'] != 'linux' or image['Architecture'] != 'amd64'
-                or not isinstance(image['RepoDigests'], list) or ref not in image['RepoDigests']
-                or not re.fullmatch('[a-f0-9]{40}', labels['org.opencontainers.image.revision'])
+        if (not re.fullmatch('[a-f0-9]{40}', labels['org.opencontainers.image.revision'])
                 or labels['org.opencontainers.image.source'] != runtime.SOURCE
                 or any(labels.get(k) != v for k, v in wanted.items())):
             raise ValueError('unexpected image identity')
+
+
+def acquire(package, image_id):
+    try:
+        pair, images, inputs = metadata(package)
+        ref = images[image_id]['ref']
+        image = runtime.local_or_pull(ref, allow_pull=True)
+        verify(image, ref, release_labels(pair, inputs, image_id))
         return ref, image
     except (RuntimeError, OSError, ValueError, TypeError, KeyError, AttributeError,
             IndexError, subprocess.TimeoutExpired) as error:

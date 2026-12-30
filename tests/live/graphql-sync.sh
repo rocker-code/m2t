@@ -16,7 +16,7 @@ mkdir -p "$tmp/src/src/app/code/Sample" "$tmp/app/src/app/code/Magento/TestModul
   "$tmp/src/src/dev/tests/integration/etc" "$tmp/src/src/dev/tests/integration/tmp" \
   "$tmp/src/src/generated" "$tmp/src/src/var" \
   "$tmp/app/src/generated" "$tmp/app/src/var" "$tmp/app/src/dev/tests/integration/tmp"
-printf '{}\n' >"$tmp/src/src/composer.json"
+printf '{"name":"magento/magento2ce","version":"2.4.8-p5"}\n' >"$tmp/src/src/composer.json"
 mkdir -p "$tmp/src/src/bin" "$tmp/src/db"
 touch "$tmp/src/src/bin/magento" "$tmp/src/src/app/bootstrap.php"
 printf 'synthetic\n' >"$tmp/src/db/dump.sql"

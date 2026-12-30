@@ -71,7 +71,7 @@ PREVIOUS_RELEASES = {
 }
 MODES.update({PREFIX + name: 0o644 for name in (
     'compatibility.md', 'scripts/lib/compatibility.py', 'scripts/lib/compatibility.json',
-    'scripts/lib/image_catalog.py')})
+    'scripts/lib/image_catalog.py', 'scripts/lib/project_images.py')})
 MODES['distribution.py'] = 0o644
 CATALOG = PREFIX + 'scripts/lib/image-catalog.json'
 PACKAGE_MODES = {**MODES, CATALOG: 0o644}

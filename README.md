@@ -153,6 +153,11 @@ With explicit permission to create project files, run this in the target worktre
 m2t init --json
 ```
 
+Init requires Docker and an [exact supported Magento version](skills/m2t-integration-tests/compatibility.md).
+It checks the selected runner and services for available suites, downloads missing
+images and reuses verified local images offline. A source checkout builds selected
+M2T candidates. See the [runtime result and examples](docs/README.quickstart.md#init-results).
+
 Review the two generated files before sharing them through version control:
 
 - `.m2t/config.json` selects the Magento root and suite inputs.

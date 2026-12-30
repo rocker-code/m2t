@@ -5,6 +5,7 @@ import importlib.util
 from copy import deepcopy
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import urllib.request
@@ -1085,7 +1086,12 @@ class ConsumerSearchTest(TestCase):
         with self.assertRaisesRegex(SystemExit, 'initialization'):
             consumer_search.fixture_config(root, old, self.test_path)
         self.assertFalse((root / '.m2t').exists())
-        subprocess.run([ROOT / 'bin/m2t', '--worktree', root, 'init', '--json'], capture_output=True, check=True)
+        docker = root.parent / 'docker'
+        shutil.copyfile(ROOT / 'tests/cli/init-docker.py', docker)
+        docker.chmod(0o755)
+        env = dict(os.environ, HOME=str(root.parent), PATH=str(root.parent) + os.pathsep + os.environ['PATH'])
+        subprocess.run([ROOT / 'bin/m2t', '--worktree', root, 'init', '--json'], env=env,
+                       capture_output=True, check=True)
         (root / 'db').mkdir()
         (root / 'db/dump.sql').write_text('synthetic')
         git('add', '.')

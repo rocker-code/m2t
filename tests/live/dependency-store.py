@@ -94,7 +94,7 @@ class Plugin implements PluginInterface, EventSubscriberInterface {
 }
 """)
         (app / "composer.json").write_text(json.dumps({
-            "name": "fixture/project", "type": "project",
+            "name": "magento/magento2ce", "version": "2.4.8-p5", "type": "project",
             "require": {"fixture/audit": "1.0.0"},
             "config": {"allow-plugins": {"fixture/audit": True}},
             "autoload": {"files": ["app/etc/NonComposerComponentRegistration.php"]},
