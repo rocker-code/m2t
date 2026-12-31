@@ -44,6 +44,39 @@ class Page(HTMLParser):
 
 
 class RenderTest(unittest.TestCase):
+    def test_project_prompt_matches_guides_and_follows_installation(self):
+        sentence = 'Use the m2t-setup skill to configure m2t for this project.'
+        for name in ('README.md', 'docs/installation-global.md', 'docs/wiki/Installation.md', 'docs/wiki/Agents.md'):
+            guide = (ROOT / name).read_text()
+            self.assertEqual(guide.count(sentence), 1)
+            self.assertIn('0.4.4', guide)
+        for lang in NAMES:
+            with self.subTest(lang=lang):
+                text = SITE['catalog'](lang)
+                for tag in (None, 'v0.4.3', 'v0.4.4-rc.1'):
+                    html = SITE['render'](lang, text, tag)
+                    self.assertNotIn('m2t-setup', html)
+                    self.assertNotIn(escape(text['project_label']), html)
+                html = SITE['render'](lang, text, 'v0.4.4', 'G-H1EC26H34Z')
+                self.assertEqual(html.count(sentence), 1)
+                start = html.split('<div id="prompt">')[1].split('</section>')[0]
+                installation, panel = start.rsplit('<div class="panel"', 1)
+                self.assertEqual(installation.count('class="message"'), 4)
+                self.assertEqual(installation.count('data-install-prompt'), 1)
+                self.assertNotIn('data-install-prompt', panel)
+                self.assertLess(html.index(sentence), html.index('<section id="configuration"'))
+                self.assertIn(f'<p class="message" lang="en" dir="ltr">{sentence}</p>', panel)
+                self.assertIn(escape(text['project_label']), panel)
+                self.assertIn(escape(text['project_help']), panel)
+                self.assertIn('Magento', text['project_help'])
+                page = Page('<div class="panel"' + panel)
+                button, = page.find('button')
+                self.assertIn('hidden', button)
+                self.assertEqual(button['aria-label'], text['copy'] + ': ' + text['project_label'])
+                self.assertEqual(len(page.find('p', role='status')), 1)
+                for key in ('copied', 'manual'):
+                    self.assertEqual(page.tags[0][1]['data-' + key], text['project_' + key])
+
     def test_localized_matrix_and_readme_agree(self):
         future = {'static': ('Static',), 'rest': ('REST',), 'soap': ('SOAP',), 'functional': ('Functional',)}
         for count in (3, 4, 7):

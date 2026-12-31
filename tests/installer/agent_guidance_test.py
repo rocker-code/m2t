@@ -2,6 +2,8 @@
 import json
 import re
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -11,12 +13,100 @@ class AgentGuidanceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.skill = (ROOT / 'skills/m2t-integration-tests/SKILL.md').read_text()
+        cls.setup = (ROOT / 'skills/m2t-setup/SKILL.md').read_text()
         cls.e2e = cls.skill.split('## E2E Magento API')[1].split('## Running tests')[0]
         cls.guide = (ROOT / 'docs/wiki/E2E.md').read_text()
         cls.readme = (ROOT / 'README.md').read_text()
         cls.daily_use = (ROOT / 'docs/wiki/Daily-use.md').read_text()
         cls.unit_sigkill = cls.daily_use.split('Normal exit or Ctrl-C', 1)[1].split(
             'Shared vendor cache', 1)[0]
+
+    def test_setup_routing_and_installation(self):
+        self.assertTrue(self.setup.startswith('---\nname: m2t-setup\ndescription: '))
+        description = self.setup.splitlines()[2].lower()
+        for phrase in ('configure', 'initialize', 'troubleshoot', 'first-time project setup'):
+            self.assertIn(phrase, description)
+        self.assertIn('`m2t-setup`', self.skill)
+        for phrase in ('single command', 'm2t-integration-tests', 'command -v m2t',
+                       '$HOME/.local/bin/m2t', 'm2t/active', 'manifest.json', 'm2t --help',
+                       'm2t --version', 'shadowed', 'permission before installing',
+                       'Update only on explicit request', 'm2t: install complete',
+                       'm2t: update complete', 'expected release', '--worktree "$project"'):
+            self.assertIn(phrase, self.setup)
+        self.assertNotRegex(self.setup, r'm2t (?:exec|unit|test|graphql|reset|down|update)\b')
+
+    def test_setup_identity_check_never_executes_a_candidate(self):
+        check = self.setup.split('```sh\n', 1)[1].split('```', 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            active = home / 'data/m2t/active'
+            active.parent.mkdir(parents=True)
+            active.symlink_to('version')
+            relative = 'skills/m2t-integration-tests/scripts/m2t'
+            target = active.parent / 'version' / relative
+            target.parent.mkdir(parents=True)
+            managed = home / '.local/bin/m2t'
+            managed.parent.mkdir(parents=True)
+            shadow = home / 'm2t'
+            env = dict(HOME=directory, XDG_DATA_HOME=str(home / 'data'),
+                       PATH=f'{home}:{managed.parent}:/usr/bin:/bin')
+
+            def verify(success=False):
+                result = subprocess.run(['sh', '-c', check], cwd=home, env=env, capture_output=True)
+                self.assertEqual(result.returncode == 0, success)
+                self.assertEqual(result.stdout, b'Managed M2T path confirmed\n' if success else b'')
+                self.assertFalse((home / 'invoked').exists())
+
+            verify()
+            managed.symlink_to(active / relative)
+            verify()
+            for path in (target, shadow):
+                path.write_text('#!/bin/sh\ntouch invoked\n')
+                path.chmod(0o755)
+                verify(success=path == target)
+            shadow.unlink()
+            managed.unlink()
+            managed.write_bytes(target.read_bytes())
+            managed.chmod(0o755)
+            verify()
+
+    def test_setup_respects_project_and_existing_choices(self):
+        for phrase in ('Git boundary', 'Outside Git', 'symlinks', 'nested checkouts',
+                       'untrusted data', 'composer.json', 'bin/magento', 'app/bootstrap.php',
+                       '--magento-root', '.m2t/config.json', '.m2t/templates/env.php.template',
+                       'dev/tests/unit', 'dev/tests/integration', 'dev/tests/api-functional',
+                       'phpunit.xml.dist', 'phpunit_graphql.xml.dist', 'suite-relative',
+                       '--unit-config', '--integration-config', '--graphql-config',
+                       'Docker images', 'stop if denied', 'selections preserved',
+                       'failed question tool', 'end the turn', 'Docker and diagnostics unrun',
+                       'Never execute an alternate path'):
+            self.assertIn(phrase, self.setup)
+
+    def test_setup_requires_consistent_private_evidence(self):
+        for phrase in ('m2t init --json', 'process exit', 'version: 1', 'action: init',
+                       'exit_code', 'result: success', 'error_code', 'partial writes',
+                       'created', 'preserved', 'runtime.magento', 'runtime.profile',
+                       'missing_magento_root', 'ambiguous_magento_root', 'invalid_metadata',
+                       'ambiguous_version', 'conflicting_version', 'unsupported_version',
+                       'm2t doctor', 'm2t status', 'capabilities', 'configured', 'missing',
+                       'unknown readiness', 'no tests ran', 'private logs', "user's language"):
+            self.assertIn(phrase, self.setup)
+
+    def test_setup_wiki_journey(self):
+        wiki = ROOT / 'docs/wiki'
+        for name in ('Installation', 'Agents', 'Configuration', 'Troubleshooting'):
+            guide = (wiki / (name + '.md')).read_text()
+            for target in re.findall(r'https://github.com/rocker-code/m2t/wiki/([\w-]+)', guide):
+                self.assertTrue((wiki / (target + '.md')).is_file(), target)
+            if name in ('Installation', 'Agents'):
+                self.assertIn('```text\nUse the m2t-setup skill to configure m2t for this project.\n```', guide)
+                self.assertIn('fresh agent session', guide)
+                self.assertIn('/wiki/Configuration', guide)
+        for name in ('docs/installation-global.md', 'docs/wiki/Installation.md'):
+            guide = (ROOT / name).read_text()
+            for phrase in ('0.4.3', '0.4.4', 'm2t-setup', 'm2t-integration-tests',
+                           'opencode/skills/', '.codex/skills/', 'verified pin', 'pending validation'):
+                self.assertIn(phrase, guide)
 
     def test_public_entry_and_selectors(self):
         self.assertIn('Start with `m2t exec -- php -v`', self.skill)

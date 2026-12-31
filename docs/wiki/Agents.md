@@ -1,5 +1,17 @@
 # Using M2T with agents
 
+## Configure a project
+
+With [M2T 0.4.4 or later](https://github.com/rocker-code/m2t/wiki/Installation), open your Magento project in a fresh agent session and paste:
+
+```text
+Use the m2t-setup skill to configure m2t for this project.
+```
+
+The [setup skill](https://github.com/rocker-code/m2t/blob/main/skills/m2t-setup/SKILL.md) checks the managed CLI, version and worktree. It asks for unresolved application and PHPUnit choices and permission for missing files and image preparation. Expect a concise report of the root, version/profile when known, created and preserved files, suite gaps, diagnostics and next action. A single command request stays within that scope. Installation requires permission; updates require an explicit request. For older releases or manual setup, follow [Configuration](https://github.com/rocker-code/m2t/wiki/Configuration). For missing skills or failed checks see [Troubleshooting](https://github.com/rocker-code/m2t/wiki/Troubleshooting).
+
+## Run tests and tools
+
 Follow the [distributed skill](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md). Confirm the global CLI, target worktree and selected test files. Start with `m2t exec -- php -v`. Prefer a focused unit test for isolated logic, integration for Magento services, GraphQL for real functional HTTP and E2E for an external client. Respect project suite requirements. Obtain permission before creating configuration, writing source or Git metadata, committing, pushing or discarding state. Never search other checkouts for credentials. Use public `m2t doctor` and `m2t status`; leave Docker investigation to a human operator.
 
 ## Private logs: summaries first

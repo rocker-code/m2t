@@ -25,6 +25,7 @@ SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(SOURCE))
 SITE = SOURCE.parents[1] / 'site'
 ORIGIN = 'https://m2t.run'
+PROJECT_PROMPT = 'Use the m2t-setup skill to configure m2t for this project.'
 LOCALES = {
     'en': Locale('/', 'English'),
     'pt-BR': Locale('/pt-br/', 'Português (Brasil)'),
@@ -110,12 +111,27 @@ def setup_choices(text, analytics, terminal=False):
     for mode in ('install', 'update'):
         message = f'curl -fsSL {ORIGIN}/{mode}.sh | sh' if terminal else text[mode + '_prompt']
         items.append(setup.substitute(
+            heading='', attributes='',
             marker=' data-install-prompt' if analytics and not terminal and mode == 'install' else '',
             label=text[prefix + mode + '_label'], tag='code' if terminal else 'p',
             message=message, action=text[prefix + 'copy'], help=text[prefix + 'help'],
             copied=text[prefix + 'copied'], manual=text[prefix + 'manual'],
         ).rstrip())
     return indent('\n'.join(items), ' ' * 12)
+
+
+def project_setup(text, tag):
+    # Reuse the approved Latest selection. Offline builds have no tag.
+    if not tag or not re.fullmatch(r'v\d+\.\d+\.\d+', tag) or tuple(map(int, tag[1:].split('.'))) < (0, 4, 4):
+        return ''
+    setup = Template((SOURCE / 'setup.html').read_text(encoding='utf-8'))
+    panel = setup.substitute(
+        marker='', heading=' role="heading" aria-level="3"', label=text['project_label'],
+        tag='p', attributes=' lang="en" dir="ltr"', message=PROJECT_PROMPT,
+        action=text['copy'], help=text['project_help'],
+        copied=text['project_copied'], manual=text['project_manual'],
+    )
+    return '\n' + indent(panel.rstrip(), ' ' * 12)
 
 
 def render(lang, translations, tag=None, measurement_id=None, snapshot=None):
@@ -168,6 +184,7 @@ def render(lang, translations, tag=None, measurement_id=None, snapshot=None):
         examples=indent('\n'.join(map(prompt, TASKS)), ' ' * 14),
         preferences=preferences, analytics=analytics, matrix=matrix,
         setup_prompts=setup_choices(text, analytics), commands=setup_choices(text, analytics, terminal=True),
+        project_setup=project_setup(text, tag),
     )
 
 

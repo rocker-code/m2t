@@ -12,10 +12,12 @@ m2t_bootstrap() {
     done
     exec python3 -IB - install "$@" <<'M2T_PYTHON'
 """Shared v1 package contract. Embedded in the two standalone bootstraps."""
+import fcntl
 import gzip
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -36,6 +38,7 @@ UPSTREAM = {
     'valkey9': 'docker.io/valkey/valkey@sha256:22f273e7b88e7ff2abfac232b271e59fba00108419728a68208be93ca47cb268',
 }
 PREFIX = 'skills/m2t-integration-tests/'
+SETUP = 'skills/m2t-setup/'
 VERSION = r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?'
 RECIPE = r'[0-9]+\.[0-9]+\.[0-9]+-m2t\.[0-9]+'
 MAX_PACKAGE = 8 * 1024 * 1024
@@ -74,9 +77,19 @@ MODES.update({PREFIX + name: 0o644 for name in (
     'scripts/lib/image_catalog.py', 'scripts/lib/project_images.py')})
 MODES['distribution.py'] = 0o644
 CATALOG = PREFIX + 'scripts/lib/image-catalog.json'
-PACKAGE_MODES = {**MODES, CATALOG: 0o644}
 # This release already has the full catalog, with an exact-version policy.
 FIRST_CATALOG = ('0.4.3', 'bbb322105900cb0480b5aab035828d6e147677a6')
+FIRST_CATALOG_MODES = {**MODES, CATALOG: 0o644}
+MODES[SETUP + 'SKILL.md'] = 0o644
+PACKAGE_MODES = {**MODES, CATALOG: 0o644}
+
+
+def package_modes(version, revision):
+    if (version, revision) in PREVIOUS_RELEASES:
+        return PREVIOUS_MODES
+    if (version, revision) == FIRST_CATALOG:
+        return FIRST_CATALOG_MODES
+    return PACKAGE_MODES
 
 
 def require(condition):
@@ -164,16 +177,16 @@ def verified_catalog(pair, files):
 
 
 def distribution(pair, files):
-    previous = (pair['version'], pair['revision']) in PREVIOUS_RELEASES
-    require(files.keys() == (PREVIOUS_MODES if previous else PACKAGE_MODES).keys())
-    if not previous:
+    modes = package_modes(pair['version'], pair['revision'])
+    require(files.keys() == modes.keys())
+    if CATALOG in modes:
         verified_catalog(pair, files)
     recipe = files[PREFIX + 'search/recipe-version'].decode('ascii')
     require(re.fullmatch(RECIPE + '\n', recipe))
     inventory = {}
     for name, data in files.items():
         require(0 < len(data) <= MAX_FILE)
-        inventory[name] = dict(size=len(data), mode=PACKAGE_MODES[name], sha256=sha256(data))
+        inventory[name] = dict(size=len(data), mode=modes[name], sha256=sha256(data))
     return dict(pair, recipe=recipe.strip(), files=inventory)
 
 
@@ -186,7 +199,7 @@ def verify(data, pair, checksum):
     # extended metadata records cannot change the interpretation of a path.
     files = {}
     offset = 0
-    modes = {**PACKAGE_MODES, 'distribution.json': 0o644}
+    modes = {**package_modes(pair['version'], pair['revision']), 'distribution.json': 0o644}
     while raw[offset:offset+512] != bytes(512):
         require(len(files) < len(modes))
         info = tarfile.TarInfo.frombuf(raw[offset:offset+512], 'ascii', 'strict')
@@ -204,6 +217,28 @@ def verify(data, pair, checksum):
     return files, expected
 
 
+def retire_setup_links(pair, checksum):
+    # Original single-skill installers have already released the lock. Another
+    # update could have won it since, so confirm the selected package again.
+    home = Path(os.environ['HOME'])
+    root = Path(os.environ.get('XDG_DATA_HOME') or home / '.local/share') / 'm2t'
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or home / '.config')
+    require(all(p.is_absolute() for p in (home, root, config)) and not root.is_symlink())
+    with os.fdopen(os.open(root / 'install.lock', os.O_RDWR | os.O_NOFOLLOW), 'r+') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        active = root / 'active'
+        target = 'versions/' + pair['revision'] + '-' + pair['runner'].split(':')[-1]
+        require(os.readlink(active) == target and not (root / 'versions').is_symlink()
+                and not (root / target).is_symlink())
+        manifest = parse((active / 'manifest.json').read_bytes())
+        require(manifest['package_sha256'] == checksum and manifest['image'] == pair['runner']
+                and manifest['revision'] == pair['revision'] and manifest['version'] == pair['version'])
+        for agent in (config / 'opencode', home / '.codex'):
+            link = agent / SETUP
+            if link.is_symlink() and os.readlink(link) == str(active / SETUP):
+                link.unlink()
+
+
 def activate(data, pair, checksum, mode):
     files, manifest = verify(data, pair, checksum)
     with tempfile.TemporaryDirectory(prefix='m2t-package-') as directory:
@@ -212,14 +247,21 @@ def activate(data, pair, checksum, mode):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
-            path.chmod(PACKAGE_MODES[name])
+            path.chmod(manifest['files'][name]['mode'])
         (root / 'distribution.json').write_text(json.dumps(manifest))
         # Stay in the isolated bootstrap process: an interrupted caller must
         # never leave a detached installer that can still switch active.
         sys.argv = [str(root / 'install.py'), '--mode', mode, '--sha256', checksum]
         # The packaged installer also checks the previous local release using
         # the bootstrap's version grammar, without importing from a checkout.
-        runpy.run_path(sys.argv[0], run_name='__main__', init_globals={'valid_version': valid_version})
+        runpy.run_path(sys.argv[0], run_name='__main__',
+                       init_globals={'valid_version': valid_version, 'package_modes': package_modes})
+        if SETUP + 'SKILL.md' not in files:
+            try:
+                retire_setup_links(pair, checksum)
+            except (Exception, KeyboardInterrupt):
+                sys.exit('m2t: historical installer completed but setup link cleanup was not confirmed; '
+                         'check the active version and retry the verified pin or update')
         return 0
 
 

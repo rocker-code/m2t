@@ -16,6 +16,16 @@ Keep the worktree, command, scope, job, original exit, stage and ID. Run `m2t do
 
 After correcting the cause, authorize [scoped recovery](https://github.com/rocker-code/m2t/wiki/Common-workflows) only if the selected environment needs rebuilding. Preserve busy, ambiguous and neighboring resources. Escalate unresolved findings to a human operator.
 
+## Project setup stopped
+
+If `m2t-setup` is missing, check [Installation](https://github.com/rocker-code/m2t/wiki/Installation) and reopen the intended project in a fresh session. Use [manual configuration](https://github.com/rocker-code/m2t/wiki/Configuration) on older releases.
+
+Keep the original `m2t init --json` exit and `error_code`. Expect one v1 `init` result with a matching `exit_code`. If interrupted or inconsistent, verify any `created` and `preserved` files privately before retrying. Keep a completed template and restore a missing reviewed one from a trusted copy. Never paste its key, credentials, dumps or raw logs.
+
+* `missing_magento_root`: check the three application markers and worktree. `ambiguous_magento_root`: select the intended application before writing.
+* A reported `magento_root` means discovery succeeded. Check malformed metadata (`invalid_metadata`), an absent exact version (`ambiguous_version`) or conflicting pins (`conflicting_version`) with the project owner. `unsupported_version` can mean 0.4.3 found `src/` but rejected `2.4.8-p4`. Check the installed policy; preserve Composer files. Treat unavailable runtime fields as unknown.
+* After early failure, empty `missing` lists can be initial values. When established, a missing `db/dump.sql` affects only GraphQL. Report Docker issues and the results of `m2t doctor` and `m2t status` separately. Neither check clears a failed initialization or proves that tests passed.
+
 ## Switch branches and retry a download
 
 Check the active global CLI version and revision using the

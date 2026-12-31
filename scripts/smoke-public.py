@@ -106,7 +106,6 @@ def smoke(home, pinned, expected, events):
     check_scripts(home, events)
     active = home / 'data/m2t/active'
     cli = home / '.local/bin/m2t'
-    skills = ['config/opencode/' + dist.PREFIX.rstrip('/'), '.codex/' + dist.PREFIX.rstrip('/')]
     stable = None
     for action, mode in (('install', 'install'), ('pin', 'install'), ('update', 'update'), ('repeat', 'update')):
         url = f'https://m2t.run/{mode}.sh'
@@ -139,11 +138,19 @@ def smoke(home, pinned, expected, events):
         event.update(help_command='m2t --help', help_status=result.returncode)
         dist.require(result.returncode == 0 and b'Usage: m2t' in result.stdout)
         event['stage'] = 'skill links'
-        for name in skills:
-            path = home / name
-            dist.require(path.is_symlink() and path.resolve() == (active / dist.PREFIX).resolve()
-                         and (path / 'SKILL.md').is_file())
-        event['skills'] = ['$HOME/' + name for name in skills]
+        modes = dist.package_modes(event['version'], event['revision'])
+        skills = []
+        for agent in ('config/opencode', '.codex'):
+            for skill in (dist.PREFIX, dist.SETUP):
+                path = home / agent / skill
+                if skill + 'SKILL.md' not in modes:
+                    dist.require(not os.path.lexists(path))
+                    continue
+                guide = path / 'SKILL.md'
+                dist.require(path.is_symlink() and os.readlink(path) == str(active / skill)
+                             and guide.is_file() and not guide.is_symlink())
+                skills.append('$HOME/' + str(path.relative_to(home)))
+        event['skills'] = skills
         historical = (event['version'], event['revision']) in dist.PREVIOUS_RELEASES
         event['acquisition'] = 'historic installer' if historical else 'anonymous pull'
         for kind in ('runner', 'search'):

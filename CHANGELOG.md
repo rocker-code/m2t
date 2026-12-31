@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Global installation and updates register [m2t-setup](skills/m2t-setup/SKILL.md) alongside `m2t-integration-tests` for OpenCode and Codex. In a fresh session, the setup skill guides Magento and PHPUnit selection, asks before creating files or preparing images, and reports missing inputs without running tests. All 16 website languages offer the [setup prompt](docs/wiki/Agents.md#configure-a-project) once the approved stable release reaches `0.4.4` ([#255](https://github.com/rocker-code/m2t/issues/255)).
+
 ### Fixed
 
 - `m2t init`, `unit`, `test` and `graphql` now select a [runtime profile](skills/m2t-integration-tests/compatibility.md) for Magento `2.4.7`, `2.4.8` and `2.4.9` with or without a valid `-pN` suffix. For example, `2.4.8-p4` selects `m248` while retaining its exact version for dependency and runtime checks. Existing projects need no configuration or lockfile changes. Operators must [deploy both updated bootstrap scripts](docs/installation-global.md#release-operator-handoff) before publishing policy schema 2 packages. The scripts also accept the original `0.4.3` package ([#254](https://github.com/rocker-code/m2t/issues/254)).

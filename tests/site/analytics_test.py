@@ -56,7 +56,7 @@ class BrowserTest(unittest.TestCase):
         self.page.route('**/*', self.respond)
         self.page.add_init_script("""
           Object.defineProperty(navigator, 'clipboard', {value: {
-            writeText: async () => { if (window.deny) throw Error('denied'); }
+            writeText: async text => { if (window.deny) throw Error('denied'); window.copied = text; }
           }});
         """)
 
@@ -117,6 +117,7 @@ class BrowserTest(unittest.TestCase):
 
     def test_actions(self):
         p = self.page
+        self.pages['index.html'] = SITE['render']('en', SITE['catalog']('en'), 'v0.4.4', STREAM)
         p.goto(ORIGIN)
         p.click('[data-install-prompt] button')
         p.click('#analytics [value=yes]')
@@ -139,6 +140,30 @@ class BrowserTest(unittest.TestCase):
             'click_documentation', 'change_language'])
         self.assertEqual(next(e[2] for e in events if e[1] == 'change_language'),
                          {'site_locale': 'en', 'target_locale': 'pt-BR'})
+        self.assertEqual(self.errors, [])
+
+    def test_keyboard_copy_and_manual_selection(self):
+        p = self.page
+        for lang in ('en', 'pt-BR', 'ar'):
+            text = SITE['catalog'](lang)
+            route = SITE['LOCALES'][lang].route
+            self.pages[route.lstrip('/') + 'index.html'] = SITE['render'](lang, text, 'v0.4.4')
+            p.goto(ORIGIN + route)
+            buttons = p.locator('#prompt button')
+            self.assertEqual(buttons.count(), 5)
+            for number in range(5):
+                buttons.nth(number).press('Enter')
+                expected = p.locator('#prompt .message').nth(number).text_content()
+                self.assertEqual(p.evaluate('window.copied'), expected)
+            self.assertTrue(buttons.last.evaluate('b => b.matches(":focus-visible")'))
+            self.assertEqual(p.evaluate('window.copied'), SITE['PROJECT_PROMPT'])
+            status = p.locator('#prompt [role=status]').last
+            self.assertEqual(status.text_content(), text['project_copied'])
+            p.evaluate('window.deny = true')
+            buttons.last.press('Space')
+            self.assertEqual(status.text_content(), text['project_manual'])
+            self.assertEqual(p.evaluate('window.getSelection().toString()'), SITE['PROJECT_PROMPT'])
+            self.assertTrue(p.locator('#prompt .message').last.evaluate('m => m.scrollWidth <= m.clientWidth'))
         self.assertEqual(self.errors, [])
 
     def test_storage_blocked(self):
