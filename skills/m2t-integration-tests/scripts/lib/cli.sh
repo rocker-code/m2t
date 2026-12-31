@@ -18,7 +18,8 @@ Commands:
             Review both before versioning. Select a project-relative application and
             record reviewed suite XML filenames directly (default: Magento distributions).
             JSON v1: created, preserved and per-suite missing paths. configured reports
-            file presence only. Requires an exact supported Magento version and Docker.
+            file presence only. Requires Docker and an exact Magento version.
+            Selects by base (2.4.7, 2.4.8 or 2.4.9), plain or with a valid -pN patch.
             Verify cached images and download missing ones (build candidates in source).
             runtime reports Magento, profile and pulled, built and reused counts.
             No prompts, host PHP, container starts, dump generation or test execution.

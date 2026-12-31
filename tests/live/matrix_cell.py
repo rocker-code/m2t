@@ -54,7 +54,7 @@ def fixture(root, line, *, prepare=False):
             == "M .m2t/config.json")
     run("sha256sum", "-c", f"db/{app}/SHA256SUMS", cwd=root)
     selection = images.compatibility.resolve_root(root, app)
-    require((selection["schema"], selection["revision"]) == (1, 1)
+    require((selection["schema"], selection["revision"]) == (2, 2)
             and tuple(selection[k] for k in ("magento", "profile", "runner")) == ROWS[line][:3])
     return selection
 

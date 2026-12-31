@@ -43,7 +43,7 @@ SH
   export M2T_SUITE_RUNTIME='{"inputs":{},"versions":{"runner":"8.4","composer":"2.10"},"selection":{"magento":"2.4.8-p5"}}'
   run -0 bash -c 'cd /app/src && php /m2t/bin/m2t-verify-suite.php'
   [[ $output == *"Magento 2.4.8-p5 PHPUnit 10.5.45"* ]]
-  for change in '8.4 8.5' '2.10 2.9' '2.4.8-p5 2.4.9'; do
+  for change in '8.4 8.5' '2.10 2.9' '2.4.8-p5 2.4.9' '2.4.8-p5 2.4.8-p4'; do
     read -r expected mismatch <<<"$change"
     run -1 env M2T_SUITE_RUNTIME="${M2T_SUITE_RUNTIME/$expected/$mismatch}" bash -c 'cd /app/src && php /m2t/bin/m2t-verify-suite.php'
   done

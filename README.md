@@ -63,7 +63,9 @@ By default, `m2t exec` runs project tools on a disposable copy without Git metad
 
 [Results table and runtimes](https://m2t.run/#compatibility) · [Current source run](https://m2t.run/compatibility-run.html) · [Workflow](https://github.com/rocker-code/m2t/actions/workflows/runner-image.yml)
 
-These checks cover only the selections shown. See [supported profiles](skills/m2t-integration-tests/compatibility.md) and [release availability](https://github.com/rocker-code/m2t/releases) separately. Pages refreshes on main pushes and hourly; cached images can lag. Compare run IDs. [Status and freshness rules](docs/wiki/Magento-Matrix.md#read-the-public-report)
+These checks cover only the patches and selections shown. [Policy revision 2](skills/m2t-integration-tests/compatibility.md) selects profiles for Magento 2.4.7, 2.4.8 and 2.4.9, plain or with a valid `-pN` suffix. For example, `2.4.8-p4` and `2.4.8-p5` both select `m248`. A passing result for one patch covers only that patch. M2T 0.4.3 accepts only its exact fixture versions. Check [release availability](https://github.com/rocker-code/m2t/releases).
+
+Pages refreshes on main pushes and hourly; cached images can lag. Compare run IDs. [Status and freshness rules](docs/wiki/Magento-Matrix.md#read-the-public-report)
 
 ## Task prompts
 
@@ -163,7 +165,7 @@ With explicit permission to create project files, run this in the target worktre
 m2t init --json
 ```
 
-With a catalog CLI, init requires Docker and an [exact supported Magento version](skills/m2t-integration-tests/compatibility.md).
+With a catalog CLI, init requires Docker and an exact Magento version covered by the [installed policy](skills/m2t-integration-tests/compatibility.md).
 It checks the selected runner and services for available suites, downloads missing
 images and reuses verified local images offline. A source checkout builds selected
 M2T candidates. See the [runtime result and examples](docs/README.quickstart.md#init-results).

@@ -75,6 +75,8 @@ MODES.update({PREFIX + name: 0o644 for name in (
 MODES['distribution.py'] = 0o644
 CATALOG = PREFIX + 'scripts/lib/image-catalog.json'
 PACKAGE_MODES = {**MODES, CATALOG: 0o644}
+# This release already has the full catalog, with an exact-version policy.
+FIRST_CATALOG = ('0.4.3', 'bbb322105900cb0480b5aab035828d6e147677a6')
 
 
 def require(condition):
@@ -130,24 +132,26 @@ def catalog(pair, runners):
     for ref in runners.values():
         identity(pair['version'], pair['revision'], ref, pair['search'])
     refs = {**runners, **UPSTREAM, 'opensearch3': pair['search']}
-    return dict(schema=2, version=pair['version'], revision=pair['revision'], matrix_revision=1,
+    revision = 1 if (pair['version'], pair['revision']) == FIRST_CATALOG else 2
+    return dict(schema=2, version=pair['version'], revision=pair['revision'], matrix_revision=revision,
                 images={name: dict(ref=ref, platform='linux/amd64') for name, ref in refs.items()})
 
 
-def verified_policy(data):
-    # Bootstrap-owned revision 1 policy: do not execute code from the archive.
+def verified_policy(data, revision=2):
+    # The producer always uses revision 2. Only the bootstrap verifies older packages.
     variants = {
         'runner': RUNNERS, 'composer': {'composer210': '2.10'},
         'db': {'mariadb118': '11.8', 'mariadb123': '12.3'}, 'amqp': {'rabbitmq43': '4.3'},
         'cache': {'valkey81': '8.1', 'valkey9': '9'}, 'search': {'opensearch3': '3'}}
     profiles = [
-        dict(id=name, versions=[version], fixture=version, runner=runner, composer='composer210',
+        dict(id=name, fixture=fixture, runner=runner, composer='composer210',
+             **({'versions': [fixture]} if revision == 1 else {'base': base}),
              services=dict(db=db, search='opensearch3', amqp='rabbitmq43', cache=cache))
-        for name, version, runner, db, cache in (
-            ('m247', '2.4.7-p10', 'php83', 'mariadb118', 'valkey81'),
-            ('m248', '2.4.8-p5', 'php84', 'mariadb118', 'valkey81'),
-            ('m249', '2.4.9', 'php85', 'mariadb123', 'valkey9'))]
-    expected = dict(schema=1, revision=1, variants=variants, profiles=profiles)
+        for name, base, fixture, runner, db, cache in (
+            ('m247', '2.4.7', '2.4.7-p10', 'php83', 'mariadb118', 'valkey81'),
+            ('m248', '2.4.8', '2.4.8-p5', 'php84', 'mariadb118', 'valkey81'),
+            ('m249', '2.4.9', '2.4.9', 'php85', 'mariadb123', 'valkey9'))]
+    expected = dict(schema=revision, revision=revision, variants=variants, profiles=profiles)
     require(json.dumps(parse(data), sort_keys=True) == json.dumps(expected, sort_keys=True))
 
 
@@ -155,7 +159,7 @@ def verified_catalog(pair, files):
     actual = parse(files[CATALOG])
     expected = catalog(pair, {name: actual['images'][name]['ref'] for name in RUNNERS})
     require(json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True))
-    verified_policy(files[PREFIX + 'scripts/lib/compatibility.json'])
+    verified_policy(files[PREFIX + 'scripts/lib/compatibility.json'], expected['matrix_revision'])
     return expected
 
 

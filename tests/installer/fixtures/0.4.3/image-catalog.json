@@ -1,0 +1,17 @@
+{
+  "schema": 2,
+  "version": "0.4.3",
+  "revision": "bbb322105900cb0480b5aab035828d6e147677a6",
+  "matrix_revision": 1,
+  "images": {
+    "mariadb118": {"platform": "linux/amd64", "ref": "docker.io/library/mariadb@sha256:8ae188b3e7aef0a748fdaa35dbb6274e3c5ebbc0b21a33aca97077f8d52143a5"},
+    "mariadb123": {"platform": "linux/amd64", "ref": "docker.io/library/mariadb@sha256:535cf0cf5ce7a526af8f544d8ec92f75c4ca349e40fa9ef6a3d69cee7d7c098c"},
+    "opensearch3": {"platform": "linux/amd64", "ref": "ghcr.io/rocker-code/m2t-opensearch@sha256:12fb3b7939a0617914fe4312f69765556e922faba6e28eb772118d1e2c977c41"},
+    "php83": {"platform": "linux/amd64", "ref": "ghcr.io/rocker-code/m2t-runner@sha256:ed3cb08348b2c096c3b7bf5cd26da5f681f7bae8f2e8452bf90eb6c8ea24db2c"},
+    "php84": {"platform": "linux/amd64", "ref": "ghcr.io/rocker-code/m2t-runner@sha256:c4a81ffa32c16accd2592444cc7d42cb2bbd9139dc409ddbc2866cb0c5bd0144"},
+    "php85": {"platform": "linux/amd64", "ref": "ghcr.io/rocker-code/m2t-runner@sha256:f0911455a396ff37982fb6716708235d62b65dff0f682975a09615f1c646e637"},
+    "rabbitmq43": {"platform": "linux/amd64", "ref": "docker.io/library/rabbitmq@sha256:451a0eacfb93aae9bbebd496d85e80d5be87b8027cefa2e97f43bee8bcec4ea6"},
+    "valkey81": {"platform": "linux/amd64", "ref": "docker.io/valkey/valkey@sha256:ce8f4e1029f3b689aa2c296ff4627f0ed7f84e5cf0e31468f4295745ae2d730c"},
+    "valkey9": {"platform": "linux/amd64", "ref": "docker.io/valkey/valkey@sha256:22f273e7b88e7ff2abfac232b271e59fba00108419728a68208be93ca47cb268"}
+  }
+}

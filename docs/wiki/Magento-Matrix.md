@@ -78,6 +78,11 @@ the job. No stable installation or secret fallback is supported.
 | 2.4.8 | 2.4.8-p5 | PHP 8.4 | PHP 8.4 | PHP 8.4 |
 | 2.4.9 | 2.4.9 | PHP 8.5 | PHP 8.5 | PHP 8.5 |
 
+Policy revision 2 selects the same profile for a plain base and its valid
+`-pN` patches. Each cell still requires the exact fixture version above.
+For example, `2.4.8-p4` selects `m248`, but the `2.4.8-p5` result applies
+only to `2.4.8-p5`.
+
 The suite IDs are `unit`, `integration` and `graphql`. See [native
 selections](../../skills/m2t-integration-tests/compatibility.md#reproduce-a-native-selection)
 for exact paths and filters. Expected cases/assertions are 1/2, 3/3 and

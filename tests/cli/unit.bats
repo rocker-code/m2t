@@ -18,7 +18,7 @@ setup() {
   grep -Fq 'Unset M2T_RUNNER_IMAGE' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
   echo '{"name":"magento/magento2ce","version":"2.4.6"}' >src/composer.json
   run -78 "$M2T_BIN" unit app/code
-  grep -Fq 'Check the exact Magento patch' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
+  grep -Fq 'Check the supported Magento bases' "$XDG_STATE_HOME"/m2t/executions/unit-*/output.log
   echo '{"packages":[{"name":"magento/product-community-edition","version":"2.4.9"}]}' >src/composer.lock
   before=$(sha256sum src/composer.* .m2t/config.json)
   run -78 "$M2T_BIN" unit app/code

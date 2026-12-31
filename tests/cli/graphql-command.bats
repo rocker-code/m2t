@@ -25,6 +25,51 @@ graphql_inputs() {
   git -C "$M2T_WORKTREE_ARG" -c user.name=test -c user.email=test@example.invalid commit -qm fixture
 }
 
+@test "unit, test and graphql select current product pins before another init" {
+  graphql_inputs
+  cd "$M2T_WORKTREE_ARG"
+  M2T_TMP=$BATS_TEST_TMPDIR
+  m2t_require_docker() { :; }
+  # Stop at environment admission, after each command has prepared its images.
+  m2t_select_persistent_environment() {
+    printf '%s\n' "$M2T_SUITE_RUNTIME" >"$HOME/runtime-$1"
+    return 73
+  }
+  m2t_lock_environment() { m2t_select_persistent_environment "$1"; }
+  for pin in 2.4.8-p4 2.4.8-p6 2.4.7-p9; do
+    git switch -qc "product-$pin"
+    printf '{"require":{"magento/product-community-edition":"%s"}}\n' "$pin" >src/composer.json
+    printf '{"packages":[{"name":"magento/product-community-edition","version":"%s"}]}\n' "$pin" >src/composer.lock
+    git -c user.name=test -c user.email=test@example.invalid commit -qam "$pin"
+    run -73 m2t_cmd_unit Test.php
+    run -73 m2t_cmd_test Test.php
+    run -73 m2t_cmd_graphql Test.php
+    run -0 "$M2T_BIN" init --json
+    python3 - "$pin" "$output" "$HOME" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+pin, response, home = sys.argv[1:]
+profile, runner = ("m247", "php83") if pin == "2.4.7-p9" else ("m248", "php84")
+assert json.loads(response)["runtime"] == dict(magento=pin, profile=profile, built=0, pulled=0, reused=5)
+for suite, roles in (("unit", {"runner"}), ("integration", {"runner", "db", "search", "amqp"}),
+                     ("graphql", {"runner", "db", "search", "amqp", "cache"})):
+    runtime = json.loads((Path(home) / ("runtime-" + suite)).read_text())
+    assert runtime["selection"] == dict(schema=2, revision=2, magento=pin, profile=profile, runner=runner,
+        services=dict(db="mariadb118", search="opensearch3", amqp="rabbitmq43", cache="valkey81"))
+    assert runtime["images"].keys() == roles
+    image = runtime["images"]["runner"]
+    assert image["ref"] == image["id"]
+    stored = json.loads((Path(home) / image["id"].removeprefix("sha256:")).read_text())
+    assert stored[0]["Config"]["Labels"]["m2t.variant"] == runner
+    for name in ("composer.json", "composer.lock"):
+        assert runtime["inputs"][name] == hashlib.sha256((Path("src") / name).read_bytes()).hexdigest()
+PY
+  done
+  [ "$(grep -c '^build ' "$HOME/operations")" = 3 ]
+  [ "$(grep -c '^pull ' "$HOME/operations")" = 3 ]
+  git diff --exit-code -- .m2t
+}
+
 fake_graphql() {
   graphql_inputs
   docker() {
