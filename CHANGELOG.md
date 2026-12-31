@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- `m2t init`, `unit`, `test` and `graphql` now select a [runtime profile](skills/m2t-integration-tests/compatibility.md) for Magento `2.4.7`, `2.4.8` and `2.4.9` with or without a valid `-pN` suffix. For example, `2.4.8-p4` selects `m248` while retaining its exact version for dependency and runtime checks. Existing projects need no configuration or lockfile changes. Operators must [deploy both updated bootstrap scripts](docs/installation-global.md#release-operator-handoff) before publishing policy schema 2 packages. The scripts also accept the original `0.4.3` package ([#254](https://github.com/rocker-code/m2t/issues/254)).
+
 ## 0.4.3 — 2026-12-30
 
 ### Added

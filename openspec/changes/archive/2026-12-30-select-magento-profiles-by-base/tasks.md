@@ -22,8 +22,8 @@
 ## 4. Fixture evidence and integration checks
 
 - [x] 4.1 Update `tests/live/matrix_cell.py` to require policy 2/2 while retaining exact fixture, profile and runner checks. Extend `matrix_test.py` to reject a different accepted patch for the same base in fixture validation and evidence. Verify the installed release-pair exception still rejects `2.4.9-p1` and ordinary selection uses `php85` (V10).
-- [ ] 4.2 Run the focused samples in `design.md` before broad checks, using a commit with matching policy for the HEAD-based plan. Check `matrix_report_test.py` and `docs/wiki/Magento-Matrix.md` against exact fixture identities and outcome fields. Preserve all nine native selections and historical evidence (V10).
-- [ ] 4.3 Confirm the issue checkout, isolated fixtures and toolchain before broad runs. Run installer and site discovery (`python3 -B -m unittest discover -s tests/installer -p '*_test.py'` and the same with `tests/site`) and `tests/run.sh`. Record V1–V10 results, cold/warm operations, remaining assumptions and unexecuted live checks. Keep synthetic, actual suite and release evidence distinct.
+- [x] 4.2 Run the focused samples in `design.md` before broad checks, using a commit with matching policy for the HEAD-based plan. Check `matrix_report_test.py` and `docs/wiki/Magento-Matrix.md` against exact fixture identities and outcome fields. Preserve all nine native selections and historical evidence (V10).
+- [x] 4.3 Confirm the issue checkout, isolated fixtures and toolchain before broad runs. Run installer and site discovery (`python3 -B -m unittest discover -s tests/installer -p '*_test.py'` and the same with `tests/site`) and `tests/run.sh`. Record V1–V10 results, cold/warm operations, remaining assumptions and unexecuted live checks. Keep synthetic, actual suite and release evidence distinct.
 
 ## Workflow follow-up
 
