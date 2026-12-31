@@ -21,6 +21,7 @@ RECIPE = (ROOT / RECIPE_PATH).read_text().strip()
 POLICY = package.LIB + 'compatibility.json'
 ORIGINAL = Path(__file__).parent / 'fixtures/0.4.3'
 ORIGINAL_CATALOG = json.loads((ORIGINAL / 'image-catalog.json').read_bytes())
+SETUP = 'skills/m2t-setup/SKILL.md'
 
 PROBE = b'''import pathlib, os, sys
 pathlib.Path(os.environ["HOME"], "ran").write_text(sys.argv[2])
@@ -126,8 +127,15 @@ print(code, end='')
         elif (version, revision) == (ORIGINAL_CATALOG['version'], ORIGINAL_CATALOG['revision']):
             # Use the published metadata even in a shallow clone. The current producer
             # must never assemble revision-1 packages.
-            files = {**self.files, POLICY: (ORIGINAL / 'compatibility.json').read_bytes(),
-                     dist.CATALOG: (ORIGINAL / 'image-catalog.json').read_bytes()}
+            files = {name: data for name, data in self.files.items() if name != SETUP}
+            files[POLICY] = (ORIGINAL / 'compatibility.json').read_bytes()
+            files[dist.CATALOG] = (ORIGINAL / 'image-catalog.json').read_bytes()
+            # Freeze the sorted v0.4.3 PACKAGE_MODES digest independently of
+            # the producer. Simulate its installed reader in shallow CI.
+            modes = {name: dist.PACKAGE_MODES[name] for name in files}
+            self.assertEqual(dist.sha256(json.dumps(modes, sort_keys=True).encode()),
+                             '82f7073a0d2e679c4f287ad41484fbdd7ca12bf78ab223a8983b1c607e3a47f5')
+            files['distribution.py'] += b'\nPACKAGE_MODES = FIRST_CATALOG_MODES\n'
             self.repack(self.tar(files, dist.distribution(self.pair, files)))
         else:
             self.repack(package.archive(self.pair, self.files, runners(runner)))
@@ -307,6 +315,19 @@ class SelectionTest(PublicRelease):
 
 
 class VerificationTest(PublicRelease):
+    def test_crossed_skill_inventories_rejected_even_with_updated_manifest(self):
+        for historical in (False, True):
+            if historical:
+                self.original_release()
+            files, manifest = dist.verify(self.data, self.pair, dist.sha256(self.data))
+            if historical:
+                files[SETUP] = self.files[SETUP]
+                manifest['files'][SETUP] = dict(size=len(files[SETUP]), mode=0o644, sha256=dist.sha256(files[SETUP]))
+            else:
+                del files[SETUP], manifest['files'][SETUP]
+            self.repack(self.tar(files, manifest))
+            self.assertIn(b'release verification failed', self.rejected().stderr)
+
     def test_asset_origins_redirects_and_bytes(self):
         asset = self.meta['assets'][0]
         url = asset['url']
@@ -341,7 +362,7 @@ class VerificationTest(PublicRelease):
         outside = self.root / 'escape'
         for case in ('../escape', str(outside), 'unexpected', 'symlink', 'hardlink', 'device',
                      'missing', 'duplicate', 'setuid', 'executable', 'changed', 'manifest',
-                     'duplicate-key', 'too-large'):
+                     'duplicate-key', 'too-large', 'setup-link'):
             with self.subTest(case=case):
                 output = io.BytesIO()
                 with tarfile.open(fileobj=io.BytesIO(original)) as src, \
@@ -353,6 +374,8 @@ class VerificationTest(PublicRelease):
                                 data = b'{"schema":1,' + data[1:]
                             elif case == 'manifest':
                                 data = data.replace(REVISION.encode(), b'0' * 40)
+                        if info.name == SETUP and case == 'setup-link':
+                            info.type, info.linkname, data = tarfile.SYMTYPE, str(outside), b''
                         if info.name == dist.PREFIX + 'SKILL.md':
                             if case == 'missing':
                                 continue
@@ -490,11 +513,24 @@ sys.exit(2)
     def save_images(self):
         (self.root / 'images').write_text(json.dumps(self.images))
 
+    def check_skills(self, *, setup=True, default=False):
+        active = self.home / '.local/share/m2t/active' if default else self.active
+        for agent in ('.codex', '.config/opencode' if default else 'config/opencode'):
+            for skill in (dist.PREFIX, dist.SETUP):
+                link = self.home / agent / skill
+                if skill == dist.SETUP and not setup:
+                    self.assertFalse(os.path.lexists(link))
+                    continue
+                self.assertEqual(os.readlink(link), str(active / skill))
+                self.assertEqual(link.resolve(strict=True), active.resolve() / skill)
+                self.assertEqual((link / 'SKILL.md').read_bytes(), (ROOT / skill / 'SKILL.md').read_bytes())
+
     def test_both_shells_reinstall_update_and_installed_cli(self):
         for shell in ('sh', 'dash'):
             for mode in ('install', 'update'):
                 result = self.invoke(mode, shell=shell, M2T_RUNNER_IMAGE='custom:runtime')
                 self.success(result)
+                self.check_skills()
                 self.assertIn(b'export PATH=', result.stdout)
                 for text in (VERSION, REVISION, RUNNER, SEARCH, str(self.cli), 'new OpenCode/Codex'):
                     self.assertIn(text.encode(), result.stdout)
@@ -579,6 +615,10 @@ sys.exit(2)
             self.assertEqual(dist.parse((active / POLICY).read_bytes())['revision'], revision)
             self.assertEqual(dist.parse((active / dist.CATALOG).read_bytes())['matrix_revision'], revision)
             self.success(self.tool('--help'))
+            self.check_skills(setup=revision == 2)
+            version = self.tool('--version')
+            self.success(version)
+            self.assertIn(b'0.4.3' if revision == 1 else VERSION.encode(), version.stdout)
             return active
 
         self.success(self.invoke())
@@ -590,6 +630,10 @@ sys.exit(2)
         self.success(self.invoke('update'))
         new = check_active(2)
         self.assertNotEqual(new, old)
+        self.success(self.invoke('update'))
+        self.assertEqual(check_active(2), new)
+        self.success(self.invoke('update', *pin))
+        self.assertEqual(check_active(1), old)
         self.success(self.invoke('update'))
         self.assertEqual(check_active(2), new)
         self.success(self.invoke('update', *pin))
@@ -628,8 +672,10 @@ sys.exit(2)
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn(b'public search pull failed', failed.stderr)
         self.assertEqual(self.active.resolve(), current)
+        self.check_skills()
         self.success(self.invoke('update', '--version', pin))
         self.assertEqual(self.active.resolve(), old)
+        self.check_skills(setup=False)
         self.success(self.tool('--help'))
 
     def pulls(self):
@@ -928,7 +974,9 @@ except ValueError as error:
             self.assertEqual((e['status'], e['help_status']), (0, 0))
             self.assertEqual(e['help_command'], 'm2t --help')
             self.assertEqual(len(e['sources']), 3)
-            self.assertEqual(len(e['skills']), 2)
+            self.assertCountEqual(e['skills'], [f'$HOME/{base}/skills/{skill}'
+                                  for base in ('.codex', 'config/opencode')
+                                  for skill in ('m2t-setup', 'm2t-integration-tests')])
             self.assertEqual(e['search'], SEARCH)
             self.assertEqual(e['runner'], RUNNER if e['version'] == VERSION else other)
             self.assertRegex(e['revision'], '^[a-f0-9]{40}$')
@@ -957,6 +1005,7 @@ except ValueError as error:
                                 env=self.env, cwd=self.root, capture_output=True)
         self.success(result)
         self.assertEqual(json.loads(result.stdout)[4]['acquisition'], 'historic installer')
+        self.assertEqual([len(e['skills']) for e in json.loads(result.stdout)[3:]], [4, 2, 4, 4])
         self.assertEqual(self.pulls(), [RUNNER, SEARCH, old_runner, SEARCH, RUNNER, SEARCH, RUNNER, SEARCH])
 
     def test_smoke_requires_a_distinct_pin_and_return_to_original_stable(self):
@@ -987,6 +1036,17 @@ except ValueError as error:
         wrong_mode = check(VERSION, (ROOT / 'scripts/install.sh').read_text())
         self.assertNotEqual(wrong_mode.returncode, 0)
         self.assertIn(b'completion', wrong_mode.stderr)
+        for damage in ('', 'link.symlink_to(active / PREFIX)'):
+            # Alter a served update stream only after its installer completed.
+            injection = f"""
+        active = Path(os.environ['XDG_DATA_HOME']) / 'm2t/active'
+        link = Path(os.environ['HOME']) / '.codex' / SETUP
+        link.unlink()
+        {damage}
+"""
+            broken = check(VERSION, source.replace('        # Log only canonical', injection + '        # Log only canonical'))
+            self.assertNotEqual(broken.returncode, 0)
+            self.assertEqual(json.loads(broken.stdout)[-1]['stage'], 'skill links')
         self.success(check(VERSION, source))
         (self.root / 'empty-repeat').touch()
         empty = check(VERSION, source)
@@ -1238,6 +1298,76 @@ except ValueError as error:
         self.success(self.invoke(XDG_DATA_HOME='', XDG_CONFIG_HOME=''))
         self.assertTrue((self.home / '.local/share/m2t/active').is_symlink())
         self.assertTrue((self.home / '.config/opencode' / dist.PREFIX / 'SKILL.md').is_file())
+        self.check_skills(default=True)
+
+    def test_setup_collisions_preserve_single_skill_installation_and_foreign_entries(self):
+        self.original_release()
+        self.success(self.invoke())
+        old = self.active.resolve()
+        self.release()
+        for agent in ('config/opencode', '.codex'):
+            path = self.home / agent / dist.SETUP
+            for kind in ('file', 'directory', 'symlink'):
+                if kind == 'file':
+                    path.write_text('keep')
+                elif kind == 'directory':
+                    path.mkdir()
+                else:
+                    path.symlink_to('foreign')
+                before = path.lstat()
+                self.assertIn(b'conflicting destination', self.invoke('update').stderr)
+                self.assertEqual(self.active.resolve(), old)
+                self.success(self.tool('--help'))
+                self.success(self.invoke('update', '--version', '0.4.3'))
+                after = path.lstat()  # readlink may update the access time.
+                self.assertTrue(os.path.samestat(before, after))
+                self.assertEqual((after.st_mode, after.st_ctime_ns), (before.st_mode, before.st_ctime_ns))
+                if kind == 'file':
+                    self.assertEqual(path.read_text(), 'keep')
+                if kind == 'symlink':
+                    self.assertEqual(os.readlink(path), 'foreign')
+                if kind == 'directory':
+                    path.rmdir()
+                else:
+                    path.unlink()
+        self.success(self.invoke('update'))
+        self.check_skills()
+
+    def test_rollback_cleanup_retries_and_never_retires_a_newer_activation(self):
+        self.success(self.invoke())
+        self.original_release()
+        pin = ('update', '--version', '0.4.3')
+        script = (ROOT / 'scripts/update.sh').read_text()
+        interrupted = script.replace('                link.unlink()', '                link.unlink(); raise KeyboardInterrupt')
+        (self.root / 'routes').write_text(json.dumps(self.routes))
+        result = subprocess.run(['sh', '-s', '--', *pin[1:]], input=interrupted.encode(),
+                                env=self.env, cwd=self.root, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'retry the verified pin', result.stderr)
+        self.success(self.tool('--help'))
+        self.assertTrue((self.home / '.codex' / dist.SETUP).is_symlink())
+        self.success(self.invoke(*pin))
+        self.check_skills(setup=False)
+        pair, checksum = self.pair, dist.sha256(self.data)
+        self.release()
+        self.success(self.invoke('update'))
+        with patch.dict(os.environ, self.env), self.assertRaises(ValueError):
+            dist.retire_setup_links(pair, checksum)
+        self.check_skills()
+
+    def test_rehashed_inventory_cannot_hide_a_missing_setup_skill(self):
+        self.success(self.invoke())
+        old = self.active.resolve()
+        path = old / 'manifest.json'
+        manifest = dist.parse(path.read_bytes())
+        del manifest['files'][SETUP]
+        (old / SETUP).unlink()
+        (old / dist.SETUP).rmdir()
+        path.write_text(json.dumps(manifest, sort_keys=True) + '\n')
+        (old / 'manifest.sha256').write_text(dist.sha256(path.read_bytes()) + '\n')
+        self.release('1.2.1', 'd'*40)
+        self.assertIn(b'active manifest mismatch', self.invoke('update').stderr)
+        self.assertEqual(self.active.resolve(), old)
 
     def test_tampered_existing_version_is_preserved_and_rejected(self):
         self.success(self.invoke())
@@ -1353,6 +1483,8 @@ except ValueError as error:
         skill.write_bytes(text)
 
         # Recreate the pre-channel Git blob inventory, without new package files.
+        (old / SETUP).unlink()
+        (old / dist.SETUP).rmdir()
         for name in ('LICENSE', 'NOTICE', 'install.py', 'distribution.py', 'manifest.sha256', dist.GIT_GUIDE):
             (old / name).unlink()
         (old / dist.GIT_GUIDE).parent.rmdir()
@@ -1408,6 +1540,7 @@ except ValueError as error:
             self.assertEqual(process.returncode, 0, (stdout + stderr).decode())
         self.assertEqual(len(list((self.active.parent / 'versions').iterdir())), 1)
         self.assertFalse(list(self.active.parent.glob('.stage-*')))
+        self.check_skills()
         self.assertNotIn('docker ', self.log.read_text())
         self.success(subprocess.run([str(self.cli), '--help'], env=self.env, capture_output=True))
 
@@ -1421,6 +1554,22 @@ except ValueError as error:
         self.assertEqual(broken.read_text(), 'foreign parent')
         broken.unlink()
         self.success(self.invoke())
+
+    def test_failure_after_first_setup_link_preserves_old_release(self):
+        self.original_release()
+        self.success(self.invoke())
+        old = self.active.resolve()
+        self.files['install.py'] = self.files['install.py'].replace(
+            b'                created.append(path)', b'''                created.append(path)
+                if path.name == 'm2t-setup' and os.environ.get('INTERRUPT'):
+                    raise Failure('simulated interruption')''')
+        self.release()
+        self.assertIn(b'simulated interruption', self.invoke('update', INTERRUPT='1').stderr)
+        self.assertEqual(self.active.resolve(), old)
+        self.check_skills(setup=False)
+        self.success(self.tool('--version'))
+        self.success(self.invoke('update'))
+        self.check_skills()
 
 
 if __name__ == '__main__':

@@ -113,6 +113,10 @@ def check_previous(directory):
             or not re.fullmatch(r'ghcr\.io/rocker-code/m2t-runner@sha256:[0-9a-f]{64}', manifest['image'])
             or directory.name != manifest['revision'] + '-' + manifest['image'].split(':')[-1]):
         raise Failure(message)
+    if not legacy:
+        modes = package_modes(manifest['version'], manifest['revision'])
+        if files.keys() != modes.keys() or any(files[name]['mode'] != mode for name, mode in modes.items()):
+            raise Failure(message)
     if 'search' in manifest:
         search = manifest['search']
         if (set(search) != {'image', 'recipe'} or not search_runtime.published(search['image'])
@@ -209,11 +213,11 @@ def install(mode, checksum):
                 raise Failure('unmanaged active destination; inspect it before retrying')
             check_previous(root / old)
         cli = home / '.local/bin/m2t'
-        links = {
-            cli: active / PREFIX / 'scripts/m2t',
-            config / 'opencode/skills/m2t-integration-tests': active / PREFIX,
-            home / '.codex/skills/m2t-integration-tests': active / PREFIX,
-        }
+        links = {cli: active / PREFIX / 'scripts/m2t'}
+        for skill in (PREFIX, 'skills/m2t-setup/'):
+            if skill + 'SKILL.md' in package['files']:
+                for agent in (config / 'opencode', home / '.codex'):
+                    links[agent / skill] = active / skill
         for path, target in links.items():
             check_link(path, target)
         version = versions / (revision + '-' + runner.split(':')[-1])
@@ -224,7 +228,7 @@ def install(mode, checksum):
         print('m2t: command ' + str(cli))
         if str(cli.parent) not in os.environ.get('PATH', '').split(os.pathsep):
             print('m2t: add to your shell: export PATH="$HOME/.local/bin:$PATH"')
-        print('m2t: start a new OpenCode/Codex session to discover the global skill')
+        print('m2t: start a new OpenCode/Codex session to discover m2t-setup and m2t-integration-tests')
         print('m2t: run m2t init in a new Magento project; Docker images are checked on use')
         print('m2t: M2T_RUNNER_IMAGE remains a runtime override; it was not saved or changed')
 

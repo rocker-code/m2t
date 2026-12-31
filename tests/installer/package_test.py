@@ -165,6 +165,8 @@ except project.Problem as error:
                 self.assertEqual((expected['schema'], expected['revision']), (2, 2))
 
     def test_tagged_resources_and_manifest(self):
+        self.assertEqual({k: v for k, v in dist.MODES.items() if k.startswith('skills/m2t-setup/')},
+                         {'skills/m2t-setup/SKILL.md': 0o644})
         tracked = subprocess.check_output(['git', 'ls-files', '--', dist.PREFIX], cwd=ROOT,
                                           text=True).splitlines()
         self.assertEqual(set(tracked), {name for name in dist.MODES if name.startswith(dist.PREFIX)})
@@ -242,6 +244,19 @@ except project.Problem as error:
         with self.assertRaisesRegex(ValueError, 'unreviewed'):
             self.build()
         self.assertFalse(list(self.root.glob('*.tar.gz')))
+
+    def test_setup_tree_must_contain_only_the_reviewed_regular_file(self):
+        guide = self.root / 'skills/m2t-setup/SKILL.md'
+        guide.chmod(0o755)
+        self.tag()
+        with self.assertRaisesRegex(ValueError, 'unreviewed'):
+            self.build()
+        self.git('tag', '-d', 'v' + VERSION)
+        guide.chmod(0o644)
+        (guide.parent / 'extra').write_text('unreviewed')
+        self.tag()
+        with self.assertRaisesRegex(ValueError, 'unreviewed'):
+            self.build()
 
     def test_approval_round_trip(self):
         self.tag()

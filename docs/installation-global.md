@@ -79,6 +79,14 @@ Catalog setup verifies the CLI, skills, recipe, compatibility matrix and all nin
 | `$HOME/.local/bin/m2t` | Stable CLI link |
 | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/m2t-integration-tests` | Global OpenCode skill |
 | `$HOME/.codex/skills/m2t-integration-tests` | Global Codex skill |
+| `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/m2t-setup` | OpenCode project setup (from 0.4.4) |
+| `$HOME/.codex/skills/m2t-setup` | Codex project setup (from 0.4.4) |
+
+Once an approved stable 0.4.4 or later is available, install or explicitly update, then open your Magento project in a fresh agent session. Paste:
+
+> Use the m2t-setup skill to configure m2t for this project.
+
+If missing, confirm the active release with `m2t --version`, check both skill links for your agent against the matching directories under `active/skills/`, and restart the session. Check for conflicting project skills. The verified update registers both skills without a separate download. Use [manual configuration](wiki/Configuration.md) on older versions.
 
 XDG paths must be absolute. If needed, use `export PATH="$HOME/.local/bin:$PATH"`, run `m2t --help` and start a new agent session. The installer reports the absolute path without changing startup files. It serializes installations and checks help and package completeness before switching `active`. Existing processes keep their previous resources. Projects, hooks, caches, run records and third-party skills remain unchanged.
 
@@ -88,7 +96,7 @@ XDG paths must be absolute. If needed, use `export PATH="$HOME/.local/bin:$PATH"
 
 Two required assets for `v<version>`:
 
-* `m2t-<version>.tar.gz`: regular files `install.py`, `distribution.py`, `LICENSE`, `NOTICE`, `docs/git/README.md`, `skills/m2t-integration-tests/` and `distribution.json`. Fields: `schema: 1`, `version` without `v`, full commit `revision`, GHCR digest references `runner` and `search`, `recipe` and `files`. Each `files` key names another file with byte `size`, integer `mode` (420 or 493 for 0644 or 0755) and hexadecimal `sha256`.
+* `m2t-<version>.tar.gz`: regular files `install.py`, `distribution.py`, `LICENSE`, `NOTICE`, `docs/git/README.md`, `skills/m2t-integration-tests/`, `skills/m2t-setup/SKILL.md` and `distribution.json`. Fields: `schema: 1`, `version` without `v`, full commit `revision`, GHCR digest references `runner` and `search`, `recipe` and `files`. Each `files` key names another file with byte `size`, integer `mode` (420 or 493 for 0644 or 0755) and hexadecimal `sha256`.
 * `m2t-release.json`: approval with `schema: 1`, `tag` including `v`, `revision`, `runner`, `search` and `package` (`name`, compressed byte `size` and `sha256`). Use the Linux amd64 search manifest for `search`; keep the provenance index separately. Exclude CI and fixture data.
 
 Both API SHA-256 digests are required. Publisher trust depends on HTTPS and account control; there is no independent signature.
@@ -97,7 +105,7 @@ Both API SHA-256 digests are required. Publisher trust depends on HTTPS and acco
 
 [MIT](../LICENSE) covers first-party code. Collective attribution follows skill metadata `author: rocker-code`, `license: MIT` and contributor history since `a149d8b` (2026); see [#77](https://github.com/rocker-code/m2t/issues/77). Keep `LICENSE` and `NOTICE` in the package and runner `/m2t/`. Review sources and both Dockerfiles each release:
 
-* Host: Python installer, CLI, skill, libraries, Compose YAML, test template and search recipe. Uses host tools. No third-party binaries identified. Verify the allowlist excludes caches, credentials, dumps, fixtures, runner sources and other skills.
+* Host: Python installer, CLI, both skills, libraries, Compose YAML, test template and search recipe. Uses host tools. No third-party binaries identified. Verify the allowlist excludes caches, credentials, dumps, fixtures, runner sources and other skills.
 * Runner: Debian Bookworm slim, PHP 8.4 CLI with OPcache, Magento extensions, PhpRedis 6.4.0, Composer 2, certificates, MariaDB client, procps, rsync, Git, OpenSSH, tar, unzip, tini, curl, file, patch, xz, bzip2 and dependencies. Check `/usr/local/share/doc/php/` including `Zend/`, `redis/` and `redis/liblzf/`, Composer PHAR `LICENSE` and bundled library credits.
 * Search: Ubuntu 24.04, certificates, curl, OpenSearch Minimum 3.10.0 (Apache-2.0), libraries and bundled JDK. Keep `LICENSE.txt`, `NOTICE.txt` and `jdk/legal/`. Record `jvm.options` and `opensearch.yml` changes. Check exact JDK terms including GPL, applicable Classpath exceptions and third-party components.
 
@@ -226,7 +234,9 @@ Omit the token only for a confirmed default selection. Repeat the approved comma
 
 On a conflicting file, directory or link, inspect the reported path. Move or remove only the intended obsolete entry and retry. Preserve whole skill directories. Failed download, publication or validation preserves `active`; failed activation rolls back newly created links.
 
-To upgrade a supported single-runner installation, use the verified update above, require a fresh `m2t: update complete`, and check the active manifest, `m2t --help` and both skill links. Older versions, projects, sandboxes and caches remain in place. For deliberate rollback, use the verified update block with `sh "$d/script" --version 0.3.0-rc.4` when available. Exact approved historical releases `0.3.0-rc.4` and `0.4.2` run their original installers, including Docker checks and eager pulls of both images. Missing metadata cannot select historical mode.
+To upgrade a supported single-runner installation, use the verified update above, require a fresh `m2t: update complete`, and check the active manifest, `m2t --help` and both skill links per agent. Older versions, projects, sandboxes and caches remain in place. For deliberate rollback, use the verified update block with `sh "$d/script" --version 0.3.0-rc.4` when available. Exact approved historical releases `0.3.0-rc.4` and `0.4.2` run their original installers, including Docker checks and eager pulls of both images. Missing metadata cannot select historical mode.
+
+These pins and `0.4.3` contain only the execution skill. Use the current verified scripts: after the original installer switches `active`, the bootstrap retires only matching managed setup links in the selected configuration. If interrupted after the switch, the CLI can work while setup links remain broken. Check the exit, active version and destinations. Retry the same verified pin to finish cleanup or explicitly update to restore both skills. Preserve foreign entries and reopen the project in a fresh session.
 
 Never edit installed files or repoint links to bypass verification. Reinstallation validates manifests and bytes before reuse. Regenerable regular `__pycache__/*.pyc` files within official skill directories are preserved; symlinks, resource changes and other extras are rejected. `manifest.sha256` detects accidental inventory changes. Legacy migration checks Git blob hashes from the old manifest. Restore intact files before retrying with damaged manifest or `runner-image`; global CLI never substitutes a moving tag.
 
@@ -236,7 +246,7 @@ Never edit installed files or repoint links to bypass verification. Reinstallati
 
 With simulated transfers and Docker:
 
-* D1 passed: credential-free installation, two digest pulls, real help and both skills.
+* D1 passed: credential-free installation, two digest pulls, real help and the execution skill in both agent locations.
 * D2 passed: second version, repetition and concurrency with two worktrees and accessible old resources.
 * D3 passed: incomplete transfer, API limit, invalid package, second image failure, interruption and conflict preserved installation. Recovery and rollback verified.
 * D4 passed: initialized project without Composer file returned 70 with specific private diagnostics. Pull failure had separate guidance.
@@ -255,14 +265,16 @@ After authorization and availability use a disposable Linux amd64 VM with fresh 
 python3 -IB scripts/smoke-public.py --expect-stable 1.2.1 --version 1.2.0 > anonymous-proof.json
 ```
 
-Require empty `docker image ls -a -q` without cleaning the daemon. Smoke uses temporary HOME, XDG and Docker config and restricted PATH. It verifies both scripts and outside the checkout runs install pipe, verified pinned download and update pipe twice. Check fresh completion, CLI help and both skills before the separate anonymous runner and Minimum pulls (`acquisition`, `runner_pull_status`, `search_pull_status`). Historical installers acquire the pair themselves. Both updates must restore the original stable package, images and active directory. If stable changes, retry on a fresh VM.
+Require empty `docker image ls -a -q` without cleaning the daemon. Smoke uses temporary HOME, XDG and Docker config and restricted PATH. It verifies both scripts and outside the checkout runs install pipe, verified pinned download and update pipe twice. Check fresh completion, CLI help and the expected skills before the separate anonymous runner and Minimum pulls (`acquisition`, `runner_pull_status`, `search_pull_status`). Pre-catalog installers acquire the pair themselves. Both updates must restore the original stable package, images and active directory. If stable changes, retry on a fresh VM.
 
-Require exit zero, both comparisons and four actions with `stage: verified`. Record deployed SHA, commands, direct and canonical API URLs by ID, status, fresh confirmations, expected and actual versions, revision, SHA-256, active target, digests, inspections, help and both skill links. Compare to reviewed metadata. On failure record action, stage, available status and next step without raw responses, signed URLs, credentials or private logs. Check network, publication and daemon before retrying on another VM. Smoke removes temporary HOME on exit.
+Require exit zero, both comparisons and four actions with `stage: verified`. Record deployed SHA, commands, direct and canonical API URLs by ID, status, fresh confirmations, expected and actual versions, revision, SHA-256, active target, digests, inspections, help and skill links (four for new packages, two for single-skill pins). Compare to reviewed metadata. On failure record action, stage, available status and next step without raw responses, signed URLs, credentials or private logs. Check network, publication and daemon before retrying on another VM. Smoke removes temporary HOME on exit.
 
 ### Fresh session discovery (pending)
 
 Repeat manually in another disposable VM with fresh user, HOME, XDG and Docker settings. Keep directories, PATH and user constant. Outside checkouts without local skills, after the install pipe start separate fresh OpenCode and Codex sessions. Record global skill path and public `m2t --help` result for each. In new sessions try English, Portuguese and Spanish installation prompts. Expect current version reporting without install, update or project writes.
 
 Select the other version by verified download, update via pipe, then repeat discovery and usage in new sessions for both agents. Update again and verify identity before discarding the VM. Record each agent version, active version and revision, discovered path, command, status, language, prompt outcome or blocker per stage.
+
+After both fresh installation and upgrade to a two-skill release, check discovery of both names. In separate fresh sessions use the website setup sentence on a disposable Magento fixture. Verify the loaded skill, authorization, selected public commands, files and redacted report. Keep any unverified agent or stage pending.
 
 Local simulations use `sh`/`dash`, mock API and Docker and isolated HOME/XDG. Record authenticated candidate, anonymous channel and fresh discovery proofs separately. For both OpenCode and Codex, discovery after installation and after update remains pending. Link and installed text checks establish file delivery only. Keep the public warning until real anonymous install and update succeed.

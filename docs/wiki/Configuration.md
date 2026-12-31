@@ -2,6 +2,10 @@
 
 ## Project and paths
 
+Use the [agent setup prompt](https://github.com/rocker-code/m2t/wiki/Agents#configure-a-project) when available or follow these steps manually. Confirm the intended worktree and allow Docker image preparation, including possible downloads. Preserve unrelated changes. On first setup M2T discovers one application at `.`, `src/` or a nested path by `composer.json`, `bin/magento` and `app/bootstrap.php`. If there are several, choose before writing, e.g. `m2t init --magento-root backend/magento --json`. Stay inside the project, avoiding symlinks and nested checkouts.
+
+Compare the stock names below with any custom `.xml` or `.xml.dist` files in each suite. Resolve competing choices before initialization. Confirm custom GraphQL intent explicitly: the API directory can contain other suites. Keep existing selections, including defaults in sparse settings. If the nearest config is invalid, review the correction before editing it; never bypass it by initializing elsewhere.
+
 On `project_not_initialized` (78), obtain permission to create files, then run `m2t init --json`. Review the only two generated files before tracking: `.m2t/templates/env.php.template` and `.m2t/config.json`. The latter records suite settings even for absent suites:
 
 ```json

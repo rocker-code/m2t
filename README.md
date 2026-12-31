@@ -127,6 +127,14 @@ The [CI example](docs/wiki/CI.md) pins **experimental prerelease `0.3.0-rc.4`**.
 2. **Install only if absent**, with permission. Report an existing version without updating. Update only on explicit request and record the previous version first.
 3. **Verify each action.** Without `pipefail`, an empty download can leave the pipe status at zero. Require a successful exit and a fresh `m2t: install complete; version …; revision …` or `m2t: update complete; version …; revision …` from this run. Check the paths again, match the active version and revision to that line and the expected release, and run `m2t --help`. An old command can still work after failure. Report the final version or the failed stage and next action. If confirmation is missing, check availability and retry with the verified download. Open a new agent session to load the [M2T skill](skills/m2t-integration-tests/SKILL.md).
 
+### Configure your project with AI
+
+When an approved stable release **0.4.4 or later** is available, the global package supplies [m2t-setup](skills/m2t-setup/SKILL.md) alongside [m2t-integration-tests](skills/m2t-integration-tests/SKILL.md). After installation or an explicit update, open your Magento project in a fresh agent session and paste:
+
+> Use the m2t-setup skill to configure m2t for this project.
+
+Confirm unresolved root and PHPUnit choices and authorize file creation and Docker image preparation. The agent reports configuration, diagnostics and missing inputs. Tests are separate. If the skill is missing, check the [managed paths and recovery instructions](docs/installation-global.md#files-and-discovery) or use [manual configuration](#project-configuration). Pinning `0.4.3` restores the execution skill alone.
+
 ### Run your first unit test
 
 Project configuration and testing are optional. Ask before creating project files.
@@ -241,6 +249,21 @@ Stop the server with Ctrl+C. Commit the generated files with their sources. Loca
 With GitHub Actions selected in **Settings → Pages**, the [Pages workflow](.github/workflows/pages.yml) publishes the static files and licenses in `site/` on pushes to `main` and hourly from `main`. Pull requests, tags and pushes to other branches do not deploy the site.
 
 During packaging, `python3 scripts/site/render.py --pages` checks GitHub Latest against the installer's release metadata and approval rules. If the lookup fails or the release is ineligible, the build omits the link. The next successful build with an approved stable release restores it or updates it to the new tag. This check does not download the package or verify installation.
+
+The same lookup enables the project setup prompt only for an approved stable release at least `0.4.4`. To preview that state offline without publishing, copy `site/` to a temporary directory and render the eligible pages there:
+
+```sh
+preview=$(mktemp -d) || exit 1
+cp -R site/. "$preview/"
+python3 -B - "$preview" <<'PY'
+from pathlib import Path
+import runpy, sys
+site = runpy.run_path('scripts/site/render.py')
+for path, html in site['pages']('v0.4.4'):
+    (Path(sys.argv[1]) / path.relative_to(site['SITE'])).write_text(html, encoding='utf-8')
+PY
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$preview"
+```
 
 Allow an hourly refresh cycle for changes to Latest. Delayed or skipped runs and failed deployments can leave the previous site online longer. After 60 days of inactivity in a public repository, GitHub disables scheduled runs; re-enable the workflow in Actions to resume them.
 

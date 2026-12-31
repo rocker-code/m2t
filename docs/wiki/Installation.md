@@ -22,6 +22,18 @@ Without `pipefail` an empty transfer can exit zero. Require successful exit, a f
 
 For the experimental pin `--version 0.3.0-rc.4`, follow the [verified download](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#verified-download-before-execution). Use trusted dependencies and disposable development/test environments. See [recovery](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#failures-migration-and-recovery) before replacing links or reverting the active version.
 
+## Configure the open project
+
+Once an approved stable **0.4.4 or later** is available, global installation and update register `m2t-setup` alongside `m2t-integration-tests`. Open your Magento project in a fresh agent session and paste:
+
+```text
+Use the m2t-setup skill to configure m2t for this project.
+```
+
+Confirm unresolved choices and authorize image preparation and missing files. See [Agents](https://github.com/rocker-code/m2t/wiki/Agents) for the expected report or use [manual configuration](https://github.com/rocker-code/m2t/wiki/Configuration).
+
+If the skill is missing, check `m2t --version` and the links under `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/` and `$HOME/.codex/skills/` against `active/skills/`. Start a fresh session. Pinning `0.4.3` restores only the execution skill. After interrupted rollback, check the active version and retry the verified pin or explicitly update to restore both. Preserve unrelated skills.
+
 ## Development checkout
 
 ```sh

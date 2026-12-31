@@ -140,6 +140,24 @@ urllib.request.urlopen = open_fixture
         self.save()
         self.build('v1.3.0')
 
+    def test_prompt_tracks_approved_stable_without_changing_staged_scripts(self):
+        for mode in ('install', 'update'):
+            shutil.copy(ROOT / f'scripts/{mode}.sh', self.root / 'site')
+        self.original_release()
+        self.build('v0.4.3')
+        page = self.root / 'site/index.html'
+        self.assertNotIn('m2t-setup', page.read_text())
+        for version in ('0.4.4', '0.4.10'):
+            self.release(version)
+            self.build('v' + version)
+            self.assertIn('m2t-setup', page.read_text())
+            self.build(FAIL_URL=LATEST)
+            self.assertNotIn('m2t-setup', page.read_text())
+        self.build('v0.4.10')
+        self.assertIn('m2t-setup', page.read_text())
+        for mode in ('install', 'update'):
+            self.assertEqual((self.root / f'site/{mode}.sh').read_bytes(), (ROOT / f'scripts/{mode}.sh').read_bytes())
+
     def test_ineligible_latest(self):
         assets = self.meta['assets']
         for changes in (dict(draft=True), dict(prerelease=True), dict(published_at=None),

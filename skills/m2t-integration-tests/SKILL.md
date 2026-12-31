@@ -10,6 +10,9 @@ metadata:
 
 # Magento 2 tests and PHP workflows with m2t
 
+For first-time project configuration or setup troubleshooting, use
+`m2t-setup` when installed. Respect a request for a single command.
+
 Use `m2t` for unit, integration and functional GraphQL tests, PHP tools,
 Git hooks and E2E backend preparation. Worktrees isolate mutable test databases,
 sandboxes and generated code. The MariaDB service and compatible immutable

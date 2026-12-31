@@ -76,10 +76,11 @@ exit 17
 ''')
         python.chmod(0o755)
         destinations = ('.local/bin/m2t', '.local/share/m2t/active',
-                        '.config/opencode/skills/m2t-integration-tests', '.codex/skills/m2t-integration-tests')
+                        '.config/opencode/skills/m2t-integration-tests', '.codex/skills/m2t-integration-tests',
+                        '.config/opencode/skills/m2t-setup', '.codex/skills/m2t-setup')
         for name in destinations:
             path = self.root / name
-            path.parent.mkdir(parents=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.symlink_to('previous')
         ran = self.root / 'ran'
         for mode in ('install', 'update'):
