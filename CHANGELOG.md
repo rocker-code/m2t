@@ -2,9 +2,11 @@
 
 ## Unreleased
 
+## 0.4.4 — 2026-12-31
+
 ### Added
 
-- Global installation and updates register [m2t-setup](skills/m2t-setup/SKILL.md) alongside `m2t-integration-tests` for OpenCode and Codex. In a fresh session, the setup skill guides Magento and PHPUnit selection, asks before creating files or preparing images, and reports missing inputs without running tests. All 16 website languages offer the [setup prompt](docs/wiki/Agents.md#configure-a-project) once the approved stable release reaches `0.4.4` ([#255](https://github.com/rocker-code/m2t/issues/255)).
+- Global installation and updates register [m2t-setup](skills/m2t-setup/SKILL.md) alongside `m2t-integration-tests` for OpenCode and Codex. Copy the [setup prompt](docs/wiki/Agents.md#configure-a-project) from any of the 16 languages on [m2t.run](https://m2t.run/#prompt) and paste it into a fresh session in your Magento project. The skill guides Magento and PHPUnit selection, asks before creating files or preparing images, and reports missing inputs without running tests ([#255](https://github.com/rocker-code/m2t/issues/255)).
 
 ### Fixed
 
