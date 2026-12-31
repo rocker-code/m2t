@@ -10,7 +10,8 @@ import project
 POLICY = Path(__file__).with_suffix(".json")
 SERVICES = {"db", "search", "amqp", "cache"}
 NUMBER = r"(?:0|[1-9][0-9]*)"
-VERSION = rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-p[1-9][0-9]*)?"
+BASE = rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+VERSION = rf"{BASE}(?:-p[1-9][0-9]*)?"
 MATRIX_GUIDANCE = "Restore the reviewed M2T compatibility.json and matching resolver."
 PRODUCTS = {"magento/product-community-edition", "magento/product-enterprise-edition"}
 COMPARE = {"": operator.eq, "=": operator.eq, "==": operator.eq, "!=": operator.ne,
@@ -35,12 +36,12 @@ def require(condition):
 
 
 def matrix(data):
-    """Validate every row before exposing the index of exact versions."""
+    """Validate every row before exposing the index of supported bases."""
     try:
         policy = document(data)
         require(policy.keys() == {"schema", "revision", "variants", "profiles"})
-        require(type(policy["schema"]) is int and policy["schema"] == 1)
-        require(type(policy["revision"]) is int and policy["revision"] > 0)
+        require(type(policy["schema"]) is int and policy["schema"] == 2)
+        require(type(policy["revision"]) is int and policy["revision"] == 2)
         variants = policy["variants"]
         require(isinstance(variants, dict) and variants.keys() == SERVICES | {"runner", "composer"})
         ids = set()
@@ -55,7 +56,7 @@ def matrix(data):
         require(isinstance(policy["profiles"], list) and policy["profiles"])
         for row in policy["profiles"]:
             require(isinstance(row, dict) and row.keys() == {
-                "id", "versions", "fixture", "runner", "composer", "services"})
+                "id", "base", "fixture", "runner", "composer", "services"})
             name = row["id"]
             require(re.fullmatch("[a-z][a-z0-9]*", name) and name not in ids)
             ids.add(name)
@@ -63,12 +64,11 @@ def matrix(data):
             for kind in variants:
                 ref = row["services"][kind] if kind in SERVICES else row[kind]
                 require(ref in variants[kind])
-            require(isinstance(row["versions"], list) and row["fixture"] in row["versions"])
-            for version in row["versions"]:
-                require(re.fullmatch(VERSION, version) and version not in index)
-                index[version] = dict(schema=policy["schema"], revision=policy["revision"],
-                                      magento=version, profile=name, runner=row["runner"],
-                                      services=row["services"].copy())
+            base = row["base"]
+            require(re.fullmatch(BASE, base) and base not in index)
+            require(re.fullmatch(VERSION, row["fixture"]) and row["fixture"].partition("-p")[0] == base)
+            index[base] = dict(schema=policy["schema"], revision=policy["revision"],
+                               profile=name, runner=row["runner"], services=row["services"].copy())
         return index
     except (ValueError, TypeError, RecursionError):
         raise project.Problem("invalid_matrix", MATRIX_GUIDANCE) from None
@@ -104,7 +104,8 @@ def locked_versions(lock):
 def numeric(version):
     base, _, patch = version.partition("-p")
     parts = [int(n) for n in base.split(".")]
-    return tuple(parts + [0] * (3 - len(parts)) + [int(patch or 0)])
+    # Canonical patches have no leading zeros. Compare even long suffixes without int conversion.
+    return tuple(parts + [0] * (3 - len(parts)) + [len(patch), patch])
 
 
 def matches_term(candidate, term):
@@ -168,7 +169,7 @@ def resolve_root(root, app):
             exact = re.fullmatch(rf"(?:==?\s*)?({VERSION})", value)
             if exact:
                 pins.append(exact[1])
-        candidate = numeric(pins[0]) if pins else (0, 0, 0, 0)
+        candidate = numeric(pins[0] if pins else "0.0.0")
         matches = [satisfies(candidate, value) for value in constraints]
     except (TypeError, ValueError):
         raise project.Problem("invalid_metadata", "Check composer.json source version and product requirements.") from None
@@ -182,6 +183,7 @@ def resolve_root(root, app):
         index = matrix(project.read_input(POLICY.parent, POLICY.name, project.MAX_INPUT))
     except (OSError, project.Problem):
         raise project.Problem("invalid_matrix", MATRIX_GUIDANCE) from None
-    if version not in index:
-        raise project.Problem("unsupported_version", "Check the exact Magento patch against M2T compatibility.json.")
-    return index[version]
+    base = version.partition("-p")[0]
+    if base not in index:
+        raise project.Problem("unsupported_version", "Check the supported Magento bases in M2T compatibility.json.")
+    return dict(index[base], magento=version)

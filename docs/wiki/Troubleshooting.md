@@ -25,7 +25,7 @@ below uses the catalog CLI on `main`. Earlier releases such as `v0.4.2` need
 Docker during installation and lack the `runtime` fields. Check the installed
 release's instructions before relying on automatic selection.
 
-Suppose you move from Magento `2.4.7-p10` to `2.4.8-p5` in a worktree.
+With policy revision 2, suppose you move from Magento `2.4.7-p9` to `2.4.8-p4` in a worktree.
 Check that the intended branch, Magento root, `composer.json` and
 `composer.lock` belong together. Preserve local edits. With permission to
 create missing project files, run from that worktree:
@@ -35,9 +35,13 @@ m2t init --json
 ```
 
 1. **Check the selection.** Expect exit 0, `result: success`, `runtime.magento`
-   `2.4.8-p5` and `runtime.profile` `m248`. Inspect the relevant suite's
-   `missing` list. On `unsupported_version`, check the exact
-   [profile list](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/compatibility.md).
+   `2.4.8-p4` and `runtime.profile` `m248`. Inspect the relevant suite's
+   `missing` list. On `unsupported_version`, compare the installed release's
+   `compatibility.json` with the [profile list](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/compatibility.md).
+   Revision 2 covers `2.4.7`, `2.4.8` and `2.4.9`, plain or with a valid `-pN`.
+   M2T 0.4.3 requires the exact fixture versions. Check for a release with
+   base matching before requesting an update. A result for `2.4.8-p5`
+   covers only that patch even though both patches select `m248`.
    Restore matching inputs with the project owner if they conflict. Never
    substitute a neighboring patch or bypass platform checks.
 2. **Recover an interrupted pull.** For `docker_unavailable`, check daemon

@@ -65,6 +65,7 @@ class PackageTest(unittest.TestCase):
         raw = files[dist.CATALOG]
         self.assertEqual(manifest['files'][dist.CATALOG], dict(mode=0o644, size=len(raw), sha256=dist.sha256(raw)))
         catalog = dist.verified_catalog(pair, files)
+        self.assertEqual(catalog['matrix_revision'], 2)
         self.assertEqual(len(catalog['images']), 9)
         self.assertEqual(catalog['images']['opensearch3']['ref'], SEARCH)
         self.assertEqual(catalog['images']['php84']['ref'], RUNNER)
@@ -99,9 +100,18 @@ class PackageTest(unittest.TestCase):
     def test_corrupt_tagged_policy_blocks_output_even_with_valid_working_copy(self):
         path = self.root / package.LIB / 'compatibility.json'
         original = path.read_bytes()
-        policy = json.loads(original)
-        policy['profiles'][-1]['services']['cache'] = 'php83'
-        for data in (b'{', json.dumps(policy).encode(), b'{"schema":1,' + original[1:]):
+        def corrupt(change):
+            policy = json.loads(original)
+            change(policy['profiles'][-1])
+            return json.dumps(policy).encode()
+
+        for data in (b'{', b'{"schema":1,' + original[1:],
+                     corrupt(lambda row: row['services'].update(cache='php83')),
+                     corrupt(lambda row: row.update(base='2.4.8', fixture='2.4.8-p4')),
+                     corrupt(lambda row: row.update(base='2.4.9-p1')),
+                     corrupt(lambda row: row.update(fixture='2.4.8-p4')),
+                     corrupt(lambda row: row.update(versions=['2.4.9'])),
+                     original.replace(b'"revision": 2', b'"revision": 1')):
             path.write_bytes(data)
             self.tag()
             path.write_bytes(original)
@@ -142,16 +152,17 @@ except project.Problem as error:
             return json.loads(subprocess.check_output(
                 [sys.executable, '-IB', '-c', code, base / package.LIB, app], cwd=app))
 
-        for version in ('2.4.7-p10', '2.4.8-p5', '2.4.9', '2.4.7-p9', 'invalid'):
+        for version in ('2.4.7-p10', '2.4.8-p5', '2.4.9', '2.4.7-p9', '2.4.8-p4', '2.4.9-p1',
+                        '2.4.6-p9', '2.4.8-p01', 'invalid'):
             (app / 'composer.json').write_text(json.dumps(dict(name='magento/magento2ce', version=version)))
             expected = resolve(ROOT)
             self.assertEqual(resolve(unpacked), expected)
-            if version in ('invalid', '2.4.7-p9'):
+            if version in ('invalid', '2.4.8-p01', '2.4.6-p9'):
                 self.assertTrue(expected['guidance'])
-                self.assertEqual(expected['code'], 'invalid_metadata' if version == 'invalid' else 'unsupported_version')
+                self.assertEqual(expected['code'], 'unsupported_version' if version == '2.4.6-p9' else 'invalid_metadata')
             else:
                 self.assertEqual(expected['magento'], version)
-                self.assertEqual(expected['revision'], 1)
+                self.assertEqual((expected['schema'], expected['revision']), (2, 2))
 
     def test_tagged_resources_and_manifest(self):
         tracked = subprocess.check_output(['git', 'ls-files', '--', dist.PREFIX], cwd=ROOT,

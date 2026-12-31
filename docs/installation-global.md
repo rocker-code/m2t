@@ -135,15 +135,16 @@ before `tests/run.sh` to reuse PHP 8.4. Local tags include the variant, revision
 and input fingerprint. Manual builds use `--build-arg PHP_MINOR=8.3` (or 8.4, 8.5)
 and `tests/image-smoke.sh IMAGE 8.3` with the corresponding minor.
 
-Before the first catalog release, deploy both regenerated bootstrap scripts and verify
-their public bytes. Older readers reject the expanded inventory. Existing supported
-releases retain their original inventory and schema 1 approval.
+Before publishing a policy revision 2 package, deploy both regenerated bootstrap
+scripts and verify their public bytes. Older readers reject the new policy.
+Approval and distribution manifests retain schema 1. The scripts check the
+approved version and full tag commit before accepting a catalog and policy.
 
 Inside `m2t-<version>.tar.gz`, `skills/m2t-integration-tests/scripts/lib/image-catalog.json`
 is generated from the tagged matrix. Verify the approval's package size and SHA-256,
 then `distribution.json` size, mode 0644 and SHA-256 for the catalog member. Require
 exact UTF-8 JSON keys: integer `schema` 2, `version` without v, `revision` matching the
-tag's full lowercase commit, integer `matrix_revision` 1 and `images`. Reject duplicate
+tag's full lowercase commit, integer `matrix_revision` 2 and `images`. Reject duplicate
 keys. Each selected ID occurs once with exactly `platform` (`linux/amd64`) and `ref`
 (`repository@sha256:` followed by 64 lowercase hex digits).
 
@@ -152,7 +153,15 @@ keys. Each selected ID occurs once with exactly `platform` (`linux/amd64`) and `
 php84 and Minimum to the approved pair. Use the exact `UPSTREAM` child manifests
 in `scripts/distribution.py` for `mariadb118`, `mariadb123`, `rabbitmq43`, `valkey81`
 and `valkey9`. Review pin changes against the official Linux amd64 indexes.
-Example verified fixture: `schema=2 matrix_revision=1 platform=linux/amd64 verified=9/9 legacy=php84,opensearch3`.
+Expected for new packages: `schema=2 matrix_revision=2 platform=linux/amd64 verified=9/9 legacy=php84,opensearch3`.
+
+Only `0.4.3` at `bbb322105900cb0480b5aab035828d6e147677a6` uses the full
+schema 2 catalog with `matrix_revision` 1 and policy schema 1 revision 1.
+It still installs without Docker. An explicit update to a revision 2 package
+enables [base matching](../skills/m2t-integration-tests/compatibility.md)
+without changing `.m2t` files. To roll back, use `sh "$d/script" --version 0.4.3`
+in the update block. This restores exact fixture matching. If verification fails,
+preserve the active installation and check its files before retrying.
 
 ### Installed reader for project initialization
 
@@ -163,7 +172,7 @@ package=$(realpath -e "${XDG_DATA_HOME:-$HOME/.local/share}/m2t/active") || exit
 python3 -IB "$package/skills/m2t-integration-tests/scripts/lib/image_catalog.py" "$package" php84
 ```
 
-`image_catalog.read(package, image_id)` takes the resolved `Path` and one matrix image ID and returns `{"ref": "repository@sha256:…", "platform": "linux/amd64"}`. The command emits that JSON without Docker. Unknown IDs or invalid metadata raise `ValueError` (command exit 78). Stop and restore a verified release. The reader checks `manifest.json`, `manifest.sha256`, the package coordinate, inventory hashes for the verifier, `image-catalog.json`, `compatibility.json` and recipe inputs, and both `runner-image` and `search-image`. Local checks detect accidental damage; they rely on the original verified installation and a trusted user account. Project profile selection belongs to a later change.
+`image_catalog.read(package, image_id)` takes the resolved `Path` and one matrix image ID and returns `{"ref": "repository@sha256:…", "platform": "linux/amd64"}`. The command emits that JSON without Docker. Unknown IDs or invalid metadata raise `ValueError` (command exit 78). Stop and restore a verified release. The reader checks `manifest.json`, `manifest.sha256`, the package coordinate, inventory hashes for the verifier, `image-catalog.json`, `compatibility.json` and recipe inputs, and both `runner-image` and `search-image`. Local checks detect accidental damage; they rely on the original verified installation and a trusted user account.
 
 Additional runners use `:php83-<version>`, `:php83-sha-<short-sha>` and the
 corresponding `php85-` tags. Only php84 has unqualified tags and stable aliases.

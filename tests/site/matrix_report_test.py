@@ -101,7 +101,8 @@ class Reader(unittest.TestCase):
         self.assertEqual(self.collect(), result)
 
     def test_invalid_cells_are_not_public(self):
-        for changes in [dict(status='unknown'), dict(executed=0), dict(runUrl='https://example.invalid'),
+        for changes in [dict(status='unknown'), dict(executed=0), dict(magento='2.4.9-p1'),
+                        dict(runUrl='https://example.invalid'),
                         dict(runtime=dict(self.record['runtime'], php='<script>SENSITIVE_RESPONSE')),
                         dict(fixture='SENSITIVE_RESPONSE'), dict(timestamp='2026-12-01T00:01:59Z')]:
             with self.subTest(changes=list(changes)):

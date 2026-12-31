@@ -1,15 +1,18 @@
 # Magento profile selection
 
-[`compatibility.json`](scripts/lib/compatibility.json) records build targets. Each `versions`
-list is exhaustive; `fixture` identifies the exact patch checked during restore.
+[`compatibility.json`](scripts/lib/compatibility.json) schema 2, revision 2 selects
+one profile per `base`. Each base accepts the plain release and every `-pN`
+security patch (positive decimal N without leading zeros). `fixture` identifies
+the exact version exercised. Selection alone gives no test result for other patches.
+M2T 0.4.3 uses revision 1 and accepts only the three fixture versions.
 Increment `revision` for policy changes and `schema` for incompatible format changes.
 Keep image digests in release metadata.
 
 | Profile | Coverage | Restored fixture | Root and lock PHP minors | Restore PHP | Project PHPUnit |
 | --- | --- | --- | --- | --- | --- |
-| m247 | 2.4.7-p10 only | [2.4.7-p10](https://github.com/magento/magento2/blob/72561bf80652f57cc642a03e2c9a51d74a285b14/composer.json) | 8.1–8.3 | 8.3.36 | 9.6.15 |
-| m248 | 2.4.8-p5 only | [2.4.8-p5](https://github.com/magento/magento2/blob/870a22c63d9d9b68fa3297962e2d5d5841115814/composer.json) | 8.2–8.4 | 8.4.27 | 10.5.45 |
-| m249 | 2.4.9 only | [2.4.9](https://github.com/magento/magento2/blob/755e34dd689021c5165db9d35ecff74f7dc51527/composer.json) | 8.3–8.5 | 8.4.27 | 12.5.14 |
+| m247 | 2.4.7 and 2.4.7-pN | [2.4.7-p10](https://github.com/magento/magento2/blob/72561bf80652f57cc642a03e2c9a51d74a285b14/composer.json) | 8.1–8.3 | 8.3.36 | 9.6.15 |
+| m248 | 2.4.8 and 2.4.8-pN | [2.4.8-p5](https://github.com/magento/magento2/blob/870a22c63d9d9b68fa3297962e2d5d5841115814/composer.json) | 8.2–8.4 | 8.4.27 | 10.5.45 |
+| m249 | 2.4.9 and 2.4.9-pN | [2.4.9](https://github.com/magento/magento2/blob/755e34dd689021c5165db9d35ecff74f7dc51527/composer.json) | 8.3–8.5 | 8.4.27 | 12.5.14 |
 
 The [Adobe on-premises rows](https://experienceleague.adobe.com/en/docs/commerce-operations/installation-guide/system-requirements)
 allow PHP 8.3, 8.4 and 8.5 respectively, with Composer CLI 2.10, OpenSearch 3
@@ -103,7 +106,9 @@ as regular UTF-8 JSON objects up to 2 MiB each. Prefer exact
 entries in `packages` or `packages-dev`. Both products, a `magento/magento2ce`
 root version and exact product `require` pins must agree. Without a product lock,
 the source version or a single exact requirement supplies the candidate. Other
-application, framework and module versions have no authority.
+application, framework and module versions have no authority. Check all pins
+and ranges at patch precision. Use the complete numeric triple only for profile
+lookup: `2.4.8-p4` selects `m248`, while `2.4.80` is unsupported.
 
 Product requirements accept numeric `X.Y.Z` with optional `-pN` (positive N),
 bare or with `=` or `==`. Compare components numerically: base < p1 < p9 < p10.
@@ -125,14 +130,14 @@ reviewed package for `invalid_matrix`.
 
 In an isolated host interpreter (`python3 -IB`), prepend the trusted checkout
 or verified package's `skills/m2t-integration-tests/scripts/lib` to `sys.path`.
-Pass the worktree path as data. For a selected 2.4.7-p10 source:
+Pass the worktree path as data. For a selected 2.4.8-p4 product:
 
 ```python
 import compatibility
 
 assert compatibility.resolve(worktree) == {
-    "schema": 1, "revision": 1, "magento": "2.4.7-p10", "profile": "m247",
-    "runner": "php83",
+    "schema": 2, "revision": 2, "magento": "2.4.8-p4", "profile": "m248",
+    "runner": "php84",
     "services": {"db": "mariadb118", "search": "opensearch3",
                  "amqp": "rabbitmq43", "cache": "valkey81"}
 }

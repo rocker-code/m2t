@@ -74,7 +74,7 @@ class PlanTest(TestCase):
         self.assertEqual(plan.count('opensearch3'), 1)
         self.assertEqual(set(plan) - {'opensearch3', 'php83', 'php84', 'php85'}, set(release.dist.UPSTREAM))
         for bad in (data.replace(b'8.3', b'8.2'), data.replace(b'php85', b'php84'),
-                    data.replace(b'2.10', b'2.11'), data.replace(b'"revision": 1', b'"revision": 2')):
+                    data.replace(b'2.10', b'2.11'), data.replace(b'"revision": 2', b'"revision": 1')):
             with self.assertRaises(ValueError):
                 package.image_plan(bad)
 

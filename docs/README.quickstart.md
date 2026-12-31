@@ -52,12 +52,16 @@ Allow time for images, vendor and services. Suite configuration controls cleanup
 
 ### Init results
 
-Init now requires Docker and an exact supported Magento patch in the selected
-application's Composer metadata. Existing v1 files need no migration. Init checks
+Init requires Docker and an exact version in the selected application's Composer
+metadata. [Policy revision 2](../skills/m2t-integration-tests/compatibility.md)
+matches `2.4.7`, `2.4.8` or `2.4.9`, plain or with a valid `-pN` suffix.
+With `2.4.8-p4` under `src/`, `m2t init` prints `Magento: src` and
+`Magento 2.4.8-p4 · m248`. M2T 0.4.3 accepts only its exact fixtures.
+Existing v1 files need no migration. Init checks
 the runner even if no suite is available. Integration or GraphQL adds MariaDB,
 OpenSearch Minimum and RabbitMQ; GraphQL also adds Valkey. A planned template
-counts toward availability. No containers start. Run `m2t init` again after
-switching branches or restoring missing inputs.
+counts toward availability. No containers start. Repeat `m2t init` to inspect
+the selection after a branch change. Suites also resolve it on each invocation.
 
 The JSON v1 envelope adds `runtime`. Allow extra fields when parsing v1.
 Before resolution it is null. Otherwise `magento` and `profile` identify the
@@ -84,7 +88,7 @@ Observed `m2t init --json` with a staged package and cached runner (exit 0):
 }
 ```
 
-Observed unsupported version (exit 78, before file inspection):
+Unlisted base such as `2.4.80` (exit 78, before suite file inspection):
 
 ```json
 {
@@ -96,7 +100,7 @@ Observed unsupported version (exit 78, before file inspection):
     "graphql": {"configured": false, "missing": []}
   },
   "exit_code": 78, "error_code": "unsupported_version",
-  "guidance": "Check the exact Magento patch against M2T compatibility.json."
+  "guidance": "Check the supported Magento bases in M2T compatibility.json."
 }
 ```
 

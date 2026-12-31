@@ -81,6 +81,12 @@ class Cell(unittest.TestCase):
             with patch.object(cell, "run", side_effect=responses[:-1] + [subprocess.CalledProcessError(1, "sha256sum")]):
                 with self.assertRaises(subprocess.CalledProcessError):
                     cell.fixture(self.root, line)
+            manifest = app / "composer.json"
+            original = manifest.read_bytes()
+            manifest.write_text(json.dumps({"name": "magento/magento2ce", "version": line + "-p1"}))
+            with patch.object(cell, "run", side_effect=responses), self.assertRaises(ValueError):
+                cell.fixture(self.root, line)
+            manifest.write_bytes(original)
             selected["graphql"]["dump"] = "db/other/dump.sql"
             config.write_text(json.dumps(selected))
             with patch.object(cell, "run", side_effect=responses), self.assertRaises(ValueError):
@@ -210,7 +216,7 @@ class Gate(unittest.TestCase):
     def test_evidence_is_bound_and_allowlisted(self):
         self.assertEqual(self.state(self.job, self.record), "passed")
         for key, value in (("runId", 3), ("attempt", 2), ("buildAttempt", 2), ("catalog", "0"*64),
-                           ("sha", "c"*40), ("magento", "2.4.7-p10"), ("executed", True),
+                           ("sha", "c"*40), ("magento", "2.4.7-p10"), ("magento", "2.4.9-p1"), ("executed", True),
                            ("timestamp", "2025-01-01T00:00:00Z"), ("text", "<script>"), ("runtime", None),
                            ("runtime", dict(self.record["runtime"], php="8.4.29")),
                            ("runtime", dict(self.record["runtime"], images={"runner": "sha256:"+"f"*64})),

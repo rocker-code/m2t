@@ -1,6 +1,6 @@
 {
-  "schema": 1,
-  "revision": 1,
+  "schema": 2,
+  "revision": 2,
   "variants": {
     "runner": {"php83": "8.3", "php84": "8.4", "php85": "8.5"},
     "composer": {"composer210": "2.10"},
@@ -11,17 +11,17 @@
   },
   "profiles": [
     {
-      "id": "m247", "versions": ["2.4.7-p10"], "fixture": "2.4.7-p10",
+      "id": "m247", "base": "2.4.7", "fixture": "2.4.7-p10",
       "runner": "php83", "composer": "composer210",
       "services": {"db": "mariadb118", "search": "opensearch3", "amqp": "rabbitmq43", "cache": "valkey81"}
     },
     {
-      "id": "m248", "versions": ["2.4.8-p5"], "fixture": "2.4.8-p5",
+      "id": "m248", "base": "2.4.8", "fixture": "2.4.8-p5",
       "runner": "php84", "composer": "composer210",
       "services": {"db": "mariadb118", "search": "opensearch3", "amqp": "rabbitmq43", "cache": "valkey81"}
     },
     {
-      "id": "m249", "versions": ["2.4.9"], "fixture": "2.4.9",
+      "id": "m249", "base": "2.4.9", "fixture": "2.4.9",
       "runner": "php85", "composer": "composer210",
       "services": {"db": "mariadb123", "search": "opensearch3", "amqp": "rabbitmq43", "cache": "valkey9"}
     }

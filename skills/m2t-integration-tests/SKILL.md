@@ -75,7 +75,7 @@ Use the evidence for the announced execution:
 On `project_not_initialized` (78), report the prerequisite unless you have
 explicit permission to create project files. Only with that authorization,
 use the installed `m2t init --json` in the intended project. This requires Docker
-and exact supported Magento metadata. It can download missing images or build
+and consistent exact Magento metadata. It can download missing images or build
 selected source candidates. It starts no services. For example:
 
 ```sh
@@ -88,6 +88,12 @@ Use `--unit-config`, `--integration-config` and `--graphql-config` only for
 reviewed XML filenames in the corresponding suite. First init records those names
 directly. For authorized path changes edit the worktree's settings. For a single
 unit or integration run use `--config`; GraphQL requires an exact settings match.
+
+[Policy revision 2](compatibility.md) selects by base `2.4.7`, `2.4.8` or `2.4.9`,
+including valid `-pN` patches. For example, `2.4.8-p4` selects `m248` and keeps
+its exact pin. Suites resolve again after branch changes. On `unsupported_version`,
+check the installed policy: 0.4.3 accepts only its fixture pins. Never change
+project metadata to match a fixture or infer test success from profile selection.
 
 Check `version:1`, `action:init`, `result:success` and `exit_code:0`. Inspect
 `capabilities` for the requested suite: `configured` is a static check. Report

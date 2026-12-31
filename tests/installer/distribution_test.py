@@ -18,6 +18,9 @@ REVISION = 'a' * 40
 TREE = 'b' * 40
 RECIPE_PATH = 'skills/m2t-integration-tests/search/recipe-version'
 RECIPE = (ROOT / RECIPE_PATH).read_text().strip()
+POLICY = package.LIB + 'compatibility.json'
+ORIGINAL = Path(__file__).parent / 'fixtures/0.4.3'
+ORIGINAL_CATALOG = json.loads((ORIGINAL / 'image-catalog.json').read_bytes())
 
 PROBE = b'''import pathlib, os, sys
 pathlib.Path(os.environ["HOME"], "ran").write_text(sys.argv[2])
@@ -120,8 +123,19 @@ print(code, end='')
         run(['docker', 'pull', '--platform', 'linux/amd64', package[kind]], 'public ' + kind + ' pull failed; retry')
 ''')
             self.repack(self.tar(files, dist.distribution(self.pair, files)))
+        elif (version, revision) == (ORIGINAL_CATALOG['version'], ORIGINAL_CATALOG['revision']):
+            # Use the published metadata even in a shallow clone. The current producer
+            # must never assemble revision-1 packages.
+            files = {**self.files, POLICY: (ORIGINAL / 'compatibility.json').read_bytes(),
+                     dist.CATALOG: (ORIGINAL / 'image-catalog.json').read_bytes()}
+            self.repack(self.tar(files, dist.distribution(self.pair, files)))
         else:
             self.repack(package.archive(self.pair, self.files, runners(runner)))
+
+    def original_release(self):
+        images = ORIGINAL_CATALOG['images']
+        self.release(ORIGINAL_CATALOG['version'], ORIGINAL_CATALOG['revision'],
+                     images['php84']['ref'], asset_id=20, search=images['opensearch3']['ref'])
 
     def tar(self, files, manifest):
         output = io.BytesIO()
@@ -175,6 +189,40 @@ print(code, end='')
 
 
 class SelectionTest(PublicRelease):
+    def test_release_coordinates_bind_policy_and_catalog_before_dispatch(self):
+        self.original_release()
+        original = self.data
+        for case in ('version', 'commit', 'new policy', 'catalog', 'type', 'fixture', 'variant'):
+            with self.subTest(case=case):
+                self.original_release()
+                files, manifest = dist.verify(original, self.pair, dist.sha256(original))
+                policy, catalog = dist.parse(files[POLICY]), dist.parse(files[dist.CATALOG])
+                if case in ('version', 'commit'):
+                    # Keep tag, approval, manifest and catalog mutually consistent.
+                    if case == 'version':
+                        catalog['version'] = VERSION
+                    else:
+                        catalog['revision'] = REVISION
+                    self.release(catalog['version'], catalog['revision'], self.pair['runner'],
+                                 search=self.pair['search'])
+                    manifest.update(self.pair)
+                elif case == 'new policy':
+                    policy = dist.parse(self.files[POLICY])
+                    catalog['matrix_revision'] = 2
+                elif case == 'catalog':
+                    catalog['matrix_revision'] = 2
+                elif case == 'type':
+                    catalog['matrix_revision'] = True
+                elif case == 'fixture':
+                    policy['profiles'][1].update(versions=['2.4.8-p4'], fixture='2.4.8-p4')
+                else:
+                    policy['variants']['composer']['composer210'] = '2.11'
+                for name, value in ((POLICY, policy), (dist.CATALOG, catalog)):
+                    files[name] = json.dumps(value).encode()
+                    manifest['files'][name].update(size=len(files[name]), sha256=dist.sha256(files[name]))
+                self.repack(self.tar(files, manifest))
+                self.assertIn(b'release verification failed', self.rejected().stderr)
+
     def test_inconsistent_catalog_rejected_before_dispatch(self):
         original = self.data
         for case in ('swap', 'missing', 'reference'):
@@ -518,6 +566,40 @@ sys.exit(2)
             (self.bin / tool).symlink_to(shutil.which(tool))
         for mode in ('install', 'install', 'update'):
             self.success(self.invoke(mode, PATH=str(self.bin)))
+
+    def test_original_catalog_install_upgrade_and_rollback(self):
+        self.original_release()
+        pin = ('--version', '0.4.3')
+
+        def check_active(revision):
+            active = self.active.resolve()
+            self.assertEqual(self.cli.resolve(), active / dist.PREFIX / 'scripts/m2t')
+            for agent in ('.codex', 'config/opencode'):
+                self.assertEqual((self.home / agent / dist.PREFIX).resolve(), active / dist.PREFIX)
+            self.assertEqual(dist.parse((active / POLICY).read_bytes())['revision'], revision)
+            self.assertEqual(dist.parse((active / dist.CATALOG).read_bytes())['matrix_revision'], revision)
+            self.success(self.tool('--help'))
+            return active
+
+        self.success(self.invoke())
+        old = check_active(1)
+        for mode, args in (('install', pin), ('update', ()), ('update', pin)):
+            self.success(self.invoke(mode, *args))
+            self.assertEqual(check_active(1), old)
+        self.release()
+        self.success(self.invoke('update'))
+        new = check_active(2)
+        self.assertNotEqual(new, old)
+        self.success(self.invoke('update'))
+        self.assertEqual(check_active(2), new)
+        self.success(self.invoke('update', *pin))
+        self.assertEqual(check_active(1), old)
+        self.assertEqual((old / POLICY).read_bytes(), (ORIGINAL / 'compatibility.json').read_bytes())
+        (old / POLICY).write_bytes(b'{}')
+        self.assertNotEqual(self.invoke('update').returncode, 0)
+        self.assertEqual(self.active.resolve(), old)
+        self.assertEqual((old / POLICY).read_bytes(), b'{}')
+        self.assertNotIn('docker ', self.log.read_text())
 
     def test_historic_pin_upgrade_and_rollback(self):
         pin = '0.3.0-rc.4'
@@ -1028,6 +1110,22 @@ except ValueError as error:
         self.assertEqual(suite('unit')['images']['runner']['ref'], changed)
         with self.assertRaises(Problem):
             suite(M2T_RELEASE_PAIR_RUNNER=changed)
+        for pin, profile, runner in (('2.4.8-p4', 'm248', 'php84'), ('2.4.8-p6', 'm248', 'php84'),
+                                     ('2.4.7-p9', 'm247', 'php83'), ('2.4.9-p1', 'm249', 'php85')):
+            self.assertEqual(init(pin), dict(magento=pin, profile=profile, reused=5, pulled=0, built=0))
+            # Invoke the installed suite reader in isolation, without checkout imports.
+            for name in ('unit', 'integration', 'graphql'):
+                output = subprocess.check_output(
+                    ['python3', '-IB', self.active.resolve() / package.LIB / 'project_images.py',
+                     working, '.', name], cwd=working, env=self.env)
+                runtime = json.loads(output.splitlines()[0])
+                selected = runtime['selection']
+                self.assertEqual((selected['magento'], selected['profile'], selected['revision']), (pin, profile, 2))
+                self.assertEqual(runtime['images']['runner']['ref'], runners(changed)[runner])
+            self.assertEqual(self.pulls(), [])
+        with self.assertRaises(Problem) as error:
+            suite(M2T_RELEASE_PAIR_RUNNER=changed)
+        self.assertEqual(error.exception.code, 'invalid_release_pair')
         (self.active.resolve() / dist.CATALOG).write_text('{}')
         init('2.4.8-p5', 'invalid_catalog')
         self.assertNotIn('docker ', self.log.read_text())

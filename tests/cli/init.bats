@@ -50,11 +50,54 @@ assert json.load(sys.stdin)["runtime"]==dict(magento="2.4.8-p5",profile="m248",b
   [ "$(grep -Ec '^(build|pull)' "$HOME/operations")" = 5 ]
 }
 
+product_under_src() {
+  stock
+  cd "$wt"
+  mv "$app" src
+  mkdir db
+  touch db/dump.sql
+  echo '{"require":{"magento/product-community-edition":"2.4.8-p4"}}' >src/composer.json
+  echo '{"packages":[{"name":"magento/product-community-edition","version":"2.4.8-p4"}]}' >src/composer.lock
+  sha256sum src/composer.* >"$HOME/before"
+}
+
+@test "init discovers a 2.4.8-p4 product under src and reports its exact version" {
+  product_under_src
+  run -0 "$M2T_BIN" init
+  [[ $output == *"Magento: src"*"Magento 2.4.8-p4 · m248"*"3 images downloaded"*"2 images built"* ]]
+  [ -f .m2t/config.json ]
+  [ -f .m2t/templates/env.php.template ]
+  sha256sum -c "$HOME/before"
+}
+
+@test "init JSON preserves 2.4.8-p4, explicit and inferred roots agree on warm retry" {
+  product_under_src
+  run -0 "$M2T_BIN" init --magento-root src --json
+  check_json 0
+  python3 -c 'import json,sys
+d=json.load(sys.stdin)
+assert d["magento_root"]=="src" and all(s["configured"] for s in d["capabilities"].values())
+assert d["runtime"]==dict(magento="2.4.8-p4",profile="m248",built=2,pulled=3,reused=0)' <<<"$output"
+  sha256sum .m2t/config.json .m2t/templates/env.php.template >>"$HOME/before"
+  run -0 "$M2T_BIN" init --json
+  check_json 0
+  python3 -c 'import json,sys
+d=json.load(sys.stdin)
+assert d["magento_root"]=="src" and not d["created"]
+assert d["runtime"]==dict(magento="2.4.8-p4",profile="m248",built=0,pulled=0,reused=5)' <<<"$output"
+  [ "$(grep -Ec '^(build|pull) ' "$HOME/operations")" = 5 ]
+  sha256sum -c "$HOME/before"
+}
+
 @test "unsupported and conflicting versions fail before acquisition" {
-  sed -i s/2.4.8-p5/2.4.6/ "$app/composer.json"
-  run -78 "$M2T_BIN" init --json
-  check_json 78 unsupported_version
-  echo '{"packages":[{"name":"magento/product-community-edition","version":"2.4.9"}]}' >"$app/composer.lock"
+  for pin in 2.4.6-p9 2.4.10 2.4.80 2.5.0; do
+    printf '{"name":"magento/magento2ce","version":"%s"}\n' "$pin" >"$app/composer.json"
+    run -78 "$M2T_BIN" init --json
+    check_json 78 unsupported_version
+    [[ $output == *"supported Magento bases"* ]]
+  done
+  echo '{"require":{"magento/product-community-edition":"2.4.8-p5"}}' >"$app/composer.json"
+  echo '{"packages":[{"name":"magento/product-community-edition","version":"2.4.8-p4"}]}' >"$app/composer.lock"
   run -78 "$M2T_BIN" init --json
   check_json 78 conflicting_version
   [ ! -e "$HOME/operations" ]
