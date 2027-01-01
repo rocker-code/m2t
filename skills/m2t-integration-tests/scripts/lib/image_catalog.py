@@ -14,10 +14,11 @@ import search_runtime as runtime
 
 def requirements(selection, suites):
     roles = {'runner': selection['runner']}
-    if 'integration' in suites or 'graphql' in suites:
+    functional = 'graphql' in suites or 'rest' in suites
+    if 'integration' in suites or functional:
         for role in ('db', 'search', 'amqp'):
             roles[role] = selection['services'][role]
-    if 'graphql' in suites:
+    if functional:
         roles['cache'] = selection['services']['cache']
     return roles
 

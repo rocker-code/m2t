@@ -78,14 +78,13 @@ class RenderTest(unittest.TestCase):
                     self.assertEqual(page.tags[0][1]['data-' + key], text['project_' + key])
 
     def test_localized_matrix_and_readme_agree(self):
-        baseline = {key: value for key, value in report.gate.SUITES.items() if key != 'static'}
-        with patch.dict(report.gate.SUITES, baseline, clear=True):
-            self.compare_surfaces({}, 3)
-        future = {'rest': ('REST',), 'soap': ('SOAP',), 'functional': ('Functional',)}
-        for count in (4, 7):
-            extra = dict(list(future.items())[:count-4])
-            with patch.dict(report.gate.SUITES, extra):
-                self.compare_surfaces(extra, count)
+        for count in (3, 4, 5):
+            baseline = dict(list(report.gate.SUITES.items())[:count])
+            with patch.dict(report.gate.SUITES, baseline, clear=True):
+                self.compare_surfaces({}, count)
+        future = {'soap': ('SOAP',), 'functional': ('Functional',)}
+        with patch.dict(report.gate.SUITES, future):
+            self.compare_surfaces(future, 7)
 
     def compare_surfaces(self, extra, count):
         cells = {}
@@ -121,6 +120,8 @@ class RenderTest(unittest.TestCase):
             self.assertEqual(len(page.find('th', scope='row')), count)
             if 'static' in report.gate.SUITES:
                 self.assertIn(text['matrix_static'], article)
+            if 'rest' in report.gate.SUITES:
+                self.assertIn(text['matrix_rest'], article)
             self.assertEqual(len(page.find('td')), count * 3)
             self.assertEqual(len(page.find('caption')), 1)
             self.assertIn(snapshot.url, article)

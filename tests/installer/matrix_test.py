@@ -122,6 +122,40 @@ class Cell(unittest.TestCase):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 self.native["main"]()
 
+    def test_rest_control_restores_only_expected_json_and_uses_literal_method(self):
+        path, cls, method = self.native["CASES"]["rest"]
+        source = self.root / "magento-2.4.9" / path
+        source.parent.mkdir(parents=True)
+        original = method.encode() + b"\n'Customer Group already exists.',\n                $errorData['message']"
+        source.write_bytes(original)
+        (self.root / ".m2t").mkdir()
+        (self.root / ".m2t/config.json").write_text(json.dumps({
+            "magento_root": "magento-2.4.9", "graphql": {"dump": "db/magento-2.4.9/dump.sql",
+            "env_template": ".m2t/templates/magento-2.4.9/env.php.template"}}))
+        report = self.root / "junit.xml"
+
+        def execute(command, check):
+            self.assertEqual(command[3:], ["rest", path, "--filter", method, "--resource",
+                                           "Magento_Customer::group", "--junit", report])
+            self.assertEqual(source.read_bytes(), original.replace(b"already exists", b"control mismatch"))
+            report.write_text(f'<testsuite><testcase name="{method}" class="{cls}" assertions="5">'
+                              '<failure>REST assertion failed</failure></testcase></testsuite>')
+            return subprocess.CompletedProcess(command, 1)
+
+        argv = ["native-suites.py", str(self.root), "rest", str(report), "--fail-rest", "--matrix"]
+        for interrupted in (False, True):
+            report.unlink(missing_ok=True)
+            state = b" M .m2t/config.json\n"
+            with patch.object(sys, "argv", argv), patch.object(
+                    subprocess, "check_output", side_effect=[cell.FIXTURE, state, b"", original, b'{"graphql":{}}', state]), \
+                    patch.object(subprocess, "run", side_effect=KeyboardInterrupt if interrupted else execute), \
+                    self.assertRaises(KeyboardInterrupt if interrupted else SystemExit) as result:
+                self.native["main"]()
+            if not interrupted:
+                self.assertEqual(result.exception.code, 1)
+                self.assertEqual(self.native["verify"](report, "rest", True), 5)
+            self.assertEqual(source.read_bytes(), original)
+
     def test_static_control_requires_exact_failure_and_restores_even_on_interrupt(self):
         path, cls, method = self.native["CASES"]["static"]
         source = self.root / "magento-2.4.9" / path
@@ -214,15 +248,20 @@ class Cell(unittest.TestCase):
                 self.assertEqual(call.args[2:], (self.root, "down", "--scope", "graphql",
                                                  "--sandbox-id", "own", mode))
 
-    def test_static_runtime_mismatch_rejects_the_cell_with_expected_versions(self):
-        work = self.root / "cell"
+    def test_runtime_mismatch_rejects_the_cell_with_expected_versions(self):
+        for suite in ("static", "rest"):
+            with self.subTest(suite=suite):
+                self.runtime_mismatch(suite)
+
+    def runtime_mismatch(self, suite):
+        work = self.root / suite
         (self.root / "catalog.json").write_text("{}")
 
         def native(args, log):
             (work / "native.xml").touch()
-            directory = work / "home/.local/state/m2t/executions/static-test"
+            directory = work / f"home/.local/state/m2t/executions/{suite}-test"
             directory.mkdir(parents=True)
-            (directory / "result").write_text(f"execution=static-test\nstatus=0\nlog={directory}/output.log\n")
+            (directory / "result").write_text(f"execution={suite}-test\nstatus=0\nlog={directory}/output.log\n")
             (directory / "output.log").write_text("m2t: PHP 8.3.1 Composer 2.10.3 Magento 2.4.9 PHPUnit 12.5.14")
             return 0
 
@@ -230,15 +269,62 @@ class Cell(unittest.TestCase):
                         MATRIX_SHA="a"*40, CATALOG="b"*64, BUILD_ATTEMPT="1"), \
                 patch.object(cell, "run", return_value=""), patch.object(cell, "validate", return_value={
                     "opensearch3": {"id": "id"}}), patch.object(cell, "initialize", return_value={}), \
-                patch.object(cell, "fixture", return_value={}), patch.object(cell, "static_receipt"), \
+                patch.object(cell, "fixture", return_value={}), patch.object(cell, suite + "_receipt"), \
                 patch.object(cell, "identities"), patch.object(cell, "inspect", return_value="id"), \
                 patch.object(cell.time, "time_ns", return_value=1), \
                 patch.object(cell, "native", side_effect=native), redirect_stdout(StringIO()) as output:
-            self.assertEqual(cell.cell(work, self.root, "2.4.9", "static"), 1)
+            self.assertEqual(cell.cell(work, self.root, "2.4.9", suite), 1)
             self.assertIn("expected Magento 2.4.9, PHP 8.5", output.getvalue())
             result = json.loads((work / "result.json").read_bytes())
             self.assertEqual((result["status"], result["executed"]), ("error", 0))
             self.assertFalse((work / "active").exists())
+
+    def test_rest_cleanup_retry_requires_matching_job_and_root(self):
+        root = self.root / "fixture"
+        directory = self.root / "home/.local/state/m2t/executions/rest-20270101T000000Z-01234567"
+        directory.mkdir(parents=True)
+        (self.root / "active").write_text("matrix-125")
+        (directory / "selection").write_bytes(b"\0".join((directory.name.encode(), os.fsencode(root), b"1", b"")))
+        job = "rest-" + "a"*32
+        (directory / "job").write_text(job)
+        with patch.object(cell, "run") as run:
+            with self.assertRaises(ValueError):
+                cell.cleanup(root, "rest", "matrix-126")
+            with self.assertRaises(ValueError):
+                cell.cleanup(self.root / "peer", "rest", "matrix-125")
+            run.assert_not_called()
+            cell.cleanup(root, "rest", "matrix-125")
+            self.assertEqual(run.call_count, 2)
+            for call, mode in zip(run.call_args_list, ["--dry-run", "--yes"]):
+                self.assertEqual(call.args[2:], (root, "down", "--scope", "graphql", "--sandbox-id", job, mode))
+            (directory / "disposed").write_text(job)
+            cell.cleanup(root, "rest", "matrix-125")
+            self.assertEqual(run.call_count, 2)
+
+    def test_rest_control_is_local_only(self):
+        for event, suite in [("push", "rest"), ("local", "static")]:
+            with patch.dict(os.environ, GITHUB_EVENT_NAME=event), self.assertRaises(ValueError):
+                cell.cell(self.root, self.root, "2.4.9", suite, fail_rest=True)
+
+    def test_rest_receipt_binds_cleanup_and_control_to_actual_failure(self):
+        target, _, method = self.native["CASES"]["rest"]
+        source = self.root / "fixture/magento-2.4.9" / target
+        source.parent.mkdir(parents=True)
+        source.write_text(method + "\n'Customer Group already exists.',\n                $errorData['message']")
+        directory = self.root / "execution"
+        directory.mkdir()
+        (self.root / "active").write_text("current")
+        (directory / "disposed").write_text("peer")
+        (directory / "native.xml").write_text("<testsuite><failure>other failure</failure></testsuite>")
+        args = (directory, self.root / "home", "2.4.9", {}, 1, "current", True)
+        with patch.object(cell, "rest_job", return_value="selected"), patch.object(cell, "digest") as digest:
+            with self.assertRaises(ValueError):
+                cell.rest_receipt(*args)
+            digest.assert_not_called()
+            (directory / "disposed").write_text("selected")
+            with self.assertRaises(ValueError):
+                cell.rest_receipt(*args)
+            self.assertTrue(digest.called)
 
     def test_failure_preserved_through_cleanup_and_redacted(self):
         work = self.root / "cell"
@@ -279,10 +365,10 @@ class Gate(unittest.TestCase):
         with patch.object(gate, "artifact", return_value=json.dumps(record).encode()):
             return gate.evidence(job, [], "2.4.9", "unit", self.catalog, self.binding)[0]
 
-    def test_twelve_jobs_and_independent_static_runtime_checks(self):
+    def test_fifteen_jobs_and_independent_static_runtime_checks(self):
         workflow = (ROOT / ".github/workflows/runner-image.yml").read_text()
-        self.assertEqual(len(gate.CELLS), 12)
-        self.assertEqual(set(cell.SUITES), {"unit", "integration", "graphql", "static"})
+        self.assertEqual(len(gate.CELLS), 15)
+        self.assertEqual(set(cell.SUITES), {"unit", "integration", "graphql", "static", "rest"})
         for key, (label, *_) in cell.SUITES.items():
             self.assertEqual(workflow.count(f"{{id: {key}, label: {label}}}"), 1)
         states = []
@@ -300,6 +386,32 @@ class Gate(unittest.TestCase):
                 states.append(gate.evidence(job, [], line, "static", catalog, self.binding)[0])
             with self.assertRaises(ValueError):
                 gate.check(record, line, "static", dict(job, run_attempt=2), catalog, self.binding)
+        self.assertEqual(states, ["passed", "unavailable", "passed"])
+
+    def test_independent_rest_grants_counts_runtime_and_replay(self):
+        states = []
+        for line, (version, profile, runner, phpunit) in cell.ROWS.items():
+            name = f"Magento {line} — REST Tests"
+            self.assertEqual(gate.CELLS[name], (line, "rest"))
+            job = dict(self.job, name=name)
+            services = dict(db="12.3.4" if profile == "m249" else "11.8.10", amqp="4.3.9",
+                            search="3.10.0", cache="9.2.2" if profile == "m249" else "8.1.13")
+            ids = {key: "sha256:" + str(i)*64 for i, key in enumerate([*services, "runner"])}
+            catalog = {runner: {"id": ids["runner"]}, "opensearch3": {"id": ids["search"]}}
+            runtime = dict(self.record["runtime"], php=f"8.{runner[-1]}.1", profile=profile, phpunit=phpunit,
+                           services=services, images=ids)
+            record = dict(self.record, suite="rest", assertions=6, line=line, magento=version, runtime=runtime)
+            self.assertEqual(gate.check(record, line, "rest", job, catalog, self.binding), "passed")
+            self.assertEqual(gate.check(dict(record, assertions=5, status="failed"), line, "rest",
+                                        dict(job, conclusion="failure"), catalog, self.binding), "failed")
+            with self.assertRaises(ValueError):
+                gate.check(record, line, "rest", dict(job, run_attempt=2), catalog, self.binding)
+            with self.assertRaises(ValueError):
+                gate.check(dict(record, assertions=5), line, "rest", job, catalog, self.binding)
+            if line == "2.4.8":
+                runtime["php"] = "8.5.1"
+            with patch.object(gate, "artifact", return_value=json.dumps(record).encode()):
+                states.append(gate.evidence(job, [], line, "rest", catalog, self.binding)[0])
         self.assertEqual(states, ["passed", "unavailable", "passed"])
 
     def test_evidence_is_bound_and_allowlisted(self):

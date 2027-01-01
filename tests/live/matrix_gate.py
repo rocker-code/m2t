@@ -95,7 +95,7 @@ def check(record, line, suite, job, catalog, binding):
     services = {}
     if suite not in ("unit", "static"):
         services.update(db="12.3" if profile == "m249" else "11.8", search="3", amqp="4.3")
-    if suite == "graphql":
+    if suite in ("graphql", "rest"):
         services["cache"] = "9" if profile == "m249" else "8.1"
     require(runtime["services"].keys() == services.keys())
     for key, prefix in (versions | services).items():
