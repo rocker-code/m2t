@@ -8,6 +8,10 @@ use Magento\Integration\Api\IntegrationServiceInterface;
 use Magento\TestFramework\Authentication\OauthHelper;
 use Magento\TestFramework\Helper\Bootstrap;
 
+final class M2tRestException extends RuntimeException
+{
+}
+
 final class M2tRest
 {
     private const BASE = 'http://m2t.test:8080/';
@@ -67,7 +71,7 @@ final class M2tRest
         $guard = <<<'PHP'
         static $used = false;
         if ($used || $resources !== []) {
-            throw new \LogicException('REST identity replacement refused');
+            throw new \M2tRestException('REST identity replacement refused');
         }
         $used = true;
 PHP;
@@ -77,16 +81,19 @@ PHP;
             || !str_contains($source, 'if (!self::$_apiCredentials) {')
             || !str_contains($source, 'self::_createIntegration($resources)')
             || !str_contains($source, '$params[\'resource\'] = $resources;')) {
-            throw new RuntimeException('Unsupported REST OAuth helper');
+            throw new M2tRestException('Unsupported REST OAuth helper');
         }
         $source = str_replace('if (!self::$_apiCredentials) {',
-            'if ($integrationModel !== null) { throw new \LogicException("REST identity override"); }'
+            'if ($integrationModel !== null) { throw new \M2tRestException("REST identity override"); }'
             . ' if (!self::$_apiCredentials) {', $source);
         $copy = '/m2t/etc/rest-oauth.php';
         if (file_put_contents($copy, $source) !== strlen($source)) {
-            throw new RuntimeException('REST helper unavailable');
+            throw new M2tRestException('REST helper unavailable');
         }
-        require $copy;
+        require_once $copy;
+        if (!class_exists(OauthHelper::class, false)) {
+            throw new M2tRestException('REST helper did not load');
+        }
     }
 
     private static function grant(object $manager, ResourceConnection $storage, int $id, string $resource): void
@@ -101,7 +108,7 @@ PHP;
             ->where('user_id = ?', $id)->where('parent_id = ?', 0));
         if ($id < 1 || count($role) !== 1 || (int)$role[0] < 1
             || $db->fetchCol($db->select()->from($rules, ['rule_id'])->where('role_id = ?', $role[0]))) {
-            throw new RuntimeException('REST integration role is not empty');
+            throw new M2tRestException('REST integration role is not empty');
         }
         if ($resource !== '') {
             $db->insert($rules, ['role_id' => $role[0], 'resource_id' => $resource,
@@ -110,7 +117,7 @@ PHP;
         $manager->get(\Magento\Framework\Acl\Builder::class)->resetRuntimeAcl();
         $grants = $manager->get(IntegrationServiceInterface::class)->getSelectedResources($id);
         if (array_values($grants) !== ($resource === '' ? [] : [$resource])) {
-            throw new RuntimeException('Unexpected REST grants');
+            throw new M2tRestException('Unexpected REST grants');
         }
     }
 
@@ -120,7 +127,7 @@ PHP;
             || TESTS_MAGENTO_INSTALLATION !== 'disabled' || TESTS_CLEANUP !== 'enabled'
             || GENERATE_REST_DOCUMENTATION || TESTS_WEBSERVICE_USER || TESTS_WEBSERVICE_APIKEY
             || realpath(self::API . TESTS_INSTALL_CONFIG_FILE) !== '/m2t/etc/install-functional.php') {
-            throw new RuntimeException('Unsafe effective REST configuration');
+            throw new M2tRestException('Unsafe effective REST configuration');
         }
         $resource = (string)getenv('M2T_REST_RESOURCE');
         $manager = Bootstrap::getObjectManager();
@@ -129,16 +136,16 @@ PHP;
         if (!preg_match('/^rest-[0-9a-f]{32}$/D', (string)getenv('M2T_REST_JOB'))
             || !$db->fetchOne('SELECT DATABASE() = ? AND SUBSTRING_INDEX(CURRENT_USER(), "@", 1) = ?',
                 [getenv('M2T_DB_NAME'), getenv('M2T_DB_USER')])) {
-            throw new RuntimeException('Unverified REST tenant');
+            throw new M2tRestException('Unverified REST tenant');
         }
         if ($resource !== '' && !self::leaf($manager->get(ProviderInterface::class)->getAclResources(), $resource)) {
-            throw new RuntimeException('Select an installed leaf ACL resource');
+            throw new M2tRestException('Select an installed leaf ACL resource');
         }
         self::loadHelper();
         $credentials = OauthHelper::getApiAccessCredentials([]);
         self::grant($manager, $storage, (int)$credentials['integration']->getId(), $resource);
         if (OauthHelper::getApiAccessCredentials() !== $credentials) {
-            throw new RuntimeException('Unexpected REST identity');
+            throw new M2tRestException('Unexpected REST identity');
         }
         $group = $resource === 'Magento_Customer::group';
         $url = self::BASE . 'rest/V1/' . ($group ? 'customers/1' : 'customerGroups/1');
@@ -147,11 +154,11 @@ PHP;
         );
         [$code, $json] = self::request($url, $headers);
         if ($code !== 401 || !isset($json['message'])) {
-            throw new RuntimeException('REST permission denial unverified');
+            throw new M2tRestException('REST permission denial unverified');
         }
         $job = getenv('M2T_REST_JOB');
         if (!$job || file_put_contents('/m2t/out/rest-bootstrap', $job) !== strlen($job)) {
-            throw new RuntimeException('REST bootstrap evidence unavailable');
+            throw new M2tRestException('REST bootstrap evidence unavailable');
         }
         fwrite(STDERR, "m2t: REST adapter verified; protected control denied (401)\n");
     }

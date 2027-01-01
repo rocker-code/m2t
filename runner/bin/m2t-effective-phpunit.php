@@ -42,7 +42,7 @@ final class M2tEffectivePhpunit
                     ['./framework/bootstrap.php', 'framework/bootstrap.php'], true)
                 || $xpath->query('/phpunit/php/*[not(self::const or self::includePath or self::ini)]')->length
                 || $xpath->query('/phpunit/php/ini[@name!="date.timezone"]')->length) {
-                throw new RuntimeException('invalid REST template');
+                throw new UnexpectedValueException('invalid REST template');
             }
             $dom->documentElement->setAttribute('bootstrap', '/m2t/bin/m2t-rest.php');
         }

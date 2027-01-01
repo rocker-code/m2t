@@ -21,8 +21,8 @@
 
 ## 4. Integrated checks
 
-- [ ] 4.1 Reproduce the three REST cells with `tests/live/matrix_cell.py` and the candidate catalog. Reconcile observed versions, selection, assertions, exit, v1 record and owned cleanup. Record comparable cold/warm dependency runs, elapsed setup, execution and teardown, service footprint, contention and summary bytes; identify uncertainty and regressions.
-- [ ] 4.2 After focused samples pass, run `tests/run.sh`, Python `*_test.py` discovery for `tests/installer`, `tests/benchmark` and `tests/site`, plus applicable shell, image, Compose and security checks. Record revisions, evidence IDs, results and remaining risks. Check source and Git integrity after success and failure.
+- [x] 4.1 Reproduce the three REST cells with `tests/live/matrix_cell.py` and the candidate catalog. Reconcile observed versions, selection, assertions, exit, v1 record and owned cleanup. Record comparable cold/warm dependency runs, elapsed setup, execution and teardown, service footprint, contention and summary bytes; identify uncertainty and regressions.
+- [x] 4.2 After focused samples pass, run `tests/run.sh`, Python `*_test.py` discovery for `tests/installer`, `tests/benchmark` and `tests/site`, plus applicable shell, image, Compose and security checks. Record revisions, evidence IDs, results and remaining risks. Check source and Git integrity after success and failure.
 
 ## Acceptance and evidence
 

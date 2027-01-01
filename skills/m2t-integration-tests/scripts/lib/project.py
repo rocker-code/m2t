@@ -789,7 +789,8 @@ def rest_cases(tree, target, method):
                     or child.get("classname", cls.replace("\\", ".")) != cls.replace("\\", ".")
                     or not re.fullmatch(r"[A-Za-z_]\w*", base) or (method and base != method)
                     or (name != base and not re.fullmatch(r'#\d+|".*"', dataset))
-                    or any(e.tag not in ("failure", "skipped", "system-out", "system-err") for e in child)):
+                    or any(len(e) or e.tag not in ("failure", "skipped", "system-out", "system-err")
+                           for e in child)):
                 raise ValueError
             failures, skipped = len(child.findall("failure")), len(child.findall("skipped"))
             assertions = int(child.attrib["assertions"])
@@ -804,7 +805,8 @@ def rest_cases(tree, target, method):
             if key in node.attrib or node.tag == "testsuite":
                 if int(node.attrib[key]) != value - before[key]:
                     raise ValueError
-        if int(node.get("incomplete", "0")) or (node is not tree and totals["tests"] == before["tests"]):
+        if (any(node.get(key, "0") != "0" for key in ("incomplete", "warnings"))
+                or (node is not tree and totals["tests"] == before["tests"])):
             raise ValueError
 
     visit(tree)

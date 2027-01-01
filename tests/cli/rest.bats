@@ -97,6 +97,26 @@ proof() {
   [ ! -e "$report" ]
 }
 
+@test "REST rejects hidden results and enclosing warnings before publishing any proof" {
+  local header='<testsuite tests="1" assertions="1" errors="0" skipped="0" failures="0">'
+  local leaf="<testcase class=\"Shop\" name=\"testOne\" time=\"0.2\" assertions=\"1\" file=\"/app/src/$target\">"
+  local hidden='<testcase name="testOther"><failure>bad</failure></testcase>'
+  local close='</testcase></testsuite>' tag
+  for tag in system-out system-err failure skipped; do
+    local group=$header code=0
+    if [[ $tag == failure ]]; then group=${header/failures=\"0\"/failures=\"1\"}; code=1; fi
+    if [[ $tag == skipped ]]; then group=${header/skipped=\"0\"/skipped=\"1\"}; fi
+    run -78 proof "$group$leaf<$tag>$hidden</$tag>$close" "$code"
+    [[ ! -e rest.json && ! -e $report ]]
+  done
+  run -78 proof "<testsuites warnings=\"1\">$header$leaf$close</testsuites>" 0
+  [[ ! -e rest.json && ! -e $report ]]
+  run -78 proof "${header%>}"' warnings="1">'"$leaf$close" 0
+  [[ ! -e rest.json && ! -e $report ]]
+  run -0 proof "${header%>}"' warnings="0">'"$leaf<system-out>&lt;failure&gt;SENTINEL&lt;/failure&gt;</system-out>$close" 0
+  [[ -s rest.json && -s $report && $(cat "$report") != *SENTINEL* ]]
+}
+
 @test "REST grants unique jobs and keeps raw output private on interruption and retry" {
   m2t_functional_execute() {
     echo SENTINEL
@@ -128,12 +148,13 @@ fake_execution() {
       echo 'Authorization: SENTINEL'
       [[ $mode != interrupt ]] || exit 130
       [[ $mode != error ]] || return 2
-      [[ $mode != assertion ]] || return 1
+      [[ $mode != assertion && $mode != nested ]] || return 1
       return 0
     fi
     [[ $* == *'m2t-rest.php report '* ]] || return 78
     local failures=0 details=''
     if [[ $mode == assertion ]]; then failures=1; details='<failure>SENTINEL</failure>'; fi
+    if [[ $mode == nested ]]; then failures=1; details='<failure><testcase/></failure>'; fi
     if [[ $mode == collision ]]; then echo original >"$report"; fi
     if [[ $mode == empty ]]; then echo '<testsuites/>'; return; fi
     printf '<testsuite tests="1" assertions="1" failures="%s" errors="0" skipped="0"><testcase class="Example" name="testOne" file="/app/src/%s" time="1" assertions="1">%s</testcase></testsuite>' "$failures" "$target" "$details"
@@ -147,7 +168,7 @@ fake_execution() {
 }
 
 @test "REST finalizes each disposable attempt and preserves the primary process failure" {
-  for pair in prepare:130 interrupt:130 error:2 empty:64 cleanup:73 collision:74 capture:78 assertion:1 pass:0; do
+  for pair in prepare:130 interrupt:130 error:2 empty:64 cleanup:73 collision:74 capture:78 nested:1 assertion:1 pass:0; do
     mode=${pair%:*}
     rm -f "$report" "$HOME/disposed"
     run "-${pair#*:}" --separate-stderr fake_execution
@@ -155,6 +176,7 @@ fake_execution() {
     case $mode in
       pass) [[ $stderr == *'passed | 1 executed'* ]] ;;
       assertion) [[ $stderr == *'REST assertion failed: testOne.'* && $(cat "$report") != *SENTINEL* ]] ;;
+      nested) [[ $stderr == *'REST execution failed.'* && $stderr != *executed* && ! -e $report ]] ;;
       collision) [[ $(cat "$report") == original ]] ;;
       empty) [[ $stderr == *'No matching tests ran.'* ]] ;;
       error|cleanup) [[ $stderr == *'cleanup incomplete.'* ]] ;;

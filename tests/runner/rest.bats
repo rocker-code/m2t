@@ -27,7 +27,7 @@ render() {
 
 @test "REST readiness requires successful country data and ACL accepts only installed leaves" {
   php -r '
-    require "/m2t/bin/m2t-rest.php";
+    require_once "/m2t/bin/m2t-rest.php";
     $countries = [["id"=>"BR", "two_letter_abbreviation"=>"BR"]];
     if (!M2tRest::ready(200, $countries) || M2tRest::ready(302, $countries)
         || M2tRest::ready(200, [["id"=>"US"]]) || M2tRest::ready(200, ["errors"=>[]])
@@ -36,6 +36,44 @@ render() {
     if (!M2tRest::leaf($acl, "Shop::read") || M2tRest::leaf($acl, "Shop::all")
         || M2tRest::leaf($acl, "Shop::unknown") || M2tRest::leaf($acl, "")) exit(1);
   '
+}
+
+@test "REST refuses a second helper load and integration replacement" {
+  local helper=/app/src/dev/tests/api-functional/framework/Magento/TestFramework/Authentication/OauthHelper.php
+  [[ ! -e $helper && ! -e /m2t/etc/rest-oauth.php ]]
+  mkdir -p "${helper%/*}"
+  cat >"$helper" <<'PHP'
+<?php
+namespace Magento\TestFramework\Authentication;
+class OauthHelper {
+    private static $_apiCredentials;
+    protected static function _createIntegration($resources) {
+        $params['resource'] = $resources;
+        return $params;
+    }
+    public static function getApiAccessCredentials($resources = null, $integrationModel = null) {
+        if (!self::$_apiCredentials) {
+            self::$_apiCredentials = self::_createIntegration($resources);
+        }
+        return self::$_apiCredentials;
+    }
+}
+PHP
+  run php -r '
+    use Magento\TestFramework\Authentication\OauthHelper;
+    require_once "/m2t/bin/m2t-rest.php";
+    $load = new ReflectionMethod(M2tRest::class, "loadHelper");
+    $load->invoke(null);
+    if (OauthHelper::getApiAccessCredentials([]) !== ["resource"=>[]]) exit(1);
+    try { $load->invoke(null); exit(1); } catch (M2tRestException $e) {
+        if ($e->getMessage() !== "Unsupported REST OAuth helper") exit(1);
+    }
+    try { OauthHelper::getApiAccessCredentials(null, new stdClass); exit(1); } catch (M2tRestException $e) {
+        if ($e->getMessage() !== "REST identity override") exit(1);
+    }
+  '
+  rm -f "$helper" /m2t/etc/rest-oauth.php
+  [ "$status" = 0 ]
 }
 
 @test "REST starts empty, writes at most the requested leaf and rejects extra effective grants" {
@@ -62,7 +100,7 @@ namespace Magento\Framework\App {
     }
 }
 namespace {
-    require '/m2t/bin/m2t-rest.php';
+    require_once '/m2t/bin/m2t-rest.php';
     $grant = new ReflectionMethod(M2tRest::class, 'grant');
     $db = new Magento\Framework\App\ResourceConnection();
     $grant->invoke(null, $db, $db, 4, '');
@@ -73,7 +111,7 @@ namespace {
     try {
         $grant->invoke(null, $db, $db, 4, 'Shop::read');
         exit(1);
-    } catch (RuntimeException $e) {
+    } catch (M2tRestException $e) {
         if (!str_contains($e->getMessage(), 'not empty')) exit(1);
     }
     $db->rules = [];
@@ -81,7 +119,7 @@ namespace {
     try {
         $grant->invoke(null, $db, $db, 4, 'Shop::read');
         exit(1);
-    } catch (RuntimeException $e) {
+    } catch (M2tRestException $e) {
         if (!str_contains($e->getMessage(), 'Unexpected REST grants')) exit(1);
     }
 }
