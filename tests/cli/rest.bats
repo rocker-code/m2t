@@ -136,6 +136,47 @@ proof() {
   [ "$(cat "$HOME/mirror")" = sentinel ]
 }
 
+@test "REST reaches preparation without touching an inherited registry or its update lock" {
+  export M2T_RUN_DIR=$HOME/foreign M2T_RUN_ID=run-20270101T000000Z-01234567 M2T_RUN_OWNER=1
+  mkdir "$M2T_RUN_DIR"
+  printf sentinel >"$M2T_RUN_DIR/update.lock"
+  stub_docker 'exit 0'
+  invoke() {
+    M2T_TMP=$(mktemp -d)
+    trap 'm2t_cli_exit "$?"' EXIT
+    m2t_vendor_preflight() { :; }
+    m2t_require_docker() { :; }
+    m2t_search_service() { :; }
+    m2t_ensure_runner_image() { :; }
+    m2t_select_persistent_environment() { :; }
+    m2t_search_prepare() { :; }
+    m2t_graphql_idle() { :; }
+    m2t_ensure_vendor() { :; }
+    m2t_prepare_persistent_database() { :; }
+    m2t_services_ready() { :; }
+    m2t_compose() {
+      if [[ $* == *'m2t-graphql prepare' ]]; then
+        touch "$HOME/prepared"
+        [[ -z ${M2T_RUN_DIR+x}${M2T_RUN_ID+x}${M2T_RUN_OWNER+x} ]] || return 78
+        return 69
+      fi
+    }
+    m2t_cmd_rest "$target"
+  }
+  run invoke
+  [ -e "$HOME/prepared" ]
+  [ "$(cat "$M2T_RUN_DIR/update.lock")" = sentinel ]
+  [ "$status" = 69 ]
+}
+
+@test "REST help cannot inherit another command's cleanup or capture ownership" {
+  stub_docker 'exit 99'
+  printf sentinel >"$HOME/foreign-receipt"
+  run -0 env M2T_UNIT_CONTAINER=foreign M2T_PHP_ACTIVE=1 M2T_EXEC_RECEIPT="$HOME/foreign-receipt" \
+    M2T_EXEC_LOCK_FD=99 M2T_OUTPUT_DIR="$HOME" M2T_OUTPUT_WRITER_ERR=invalid "$M2T_BIN" rest --help
+  [[ ! -e $DOCKER_LOG && ! -e $HOME/result && $(cat "$HOME/foreign-receipt") == sentinel ]]
+}
+
 @test "REST grants unique jobs and keeps raw output private on interruption and retry" {
   m2t_functional_execute() {
     echo SENTINEL

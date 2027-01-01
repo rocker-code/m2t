@@ -53,7 +53,7 @@ m2t_select_persistent_environment() {
   if [[ $scope == integration ]]; then
     m2t_search_service invalidate || return "$?"
   fi
-  m2t_run_update runtime_selection
+  [[ -z ${M2T_RUN_DIR:-} ]] || m2t_run_update runtime_selection
   m2t_sql_activity "$scope" "$job" || return "$?"
 }
 
@@ -237,7 +237,7 @@ m2t_services_ready() {
     fi
     if [[ -n ${M2T_MINIMUM_IMAGE:-} ]]; then
       M2T_SEARCH_EVIDENCE=$(m2t_search_service check) || return "$?"
-      m2t_run_update search
+      [[ -z ${M2T_RUN_DIR:-} ]] || m2t_run_update search
     fi
     if [[ $actions != none ]]; then
       m2t_log "services ready after recovery in $duration"

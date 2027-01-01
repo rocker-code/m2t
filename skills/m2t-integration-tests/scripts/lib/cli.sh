@@ -320,7 +320,7 @@ m2t_cli_exit() {
   fi
   if ((status == 0 && cleanup_status != 0)); then status=$cleanup_status; fi
   local final_status=0
-  m2t_run_finalize "$status" || final_status=$?
+  [[ -z ${M2T_RUN_DIR:-} ]] || m2t_run_finalize "$status" || final_status=$?
   if ((status == 0 && final_status != 0)); then status=$final_status; fi
   m2t_output_finish "$status" "$phase" || final_status=$?
   if ((status == 0 && final_status != 0)); then status=$final_status; fi

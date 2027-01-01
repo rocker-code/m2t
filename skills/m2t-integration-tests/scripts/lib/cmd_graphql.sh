@@ -20,8 +20,10 @@ m2t_graphql_quiesce_http() {
 }
 
 m2t_cmd_rest() {
-  # REST has no timings export. Neither shared writer may inherit a host path.
-  unset M2T_TIMING_FILE M2T_RUN_TIMING_FILE
+  # REST owns a fresh private execution. Shared setup and EXIT must never
+  # inherit a run registry, timing destination or another command's cleanup.
+  unset "${!M2T_RUN_@}" M2T_TIMING_FILE "${!M2T_OUTPUT_@}" M2T_STAGE "${!M2T_STAGE_@}"
+  unset M2T_PHP_ACTIVE M2T_UNIT_CONTAINER M2T_EXEC_RECEIPT M2T_EXEC_LOCK_FD
   local target=${1:-} method='' resource='' junit='' token
   if [[ $# == 1 && ( $target == --help || $target == -h ) ]]; then
     cat <<'HELP'
@@ -262,13 +264,15 @@ m2t_functional_execute() {
   fi
   local run=(m2t-graphql prepare)
   if ((status == 0)); then
-    m2t_run_update snapshot
+    [[ $suite != graphql ]] || m2t_run_update snapshot
     # Invalidate old reports only after successful sync under the instance lock.
     m2t_compose exec -T runner rm -f /m2t/out/junit.xml /m2t/out/graphql-timings.tsv /m2t/out/run.tuple || status=$?
   fi
   if ((status == 0)); then
-    m2t_run_reports_eligible
-    reports_ready=1
+    if [[ $suite == graphql ]]; then
+      m2t_run_reports_eligible
+      reports_ready=1
+    fi
     m2t_stage_start preparation
     m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_GRAPHQL_RESET_HINT=$reset_hint" \
       -e "M2T_FUNCTIONAL_SUITE=$suite" -e M2T_GRAPHQL_XML -e M2T_GRAPHQL_INSTALL runner "${run[@]}" || status=$?
