@@ -35,7 +35,7 @@ complete successful logs.
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
-`graphql`, `unit` and `exec`. Unassociated history requires an ID. Keep the
+`graphql`, `unit`, `static` and `exec`. Unassociated history requires an ID. Keep the
 producer's exit status: reading a partial log cannot prove a test outcome.
 
 ## Wait for a known execution
@@ -69,12 +69,12 @@ Use the evidence for the announced execution:
   and `exit_code: 0` before reporting success. The `show` process exit code
   describes the lookup, not the batch result. If the lookup fails, the result
   remains unverified. A verified child run does not establish the batch outcome.
-- **Unit/exec:** use bounded executor results and
+- **Unit/static/exec:** use bounded executor results and
   private execution receipts, not `m2t.run` records.
 
 ## Initialize a test project
 
-`unit`, `test` (including groups and resume) and `graphql` need `.m2t/config.json`.
+`unit`, `static`, `test` (including groups and resume) and `graphql` need `.m2t/config.json`.
 On `project_not_initialized` (78), report the prerequisite unless you have
 explicit permission to create project files. Only with that authorization,
 use the installed `m2t init --json` in the intended project. This requires Docker

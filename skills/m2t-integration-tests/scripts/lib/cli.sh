@@ -147,7 +147,7 @@ Examples for an initialized project:
   m2t test --manifest manifest.json
 
 Output:  test and graphql retain stages, PHPUnit output and per-test diagnostics
-         in private m2t runs output.log. unit and exec retain preparation and
+         in private m2t runs output.log. unit, static and exec retain preparation and
          program output in private $XDG_STATE_HOME/m2t/executions/<id>/output.log.
          Batch dependency preparation has a separate dependency-preparation
          execution receipt; its success is not a test result.

@@ -58,7 +58,7 @@ complete successful logs.
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
-`graphql`, `unit` and `exec`. Unassociated history requires an ID. Keep the
+`graphql`, `unit`, `static` and `exec`. Unassociated history requires an ID. Keep the
 producer's exit status: reading a partial log cannot prove a test outcome.
 
 `--tail 0` skips prior lines. Raw bytes go to stdout; selection details go to stderr. Follow stays with one file until interrupted or access is lost.

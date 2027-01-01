@@ -30,7 +30,7 @@ complete successful logs.
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
-`graphql`, `unit` and `exec`. Unassociated history requires an ID. Keep the
+`graphql`, `unit`, `static` and `exec`. Unassociated history requires an ID. Keep the
 producer's exit status: reading a partial log cannot prove a test outcome.
 
 ## Wait for a known execution
@@ -64,7 +64,7 @@ Use the evidence for the announced execution:
   and `exit_code: 0` before reporting success. The `show` process exit code
   describes the lookup, not the batch result. If the lookup fails, the result
   remains unverified. A verified child run does not establish the batch outcome.
-- **Unit/exec:** use bounded executor results and
+- **Unit/static/exec:** use bounded executor results and
   private execution receipts, not `m2t.run` records.
 
 ## Asynchronous delivery cleanup

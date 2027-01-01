@@ -20,8 +20,8 @@
 
 ## 4. Integration checks
 
-- [ ] 4.1 Reproduce the three Static cells on disposable environments using the candidate catalog and `tests/live/matrix_cell.py`. Confirm the actual fixture, mounted source, observed runtime, private selection, counts, cleanup and v1 outcomes. Record elapsed setup, execution and teardown, a comparable cold/warm sample, output size and service footprint. State any remaining assumptions.
-- [ ] 4.2 Run the focused samples below before the broad regression checks. Record revisions, outcomes, measured costs and evidence references. Run `tests/run.sh` and the installer, benchmark and site `*_test.py` discovery suites, plus applicable workflow shell, image and configuration checks. Verify no unintended checkout or packaging changes.
+- [x] 4.1 Reproduce the three Static cells on disposable environments using the candidate catalog and `tests/live/matrix_cell.py`. Confirm the actual fixture, mounted source, observed runtime, private selection, counts, cleanup and v1 outcomes. Record elapsed setup, execution and teardown, a comparable cold/warm sample, output size and service footprint. State any remaining assumptions.
+- [x] 4.2 Run the focused samples below before the broad regression checks. Record revisions, outcomes, measured costs and evidence references. Run `tests/run.sh` and the installer, benchmark and site `*_test.py` discovery suites, plus applicable workflow shell, image and configuration checks. Verify no unintended checkout or packaging changes.
 
 ## Acceptance and evidence
 
