@@ -17,8 +17,8 @@
 ## 3. Live execution and reporting
 
 - [x] 3.1 Extend `tests/live/native-suites.py` for the literal SOAP method, permission and guarded local S2 control. Verify control scope and restoration in `tests/installer/matrix_test.py`. After preflight, prove S1 with candidate init and the documented CLI on each pin and S2 on a separate disposable copy, followed by a clean retry. Record actual counts and denial evidence before enabling checks or the report row.
-- [ ] 3.2 Extend functional role selection in `image_catalog.py`, evidence and recovery in `matrix_cell.py`, validation in `matrix_gate.py` and the existing `runner-image.yml` axis. Exercise V3, all eighteen checks, trust and release boundaries in matrix, workflow authorization and image publication tests. Document exact settings, counts, reproduction and recovery in `CONTRIBUTING.md`, `docs/wiki/Magento-Matrix.md` and the skill's `compatibility.md`.
-- [ ] 3.3 Add `matrix_soap` to all 16 site catalogs and regenerate affected offline outputs. Extend `tests/site/matrix_report_test.py` and `render_test.py` to prove README and site agreement with six real suites, prior layouts and existing growth coverage. Check accessibility, narrow screens and RTL.
+- [x] 3.2 Extend functional role selection in `image_catalog.py`, evidence and recovery in `matrix_cell.py`, validation in `matrix_gate.py` and the existing `runner-image.yml` axis. Exercise V3, all eighteen checks, trust and release boundaries in matrix, workflow authorization and image publication tests. Document exact settings, counts, reproduction and recovery in `CONTRIBUTING.md`, `docs/wiki/Magento-Matrix.md` and the skill's `compatibility.md`.
+- [x] 3.3 Add `matrix_soap` to all 16 site catalogs and regenerate affected offline outputs. Extend `tests/site/matrix_report_test.py` and `render_test.py` to prove README and site agreement with six real suites, prior layouts and existing growth coverage. Check accessibility, narrow screens and RTL.
 
 ## 4. Integrated checks
 

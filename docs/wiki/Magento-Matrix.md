@@ -72,21 +72,21 @@ mounted inputs, installed packages against the lock, PHP, Composer, PHPUnit
 and selected services before the native case. A missing prerequisite fails
 the job. No stable installation or secret fallback is supported.
 
-| Line | Patch | Unit | Integration | GraphQL | Static | REST |
-| --- | --- | --- | --- | --- | --- | --- |
-| 2.4.7 | 2.4.7-p10 | PHP 8.3 | PHP 8.3 | PHP 8.3 | PHP 8.3 | PHP 8.3 |
-| 2.4.8 | 2.4.8-p5 | PHP 8.4 | PHP 8.4 | PHP 8.4 | PHP 8.4 | PHP 8.4 |
-| 2.4.9 | 2.4.9 | PHP 8.5 | PHP 8.5 | PHP 8.5 | PHP 8.5 | PHP 8.5 |
+| Line | Patch | Unit | Integration | GraphQL | Static | REST | SOAP |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2.4.7 | 2.4.7-p10 | PHP 8.3 | PHP 8.3 | PHP 8.3 | PHP 8.3 | PHP 8.3 | PHP 8.3 |
+| 2.4.8 | 2.4.8-p5 | PHP 8.4 | PHP 8.4 | PHP 8.4 | PHP 8.4 | PHP 8.4 | PHP 8.4 |
+| 2.4.9 | 2.4.9 | PHP 8.5 | PHP 8.5 | PHP 8.5 | PHP 8.5 | PHP 8.5 | PHP 8.5 |
 
 Policy revision 2 selects the same profile for a plain base and its valid
 `-pN` patches. Each cell still requires the exact fixture version above.
 For example, `2.4.8-p4` selects `m248`, but the `2.4.8-p5` result applies
 only to `2.4.8-p5`.
 
-The suite IDs are `unit`, `integration`, `graphql`, `static` and `rest`. See [native
+The suite IDs are `unit`, `integration`, `graphql`, `static`, `rest` and `soap`. See [native
 selections](../../skills/m2t-integration-tests/compatibility.md#reproduce-a-native-selection)
 for exact paths, filters and locked Static dependencies. Expected cases/assertions
-are 1/2, 3/3, 1/39, 1/1 and 1/6 respectively. GraphQL also checks the seeded SKU `24-MB01`.
+are 1/2, 3/3, 1/39, 1/1, 1/6 and 1/4 respectively. GraphQL also checks the seeded SKU `24-MB01`.
 REST selects `GroupRepositoryTest::testCreateGroupDuplicateGroupRest` with
 only `Magento_Customer::group`. The native duplicate submission must return
 HTTP 400 and JSON `message` equal to `Customer Group already exists.` The job
@@ -94,6 +94,16 @@ checks the private receipt, both reports and disposal of its unique store.
 To exercise failure locally, append `--fail-rest` to a fresh `rest` cell with
 `GITHUB_EVENT_NAME=local`. Expect exit 1 and a failed cell. The control restores
 the edited expectation; verify the fixture and retry with fresh state.
+
+SOAP selects `GroupRepositoryTest::testCreateGroupSoap` with the same group
+leaf in a separate store. Every job verifies a 401 for an unrelated protected
+service, the WSDL digest, `customerGroupRepositoryV1Save`, both reports and
+owned disposal. To test WSDL failure, use a separate initialized, detached
+fixture copy with only the selection edit. From the candidate checkout run
+`python3 -B tests/live/native-suites.py "$root" soap "$reports/broken.xml" --fail-soap`.
+Expect a nonzero WSDL refusal and no report. Verify restoration and rerun
+without `--fail-soap` with a fresh report path. The control is local only.
+
 Static checks `StoreDimensionProvider.php` with only `testStrictTypes` in
 `PHP Coding Standard Verification`. Like Unit it starts no application
 services. The job verifies the private file and XML digests against the
@@ -159,7 +169,7 @@ following exact fields (illustrative identities):
 ```
 
 Runtime image IDs cover runner plus DB (`db`), `search`, `amqp` for
-Integration, GraphQL and REST, plus `cache` for GraphQL and REST. `services` contains
+Integration, GraphQL, REST and SOAP, plus `cache` for GraphQL, REST and SOAP. `services` contains
 the observed versions for the same non-runner roles. `passed` requires
 the successful authoritative job and complete expected execution.
 `failed` means a verified assertion failure (for example the unit exercise

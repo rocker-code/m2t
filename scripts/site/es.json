@@ -82,6 +82,7 @@
   "matrix_integration": "Integración",
   "matrix_graphql": "GraphQL",
   "matrix_rest": "REST",
+  "matrix_soap": "SOAP",
   "matrix_static": "Análisis estático",
   "matrix_passed": "Superada",
   "matrix_failed": "Fallida",

@@ -284,7 +284,7 @@ class Cell(unittest.TestCase):
                                                  "--sandbox-id", "own", mode))
 
     def test_runtime_mismatch_rejects_the_cell_with_expected_versions(self):
-        for suite in ("static", "rest"):
+        for suite in ("static", "rest", "soap"):
             with self.subTest(suite=suite):
                 self.runtime_mismatch(suite)
 
@@ -297,14 +297,16 @@ class Cell(unittest.TestCase):
             directory = work / f"home/.local/state/m2t/executions/{suite}-test"
             directory.mkdir(parents=True)
             (directory / "result").write_text(f"execution={suite}-test\nstatus=0\nlog={directory}/output.log\n")
-            (directory / "output.log").write_text("m2t: PHP 8.3.1 Composer 2.10.3 Magento 2.4.9 PHPUnit 12.5.14")
+            (directory / "output.log").write_text("m2t: PHP 8.3.1 Composer 2.10.3 Magento 2.4.9 PHPUnit 12.5.14\n"
+                "m2t: SOAP adapter verified; protected schema denied (salesOrderRepositoryV1, 401)")
             return 0
 
         with patch.dict(os.environ, GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="1",
                         MATRIX_SHA="a"*40, CATALOG="b"*64, BUILD_ATTEMPT="1"), \
                 patch.object(cell, "run", return_value=""), patch.object(cell, "validate", return_value={
                     "opensearch3": {"id": "id"}}), patch.object(cell, "initialize", return_value={}), \
-                patch.object(cell, "fixture", return_value={}), patch.object(cell, suite + "_receipt"), \
+                patch.object(cell, "fixture", return_value={}), \
+                patch.object(cell, "static_receipt" if suite == "static" else "api_receipt"), \
                 patch.object(cell, "identities"), patch.object(cell, "inspect", return_value="id"), \
                 patch.object(cell.time, "time_ns", return_value=1), \
                 patch.object(cell, "native", side_effect=native), redirect_stdout(StringIO()) as output:
@@ -356,15 +358,36 @@ class Cell(unittest.TestCase):
         (self.root / "active").write_text("current")
         (directory / "disposed").write_text("peer")
         (directory / "native.xml").write_text("<testsuite><failure>other failure</failure></testsuite>")
-        args = (directory, self.root / "home", "2.4.9", {}, 1, "current", True)
-        with patch.object(cell, "rest_job", return_value="selected"), patch.object(cell, "digest") as digest:
+        args = (directory, self.root / "home", "2.4.9", {}, 1, "current", True, "rest")
+        with patch.object(cell, "api_job", return_value="selected"), patch.object(cell, "digest") as digest:
             with self.assertRaises(ValueError):
-                cell.rest_receipt(*args)
+                cell.api_receipt(*args)
             digest.assert_not_called()
             (directory / "disposed").write_text("selected")
             with self.assertRaises(ValueError):
-                cell.rest_receipt(*args)
+                cell.api_receipt(*args)
             self.assertTrue(digest.called)
+
+    def test_soap_recovery_rejects_rest_job_and_mismatched_exchange(self):
+        root = self.root / "fixture"
+        directory = self.root / "home/.local/state/m2t/executions/soap-20270101T000000Z-01234567"
+        directory.mkdir(parents=True)
+        (self.root / "active").write_text("current")
+        (directory / "selection").write_bytes(b"\0".join((directory.name.encode(), os.fsencode(root), b"1", b"")))
+        (directory / "job").write_text("rest-" + "a"*32)
+        with patch.object(cell, "run") as run:
+            with self.assertRaises(ValueError):
+                cell.cleanup(root, "soap", "current")
+            run.assert_not_called()
+            job = "soap-" + "a"*32
+            (directory / "job").write_text(job)
+            run.side_effect = lambda *args, **kwargs: (directory / "disposed").write_text(job)
+            cell.cleanup(root, "soap", "current")
+            self.assertIn("dispose-soap", run.call_args.args)
+        (directory / "soap.json").write_text(json.dumps({"exchanges": [
+            {"job": job, "wsdl": "b"*64, "operation": "customerGroupRepositoryV1Get"}]}))
+        with patch.object(cell, "digest"), self.assertRaises(ValueError):
+            cell.api_receipt(directory, self.root / "home", "2.4.9", {}, 0, "current", False, "soap")
 
     def test_failure_preserved_through_cleanup_and_redacted(self):
         work = self.root / "cell"
@@ -405,10 +428,10 @@ class Gate(unittest.TestCase):
         with patch.object(gate, "artifact", return_value=json.dumps(record).encode()):
             return gate.evidence(job, [], "2.4.9", "unit", self.catalog, self.binding)[0]
 
-    def test_fifteen_jobs_and_independent_static_runtime_checks(self):
+    def test_eighteen_jobs_and_independent_static_runtime_checks(self):
         workflow = (ROOT / ".github/workflows/runner-image.yml").read_text()
-        self.assertEqual(len(gate.CELLS), 15)
-        self.assertEqual(set(cell.SUITES), {"unit", "integration", "graphql", "static", "rest"})
+        self.assertEqual(len(gate.CELLS), 18)
+        self.assertEqual(set(cell.SUITES), {"unit", "integration", "graphql", "static", "rest", "soap"})
         for key, (label, *_) in cell.SUITES.items():
             self.assertEqual(workflow.count(f"{{id: {key}, label: {label}}}"), 1)
         states = []
@@ -428,11 +451,16 @@ class Gate(unittest.TestCase):
                 gate.check(record, line, "static", dict(job, run_attempt=2), catalog, self.binding)
         self.assertEqual(states, ["passed", "unavailable", "passed"])
 
-    def test_independent_rest_grants_counts_runtime_and_replay(self):
+    def test_independent_api_grants_counts_runtime_and_replay(self):
+        for suite, count in (("rest", 6), ("soap", 4)):
+            with self.subTest(suite=suite):
+                self.api_checks(suite, count)
+
+    def api_checks(self, suite, count):
         states = []
         for line, (version, profile, runner, phpunit) in cell.ROWS.items():
-            name = f"Magento {line} — REST Tests"
-            self.assertEqual(gate.CELLS[name], (line, "rest"))
+            name = f"Magento {line} — {suite.upper()} Tests"
+            self.assertEqual(gate.CELLS[name], (line, suite))
             job = dict(self.job, name=name)
             services = dict(db="12.3.4" if profile == "m249" else "11.8.10", amqp="4.3.9",
                             search="3.10.0", cache="9.2.2" if profile == "m249" else "8.1.13")
@@ -440,18 +468,20 @@ class Gate(unittest.TestCase):
             catalog = {runner: {"id": ids["runner"]}, "opensearch3": {"id": ids["search"]}}
             runtime = dict(self.record["runtime"], php=f"8.{runner[-1]}.1", profile=profile, phpunit=phpunit,
                            services=services, images=ids)
-            record = dict(self.record, suite="rest", assertions=6, line=line, magento=version, runtime=runtime)
-            self.assertEqual(gate.check(record, line, "rest", job, catalog, self.binding), "passed")
-            self.assertEqual(gate.check(dict(record, assertions=5, status="failed"), line, "rest",
+            record = dict(self.record, suite=suite, assertions=count, line=line, magento=version, runtime=runtime)
+            self.assertEqual(gate.check(record, line, suite, job, catalog, self.binding), "passed")
+            self.assertEqual(gate.check(dict(record, assertions=count-1, status="failed"), line, suite,
                                         dict(job, conclusion="failure"), catalog, self.binding), "failed")
             with self.assertRaises(ValueError):
-                gate.check(record, line, "rest", dict(job, run_attempt=2), catalog, self.binding)
+                gate.check(record, line, suite, dict(job, run_attempt=2), catalog, self.binding)
             with self.assertRaises(ValueError):
-                gate.check(dict(record, assertions=5), line, "rest", job, catalog, self.binding)
+                gate.check(dict(record, assertions=count-1), line, suite, job, catalog, self.binding)
+            with self.assertRaises(ValueError):
+                gate.check(dict(record, runtime=dict(runtime, services={})), line, suite, job, catalog, self.binding)
             if line == "2.4.8":
                 runtime["php"] = "8.5.1"
             with patch.object(gate, "artifact", return_value=json.dumps(record).encode()):
-                states.append(gate.evidence(job, [], line, "rest", catalog, self.binding)[0])
+                states.append(gate.evidence(job, [], line, suite, catalog, self.binding)[0])
         self.assertEqual(states, ["passed", "unavailable", "passed"])
 
     def test_evidence_is_bound_and_allowlisted(self):

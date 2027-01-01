@@ -24,7 +24,7 @@ Restores passed platform checks and reindex with Composer 2.10.3 (lock freshness
 warnings), MariaDB 11.4.13, OpenSearch 3.10.0 and Valkey 8.1.12. RabbitMQ
 3.13.7 was available; message delivery remains unverified. These restore
 versions are historical. `m2t init` prepares the selected images.
-`unit`, `static`, `test`, `graphql` and `rest` resolve the selected root and package again on
+`unit`, `static`, `test`, `graphql`, `rest` and `soap` resolve the selected root and package again on
 each invocation. Standalone `exec` still defaults to PHP 8.4. The installed
 release smoke test independently verifies the approved PHP 8.4 and Minimum
 pair for 2.4.9; ordinary 2.4.9 suites select PHP 8.5.
@@ -56,7 +56,7 @@ Use the project's locked tools. Static needs only the runner.
 
 Observed on the pinned store copies with Composer 2.10.3, RabbitMQ 4.3.9
 and OpenSearch 3.10.0. Unit used only the runner, integration added MariaDB,
-RabbitMQ and OpenSearch, and GraphQL and REST also used Valkey.
+RabbitMQ and OpenSearch, and GraphQL, REST and SOAP also used Valkey.
 
 | Magento | PHP | PHPUnit | MariaDB | Valkey |
 | --- | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ RabbitMQ and OpenSearch, and GraphQL and REST also used Valkey.
 | 2.4.8-p5 | 8.4.29 | 10.5.45 | 11.8.10 | 8.1.13 |
 | 2.4.9 | 8.5.14 | 12.5.14 | 12.3.4 | 9.2.2 |
 
-Expect 7 cases and 51 assertions per row across the five selections,
+Expect 8 cases and 55 assertions per row across the six selections,
 with zero skips. Coverage is limited to these cases. Actual runner image IDs
 depend on the build or installed release.
 
@@ -77,8 +77,14 @@ as described in its README. For example, `magento-2.4.7` requires
 `graphql.dump` and `graphql.env_template` together. Preserve the selected
 XML and installation paths. Apply that same pairing to `magento-2.4.8` and
 `magento-2.4.9` for the other two rows. REST reads `phpunit_rest.xml.dist`
-under `dev/tests/api-functional/` and needs the matching `framework/bootstrap.php`
-and `config/install-config-mysql.php.dist`. Use a fresh report directory and dedicated token:
+and SOAP reads `phpunit_soap.xml.dist` under `dev/tests/api-functional/`.
+Both need the matching `framework/bootstrap.php` and `config/install-config-mysql.php.dist`.
+
+All three SOAP jobs require PHP SOAP, `TESTS_WEB_API_ADAPTER=soap` and
+`soap.wsdl_cache_enabled=0`. The locked laminas-soap versions are 2.13.0,
+2.14.0 and 2.15.0 respectively. The private store enables URL rewrites so
+all versions serve `http://m2t.test:8080/soap/default?wsdl=1&services=customerGroupRepositoryV1`.
+Use a fresh report directory and dedicated token:
 
 ```sh
 set -eu
@@ -99,13 +105,18 @@ m2t --worktree "$root" graphql --sandbox-id "$token" --junit "$reports/graphql.x
 m2t --worktree "$root" rest dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php \
   --filter testCreateGroupDuplicateGroupRest --resource Magento_Customer::group \
   --junit "$reports/rest.xml"
+m2t --worktree "$root" soap dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php \
+  --filter testCreateGroupSoap --resource Magento_Customer::group \
+  --junit "$reports/soap.xml"
 ```
 
 Check each exit status and fresh report. Expect one website assignment,
 three store-load datasets (ID 1, `default`, `nostore`) and one product
 filter case checking three products and their aggregations. REST runs a single
 duplicate group case (6 assertions, including HTTP 400 and the JSON message
-`Customer Group already exists.`) in a fresh disposable store. Reject errors,
+`Customer Group already exists.`) in a fresh disposable store. SOAP checks
+the non-null ID returned by `customerGroupRepositoryV1Save` and the stored
+ID, group code `Create Group SOAP` and tax class 3. Reject errors,
 failures, incomplete or skipped cases. PHPUnit 9 retains native output
 without the PHPUnit 10+ event tracer. The fixture's category tree includes
 an extra category, so the dropdown case avoids a fixed category count.
