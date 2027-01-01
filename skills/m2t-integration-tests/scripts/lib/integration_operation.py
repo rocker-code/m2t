@@ -57,15 +57,15 @@ def readiness(container):
         raise ReadinessError("runner PHP/helper readiness unavailable or timed out") from error
 
 
-def runtime(expected, container, image, allow_stopped=False, *, docker=None):
-    found = json.loads((docker or shared.docker)("inspect", "--type", "container", container))[0]
+def verify_authority(expected, found, container, image, *, service="runner", allow_stopped=False):
+    """Check identity and mounts without executing anything in the container."""
     labels = found["Config"].get("Labels", {})
     state = found["State"]
     wanted = {
         "m2t.environment": expected["digest"], "m2t.instance": expected["name"],
         "m2t.worktree": expected["identity"]["worktree"],
         "com.docker.compose.project": expected["name"],
-        "com.docker.compose.service": "runner",
+        "com.docker.compose.service": service,
     }
     if (
         found["Id"] != container or found["Image"] != image
@@ -89,6 +89,11 @@ def runtime(expected, container, image, allow_stopped=False, *, docker=None):
         or not state_mount[0]["RW"] or state_mount[0]["Name"] != expected["name"] + "_state"
     ):
         raise ValueError("integration operation runtime authority/database configuration conflicts")
+
+
+def runtime(expected, container, image, allow_stopped=False, *, docker=None):
+    found = json.loads((docker or shared.docker)("inspect", "--type", "container", container))[0]
+    verify_authority(expected, found, container, image, allow_stopped=allow_stopped)
     if not found["State"]["Running"]:
         return
     # Compose running is not PHP/helper readiness. This selected-lock probe

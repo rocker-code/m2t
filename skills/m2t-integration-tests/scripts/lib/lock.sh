@@ -137,13 +137,20 @@ m2t_lock_environment() {
     [[ ! -e $path && ! -L $path ]] || return "$M2T_EX_CONFIG"
     python3 -I "$M2T_HOME/lib/runtime_environment.py" --fresh --scope graphql \
       --job "$job" --worktree "$worktree" --composer-dir "$M2T_MAGENTO_ROOT" || return "$?"
-    M2T_REST_OWNED=$name
   fi
   status=0
   M2T_ENVIRONMENT=$(m2t_environment ensure "$scope" "$worktree" "$job" "${composer_args[@]}") || status=$?
   if ((status)); then
     m2t_unlock_environment
     return "$status"
+  fi
+  if [[ -n ${M2T_REST_JOB:-} && $job == "$M2T_REST_JOB" && $scope == graphql ]]; then
+    # Bind cancellation recovery to this generation before provisioning any service.
+    M2T_REST_OWNED=$name
+    (umask 077
+      printf '{"environment":%s,"runtime":%s}\n' "$M2T_ENVIRONMENT" "$M2T_SUITE_RUNTIME" \
+        >"$M2T_OUTPUT_DIR/rest-owner.tmp" &&
+        mv -T -- "$M2T_OUTPUT_DIR/rest-owner.tmp" "$M2T_OUTPUT_DIR/rest-owner.json")
   fi
 }
 

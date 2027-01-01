@@ -205,6 +205,8 @@ except project.Problem as error:
         self.assertIn('static [--testsuite', help_text)
         self.assertIn('rest <test-path>', help_text)
         self.assertIn('testCreateGroupDuplicateGroupRest', subprocess.check_output([cli, 'rest', '--help'], text=True))
+        lifecycle = cli.parent / 'lib/lifecycle_cli.py'
+        self.assertIn('dispose-rest', subprocess.check_output([sys.executable, '-I', lifecycle, '--help'], text=True))
         static = subprocess.check_output([cli, 'static', '--help'], text=True)
         self.assertIn('LiveCodeTest::testStrictTypes', static)
         self.assertIn('PHP Coding Standard Verification', static)

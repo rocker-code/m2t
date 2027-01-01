@@ -117,6 +117,25 @@ proof() {
   [[ -s rest.json && -s $report && $(cat "$report") != *SENTINEL* ]]
 }
 
+@test "REST ignores inherited timing destinations before shared setup and recording" {
+  export M2T_TIMING_FILE=$HOME/timing M2T_RUN_TIMING_FILE=$HOME/mirror
+  printf sentinel >"$M2T_TIMING_FILE"
+  printf sentinel >"$M2T_RUN_TIMING_FILE"
+  invoke() {
+    M2T_TMP=$(mktemp -d)
+    trap 'm2t_cli_exit "$?"' EXIT
+    m2t_vendor_preflight() { :; }
+    m2t_require_docker() { :; }
+    m2t_search_service() { :; }
+    m2t_ensure_runner_image() { :; }
+    m2t_select_persistent_environment() { return 78; }
+    m2t_cmd_rest "$target"
+  }
+  run -78 invoke
+  [ "$(cat "$HOME/timing")" = sentinel ]
+  [ "$(cat "$HOME/mirror")" = sentinel ]
+}
+
 @test "REST grants unique jobs and keeps raw output private on interruption and retry" {
   m2t_functional_execute() {
     echo SENTINEL
@@ -208,14 +227,15 @@ fake_execution() {
 }
 
 @test "REST disposal under shared admission preserves locked REST and GraphQL peers" {
-  unset M2T_SUITE_RUNTIME
+  export M2T_SUITE_RUNTIME='{"images":{"db":{"id":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}'
   stub_docker 'exit 0'
-  M2T_TMP=$BATS_TEST_TMPDIR/scratch
-  M2T_OUTPUT_DIR=$M2T_TMP
-  mkdir "$M2T_TMP"
+  M2T_OUTPUT_ID=rest-20270101T000000Z-01234567
+  M2T_OUTPUT_DIR=$XDG_STATE_HOME/m2t/executions/$M2T_OUTPUT_ID
+  mkdir -m700 -p "$M2T_OUTPUT_DIR"
   M2T_WORKTREE=$PWD
   M2T_MAGENTO_ROOT=src
   M2T_REST_JOB=rest-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  (umask 077; echo "$M2T_REST_JOB" >"$M2T_OUTPUT_DIR/job")
   peers=(rest-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb graphql-peer)
   for job in "${peers[@]}"; do
     m2t_lock_environment graphql "$PWD" "$job" 1 src
@@ -224,6 +244,9 @@ fake_execution() {
   done
   m2t_lock_environment graphql "$PWD" "$M2T_REST_JOB" 1 src
   M2T_INSTANCE=$M2T_REST_OWNED
+  run -73 python3 -I "$M2T_HOME/lib/lifecycle_cli.py" dispose-rest --state "$XDG_STATE_HOME/m2t" \
+    --worktree "$PWD" --scope graphql --job "$M2T_REST_JOB" --execution "$M2T_OUTPUT_ID"
+  [ ! -e "$M2T_OUTPUT_DIR/disposed" ]
   m2t_rest_dispose
   m2t_unlock_environment
   [[ $(cat "$M2T_OUTPUT_DIR/disposed") == "$M2T_REST_JOB" ]]

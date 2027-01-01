@@ -211,7 +211,14 @@ def cleanup(root, suite, token):
         if (path.parent / "disposed").exists():
             require((path.parent / "disposed").read_text().strip() == token)
             return
-        suite = "graphql"
+        # Recover under the same admission/job locks and immutable service
+        # checks as the CLI. General down must refuse live functional services.
+        lifecycle = ROOT / "skills/m2t-integration-tests/scripts/lib/lifecycle_cli.py"
+        run("timeout", "-k", "5", "120", sys.executable, "-I", lifecycle, "dispose-rest",
+            "--state", executions.parent, "--worktree", root, "--scope", "graphql",
+            "--job", token, "--execution", path.parent.name, timeout=135)
+        require((path.parent / "disposed").read_text().strip() == token)
+        return
     args = [CLI, "--worktree", root, "down", "--scope", suite]
     if suite == "graphql":
         args += ["--sandbox-id", token]

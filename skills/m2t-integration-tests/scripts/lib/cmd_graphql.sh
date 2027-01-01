@@ -3,9 +3,8 @@
 # Under the scope lock, after ownership and idle checks, stop only the exact
 # existing HTTP container. Never select another job via a shared DNS alias.
 m2t_graphql_quiesce_http() {
-  local id docker_cmd=(docker)
-  if [[ -n ${M2T_REST_JOB:-} ]]; then docker_cmd=(timeout -k 5 30 docker); fi
-  id=$("${docker_cmd[@]}" ps -q --no-trunc --filter "label=m2t.instance=$M2T_INSTANCE" \
+  local id
+  id=$(docker ps -q --no-trunc --filter "label=m2t.instance=$M2T_INSTANCE" \
     --filter "label=m2t.environment=${M2T_ENVIRONMENT_DIGEST:-}" \
     --filter "label=m2t.worktree=$M2T_WORKTREE" --filter 'label=m2t.scope=graphql' \
     --filter "label=com.docker.compose.project=$M2T_INSTANCE" \
@@ -13,14 +12,16 @@ m2t_graphql_quiesce_http() {
   if [[ -n $id ]]; then
     [[ $id =~ ^[a-f0-9]{64}$ && ${M2T_ENVIRONMENT_DIGEST:-} =~ ^[a-f0-9]{64}$ ]] \
       || return "$M2T_EX_SERVICE"
-    "${docker_cmd[@]}" stop "$id" >/dev/null || return "$M2T_EX_SERVICE"
+    docker stop "$id" >/dev/null || return "$M2T_EX_SERVICE"
   fi
-  id=$("${docker_cmd[@]}" ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
+  id=$(docker ps -q --filter "label=m2t.instance=$M2T_INSTANCE" \
     --filter label=com.docker.compose.service=http) || return "$M2T_EX_SERVICE"
   [[ -z $id ]] || return "$M2T_EX_SERVICE"
 }
 
 m2t_cmd_rest() {
+  # REST has no timings export. Neither shared writer may inherit a host path.
+  unset M2T_TIMING_FILE M2T_RUN_TIMING_FILE
   local target=${1:-} method='' resource='' junit='' token
   if [[ $# == 1 && ( $target == --help || $target == -h ) ]]; then
     cat <<'HELP'
@@ -84,22 +85,11 @@ HELP
 # Keep the shared admission and exclusive job locks through preview and removal.
 # A worktree-wide down would conflict with active peers. Never include legacy state.
 m2t_rest_dispose() {
-  local plan=$M2T_TMP/rest-plan.json
-  local lifecycle=(timeout -k 5 120 python3 -I "$M2T_HOME/lib/lifecycle_cli.py")
-  local scope=(--state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" --worktree "$M2T_WORKTREE"
-    --scope graphql --job "$M2T_REST_JOB" --plan-file "$plan")
   [[ ${#M2T_ENVIRONMENT_LOCK_FDS[@]} == 2 && $M2T_REST_OWNED == "$M2T_INSTANCE" ]] || return 78
-  if [[ -n ${M2T_DB_ENV_FILE:-} ]]; then
-    timeout -k 5 30 docker compose -p "$M2T_INSTANCE" -f "$M2T_HOME/compose/graphql.yaml" \
-      exec -T -u root runner m2t-stop || true
-    m2t_graphql_quiesce_http || return "$?"
-  fi
-  "${lifecycle[@]}" plan "${scope[@]}" || return "$?"
-  python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(
-    bool(p["legacy"]) or [r["environment"]["name"] for r in p["records"]] != [sys.argv[2]])' \
-    "$plan" "$M2T_REST_OWNED" || return 78
-  "${lifecycle[@]}" remove "${scope[@]}" || return "$?"
-  (umask 077; printf '%s\n' "$M2T_REST_JOB" >"$M2T_OUTPUT_DIR/disposed")
+  timeout -k 5 120 python3 -I "$M2T_HOME/lib/lifecycle_cli.py" dispose-rest \
+    --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" --worktree "$M2T_WORKTREE" \
+    --scope graphql --job "$M2T_REST_JOB" --execution "$M2T_OUTPUT_ID" \
+    --lock-fds "${M2T_ENVIRONMENT_LOCK_FDS[@]}"
 }
 
 m2t_rest_test() {
@@ -236,8 +226,10 @@ m2t_functional_execute() {
   m2t_log "$suite instance $M2T_INSTANCE for $M2T_WORKTREE"
   # Never let HTTP read a partially synchronized snapshot. An interrupted run has its
   # process stopped before replacing the snapshot, under the same exclusive lock.
-  m2t_graphql_quiesce_http \
-    || m2t_die "$M2T_EX_SERVICE" 'HTTP quiescence unverified; refusing to synchronize live Magento snapshot'
+  if [[ $suite == graphql ]]; then
+    m2t_graphql_quiesce_http \
+      || m2t_die "$M2T_EX_SERVICE" 'HTTP quiescence unverified; refusing to synchronize live Magento snapshot'
+  fi
   m2t_prepare_persistent_database graphql "$sandbox_id" || return "$?"
   m2t_stage_start services
   m2t_services_ready || status=$?

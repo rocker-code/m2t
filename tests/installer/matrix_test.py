@@ -293,10 +293,15 @@ class Cell(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cell.cleanup(self.root / "peer", "rest", "matrix-125")
             run.assert_not_called()
+            with self.assertRaises(FileNotFoundError):
+                cell.cleanup(root, "rest", "matrix-125")
+            run.assert_called_once_with("timeout", "-k", "5", "120", sys.executable, "-I",
+                                        ROOT / "skills/m2t-integration-tests/scripts/lib/lifecycle_cli.py",
+                                        "dispose-rest", "--state", directory.parent.parent,
+                                        "--worktree", root, "--scope", "graphql",
+                                        "--job", job, "--execution", directory.name, timeout=135)
+            run.side_effect = lambda *args, **kwargs: (directory / "disposed").write_text(job)
             cell.cleanup(root, "rest", "matrix-125")
-            self.assertEqual(run.call_count, 2)
-            for call, mode in zip(run.call_args_list, ["--dry-run", "--yes"]):
-                self.assertEqual(call.args[2:], (root, "down", "--scope", "graphql", "--sandbox-id", job, mode))
             (directory / "disposed").write_text(job)
             cell.cleanup(root, "rest", "matrix-125")
             self.assertEqual(run.call_count, 2)
