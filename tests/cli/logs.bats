@@ -43,14 +43,23 @@ reject() {
   [[ -z $output && $stderr == 'm2t logs: '* && $stderr != *SENTINEL* && $stderr != *$'\n'* ]]
 }
 
-@test "four IDs read provisional private logs offline, preserving bytes and evidence" {
+@test "static logs cannot cross selected worktree boundaries" {
+  id="static-${unit#unit-}"
+  execution "$id" "$M2T_WORKTREE" 1767225600113
+  echo SENTINEL >"$dir/output.log"
+  make_initialized_worktree "$BATS_TEST_TMPDIR/other-static"
+  reject 1 --worktree "$BATS_TEST_TMPDIR/other-static" logs "$id"
+}
+
+@test "five IDs read provisional private logs offline, preserving bytes and evidence" {
   cd "$BATS_TEST_TMPDIR"
   export TMPDIR=$BATS_TEST_TMPDIR/absent
-  for kind in test graphql unit exec; do
+  for kind in test graphql unit static exec; do
     case $kind in
       test) provisional_run "$integration" integration ;;
       graphql) provisional_run "$graphql" graphql ;;
       unit) execution "$unit" "$M2T_WORKTREE" 1767225600111 ;;
+      static) execution "static-${unit#unit-}" "$M2T_WORKTREE" 1767225600113 ;;
       exec) execution "$tool" "$M2T_WORKTREE" 1767225600112 ;;
     esac
     printf '2026-01-01T00:00:01Z \377\000\r\npartial' >expected

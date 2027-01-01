@@ -29,6 +29,9 @@ Commands:
   test --manifest <json> [--resume <batch-id>] [--no-wait] [--tag key=value]
             Run an explicit integration file partition sequentially with durable evidence.
             Reported/skipped files do not prove all methods or the consumer's full suite.
+  static [--testsuite <name>] [--junit <new-host-file>] <Magento-relative-file.php>
+            Run only testStrictTypes (default: PHP Coding Standard Verification).
+            See m2t static --help for prerequisites and an example.
   unit [--config <file>] [--junit <host-path>] <Magento-relative-path>... [PHPUnit options]
             Run Magento unit tests in a persistent service-free PHP environment. The default
             config is dev/tests/unit/phpunit.xml.dist; --config is relative to
@@ -100,7 +103,7 @@ Commands:
   logs [<id>] [--tail N] [-f|--follow]
             Read one private output.log locally (Python 3). Default: last 100 lines.
             Without an ID, select the latest start in this or the selected worktree
-            across test, graphql, unit and exec. Unassociated history needs an ID.
+            across test, graphql, unit, static and exec. Unassociated history needs an ID.
             Raw, potentially sensitive bytes go to stdout; ID, type, path and
             automatic worktree selection go to stderr. N >= 0; zero skips old lines.
             Follow stays on this file until Ctrl+C (130) or access loss.
@@ -144,7 +147,7 @@ Examples for an initialized project:
   m2t test --manifest manifest.json
 
 Output:  test and graphql retain stages, PHPUnit output and per-test diagnostics
-         in private m2t runs output.log. unit and exec retain preparation and
+         in private m2t runs output.log. unit, static and exec retain preparation and
          program output in private $XDG_STATE_HOME/m2t/executions/<id>/output.log.
          Batch dependency preparation has a separate dependency-preparation
          execution receipt; its success is not a test result.
@@ -190,7 +193,7 @@ m2t_require_docker() {
 }
 
 m2t_main() {
-  unset M2T_SUITE_RUNTIME
+  unset M2T_SUITE_RUNTIME M2T_STATIC_FAILURE M2T_STATIC_EXPORT_FAILED
   # E2E owns even selector failures, before normal project resolution/capture.
   local -a original=("$@")
   M2T_WORKTREE_ARG=
@@ -262,6 +265,7 @@ m2t_main() {
     help) m2t_usage ;;
     test) m2t_cmd_test "$@" ;;
     unit) m2t_cmd_unit "$@" ;;
+    static) m2t_cmd_static "$@" ;;
     exec) m2t_cmd_exec "$@" ;;
     git) m2t_cmd_git "$@" ;;
     hooks) m2t_cmd_hooks "$@" ;;

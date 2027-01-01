@@ -202,6 +202,10 @@ except project.Problem as error:
         cli = unpacked / dist.PREFIX / 'scripts/m2t'
         help_text = subprocess.check_output([cli, '--help'], text=True)
         self.assertIn('git <subcommand> [args...]', help_text)
+        self.assertIn('static [--testsuite', help_text)
+        static = subprocess.check_output([cli, 'static', '--help'], text=True)
+        self.assertIn('LiveCodeTest::testStrictTypes', static)
+        self.assertIn('PHP Coding Standard Verification', static)
         result = subprocess.run([cli, 'git'], capture_output=True, text=True)
         self.assertEqual(result.returncode, 64)
         self.assertIn('git requires a direct subcommand', result.stderr)

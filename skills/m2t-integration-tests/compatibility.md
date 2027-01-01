@@ -24,7 +24,7 @@ Restores passed platform checks and reindex with Composer 2.10.3 (lock freshness
 warnings), MariaDB 11.4.13, OpenSearch 3.10.0 and Valkey 8.1.12. RabbitMQ
 3.13.7 was available; message delivery remains unverified. These restore
 versions are historical. `m2t init` prepares the selected images.
-`unit`, `test` and `graphql` resolve the selected root and package again on
+`unit`, `static`, `test` and `graphql` resolve the selected root and package again on
 each invocation. Standalone `exec` still defaults to PHP 8.4. The installed
 release smoke test independently verifies the approved PHP 8.4 and Minimum
 pair for 2.4.9; ordinary 2.4.9 suites select PHP 8.5.
@@ -44,6 +44,15 @@ before removing all generations owned by that selection. Use
 resources and investigate ownership before cleanup.
 
 ## Reproduce a native selection
+
+Static runs only `Magento\Test\Php\LiveCodeTest::testStrictTypes` (1 case,
+1 assertion) in `PHP Coding Standard Verification` on all three pins.
+Keep `dev/tests/static/phpunit.xml.dist` and its bootstrap. The bootstrap
+requires PHPCS autoload even for this single rule. In patch order below,
+the locks supply PHPCS 3.8.1 / 3.11.3 / 3.13.5, Magento coding standard
+33 / 36 / 40 and Allure PHPUnit 2.1.0 / 3.1.0 / 3.2.0. PHPUnit 9 uses
+an extension element; the later XML files use extension bootstraps.
+Use the project's locked tools. Static needs only the runner.
 
 Observed on the pinned store copies with Composer 2.10.3, RabbitMQ 4.3.9
 and OpenSearch 3.10.0. Unit used only the runner, integration added MariaDB,
@@ -74,6 +83,8 @@ root=$PWD
 reports=$(mktemp -d)
 token="native-${reports##*/}"
 m2t --worktree "$root" init --json
+m2t --worktree "$root" static --junit "$reports/static.xml" \
+  app/code/Magento/Store/Model/StoreDimensionProvider.php
 m2t --worktree "$root" unit --junit "$reports/unit.xml" \
   app/code/Magento/Store/Test/Unit/Model/StoreTest.php --filter '/::testSetWebsite$/'
 m2t --worktree "$root" test --junit "$reports/integration.xml" \

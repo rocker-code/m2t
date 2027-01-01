@@ -81,6 +81,7 @@
   "matrix_unit": "単体",
   "matrix_integration": "統合",
   "matrix_graphql": "GraphQL",
+  "matrix_static": "静的解析",
   "matrix_passed": "合格",
   "matrix_failed": "不合格",
   "matrix_error": "エラー",

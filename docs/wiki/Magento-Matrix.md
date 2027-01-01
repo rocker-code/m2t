@@ -72,21 +72,25 @@ mounted inputs, installed packages against the lock, PHP, Composer, PHPUnit
 and selected services before the native case. A missing prerequisite fails
 the job. No stable installation or secret fallback is supported.
 
-| Line | Patch | Unit | Integration | GraphQL |
-| --- | --- | --- | --- | --- |
-| 2.4.7 | 2.4.7-p10 | PHP 8.3 | PHP 8.3 | PHP 8.3 |
-| 2.4.8 | 2.4.8-p5 | PHP 8.4 | PHP 8.4 | PHP 8.4 |
-| 2.4.9 | 2.4.9 | PHP 8.5 | PHP 8.5 | PHP 8.5 |
+| Line | Patch | Unit | Integration | GraphQL | Static |
+| --- | --- | --- | --- | --- | --- |
+| 2.4.7 | 2.4.7-p10 | PHP 8.3 | PHP 8.3 | PHP 8.3 | PHP 8.3 |
+| 2.4.8 | 2.4.8-p5 | PHP 8.4 | PHP 8.4 | PHP 8.4 | PHP 8.4 |
+| 2.4.9 | 2.4.9 | PHP 8.5 | PHP 8.5 | PHP 8.5 | PHP 8.5 |
 
 Policy revision 2 selects the same profile for a plain base and its valid
 `-pN` patches. Each cell still requires the exact fixture version above.
 For example, `2.4.8-p4` selects `m248`, but the `2.4.8-p5` result applies
 only to `2.4.8-p5`.
 
-The suite IDs are `unit`, `integration` and `graphql`. See [native
+The suite IDs are `unit`, `integration`, `graphql` and `static`. See [native
 selections](../../skills/m2t-integration-tests/compatibility.md#reproduce-a-native-selection)
-for exact paths and filters. Expected cases/assertions are 1/2, 3/3 and
-1/39 respectively. GraphQL also checks the seeded SKU `24-MB01`.
+for exact paths, filters and locked Static dependencies. Expected cases/assertions
+are 1/2, 3/3, 1/39 and 1/1 respectively. GraphQL also checks the seeded SKU `24-MB01`.
+Static checks `StoreDimensionProvider.php` with only `testStrictTypes` in
+`PHP Coding Standard Verification`. Like Unit it starts no application
+services. The job verifies the private file and XML digests against the
+fixture and the receipt against fresh JUnit. Only v1 results are uploaded.
 The installed release check separately exercises the PHP 8.4 pair.
 
 After interruption, repeat the same command with `--cleanup` to finish

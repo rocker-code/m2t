@@ -8,6 +8,7 @@ Use `m2t [--worktree <path>] <command> [options]`. `m2t --help` shows the instal
   test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] [--test-memory] <path>... [phpunit options]
   test --manifest <json> [--resume <batch-id>] [--no-wait] [--tag key=value]
   unit [--config <file>] [--junit <host-path>] <Magento-relative-path>... [PHPUnit options]
+  static [--testsuite <name>] [--junit <new-host-file>] <Magento-relative-file.php>
   exec [--composer-dir <relative-dir>] [--write] [--git] [--require-coverage-driver] -- <program> [args...]
   git <subcommand> [args...]
   hooks install [--composer-dir <relative-dir>] [--write] [--require-coverage-driver] [--shared]
@@ -57,7 +58,7 @@ complete successful logs.
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
-`graphql`, `unit` and `exec`. Unassociated history requires an ID. Keep the
+`graphql`, `unit`, `static` and `exec`. Unassociated history requires an ID. Keep the
 producer's exit status: reading a partial log cannot prove a test outcome.
 
 `--tail 0` skips prior lines. Raw bytes go to stdout; selection details go to stderr. Follow stays with one file until interrupted or access is lost.

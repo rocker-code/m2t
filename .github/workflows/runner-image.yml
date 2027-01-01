@@ -152,6 +152,7 @@ jobs:
           - {id: unit, label: Unit}
           - {id: integration, label: Integration}
           - {id: graphql, label: GraphQL}
+          - {id: static, label: Static}
     name: Magento ${{ matrix.store.line }} — ${{ matrix.suite.label }} Tests
     env:
       MATRIX_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

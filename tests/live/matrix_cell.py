@@ -13,14 +13,14 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 
-from matrix_images import ROOT, images, inspect, load, require, validate
+from matrix_images import ROOT, digest, images, inspect, load, require, validate
 
 FIXTURE = "0216215efa40e9216d97b117c570850beca24b7b"
 ROWS = {"2.4.7": ("2.4.7-p10", "m247", "php83", "9.6.15"),
         "2.4.8": ("2.4.8-p5", "m248", "php84", "10.5.45"),
         "2.4.9": ("2.4.9", "m249", "php85", "12.5.14")}
 SUITES = {"unit": ("Unit", "unit", 1, 2), "integration": ("Integration", "test", 3, 3),
-          "graphql": ("GraphQL", "graphql", 1, 39)}
+          "graphql": ("GraphQL", "graphql", 1, 39), "static": ("Static", "static", 1, 1)}
 NATIVE = Path(__file__).with_name("native-suites.py")
 CLI = ROOT / "bin/m2t"
 RUNS = "https://github.com/rocker-code/m2t/actions/runs/"
@@ -84,11 +84,32 @@ def identities(selection, suite, catalog):
     return ids
 
 
+class RuntimeMismatch(ValueError):
+    """Only expected values from ROWS may appear in the public diagnostic."""
+
+
+def static_receipt(log, home, line, status):
+    root = home.parent / "fixture"
+    app = root / ("magento-" + line)
+    target, cls, method = runpy.run_path(str(NATIVE))["CASES"]["static"]
+    execution, worktree, started, end = (log.parent / "selection").read_bytes().split(b"\0")
+    require(execution == log.parent.name.encode() and worktree == os.fsencode(root)
+            and started.isdigit() and not end and re.fullmatch(r"static-\d{8}T\d{6}Z-[0-9a-f]{8}", log.parent.name))
+    report = digest(home.parent / "native.xml")
+    require(digest(log.parent / "static.xml") == report)
+    require(json.loads((log.parent / "static.json").read_bytes()) == dict(
+        target=target, suite="PHP Coding Standard Verification", rule=f"{cls}::{method}",
+        status=status, junit=report, inputs=digest(app / "dev/tests/static/phpunit.xml.dist") + ":" + digest(app / target)))
+
+
 def observe(home, line, ids, suite, status, token):
     log, = (home / ".local/state/m2t").glob("*/*/output.log")
-    if suite == "unit":
+    if suite in ("unit", "static"):
         receipt = dict(row.split("=", 1) for row in (log.parent / "result").read_text().splitlines())
         require(receipt["execution"] == log.parent.name and receipt["status"] == str(status))
+        if suite == "static":
+            require(receipt["log"] == str(log))
+            static_receipt(log, home, line, status)
     else:
         run(CLI, "runs", "verify", log.parent.name)
         receipt = json.loads(run(CLI, "runs", "show", log.parent.name, "--json"))
@@ -101,7 +122,12 @@ def observe(home, line, ids, suite, status, token):
     output = log.read_text(errors="replace")
     (php, composer, magento, phpunit), = re.findall(
         r"m2t: PHP ([\d.]+) Composer ([\d.]+) Magento ([\w.-]+) PHPUnit ([\d.]+)", output)
-    require(magento == ROWS[line][0] and phpunit == ROWS[line][3])
+    if (magento != ROWS[line][0] or phpunit != ROWS[line][3]
+            or not re.fullmatch(r"8\." + ROWS[line][2][-1] + r"\.\d+", php)
+            or not re.fullmatch(r"2\.10\.\d+", composer)):
+        raise RuntimeMismatch()
+    if suite == "static":
+        require(f"({ids['runner']})" in output and set(ids) == {"runner"})
     services = {}
     for role, version, image in re.findall(r"m2t: (db|cache|amqp|search) ([\d.]+) (sha256:[a-f0-9]{64})", output):
         require(image == ids[role])
@@ -123,7 +149,9 @@ def seeded(root):
 
 
 def cleanup(root, suite, token):
-    if suite == "unit":
+    if suite in ("unit", "static"):
+        # No application selection. The CLI reconciles scratch; the isolated
+        # job daemon owns the persistent runner and vendor generation.
         return
     args = [CLI, "--worktree", root, "down", "--scope", suite]
     if suite == "graphql":
@@ -224,6 +252,10 @@ def cell(work, folder, line, suite, retry_cleanup=False):
         stage = "cleanup"
     except (Exception, KeyboardInterrupt) as exc:
         print(f"{stage}: {type(exc).__name__}")
+        if isinstance(exc, RuntimeMismatch):
+            patch, _, runner, phpunit = ROWS[line]
+            print(f"Check {line} fixture and runner: expected Magento {patch}, PHP 8.{runner[-1]}, "
+                  f"Composer 2.10 and PHPUnit {phpunit}.")
         (work / "diagnostic.log").write_text(traceback.format_exc())
         status = status or 1
     finally:

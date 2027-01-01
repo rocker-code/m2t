@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# One Magento rule, with separate pre/post proof of the effective file list.
+set -euo pipefail
+if [[ $1 == --report ]]; then
+  [[ $2 =~ ^[0-9a-f]{32}$ && $3 =~ ^[01]$ ]] || exit 78
+  report=/app/static-$2-$3.xml
+  [[ -f $report && ! -L $report && $(stat -c %h "$report") == 1 ]] || exit 78
+  exec head -c 2097153 "$report"
+fi
+suite=$1 target=$2 hashes=$3 token=${M2T_INVOCATION_TOKEN:?}
+[[ $token =~ ^[0-9a-f]{32}$ ]] || exit 78
+cd /app/src/dev/tests/static || exit 78
+report=/app/static-$token.xml
+events=/app/static-$token.events
+proof=$(php /m2t/bin/m2t-static-input.php prepare "$target" "$hashes") || exit "$?"
+[[ $proof =~ ^(events|direct):[0-9a-f]{64}$ && ! -e $report && ! -L $report ]] || exit 78
+options=()
+if [[ $proof == events:* ]]; then
+  [[ ! -e $events && ! -L $events ]] || exit 78
+  options=(--log-events-text "$events")
+fi
+status=0
+/app/src/vendor/bin/phpunit -c phpunit.xml.dist --testsuite "$suite" \
+  --filter '/^Magento\\Test\\Php\\LiveCodeTest::testStrictTypes$/' --log-junit "$report" "${options[@]}" || status=$?
+((status <= 1)) || exit "$status"
+after=$(php /m2t/bin/m2t-static-input.php verify "$target" "$hashes" "$events") || after=''
+if [[ $proof != "$after" || ! -s $report || -L $report || ! -f $report ]] ||
+   ! mv -T -- "$report" "/app/static-$token-$status.xml"; then
+  ((status != 0)) || status=78
+fi
+exit "$status"

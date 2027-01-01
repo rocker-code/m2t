@@ -13,7 +13,7 @@ metadata:
 For first-time project configuration or setup troubleshooting, use
 `m2t-setup` when installed. Respect a request for a single command.
 
-Use `m2t` for unit, integration and functional GraphQL tests, PHP tools,
+Use `m2t` for unit, static, integration and functional GraphQL tests, PHP tools,
 Git hooks and E2E backend preparation. Worktrees isolate mutable test databases,
 sandboxes and generated code. The MariaDB service and compatible immutable
 vendor revisions may be shared. Suite execution keeps `vendor/`, `generated/`
@@ -35,7 +35,7 @@ complete successful logs.
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
-`graphql`, `unit` and `exec`. Unassociated history requires an ID. Keep the
+`graphql`, `unit`, `static` and `exec`. Unassociated history requires an ID. Keep the
 producer's exit status: reading a partial log cannot prove a test outcome.
 
 ## Wait for a known execution
@@ -69,12 +69,12 @@ Use the evidence for the announced execution:
   and `exit_code: 0` before reporting success. The `show` process exit code
   describes the lookup, not the batch result. If the lookup fails, the result
   remains unverified. A verified child run does not establish the batch outcome.
-- **Unit/exec:** use bounded executor results and
+- **Unit/static/exec:** use bounded executor results and
   private execution receipts, not `m2t.run` records.
 
 ## Initialize a test project
 
-`unit`, `test` (including groups and resume) and `graphql` need `.m2t/config.json`.
+`unit`, `static`, `test` (including groups and resume) and `graphql` need `.m2t/config.json`.
 On `project_not_initialized` (78), report the prerequisite unless you have
 explicit permission to create project files. Only with that authorization,
 use the installed `m2t init --json` in the intended project. This requires Docker
@@ -348,6 +348,24 @@ stages or selects a fixer. For coverage-dependent gates opt into
 coverage mode or PCOV: the stock image lacks both and no task is disabled.
 Tool streams/progress are captured, not streamed, in hooks and CI. Inspect the
 private log on failure; do not interpret the bounded result as the tool's output.
+
+### Magento static check
+
+After `m2t init`, check one Magento-relative PHP file (up to 2 MiB):
+
+```bash
+m2t --worktree "$root" static --testsuite "PHP Coding Standard Verification" app/code/Magento/Store/Model/StoreDimensionProvider.php
+```
+
+The shown suite is the default. Select an exact compatible renamed suite
+if needed. Require `dev/tests/static/phpunit.xml.dist`, native bootstrap,
+locked PHPUnit, PHPCS autoload and configured extensions. Static shares
+Unit's service-free lock and treats current contents as added in scratch.
+Report only `Magento\Test\Php\LiveCodeTest::testStrictTypes` (one case,
+one assertion). Use `--junit` only with a new private file outside the
+worktree. Preserve exit 1 and the named file on a verified violation.
+For setup failures check dependencies and `m2t logs <execution-id>` privately.
+Do not inject violations in the user's checkout.
 
 ### Magento unit tests
 

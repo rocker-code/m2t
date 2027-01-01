@@ -18,8 +18,8 @@ mounts=(/vendor /generated /var /dev/tests/integration/tmp)
 IFS=: read -ra extra <<<"${M2T_SNAPSHOT_SKIP:-}"
 if [[ ${M2T_SCOPE:-integration} == graphql ]]; then
   phase="GraphQL snapshot"
-elif [[ ${M2T_SCOPE:-integration} == unit ]]; then
-  phase="unit snapshot"
+elif [[ ${M2T_SCOPE:-integration} == unit || ${M2T_SCOPE:-integration} == static ]]; then
+  phase="$M2T_SCOPE snapshot"
 else
   phase="integration snapshot"
   # A source distribution delivers core code on the test-module volume.

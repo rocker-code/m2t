@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `m2t static <file.php>` runs Magento’s native `testStrictTypes` on one Magento-relative file without starting application services. Use `--junit` to export the result to a new file. The [compatibility matrix](docs/wiki/Magento-Matrix.md) now includes Static on all three Magento lines, bringing the required checks to twelve ([#124](https://github.com/rocker-code/m2t/issues/124)).
+
 ## 0.4.4 — 2026-12-31
 
 ### Added
