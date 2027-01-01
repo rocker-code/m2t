@@ -6,11 +6,11 @@ Verify the candidate CLI and images against pinned Magento stores and require co
 ## Requirements
 
 ### Requirement: Independent candidate checks
-M2T SHALL run twelve independently retryable GitHub-hosted Linux amd64 jobs on trusted pull requests, main pushes, protected release candidates and manual validation. Each `Magento <line> — <suite> Tests` check MUST exercise the exact candidate CLI and corresponding verified images, with fail-fast disabled. Only proven suites MAY be enabled.
+M2T SHALL run fifteen independently retryable GitHub-hosted Linux amd64 jobs on trusted pull requests, main pushes, protected release candidates and manual validation. Each `Magento <line> — <suite> Tests` check MUST exercise the exact candidate CLI and corresponding verified images, with fail-fast disabled. Only proven suites MAY be enabled.
 
 #### Scenario: C1 Complete matrix
 - **WHEN** an eligible revision runs
-- **THEN** 2.4.7-p10, 2.4.8-p5 and 2.4.9 each execute Unit, Integration, GraphQL and Static on separate disposable stores with a common verified candidate catalog built once per unique owned variant in the validation context
+- **THEN** 2.4.7-p10, 2.4.8-p5 and 2.4.9 each execute Unit, Integration, GraphQL, Static and REST on separate disposable stores with a common verified candidate catalog built once per unique owned variant in the validation context
 - **AND** an operator can reproduce a single check locally without a release, agent or interactive input
 
 #### Scenario: C4 Untrusted code
@@ -30,6 +30,15 @@ Each check SHALL verify the public fixture revision and matching source, lock, t
 - **THEN** each job independently verifies the selected file and `Magento\Test\Php\LiveCodeTest::testStrictTypes` with one case, one assertion and runner-only execution
 - **AND** each job isolates state, credentials, reports and caches by run, job and attempt and performs bounded always-run owned cleanup preserving the original failure
 
+#### Scenario: R1 Verified REST selection
+- **WHEN** the candidate runs `rest` for `Magento\Customer\Api\GroupRepositoryTest::testCreateGroupDuplicateGroupRest` with `Magento_Customer::group` on each pinned store
+- **THEN** each job verifies the active REST adapter, native identity, one executed case and six assertions including the observed HTTP 400 and decoded JSON `message` of `Customer Group already exists.` from the same duplicate submission
+- **AND** each job uses only its required variants, isolates state, credentials, reports and caches by run, job and attempt and performs bounded always-run owned cleanup preserving the original failure
+
+#### Scenario: R2 Wrong expected JSON field
+- **WHEN** a controlled disposable copy changes only the expected REST message and runs through the same CLI and cell verification
+- **THEN** the native assertion failure and nonzero status fail that cell with matching evidence, and the control cannot establish compatibility
+
 #### Scenario: C3 Invalid evidence
 - **WHEN** the process fails or the report is absent, stale, malformed, empty, skipped, incomplete, duplicated, mismatched or contradicts the execution or assertion outcome
 - **THEN** the cell cannot pass and reports a bounded safe reason
@@ -39,11 +48,11 @@ Each check SHALL verify the public fixture revision and matching source, lock, t
 - **THEN** the check rejects it before testing and peers can continue
 
 #### Scenario: V3 Wrong observed runtime
-- **WHEN** one Static job observes a mismatched runtime
-- **THEN** that check fails with actionable runtime guidance, the other two can report independently and the mismatched result cannot show Passed
+- **WHEN** one Static or REST job observes a mismatched runtime
+- **THEN** that check fails with actionable runtime guidance, the other two jobs for that suite can report independently and the mismatched result cannot show Passed
 
 ### Requirement: Required compatibility verdict
-The stable `Magento compatibility` check SHALL require all twelve successful jobs with unique matching proof before protected publication or promotion. It MUST fail closed on missing, conflicting, expired or incomplete evidence and preserve independent installed consumer verification and release authorization.
+The stable `Magento compatibility` check SHALL require all fifteen successful jobs with unique matching proof before protected publication or promotion. It MUST fail closed on missing, conflicting, expired or incomplete evidence and preserve independent installed consumer verification and release authorization.
 
 #### Scenario: C2 Partial rerun
 - **WHEN** a native assertion fails and that job is retried
@@ -76,3 +85,15 @@ The README summary and all localized site reports SHALL add Static from the shar
 #### Scenario: V3 Incomplete snapshot
 - **WHEN** a Static job lacks matching proof, has expired evidence or its verified success reaches seven days
 - **THEN** both surfaces withhold Passed for that cell, preserve independent peer results and display the applicable unavailable or stale state
+
+### Requirement: Evidence-backed REST reporting
+The README summary and all 16 localized site reports SHALL add REST from the shared v1 matrix only after real executions establish the selection on all three pinned patches. Both surfaces MUST preserve the other twelve results and the existing trusted main snapshot, accessibility, privacy and freshness rules.
+
+#### Scenario: R1 Read the same evidence
+- **WHEN** a trusted main run supplies current verified REST results
+- **THEN** both surfaces show the same outcomes, exact patches, date and source with no raw diagnostics, private paths or payloads
+
+#### Scenario: V3 Partial or stale snapshot
+- **WHEN** a REST result fails, lacks current matching proof or reaches the seven-day freshness limit
+- **THEN** that cell displays its applicable failure, unavailable or stale state without a passing indication or fallback to an earlier attempt
+- **AND** peers retain their independently verified states
