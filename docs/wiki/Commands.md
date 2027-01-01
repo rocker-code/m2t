@@ -10,6 +10,7 @@ Use `m2t [--worktree <path>] <command> [options]`. `m2t --help` shows the instal
   unit [--config <file>] [--junit <host-path>] <Magento-relative-path>... [PHPUnit options]
   static [--testsuite <name>] [--junit <new-host-file>] <Magento-relative-file.php>
   rest <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
+  soap <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
   exec [--composer-dir <relative-dir>] [--write] [--git] [--require-coverage-driver] -- <program> [args...]
   git <subcommand> [args...]
   hooks install [--composer-dir <relative-dir>] [--write] [--require-coverage-driver] [--shared]
@@ -43,6 +44,16 @@ Use `m2t [--worktree <path>] <command> [options]`. `m2t --help` shows the instal
 * `status` and `doctor` inspect without cleanup. [Run history](https://github.com/rocker-code/m2t/wiki/Run-history) covers filters, verification and export.
 * [Cleanup](https://github.com/rocker-code/m2t/wiki/Common-workflows): `reset` defaults to integration. Unscoped `down` covers all owned tool/unit/integration/GraphQL environments of the worktree. `--sandbox-id` for either requires GraphQL. Preview first. Use `--yes` only with approval; required without a TTY. `down --no-wait` is accepted as a no-op: admission is already nonblocking.
 
+## SOAP
+
+Run `m2t soap --help` anywhere. After initialization, use a reviewed native test,
+the tracked SOAP configuration and a synthetic store. See [Daily use](Daily-use.md#run-a-native-soap-test)
+for the permission, private evidence and cleanup requirements.
+
+```sh
+m2t soap dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php --filter testCreateGroupSoap --resource Magento_Customer::group
+```
+
 ## REST
 
 After `m2t init`, run one native Web API test in a disposable private store.
@@ -69,7 +80,7 @@ complete successful logs.
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
-`graphql`, `unit`, `static`, `rest` and `exec`. Unassociated history requires an ID. Keep the
+`graphql`, `unit`, `static`, `rest`, `soap` and `exec`. Unassociated history requires an ID. Keep the
 producer's exit status: reading a partial log cannot prove a test outcome.
 
 `--tail 0` skips prior lines. Raw bytes go to stdout; selection details go to stderr. Follow stays with one file until interrupted or access is lost.

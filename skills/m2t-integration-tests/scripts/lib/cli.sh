@@ -71,6 +71,8 @@ Commands:
             Manage one loopback Magento API for an external client. No PHPUnit.
   rest <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
             Run native REST tests in a disposable store. See m2t rest --help.
+  soap <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
+            Run native SOAP tests in a disposable store. See m2t soap --help.
   graphql [--sandbox-id <token>] [--no-wait] [--config <file>]
           [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run real HTTP GraphQL tests in a separate functional sandbox.
@@ -105,7 +107,7 @@ Commands:
   logs [<id>] [--tail N] [-f|--follow]
             Read one private output.log locally (Python 3). Default: last 100 lines.
             Without an ID, select the latest start in this or the selected worktree
-            across test, graphql, unit, static, rest and exec. Unassociated history needs an ID.
+            across test, graphql, unit, static, rest, soap and exec. Unassociated history needs an ID.
             Raw, potentially sensitive bytes go to stdout; ID, type, path and
             automatic worktree selection go to stderr. N >= 0; zero skips old lines.
             Follow stays on this file until Ctrl+C (130) or access loss.
@@ -149,7 +151,7 @@ Examples for an initialized project:
   m2t test --manifest manifest.json
 
 Output:  test and graphql retain stages, PHPUnit output and per-test diagnostics
-         in private m2t runs output.log. unit, static, rest and exec retain preparation and
+         in private m2t runs output.log. unit, static, rest, soap and exec retain preparation and
          program output in private $XDG_STATE_HOME/m2t/executions/<id>/output.log.
          Batch dependency preparation has a separate dependency-preparation
          execution receipt; its success is not a test result.
@@ -179,7 +181,7 @@ authorized php -v on a locked project still requires it.
 Environment: see README.md (M2T_STARTUP_TIMEOUT,
 M2T_DB_IMAGE, M2T_AMQP_IMAGE, M2T_DB_TMPFS_SIZE, M2T_SEARCH_HEAP,
 M2T_RUNNER_IMAGE, XDG_STATE_HOME).
-Test, GraphQL and REST start dedicated OpenSearch Minimum on Linux amd64 Docker servers.
+Test, GraphQL, REST and SOAP start dedicated OpenSearch Minimum on Linux amd64 Docker servers.
 M2T_SEARCH_HEAP sets both heaps (default 128m) on a fresh selection.
 EOF
 }
@@ -196,7 +198,7 @@ m2t_require_docker() {
 
 m2t_main() {
   unset M2T_SUITE_RUNTIME M2T_STATIC_FAILURE M2T_STATIC_EXPORT_FAILED
-  unset M2T_REST_JOB M2T_REST_TARGET M2T_REST_DETAIL M2T_REST_ERROR M2T_REST_OWNED M2T_REST_STATUS
+  unset M2T_API_SUITE M2T_API_JOB M2T_API_TARGET M2T_API_DETAIL M2T_API_ERROR M2T_API_OWNED M2T_API_STATUS
   # E2E owns even selector failures, before normal project resolution/capture.
   local -a original=("$@")
   M2T_WORKTREE_ARG=
@@ -273,7 +275,7 @@ m2t_main() {
     git) m2t_cmd_git "$@" ;;
     hooks) m2t_cmd_hooks "$@" ;;
     graphql) m2t_cmd_graphql "$@" ;;
-    rest) m2t_cmd_rest "$@" </dev/null ;;
+    rest|soap) m2t_cmd_api "$command" "$@" </dev/null ;;
     db:sql) m2t_cmd_db_sql "$@" ;;
     down) m2t_cmd_down "$@" ;;
     reset) m2t_cmd_reset "$@" ;;
@@ -295,18 +297,18 @@ m2t_cli_exit() {
   trap '' INT TERM HUP
   m2t_stage_fail "$status" || true
   phase=${M2T_STAGE_FAILED:-$phase}
-  if [[ ${M2T_OUTPUT_ID:-} == rest-* && $status == 0 ]]; then phase=complete; fi
+  if [[ -n ${M2T_API_SUITE:-} && $status == 0 ]]; then phase=complete; fi
   local cleanup_status=0
-  if [[ -n ${M2T_REST_OWNED:-} ]]; then
-    local rest_interrupted=0
-    trap 'rest_interrupted=1' INT TERM HUP
-    m2t_stage_start 'REST cleanup'
-    m2t_rest_dispose || cleanup_status=$?
+  if [[ -n ${M2T_API_OWNED:-} ]]; then
+    local api_interrupted=0
+    trap 'api_interrupted=1' INT TERM HUP
+    m2t_stage_start "${M2T_API_SUITE^^} cleanup"
+    m2t_api_dispose || cleanup_status=$?
     m2t_stage_end "$cleanup_status"
     trap '' INT TERM HUP
-    if ((status == 0 && rest_interrupted)); then status=130; phase=cleanup; fi
+    if ((status == 0 && api_interrupted)); then status=130; phase=cleanup; fi
     if ((cleanup_status)); then
-      M2T_REST_ERROR="${M2T_REST_ERROR:+$M2T_REST_ERROR }REST cleanup incomplete. Inspect m2t down --scope graphql --sandbox-id $M2T_REST_JOB --dry-run before retrying with --yes."
+      M2T_API_ERROR="${M2T_API_ERROR:+$M2T_API_ERROR }${M2T_API_SUITE^^} cleanup incomplete. Inspect m2t down --scope graphql --sandbox-id $M2T_API_JOB --dry-run before retrying with --yes."
       if ((status == 0)); then phase=cleanup; fi
     fi
   fi

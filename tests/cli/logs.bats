@@ -52,6 +52,17 @@ reject() {
   reject 1 --worktree "$BATS_TEST_TMPDIR/other-rest" logs "$id"
 }
 
+@test "SOAP logs remain available offline only in their associated worktree" {
+  id="soap-${unit#unit-}"
+  execution "$id" "$M2T_WORKTREE" 1767225600113
+  run -0 "$M2T_BIN" logs
+  [[ $output == *"$id"* ]]
+  run -0 "$M2T_BIN" logs "$id"
+  [[ $output == *"$id"* ]]
+  make_initialized_worktree "$BATS_TEST_TMPDIR/other-soap"
+  reject 1 --worktree "$BATS_TEST_TMPDIR/other-soap" logs "$id"
+}
+
 @test "static logs cannot cross selected worktree boundaries" {
   id="static-${unit#unit-}"
   execution "$id" "$M2T_WORKTREE" 1767225600113

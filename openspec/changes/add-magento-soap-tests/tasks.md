@@ -2,21 +2,21 @@
 
 ## 1. Selection and guidance
 
-- [ ] 1.1 Confirm the final [#126 contract](https://github.com/rocker-code/m2t/issues/126), reviewed policies, dependency commits and producer binding against the design before implementation. Record parity or reconcile material differences.
-- [ ] 1.2 Add `soap` dispatch and project-free help; share the narrow API parser and `project.py` target checks. Cover the S3 selection row in CLI Bats and rerun REST, help, init and GraphQL selection tests.
-- [ ] 1.3 Document the signature, tracked prerequisites, grant, example, diagnostics, private logs and scoped recovery in the installed skill and `docs/wiki/{Commands,Daily-use,Agents}.md`. Compare installed and checkout help without a TTY and run `agent_guidance_test.py`.
+- [x] 1.1 Confirm the final [#126 contract](https://github.com/rocker-code/m2t/issues/126), reviewed policies, dependency commits and producer binding against the design before implementation. Record parity or reconcile material differences.
+- [x] 1.2 Add `soap` dispatch and project-free help; share the narrow API parser and `project.py` target checks. Cover the S3 selection row in CLI Bats and rerun REST, help, init and GraphQL selection tests.
+- [x] 1.3 Document the signature, tracked prerequisites, grant, example, diagnostics, private logs and scoped recovery in the installed skill and `docs/wiki/{Commands,Daily-use,Agents}.md`. Compare installed and checkout help without a TTY and run `agent_guidance_test.py`.
 
 ## 2. Runtime, authority and evidence
 
-- [ ] 2.1 Generalize the disposable API path through `cmd_graphql.sh`, lock acquisition, synchronization and disposal. Verify collision refusal, digest drift, mixed-suite ownership, interrupt handling, bounded recovery and peer preservation in CLI Bats and `rest_lifecycle_test.py`.
-- [ ] 2.2 Bind the effective SOAP XML, native bootstrap, runtime, scoped integration and service readiness. Test supported XML generations, missing extension, insecure configuration, conflicting overrides, bearer isolation and ACL behavior in runner Bats. Keep REST readiness and signed denial tests passing.
-- [ ] 2.3 Guard native adapter choice, token source, WSDL bytes and operation transport. Test approved SOAP 1.2 binding, permission denial, missing operation, hostile references, redirect, timeout, cache and fault handling with controlled runner inputs. Verify no request reaches a second destination.
-- [ ] 2.4 Bind fresh SOAP observations, process and JUnit to the private receipt. Extend `output_capture.sh`, `cli.sh` and `logs.py`. Verify S2/S3 diagnostics, assertion vs execution failure, safe export, capture errors, log isolation and first failure through cleanup in CLI and runner Bats.
-- [ ] 2.5 Verify `tests/image-smoke.sh` on all selected runners and installed parity via `package_test.py`, `distribution_test.py` and `bootstrap_test.py`. If packaged inventory changes, regenerate both embedded scripts and verify historical inventories and invalid archive rejection.
+- [x] 2.1 Generalize the disposable API path through `cmd_graphql.sh`, lock acquisition, synchronization and disposal. Verify collision refusal, digest drift, mixed-suite ownership, interrupt handling, bounded recovery and peer preservation in CLI Bats and `rest_lifecycle_test.py`.
+- [x] 2.2 Bind the effective SOAP XML, native bootstrap, runtime, scoped integration and service readiness. Test supported XML generations, missing extension, insecure configuration, conflicting overrides, bearer isolation and ACL behavior in runner Bats. Keep REST readiness and signed denial tests passing.
+- [x] 2.3 Guard native adapter choice, token source, WSDL bytes and operation transport. Test approved SOAP 1.2 binding, permission denial, missing operation, hostile references, redirect, timeout, cache and fault handling with controlled runner inputs. Verify no request reaches a second destination.
+- [x] 2.4 Bind fresh SOAP observations, process and JUnit to the private receipt. Extend `output_capture.sh`, `cli.sh` and `logs.py`. Verify S2/S3 diagnostics, assertion vs execution failure, safe export, capture errors, log isolation and first failure through cleanup in CLI and runner Bats.
+- [x] 2.5 Verify `tests/image-smoke.sh` on all selected runners and installed parity via `package_test.py`, `distribution_test.py` and `bootstrap_test.py`. If packaged inventory changes, regenerate both embedded scripts and verify historical inventories and invalid archive rejection.
 
 ## 3. Live execution and reporting
 
-- [ ] 3.1 Extend `tests/live/native-suites.py` for the literal SOAP method, permission and guarded local S2 control. Verify control scope and restoration in `tests/installer/matrix_test.py`. After preflight, prove S1 with candidate init and the documented CLI on each pin and S2 on a separate disposable copy, followed by a clean retry. Record actual counts and denial evidence before enabling checks or the report row.
+- [x] 3.1 Extend `tests/live/native-suites.py` for the literal SOAP method, permission and guarded local S2 control. Verify control scope and restoration in `tests/installer/matrix_test.py`. After preflight, prove S1 with candidate init and the documented CLI on each pin and S2 on a separate disposable copy, followed by a clean retry. Record actual counts and denial evidence before enabling checks or the report row.
 - [ ] 3.2 Extend functional role selection in `image_catalog.py`, evidence and recovery in `matrix_cell.py`, validation in `matrix_gate.py` and the existing `runner-image.yml` axis. Exercise V3, all eighteen checks, trust and release boundaries in matrix, workflow authorization and image publication tests. Document exact settings, counts, reproduction and recovery in `CONTRIBUTING.md`, `docs/wiki/Magento-Matrix.md` and the skill's `compatibility.md`.
 - [ ] 3.3 Add `matrix_soap` to all 16 site catalogs and regenerate affected offline outputs. Extend `tests/site/matrix_report_test.py` and `render_test.py` to prove README and site agreement with six real suites, prior layouts and existing growth coverage. Check accessibility, narrow screens and RTL.
 

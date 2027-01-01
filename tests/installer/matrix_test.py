@@ -156,6 +156,41 @@ class Cell(unittest.TestCase):
                 self.assertEqual(self.native["verify"](report, "rest", True), 5)
             self.assertEqual(source.read_bytes(), original)
 
+    def test_local_soap_control_changes_only_selected_service_and_restores(self):
+        path, _, method = self.native["CASES"]["soap"]
+        source = self.root / "magento-2.4.9" / path
+        source.parent.mkdir(parents=True)
+        service = b"'service' => self::SERVICE_NAME,"
+        original = service + method.encode() + service + b"function other()" + service
+        source.write_bytes(original)
+        (self.root / ".m2t").mkdir()
+        (self.root / ".m2t/config.json").write_text(json.dumps({
+            "magento_root": "magento-2.4.9", "graphql": {"dump": "db/magento-2.4.9/dump.sql",
+            "env_template": ".m2t/templates/magento-2.4.9/env.php.template"}}))
+        report = self.root / "soap.xml"
+
+        def execute(command, **kwargs):
+            self.assertEqual(command[3:], ["soap", path, "--filter", method, "--resource",
+                                           "Magento_Customer::group", "--junit", report])
+            self.assertEqual(source.read_bytes(), service + method.encode()
+                             + b"'service' => 'missingGroupServiceV1',function other()" + service)
+            return subprocess.CompletedProcess(command, 2, b"",
+                b"SOAP WSDL unavailable. Check the sandbox service and permission.\nprivate log available\n")
+
+        argv = ["native-suites.py", str(self.root), "soap", str(report), "--fail-soap"]
+        for interrupted in (False, True):
+            state = b" M .m2t/config.json\n"
+            with patch.object(sys, "argv", argv), patch.object(
+                    subprocess, "check_output", side_effect=[cell.FIXTURE, state, b"", original, b'{"graphql":{}}', state]), \
+                    patch.object(subprocess, "run", side_effect=KeyboardInterrupt if interrupted else execute), \
+                    self.assertRaises(KeyboardInterrupt if interrupted else SystemExit):
+                self.native["main"]()
+            self.assertEqual(source.read_bytes(), original)
+        with patch.object(sys, "argv", argv + ["--matrix"]), patch.object(subprocess, "run") as invoke, \
+                self.assertRaises(SystemExit):
+            self.native["main"]()
+        invoke.assert_not_called()
+
     def test_static_control_requires_exact_failure_and_restores_even_on_interrupt(self):
         path, cls, method = self.native["CASES"]["static"]
         source = self.root / "magento-2.4.9" / path

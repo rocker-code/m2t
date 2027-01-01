@@ -63,7 +63,7 @@ verify_suite() {
   local name file digest actual=
   for name in "$@"; do
     file=/app/src/$name
-    [[ $name == "$M2T_REST_TARGET" && -n $name ]] || file=/app/src/dev/tests/$name
+    [[ $name == "$M2T_API_TARGET" && -n $name ]] || file=/app/src/dev/tests/$name
     [[ -f $file && $(realpath -e -- "$file") == "$file" ]] \
       || m2t_die "$M2T_EX_CONFIG" "$phase: invalid suite input"
     digest=$(sha256sum <"$file")
@@ -71,10 +71,11 @@ verify_suite() {
   done
   [[ $actual == "${M2T_SUITE_DIGEST:?}" ]] || m2t_die "$M2T_EX_CONFIG" "$phase: suite inputs changed"
 }
-M2T_REST_TARGET=${M2T_REST_TARGET:-}
-if [[ -n $M2T_REST_TARGET && ${M2T_SCOPE:-} == graphql ]]; then
-  verify_suite "api-functional/phpunit_rest.xml.dist" "api-functional/${M2T_GRAPHQL_INSTALL:?}" \
-    api-functional/framework/bootstrap.php "$M2T_REST_TARGET"
+M2T_API_TARGET=${M2T_API_TARGET:-}
+if [[ -n $M2T_API_TARGET && ${M2T_SCOPE:-} == graphql ]]; then
+  [[ $M2T_GRAPHQL_XML =~ ^phpunit_(rest|soap)\.xml\.dist$ ]] || exit 78
+  verify_suite "api-functional/$M2T_GRAPHQL_XML" "api-functional/${M2T_GRAPHQL_INSTALL:?}" \
+    api-functional/framework/bootstrap.php "$M2T_API_TARGET"
 elif [[ ${M2T_SCOPE:-integration} == unit && ${M2T_SUITE_DIGEST:--} != - ]]; then
   verify_suite "unit/${M2T_UNIT_XML:?}"
 elif [[ ${M2T_SCOPE:-integration} == integration && ${M2T_SUITE_DIGEST:--} != - ]]; then

@@ -401,24 +401,24 @@ def phpunit(data, suite):
         raise Problem("invalid_xml", f"Check {suite} PHPUnit XML and protected constants.")
 
 
-def rest_inputs(project, config, target):
+def api_inputs(project, config, suite, target):
     root = project / config["magento_root"]
     api = "dev/tests/api-functional/"
-    xml = api + "phpunit_rest.xml.dist"
+    xml = api + f"phpunit_{suite}.xml.dist"
     if not present(root, xml):
         raise Problem("missing_input", f"Restore {xml}.")
     data = read_input(root, xml, MAX_INPUT, single_link=True)
-    tree = phpunit(data, "REST")
+    tree = phpunit(data, suite.upper())
     adapters = tree.findall("php/const[@name='TESTS_WEB_API_ADAPTER']")
     suites = tree.findall("testsuites/testsuite")
     directories = {"testsuite", "../../../app/code/*/*/Test/Api"}
     real = [s for s in suites if s.findall("directory")]
     if (tree.get("bootstrap") not in ("./framework/bootstrap.php", "framework/bootstrap.php")
-            or len(adapters) != 1 or adapters[0].get("value") != "rest"
+            or len(adapters) != 1 or adapters[0].get("value") != suite
             or len(real) != 1 or len(real[0].findall("directory")) != 2
             or {(n.text or "").strip() for n in real[0].findall("directory")} != directories
             or any(n.tag not in ("directory", "exclude") or n.attrib or len(n) for n in real[0])):
-        raise Problem("invalid_xml", f"Restore the native REST suite and adapter in {xml}.")
+        raise Problem("invalid_xml", f"Restore the native {suite.upper()} suite and adapter in {xml}.")
     try:
         name = str(relative(target, source=True))
         modules = "../../../app/code/"
@@ -438,11 +438,11 @@ def rest_inputs(project, config, target):
                 raise ValueError
         contents = read_input(root, name, MAX_INPUT, source=True, single_link=True)
     except (Problem, OSError, ValueError):
-        raise Problem("invalid_target", "Select one included REST *Test.php without links. See m2t rest --help.", 64)
-    config["graphql"]["phpunit"] = "phpunit_rest.xml.dist"
+        raise Problem("invalid_target", f"Select one included {suite.upper()} *Test.php without links. See m2t {suite} --help.", 64)
+    config["graphql"]["phpunit"] = f"phpunit_{suite}.xml.dist"
     hashes = suite_inputs(project, config, "graphql", "")
     if hashes.partition(":")[0] != hashlib.sha256(data).hexdigest():
-        raise Problem("invalid_xml", "REST configuration changed during selection.")
+        raise Problem("invalid_xml", f"{suite.upper()} configuration changed during selection.")
     bootstrap = read_input(root, api + "framework/bootstrap.php", MAX_INPUT, single_link=True)
     return ":".join((hashes, hashlib.sha256(bootstrap).hexdigest(), hashlib.sha256(contents).hexdigest()))
 
@@ -767,7 +767,7 @@ def static_report(project, destination, report, status, suite, target, hashes):
             raise
 
 
-def rest_cases(tree, target, method):
+def api_cases(tree, target, method):
     """Check each enclosing suite, including totals outside the selected class."""
     cases = {}
     totals = {"tests": 0, "assertions": 0, "failures": 0, "errors": 0, "skipped": 0}
@@ -813,14 +813,41 @@ def rest_cases(tree, target, method):
     return cases, totals
 
 
-def rest_report(project, directory, status, target, method, resource, destination, hashes):
+def soap_exchanges(lines, cases, job):
+    observations = []
+    seen = set()
+    if not isinstance(lines, list) or not re.fullmatch(r"soap-[a-f0-9]{32}", job):
+        raise ValueError
+    for line in lines:
+        item = json.loads(line)
+        if (not isinstance(item, dict) or set(item) != {"job", "class", "case", "wsdl", "service", "operation", "outcome"}
+                or item["job"] != job or item["outcome"] != "response"
+                or not re.fullmatch(r"[a-f0-9]{64}", item["wsdl"])
+                or not all(re.fullmatch(r"[A-Za-z]\w*", item[key]) for key in ("service", "operation"))):
+            raise ValueError
+        seen.add((item["class"], item["case"]))
+        observations.append(item)
+    if seen != {(cls, hashlib.sha256(name.encode()).hexdigest()) for cls, name in cases}:
+        raise ValueError
+    return observations
+
+
+def api_report(project, suite, directory, status, target, method, resource, destination, hashes):
     directory = Path(directory)
     try:
-        data = read_input(directory, "native.xml", MAX_INPUT, single_link=True)
+        if suite == "soap":
+            packet = read_input(directory, "soap.report", MAX_INPUT * 3, single_link=True)
+            exchanges, _, data = packet.partition(b"\n")
+            if len(data) > MAX_INPUT:
+                raise ValueError
+            with (directory / "native.xml").open("xb") as stream:
+                stream.write(data)
+        else:
+            data = read_input(directory, "native.xml", MAX_INPUT, single_link=True)
         tree = ET.fromstring(data, ET.XMLParser(target=PhpunitTree()))
-        cases, totals = rest_cases(tree, target, method)
+        cases, totals = api_cases(tree, target, method)
         if status == "0" and totals["tests"] == totals["skipped"] and not totals["failures"]:
-            raise Problem("empty_selection", "No matching tests ran. Check the selected rest target.", 64)
+            raise Problem("empty_selection", f"No matching tests ran. Check the selected {suite} target.", 64)
         if not cases or totals["skipped"] or status != str(int(bool(totals["failures"]))):
             raise ValueError
         # Rebuild instead of copying output, named dataset payloads or assertion text.
@@ -834,27 +861,29 @@ def rest_report(project, directory, status, target, method, resource, destinatio
             case = ET.SubElement(report, "testcase", {"class": cls, "name": name, "file": node.attrib["file"],
                                  "assertions": node.attrib["assertions"], "time": duration})
             if node.find("failure") is not None:
-                ET.SubElement(case, "failure").text = "REST assertion failed"
+                ET.SubElement(case, "failure").text = f"{suite.upper()} assertion failed"
         sanitized = ET.tostring(report, encoding="utf-8", xml_declaration=True)
         receipt = dict(execution=directory.name, job=(directory / "job").read_text().strip(),
-                       target=target, method=method, resource=resource, adapter="rest", status=int(status),
+                       target=target, method=method, resource=resource, adapter=suite, status=int(status),
                        inputs=hashes, runtime=json.loads(os.environ["M2T_SUITE_RUNTIME"]),
                        junit=hashlib.sha256(sanitized).hexdigest(), native=hashlib.sha256(data).hexdigest())
-        with (directory / "rest.json").open("x") as stream:
+        if suite == "soap":
+            receipt["exchanges"] = soap_exchanges(json.loads(exchanges), cases, receipt["job"])
+        with (directory / f"{suite}.json").open("x") as stream:
             json.dump(receipt, stream)
-    except (ValueError, LookupError, RecursionError, ET.ParseError, OSError) as exc:
-        raise Problem("invalid_report", "REST execution failed. Check the private log.") from exc
+    except (ValueError, TypeError, LookupError, RecursionError, ET.ParseError, OSError) as exc:
+        raise Problem("invalid_report", f"{suite.upper()} execution failed. Check the private log.") from exc
     print(f"{totals['tests']} executed, {totals['assertions']} assertions")
     if destination:
         try:
             static_export(project, destination, sanitized)
         except Problem:
-            raise Problem("export_failed", "REST JUnit export failed.", 74)
+            raise Problem("export_failed", f"{suite.upper()} JUnit export failed.", 74)
 
 
 def main(action, start, *args):
-    if action == "rest-report":
-        return rest_report(Path(start), *args)
+    if action in ("rest-report", "soap-report"):
+        return api_report(Path(start), action.split("-")[0], *args)
     if action == "static-export":
         return static_export(Path(start), *args)
     if action == "static-report":
@@ -896,8 +925,8 @@ def main(action, start, *args):
             raise Problem("invalid_worktree", "Select a printable project path.", 65)
         fields = [str(project), config["magento_root"]]
         if action == "select":
-            if args and args[0] == "rest":
-                inputs = rest_inputs(project, config, *args[1:])
+            if args and args[0] in ("rest", "soap"):
+                inputs = api_inputs(project, config, *args)
             elif args and args[0] == "static":
                 inputs = static_inputs(project, config, *args[1:])
             else:
