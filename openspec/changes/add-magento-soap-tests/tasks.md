@@ -22,8 +22,8 @@
 
 ## 4. Integrated checks
 
-- [ ] 4.1 Reproduce all three SOAP cells through `matrix_cell.py` against the candidate catalog. Reconcile receipt, actual selection, counts, runtime, v1 result, cleanup and source state. Exercise shared REST and GraphQL paths and record equivalent cold/warm measurements and residual risks.
-- [ ] 4.2 After focused checks, run `tests/run.sh`, Python `*_test.py` discovery for `tests/installer`, `tests/benchmark` and `tests/site`, and applicable shell, image, Compose and security checks. Record candidate, environment, verification state and evidence for each obligation.
+- [x] 4.1 Reproduce all three SOAP cells through `matrix_cell.py` against the candidate catalog. Reconcile receipt, actual selection, counts, runtime, v1 result, cleanup and source state. Exercise shared REST and GraphQL paths and record equivalent cold/warm measurements and residual risks.
+- [x] 4.2 After focused checks, run `tests/run.sh`, Python `*_test.py` discovery for `tests/installer`, `tests/benchmark` and `tests/site`, and applicable shell, image, Compose and security checks. Record candidate, environment, verification state and evidence for each obligation.
 
 ## Acceptance and evidence
 
