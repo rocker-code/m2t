@@ -4,10 +4,18 @@ declare(strict_types=1);
 use Magento\Framework\App\Utility\Files;
 use Magento\TestFramework\Utility\AddedFiles;
 
+final class StaticInputException extends RuntimeException
+{
+    public function __construct(int $status)
+    {
+        parent::__construct('Unverified static selection or missing locked development tool.', $status);
+    }
+}
+
 function requireInput(bool $valid, int $status = 78): void
 {
     if (!$valid) {
-        throw new RuntimeException('Unverified static selection or missing locked development tool.', $status);
+        throw new StaticInputException($status);
     }
 }
 
@@ -46,7 +54,7 @@ try {
     requireInput(glob($pattern) === [$list] && digest($list) === hash('sha256', "$target\n"), 64);
     // Keep bootstrap globals separate from the selection and output digest.
     ob_start();
-    (static function (string $path): void { require $path; })($bootstrap);
+    (static function (string $path): void { require_once $path; })($bootstrap);
     requireInput(BP === $root && class_exists(\PHP_CodeSniffer\Config::class));
     $config = simplexml_load_file($xml, options: LIBXML_NONET);
     // PHPUnit 9 registers hooks directly. Later runners can downgrade a

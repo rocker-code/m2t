@@ -53,8 +53,8 @@ m2t_cmd_unit() {
 }
 
 m2t_cmd_static() {
-  local suite='' target='' junit='' arg
-  if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then
+  local suite='' target='' junit='' arg=${1:-} value
+  if [[ $# == 1 && ( $arg == --help || $arg == -h ) ]]; then
     cat <<'EOF'
 Usage: m2t [--worktree <root>] static [--testsuite <name>] [--junit <new-host-file>] <Magento-relative-file.php>
 
@@ -72,9 +72,10 @@ EOF
     arg=$1; shift
     case $arg in
       --testsuite|--junit)
-        [[ $# -gt 0 && -n ${1:-} && $1 != -* ]] || m2t_die 64 "$arg needs a value"
-        if [[ $arg == --testsuite && -z $suite ]]; then suite=$1
-        elif [[ $arg == --junit && -z $junit ]]; then junit=$1
+        value=${1:-}
+        [[ -n $value && $value != -* ]] || m2t_die 64 "$arg needs a value"
+        if [[ $arg == --testsuite && -z $suite ]]; then suite=$value
+        elif [[ $arg == --junit && -z $junit ]]; then junit=$value
         else m2t_die 64 "Use $arg only once."; fi
         shift ;;
       -*) m2t_die 64 'Unsupported static option. See m2t static --help.' ;;

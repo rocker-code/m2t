@@ -661,38 +661,46 @@ def static_export(project, name, data=None):
                       64 if data is None else 78)
 
 
+def static_case(tree, status):
+    if tree.tag not in ("testsuites", "testsuite") or status not in ("0", "1"):
+        raise ValueError
+    cases = list(tree.iter("testcase"))
+    if not cases:
+        raise Problem("empty_selection", "No matching tests ran. Check the selected static target.", 64)
+    case, = cases
+    rule = r"Magento\Test\Php\LiveCodeTest"
+    native = "/app/src/dev/tests/static/testsuite/Magento/Test/Php/LiveCodeTest.php"
+    if (case.get("class") != rule or case.get("name") != "testStrictTypes"
+            or case.get("file") != native or case.get("classname") != rule.replace("\\", ".")
+            or case.get("assertions") != "1" or len(case.findall("failure")) != int(status)):
+        raise ValueError
+    if any(child.tag not in ("system-out", "system-err", "failure") for child in case):
+        raise ValueError
+    return case
+
+
+def validate_static_structure(tree, case, status):
+    totals = {"tests": "1", "assertions": "1", "failures": status, "errors": "0",
+              "skipped": "0", "incomplete": "0", "warnings": "0"}
+    required = {"tests", "assertions", "failures", "errors", "skipped"}
+    for node in tree.iter():
+        if node.tag in ("testsuite", "testsuites"):
+            if (len(node) != 1 or node[0].tag not in ("testsuite", "testcase")
+                    or (node.tag == "testsuites" and node[0].tag != "testsuite")
+                    or any(node.get(key, value) != value for key, value in totals.items())
+                    or (node.tag == "testsuite" and not required <= node.attrib.keys())):
+                raise ValueError
+        elif node is not case and len(node):
+            raise ValueError
+
+
 def static_report(project, destination, report, status, suite, target, hashes):
     path = Path(report)
     try:
         data = read_input(path.parent, path.name, MAX_INPUT)
         tree = ET.fromstring(data, ET.XMLParser(target=PhpunitTree()))
-        if tree.tag not in ("testsuites", "testsuite") or status not in ("0", "1"):
-            raise ValueError
-        cases = list(tree.iter("testcase"))
-        if not cases:
-            raise Problem("empty_selection", "No matching tests ran. Check the selected static target.", 64)
-        case, = cases
-        rule = r"Magento\Test\Php\LiveCodeTest"
-        native = "/app/src/dev/tests/static/testsuite/Magento/Test/Php/LiveCodeTest.php"
-        if (case.get("class") != rule or case.get("name") != "testStrictTypes"
-                or case.get("file") != native or case.get("classname") != rule.replace("\\", ".")
-                or case.get("assertions") != "1" or len(case.findall("failure")) != int(status)):
-            raise ValueError
-        totals = dict(tests="1", assertions="1", failures=status, errors="0", skipped="0",
-                      incomplete="0", warnings="0")
-        required = {"tests", "assertions", "failures", "errors", "skipped"}
-        for node in tree.iter():
-            if node.tag in ("testsuite", "testsuites"):
-                if (len(node) != 1 or node[0].tag not in ("testsuite", "testcase")
-                        or (node.tag == "testsuites" and node[0].tag != "testsuite")
-                        or any(node.get(key, value) != value for key, value in totals.items())
-                        or (node.tag == "testsuite" and not required <= node.attrib.keys())):
-                    raise ValueError
-            elif node is case:
-                if any(child.tag not in ("system-out", "system-err", "failure") for child in case):
-                    raise ValueError
-            elif len(node):
-                raise ValueError
+        case = static_case(tree, status)
+        validate_static_structure(tree, case, status)
         if status == "1":
             message = (case.findtext("failure") or "").splitlines()
             index = message.index("Following files are missing strict type declaration:")
@@ -700,8 +708,8 @@ def static_report(project, destination, report, status, suite, target, hashes):
                 raise ValueError
     except (ET.ParseError, ValueError, LookupError, OSError):
         raise Problem("invalid_evidence", "Static execution failed. Check the private log.")
-    receipt = dict(target=target, suite=suite, rule=rule + "::testStrictTypes", inputs=hashes,
-                   status=int(status), junit=hashlib.sha256(data).hexdigest())
+    receipt = {"target": target, "suite": suite, "rule": case.get("class") + "::testStrictTypes",
+               "inputs": hashes, "status": int(status), "junit": hashlib.sha256(data).hexdigest()}
     with path.with_suffix(".json").open("x") as stream:
         json.dump(receipt, stream)
     if destination:
