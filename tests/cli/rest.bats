@@ -245,7 +245,7 @@ fake_execution() {
       echo 'Authorization: SENTINEL'
       [[ $mode != interrupt ]] || exit 130
       [[ $mode != error ]] || return 2
-      [[ $mode != assertion && $mode != nested ]] || return 1
+      [[ $mode != assertion && $mode != assertion_collision && $mode != nested ]] || return 1
       return 0
     fi
     [[ $* == *'m2t-rest.php report '* ]] || return 78
@@ -261,9 +261,9 @@ fake_execution() {
       esac
     fi
     local failures=0 details=''
-    if [[ $mode == assertion ]]; then failures=1; details='<failure>SENTINEL</failure>'; fi
+    if [[ $mode == assertion || $mode == assertion_collision ]]; then failures=1; details='<failure>SENTINEL</failure>'; fi
     if [[ $mode == nested ]]; then failures=1; details='<failure><testcase/></failure>'; fi
-    if [[ $mode == collision ]]; then echo original >"$report"; fi
+    if [[ $mode == collision || $mode == assertion_collision ]]; then echo original >"$report"; fi
     if [[ $mode == empty ]]; then echo '<testsuites/>'; return; fi
     printf '<testsuite tests="1" assertions="1" failures="%s" errors="0" skipped="0"><testcase class="Example" name="testOne" file="/app/src/%s" time="1" assertions="1">%s</testcase></testsuite>' "$failures" "$target" "$details"
   }
@@ -273,6 +273,18 @@ fake_execution() {
     if [[ $mode == cleanup || $mode == error ]]; then return 73; fi
   }
   m2t_cmd_api "${api_suite:-rest}" "$target" --filter testOne --junit "$report"
+}
+
+@test "verified API assertion and JUnit collision preserve both diagnoses and native exit" {
+  mode=assertion_collision
+  for api_suite in soap rest; do
+    rm -f "$report" "$HOME/disposed"
+    run -1 --separate-stderr fake_execution
+    [[ -z $output && $stderr != *SENTINEL* && $stderr == *"exit 1"* ]]
+    [[ $stderr == *"${api_suite^^} assertion failed: testOne."*"${api_suite^^} JUnit export failed. Use a fresh file outside the worktree."* ]]
+    [[ $(cat "$HOME/disposed") == "$api_suite"-* ]]
+    cmp "$report" <(echo original)
+  done
 }
 
 @test "SOAP distinguishes WSDL, transport, authorization and assertion failures and requires exchange proof" {

@@ -119,9 +119,14 @@ m2t_api_test() {
     result=$(python3 -IB "$M2T_HOME/lib/project.py" "$M2T_API_SUITE-report" "$M2T_WORKTREE" \
       "$M2T_OUTPUT_DIR" "$status" "$target" "$method" "$resource" "$junit" "$M2T_SUITE_DIGEST") || evidence=$?
     M2T_API_DETAIL=$result
-    if ((evidence == 0 && status == 1)); then M2T_API_ERROR="${M2T_API_SUITE^^} assertion failed: ${method:-$target}."; fi
+    # Export runs only after the report and native verdict have been verified.
+    if ((status == 1 && (evidence == 0 || evidence == 74))); then
+      M2T_API_ERROR="${M2T_API_SUITE^^} assertion failed: ${method:-$target}."
+    fi
     if ((evidence == 64)); then M2T_API_ERROR="No matching tests ran. Check the selected $M2T_API_SUITE target."; fi
-    if ((evidence == 74)); then M2T_API_ERROR="${M2T_API_SUITE^^} JUnit export failed. Use a fresh file outside the worktree."; fi
+    if ((evidence == 74)); then
+      M2T_API_ERROR="${M2T_API_ERROR:+$M2T_API_ERROR }${M2T_API_SUITE^^} JUnit export failed. Use a fresh file outside the worktree."
+    fi
   else
     report_status=$?
     if [[ $M2T_API_SUITE == soap ]]; then
