@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Independent private receipts for unit, static and exec.
+# Independent private receipts for unit, static, REST and exec.
 m2t_output_begin() {
   local kind=$1 root id attempt
   M2T_OUTPUT_INTERACTIVE=0
@@ -68,6 +68,33 @@ m2t_output_finish() {
     fi
   fi
   local detail=''
+  if [[ $M2T_OUTPUT_ID == rest-* ]]; then
+    local log=available
+    if [[ $incomplete == true ]]; then
+      log=incomplete
+      if ((status == 0)); then status=78; phase=capture; fi
+    fi
+    detail=${M2T_REST_DETAIL:+$M2T_REST_DETAIL | }
+    if ((status == 0)); then
+      printf 'M2T: passed | %sexecution %s | exit 0 | duration %s | private log %s\n' \
+        "$detail" "$M2T_OUTPUT_ID" "$duration" "$log" >&2
+    else
+      if [[ -n ${M2T_REST_ERROR:-} ]]; then
+        printf '%s\n' "$M2T_REST_ERROR" >&2
+      elif ((status == 130)); then
+        echo 'REST execution interrupted.' >&2
+      elif [[ $phase == 'HTTP readiness' ]]; then
+        echo 'REST endpoint unavailable. Check the sandbox services.' >&2
+      elif [[ $phase == 'REST setup' || $phase == preparation || $phase == 'snapshot sync' ]]; then
+        echo 'REST setup failed. Check the functional inputs and private log.' >&2
+      else
+        echo 'REST execution failed. Check the private log.' >&2
+      fi
+      printf 'M2T: failed | %sexecution %s | stage %s | exit %s | duration %s | private log %s\n' \
+        "$detail" "$M2T_OUTPUT_ID" "$phase" "$status" "$duration" "$log" >&2
+    fi
+    return "$status"
+  fi
   if [[ $M2T_OUTPUT_ID == static-* ]]; then
     detail='testStrictTypes | 1 executed, 1 assertion | '
     if [[ -n ${M2T_STATIC_FAILURE:-} ]]; then

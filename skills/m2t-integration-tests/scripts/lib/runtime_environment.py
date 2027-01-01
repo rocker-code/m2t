@@ -3,11 +3,13 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from environment import identity
 from shared_database import docker
 from integration_operation import ReadinessError
@@ -42,7 +44,7 @@ def service_versions(expected, database):
         print(f"m2t: {role} {version[0]} {image['id']}", file=sys.stderr)
 
 
-def verify(expected):
+def verify(expected, *, fresh=False):
     project = expected["name"]
     scope = expected["identity"]["scope"]
     if scope == "integration":
@@ -62,6 +64,8 @@ def verify(expected):
     for service in services:
         containers.update(docker("ps", "-aq", "--filter", "name=^/" + project + "-" + service + "-1$").splitlines())
     for container in containers:
+        if fresh:
+            raise ValueError("functional container already exists")
         inspected = json.loads(docker("inspect", container))[0]
         labels = inspected.get("Config", {}).get("Labels", {})
         if not all(labels.get(key) == value for key, value in wanted.items()):
@@ -89,6 +93,8 @@ def verify(expected):
         for name in candidates:
             if name not in existing:
                 continue
+            if fresh:
+                raise ValueError("functional storage already exists")
             inspected = json.loads(docker(kind, "inspect", name))[0]
             if not all(inspected.get("Labels", {}).get(key) == value for key, value in wanted.items()):
                 raise ValueError("application storage ownership mismatch")
@@ -109,11 +115,17 @@ def main():
     parser.add_argument("--scope", required=True)
     parser.add_argument("--job", default="")
     parser.add_argument("--idle", action="store_true")
+    parser.add_argument("--fresh", action="store_true")
     parser.add_argument("--verify-services", action="store_true")
     args = parser.parse_args()
     try:
         expected = identity(args.worktree, args.scope, args.job, args.composer_dir)
-        assert_quiet(expected) if args.idle else verify(expected)
+        if args.fresh:
+            verify(expected, fresh=True)
+        elif args.idle:
+            assert_quiet(expected)
+        else:
+            verify(expected)
         if args.verify_services:
             record = json.load(sys.stdin)
             if not isinstance(record, dict) or not isinstance(record.get("container"), str):

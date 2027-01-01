@@ -24,6 +24,34 @@ For a missing declaration (exit 1), review the named file and rerun after
 correction. Reproduce the failure only in a disposable fixture by removing
 `declare(strict_types=1);`, restoring the file and repeating the command.
 
+## Run a native REST test
+
+Initialize with `m2t init` and use reviewed tests and synthetic data only.
+Track `.m2t/config.json`, `dev/tests/api-functional/phpunit_rest.xml.dist`,
+`framework/bootstrap.php` under that suite and the matching v1 `graphql`
+installation configuration, dump and environment template. Keep locked development
+dependencies available. REST uses its own adapter and a fresh private store.
+
+```sh
+m2t --worktree "$root" rest dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php --filter testCreateGroupDuplicateGroupRest --resource Magento_Customer::group --junit "$reports/groups.xml"
+```
+
+Select one Magento-relative `*Test.php` under `dev/tests/api-functional/testsuite/`
+or `app/code/<Vendor>/<Module>/Test/Api/`. The wrapper, GraphQL subtree, suite
+exclusions, links and globs are invalid. Omit `--filter` for the file; a literal
+method includes its datasets. The integration defaults to no protected access.
+Grant only one required leaf. This example posts a duplicate group and checks
+HTTP 400 and the decoded JSON message. A matching rejection passes.
+
+Use a new JUnit file in an existing directory outside the checkout. It contains
+verified identities, counts and sanitized failures. Named datasets are numbered.
+Keep the report and private `m2t logs <id> --tail 30` output local. Exit 64 means
+check selection; 78 means check configuration or evidence; 69 means check
+services. A native assertion returns 1. An interruption returns 130 unless an
+earlier failure applies. REST disposes of the store. If cleanup fails, use the
+reported exact `down --scope graphql --sandbox-id … --dry-run` on the same root;
+confirm ownership and inactivity before repeating with `--yes`.
+
 ## Magento unit tests
 
 Use `m2t unit app/code/Vendor/Module/Test/Unit/MyTest.php` or

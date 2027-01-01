@@ -203,6 +203,8 @@ except project.Problem as error:
         help_text = subprocess.check_output([cli, '--help'], text=True)
         self.assertIn('git <subcommand> [args...]', help_text)
         self.assertIn('static [--testsuite', help_text)
+        self.assertIn('rest <test-path>', help_text)
+        self.assertIn('testCreateGroupDuplicateGroupRest', subprocess.check_output([cli, 'rest', '--help'], text=True))
         static = subprocess.check_output([cli, 'static', '--help'], text=True)
         self.assertIn('LiveCodeTest::testStrictTypes', static)
         self.assertIn('PHP Coding Standard Verification', static)

@@ -151,7 +151,7 @@ case $phase in
     render_functional_config
     php /m2t/bin/m2t-effective-phpunit.php \
       "$src/dev/tests/api-functional/${M2T_GRAPHQL_XML:?}" \
-      /m2t/etc/phpunit-functional.xml graphql \
+      /m2t/etc/phpunit-functional.xml "${M2T_FUNCTIONAL_SUITE:-graphql}" \
       || m2t_die "$M2T_EX_CONFIG" 'functional effective PHPUnit configuration failed'
     check_xml
     M2T_TIMING_FILE=/m2t/out/graphql-timings.tsv
@@ -168,7 +168,18 @@ case $phase in
     [[ $config == "$M2T_GRAPHQL_XML" && -f $src/dev/tests/api-functional/$config ]] \
       || m2t_die "$M2T_EX_USAGE" 'invalid functional PHPUnit config'
     check_xml
-    m2t_expand_test_args "$src" "$@"
+    if [[ -n ${M2T_REST_JOB:-} ]]; then
+      [[ $# == 1 && $1 == "${M2T_REST_TARGET:?}" && $config == phpunit_rest.xml.dist &&
+         $(sha256sum <"$src/$1" | cut -d' ' -f1) == "${M2T_SUITE_DIGEST##*:}" ]] || exit 78
+      M2T_PHPUNIT_ARGS=("$src/$1")
+      if [[ -n ${M2T_REST_METHOD:-} ]]; then
+        [[ $M2T_REST_METHOD =~ ^[a-zA-Z_][a-zA-Z0-9_]*$ ]] || exit 64
+        M2T_PHPUNIT_ARGS+=(--filter "/::${M2T_REST_METHOD}(?: with data set .+)?$/D")
+      fi
+      rm -f /m2t/out/rest-{bootstrap,complete}
+    else
+      m2t_expand_test_args "$src" "$@"
+    fi
     for path in "${M2T_PHPUNIT_ARGS[@]}"; do
       if [[ $path == "$src/"* ]]; then
         resolved=$(realpath -e -- "$path")
@@ -195,6 +206,11 @@ case $phase in
     (cd "$src/dev/tests/api-functional" && php "${php_args[@]}" "$src/vendor/bin/phpunit" \
       -c /m2t/etc/phpunit-functional.xml --log-junit /m2t/out/junit.xml "${M2T_PHPUNIT_ARGS[@]}") || status=$?
     m2t_timing_record phpunit_process "$status"
+    if [[ -n ${M2T_REST_JOB:-} ]]; then
+      m2t_stage_end "$status"
+      printf '%s:%s' "$M2T_REST_JOB" "$status" >/m2t/out/rest-complete || { ((status)) || exit 78; }
+      exit "$status"
+    fi
     # PHPUnit 10 places counts on child testsuites, not necessarily on the root.
     # PHPUnit can exit 0 for an empty filter; skipped-only suites are not proof either.
     if ((status == 0)) && ! m2t-junit-executable /m2t/out/junit.xml; then

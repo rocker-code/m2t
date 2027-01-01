@@ -131,6 +131,14 @@ m2t_lock_environment() {
     python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["worktree_id"]+"\t"+d["name"])' <<<"$identity"
   )
   m2t_lock_environment_set "$worktree_id" execute "$no_wait" "$name" || return "$?"
+  if [[ -n ${M2T_REST_JOB:-} && $job == "$M2T_REST_JOB" && $scope == graphql ]]; then
+    local path
+    path=$(m2t_state_dir)/environments-v2/$name
+    [[ ! -e $path && ! -L $path ]] || return "$M2T_EX_CONFIG"
+    python3 -I "$M2T_HOME/lib/runtime_environment.py" --fresh --scope graphql \
+      --job "$job" --worktree "$worktree" --composer-dir "$M2T_MAGENTO_ROOT" || return "$?"
+    M2T_REST_OWNED=$name
+  fi
   status=0
   M2T_ENVIRONMENT=$(m2t_environment ensure "$scope" "$worktree" "$job" "${composer_args[@]}") || status=$?
   if ((status)); then
