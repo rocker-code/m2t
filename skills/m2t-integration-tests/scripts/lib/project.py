@@ -226,15 +226,18 @@ def snapshot_exclusions(project, config):
     return sorted(excluded)
 
 
-def read_input(project, name, limit, *, source=False):
+def read_input(project, name, limit, *, source=False, single_link=False):
     with parent_fd(project, name, source=source) as (fd, leaf):
         info = check_file(fd, leaf)
         if info.st_size > limit:
             raise Problem("invalid_config", "Check input size.")
         source = os.open(leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     with os.fdopen(source, "rb") as stream:
-        if not os.path.samestat(info, os.fstat(stream.fileno())):
+        opened = os.fstat(stream.fileno())
+        if not os.path.samestat(info, opened):
             raise Problem("invalid_config", "Input changed during selection.")
+        if single_link and (info.st_nlink != 1 or opened.st_nlink != 1):
+            raise Problem("invalid_config", "Use a regular Static input without hard links.")
         data = stream.read(limit + 1)
     if len(data) > limit:
         raise Problem("invalid_config", "Check input size.")
@@ -403,7 +406,7 @@ def static_inputs(project, config, suite, target):
     xml = "dev/tests/static/phpunit.xml.dist"
     if not present(root, xml):
         raise Problem("missing_input", f"Static configuration missing. Restore {xml}.")
-    data = read_input(root, xml, MAX_INPUT)
+    data = read_input(root, xml, MAX_INPUT, single_link=True)
     tree = phpunit(data, "static")
     if tree.get("bootstrap") not in ("./framework/bootstrap.php", "framework/bootstrap.php"):
         raise Problem("invalid_xml", "Restore the static framework/bootstrap.php configuration.")
@@ -417,9 +420,9 @@ def static_inputs(project, config, suite, target):
     try:
         if not target.endswith(".php") or target.startswith("-"):
             raise ValueError
-        contents = read_input(root, target, MAX_INPUT, source=True)
+        contents = read_input(root, target, MAX_INPUT, source=True, single_link=True)
     except (Problem, OSError, ValueError):
-        raise Problem("invalid_target", "Select one regular Magento-relative PHP file (up to 2 MiB).", 64)
+        raise Problem("invalid_target", "Select one regular Magento-relative PHP file without links (up to 2 MiB).", 64)
     return ":".join(hashlib.sha256(value).hexdigest() for value in (data, contents))
 
 
@@ -702,7 +705,12 @@ def static_report(project, destination, report, status, suite, target, hashes):
     with path.with_suffix(".json").open("x") as stream:
         json.dump(receipt, stream)
     if destination:
-        static_export(project, destination, data)
+        try:
+            static_export(project, destination, data)
+        except Problem:
+            # Only a fully verified private receipt can reach this point.
+            print("export_failed")
+            raise
 
 
 def main(action, start, *args):

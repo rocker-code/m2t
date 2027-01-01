@@ -60,6 +60,17 @@ config() {
   [ ! -e "$DOCKER_LOG" ]
 }
 
+@test "static rejects hard-linked source and configuration before provisioning" {
+  ln "src/$target" "$BATS_TEST_TMPDIR/other.php"
+  run -64 "$M2T_BIN" static "$target"
+  [[ $output == *'without links'* ]]
+  rm "$BATS_TEST_TMPDIR/other.php"
+  ln "$xml" "$BATS_TEST_TMPDIR/other.xml"
+  run -78 "$M2T_BIN" static "$target"
+  [[ $output == *'without hard links'* ]]
+  [ ! -e "$DOCKER_LOG" ]
+}
+
 @test "static default and renamed suite use fresh input without unit XML; output stays private" {
   rm src/dev/tests/unit/phpunit.xml.dist
   before=$(sha256sum "src/$target")
@@ -87,6 +98,7 @@ config() {
   done
   [ ! -e "$DOCKER_LOG" ]
   run -78 env COLLISION=1 "$M2T_BIN" static --junit "$report" "$target"
+  [[ $output == *'Static JUnit export failed.'* && $output != *'testStrictTypes failed:'* ]]
   [ "$(cat "$report")" = mine ]
   rm "$BATS_TEST_TMPDIR/started"
   run -1 env CLEANUP=1 "$M2T_BIN" static "$target"
@@ -114,6 +126,17 @@ config() {
   run -1 env NATIVE=1 REPORT="$bad" "$M2T_BIN" static --junit "$report" "$target"
   [[ $output == *"testStrictTypes failed: $target"* && $output != *SENTINEL* ]]
   [ "$(cat "$report")" = "$bad" ]
+}
+
+@test "static preserves the verified violation and exit when JUnit export races" {
+  failure="<failure>Following files are missing strict type declaration:&#10;/app/src/$target&#10;SENTINEL</failure>"
+  bad=${VALID/failures=\"0\"/failures=\"1\"}
+  bad="${bad%%/>*}>$failure</testcase></testsuite></testsuites>"
+  run -1 --separate-stderr env NATIVE=1 REPORT="$bad" COLLISION=1 "$M2T_BIN" static --junit "$report" "$target"
+  [[ -z $output && $stderr == *"testStrictTypes failed: $target is missing strict_types=1."* ]]
+  [[ $stderr == *'Static JUnit export failed.'* && $stderr == *'exit 1'* && $stderr != *SENTINEL* ]]
+  [ "$(cat "$report")" = mine ]
+  [ "$(cat "$XDG_STATE_HOME"/m2t/executions/static-*/static.xml)" = "$bad" ]
 }
 
 @test "interrupted static releases the shared workspace for Unit and retains private evidence" {

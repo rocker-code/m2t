@@ -190,9 +190,16 @@ m2t_static_evidence() {
   (umask 077
     docker exec -u 10001:10001 "$M2T_PHP_CONTAINER" m2t-static --report "$M2T_PHP_TOKEN" "$status" >"$report"
   ) || return "$M2T_EX_CONFIG"
-  python3 -IB "$M2T_HOME/lib/project.py" static-report "$M2T_WORKTREE" \
-    "$junit" "$report" "$status" "$suite" "$target" "$hashes" || return "$?"
+  local result rc=0
+  result=$(python3 -IB "$M2T_HOME/lib/project.py" static-report "$M2T_WORKTREE" \
+    "$junit" "$report" "$status" "$suite" "$target" "$hashes") || rc=$?
+  if [[ $result == export_failed ]]; then
+    M2T_STATIC_EXPORT_FAILED=1
+  elif ((rc != 0)); then
+    return "$rc"
+  fi
   if ((status == 1)); then M2T_STATIC_FAILURE=$target; fi
+  return "$rc"
 }
 
 # PHPUnit value options must never be mistaken for selection paths.

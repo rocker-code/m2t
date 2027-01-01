@@ -49,15 +49,39 @@ try {
     (static function (string $path): void { require $path; })($bootstrap);
     requireInput(BP === $root && class_exists(\PHP_CodeSniffer\Config::class));
     $config = simplexml_load_file($xml, options: LIBXML_NONET);
+    // PHPUnit 9 registers hooks directly. Later runners can downgrade a
+    // failed bootstrap to a warning, even when the test itself passes.
+    $legacy = str_starts_with(\PHPUnit\Runner\Version::id(), '9.');
+    $interface = $legacy ? \PHPUnit\Runner\Hook::class : \PHPUnit\Runner\Extension\Extension::class;
+    $expectedEvents = [];
     foreach ($config->xpath('/phpunit/extensions/*') as $extension) {
-        requireInput(class_exists((string)$extension['class']));
+        $class = (string)$extension['class'];
+        requireInput($extension->getName() === ($legacy ? 'extension' : 'bootstrap'));
+        $type = new ReflectionClass($class);
+        requireInput($type->isInstantiable() && $type->implementsInterface($interface));
+        if (!$legacy) {
+            $expectedEvents[] = "Extension Bootstrapped ($class)";
+        }
+    }
+    if ($expectedEvents && $action === 'verify') {
+        $events = $argv[4];
+        requireInput(is_file($events) && !is_link($events) && filesize($events) <= 2097152);
+        $loaded = [];
+        foreach (file($events, FILE_IGNORE_NEW_LINES) as $line) {
+            if (str_starts_with($line, 'Extension Bootstrapped (')) {
+                $loaded[] = $line;
+            }
+        }
+        sort($loaded);
+        sort($expectedEvents);
+        requireInput($loaded === $expectedEvents);
     }
     $added = AddedFiles::getAddedFilesList($base);
     requireInput($added === [$source] && pathinfo($source, PATHINFO_EXTENSION) === 'php', 64);
     $excluded = Files::init()->readLists($blacklist);
     requireInput(!in_array($source, $excluded, true), 64);
     ob_end_clean();
-    echo hash('sha256', implode(':', $hashes));
+    echo ($expectedEvents ? 'events:' : 'direct:') . hash('sha256', implode(':', $hashes));
 } catch (Throwable $error) {
     fwrite(STDERR, "Static input check failed: " . $error->getMessage() . "\n");
     exit($error instanceof RuntimeException && $error->getCode() === 64 ? 64 : 78);

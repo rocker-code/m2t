@@ -72,9 +72,12 @@ m2t_output_finish() {
     detail='testStrictTypes | 1 executed, 1 assertion | '
     if [[ -n ${M2T_STATIC_FAILURE:-} ]]; then
       printf 'testStrictTypes failed: %s is missing strict_types=1.\n' "$M2T_STATIC_FAILURE" >&2
+    fi
+    if [[ ${M2T_STATIC_EXPORT_FAILED:-} == 1 ]]; then
+      echo 'Static JUnit export failed. Use a fresh file outside the worktree.' >&2
     elif ((status == M2T_EX_USAGE)); then
       echo 'No matching tests ran. Check the selected static target.' >&2
-    elif ((status != 0)); then
+    elif [[ -z ${M2T_STATIC_FAILURE:-} && $status != 0 ]]; then
       if [[ $phase == 'static evidence' || $status != 78 && $status != 70 && $status != 76 ]]; then
         echo 'Static execution failed. Check the private log.' >&2
       else

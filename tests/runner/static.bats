@@ -18,7 +18,16 @@ setup() {
   hashes="$(sha256sum <"$dir/phpunit.xml.dist" | cut -d' ' -f1):$(sha256sum <"$src/$target" | cut -d' ' -f1)"
   cat >"$dir/framework/bootstrap.php" <<'PHP'
 <?php
-namespace { define('BP', '/app/src'); class Extension {} }
+namespace PHPUnit\Runner {
+    interface Hook {}
+    class Version { static function id() { return getenv('LEGACY') ? '9.6.15' : '12.5.14'; } }
+}
+namespace PHPUnit\Runner\Extension { interface Extension {} }
+namespace {
+    define('BP', '/app/src');
+    class Extension implements \PHPUnit\Runner\Extension\Extension {}
+    class LegacyExtension implements \PHPUnit\Runner\Hook {}
+}
 namespace PHP_CodeSniffer { class Config {} }
 namespace Magento\TestFramework\Utility {
     class AddedFiles {
@@ -38,9 +47,15 @@ PHP
   cat >"$src/vendor/bin/phpunit" <<'SH'
 #!/usr/bin/env bash
 set -eu
-[[ $PWD == /app/src/dev/tests/static && $# == 8 && $1 == -c && $2 == phpunit.xml.dist ]]
+[[ $PWD == /app/src/dev/tests/static && $1 == -c && $2 == phpunit.xml.dist ]]
 [[ $3 == --testsuite && $4 == 'Renamed suite' && $5 == --filter && $6 == '/^Magento\\Test\\Php\\LiveCodeTest::testStrictTypes$/' && $7 == --log-junit ]]
 cat testsuite/Magento/Test/_files/changed_files_m2t.added.txt >"$BATS_TEST_TMPDIR/seen"
+if [[ ${LEGACY:-} ]]; then
+  [[ $# == 8 ]]
+else
+  [[ $# == 10 && $9 == --log-events-text ]]
+  printf '%s\n' "${EVENT:-Extension Bootstrapped (Extension)}" >"${10}"
+fi
 echo report >"$8"
 if [[ ${DRIFT:-} ]]; then echo changed >>'/app/src/Preço A.php'; fi
 SH
@@ -49,7 +64,7 @@ SH
 
 teardown() {
   rm -rf "$dir" "$phpcs"
-  rm -f "$src/vendor/bin/phpunit" "$src/composer.lock" "$src/$target" /app/static-"$M2T_INVOCATION_TOKEN"*.xml
+  rm -f "$src/vendor/bin/phpunit" "$src/composer.lock" "$src/$target" /app/static-"$M2T_INVOCATION_TOKEN"*.{xml,events}
 }
 
 @test "native preflight binds one added file and only publishes the current invocation" {
@@ -59,6 +74,27 @@ teardown() {
   [ "$output" = report ]
   run -78 m2t-static --report "$M2T_INVOCATION_TOKEN" 1
   run -78 m2t-static --report 00001111222233334444555566667778 0
+}
+
+@test "static rejects an incompatible class and a bootstrap warning despite a zero PHPUnit exit" {
+  sed -i 's/Extension/stdClass/' "$dir/phpunit.xml.dist"
+  digest=$(sha256sum <"$dir/phpunit.xml.dist" | cut -d' ' -f1)
+  run -78 m2t-static 'Renamed suite' "$target" "$digest:${hashes#*:}"
+  [ ! -f "$BATS_TEST_TMPDIR/seen" ]
+  rm "$list"
+  sed -i 's/stdClass/Extension/' "$dir/phpunit.xml.dist"
+  run -78 env EVENT='Test Runner Triggered PHPUnit Warning (Bootstrapping of extension Extension failed)' \
+    m2t-static 'Renamed suite' "$target" "$hashes"
+  [ -f "$BATS_TEST_TMPDIR/seen" ]
+  [ -s "/app/static-$M2T_INVOCATION_TOKEN.xml" ]
+  run -78 m2t-static --report "$M2T_INVOCATION_TOKEN" 0
+}
+
+@test "PHPUnit 9 requires a hook and registers it without event options" {
+  sed -i 's/bootstrap class=.Extension./extension class="LegacyExtension"/' "$dir/phpunit.xml.dist"
+  digest=$(sha256sum <"$dir/phpunit.xml.dist" | cut -d' ' -f1)
+  run -0 env LEGACY=1 m2t-static 'Renamed suite' "$target" "$digest:${hashes#*:}"
+  [ "$(cat "$BATS_TEST_TMPDIR/seen")" = "$target" ]
 }
 
 @test "effective list rejects empty, excluded, competing or linked inputs before PHPUnit" {

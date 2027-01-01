@@ -193,7 +193,7 @@ m2t_require_docker() {
 }
 
 m2t_main() {
-  unset M2T_SUITE_RUNTIME M2T_STATIC_FAILURE
+  unset M2T_SUITE_RUNTIME M2T_STATIC_FAILURE M2T_STATIC_EXPORT_FAILED
   # E2E owns even selector failures, before normal project resolution/capture.
   local -a original=("$@")
   M2T_WORKTREE_ARG=
