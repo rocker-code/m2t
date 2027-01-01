@@ -6,6 +6,7 @@
 
 - `m2t static <file.php>` runs Magento’s native `testStrictTypes` on one Magento-relative file without starting application services. Use `--junit` to export the result to a new file. The [compatibility matrix](docs/wiki/Magento-Matrix.md) includes Static on all three Magento lines ([#124](https://github.com/rocker-code/m2t/issues/124)).
 - `m2t rest <test-path>` runs a native Magento REST test file in a disposable store. Use `--filter` for one method and its datasets, `--resource` for one required permission, and `--junit` for a sanitized report. Protected access is disabled by default. REST adds three checks to the [compatibility matrix](docs/wiki/Magento-Matrix.md), bringing the total to fifteen ([#125](https://github.com/rocker-code/m2t/issues/125)).
+- `m2t soap <test-path>` runs native Magento SOAP tests in a disposable store and verifies the local WSDL and operation response. Use `--resource` to grant one required permission and `--junit` to export a sanitized report. The [compatibility matrix](docs/wiki/Magento-Matrix.md) now requires eighteen checks, including SOAP on all three Magento lines ([#126](https://github.com/rocker-code/m2t/issues/126)).
 
 ## 0.4.4 — 2026-12-31
 
