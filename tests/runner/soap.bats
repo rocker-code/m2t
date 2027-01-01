@@ -122,6 +122,37 @@ PHP
   run -78 php /m2t/bin/m2t-rest.php report "$M2T_API_JOB" 2
 }
 
+@test "SOAP preserves transport failure during the protected schema denial check" {
+  php -d disable_functions=curl_init,curl_setopt_array,curl_exec,curl_getinfo <<'PHP'
+<?php
+namespace Laminas\Soap { class Client {} }
+namespace Magento\TestFramework\Authentication {
+    class OauthHelper {
+        public static function getApiAccessCredentials() { return ['key'=>'SENTINEL']; }
+    }
+}
+namespace {
+    require '/m2t/bin/m2t-soap.php';
+    function curl_init($url) { return new stdClass(); }
+    function curl_setopt_array($curl, $options) { return true; }
+    function curl_exec($curl) { return $GLOBALS['code'] !== 0; }
+    function curl_getinfo($curl, $field) { return $GLOBALS['code']; }
+    $url = 'http://m2t.test:8080/soap/default?wsdl=1&services=salesOrderRepositoryV1';
+    foreach ([0, 503, 302] as $code) {
+        try {
+            try { M2tSoap::request($url, null, 401); exit(1); }
+            catch (Throwable $error) { M2tSoap::fail('authorization', $error); }
+        } catch (RuntimeException $error) {
+            if ($error->getMessage() !== 'SOAP transport failed') exit(1);
+        }
+    }
+}
+PHP
+  printf %s "$M2T_API_JOB:2" >/m2t/out/soap-complete
+  run -82 php /m2t/bin/m2t-rest.php report "$M2T_API_JOB" 2
+  [[ -z $output ]]
+}
+
 @test "SOAP client refuses a changed location, action or version before requesting credentials" {
   php <<'PHP'
 <?php

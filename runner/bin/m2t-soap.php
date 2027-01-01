@@ -3,7 +3,10 @@ declare(strict_types=1);
 
 use Magento\Framework\App\ResourceConnection;
 use Magento\TestFramework\Authentication\OauthHelper;
+use Magento\TestFramework\TestCase\Webapi\Adapter;
 use Magento\TestFramework\TestCase\WebapiAbstract;
+
+final class M2tSoapFailure extends RuntimeException {}
 
 /** Only the disposable API bootstrap loads this guard. */
 final class M2tSoap
@@ -14,13 +17,17 @@ final class M2tSoap
 
     public static function fail(string $reason, ?Throwable $cause = null): never
     {
+        // Outer bootstrap, WSDL and execution handlers must preserve the first diagnosis.
+        if ($cause instanceof M2tSoapFailure) {
+            throw $cause;
+        }
         // A test catching an exception cannot turn a rejected request into evidence.
         $marker = @fopen(self::OUT . 'failure', 'x');
         if ($marker) {
             fwrite($marker, getenv('M2T_API_JOB') . ':' . $reason);
             fclose($marker);
         }
-        throw new RuntimeException('SOAP ' . $reason . ' failed', 0, $cause);
+        throw new M2tSoapFailure('SOAP ' . $reason . ' failed', 0, $cause);
     }
 
     public static function checkTenant(ResourceConnection $storage): void
@@ -89,15 +96,35 @@ final class M2tSoap
 
     private static function guardDispatch(): void
     {
-        $path = '/app/src/dev/tests/api-functional/framework/Magento/TestFramework/TestCase/WebapiAbstract.php';
+        // Only the guarded subclass below may create a client. Native tests can also
+        // request adapters directly or construct them without calling _webApiCall.
+        $root = '/app/src/dev/tests/api-functional/framework/Magento/TestFramework/TestCase/';
+        $blocked = [
+            WebapiAbstract::class => ['WebapiAbstract', 'protected function _getWebApiAdapter($webApiAdapterCode)'],
+            Adapter\Soap::class => ['Webapi/Adapter/Soap', 'public function instantiateSoapClient($wsdlUrl, $token = null)'],
+            Adapter\Rest::class => ['Webapi/Adapter/Rest', 'public function __construct()'],
+        ];
         $call = '$this->_getWebApiAdapter($webApiAdapterCode)->call(';
-        $source = str_replace($call, '\M2tSoap::call($this, $webApiAdapterCode, ', file_get_contents($path), $count);
-        $copy = '/m2t/etc/soap-dispatch.php';
-        if ($count !== 1 || class_exists(WebapiAbstract::class, false)
-            || file_put_contents($copy, $source) !== strlen($source)) {
-            throw new RuntimeException('Unsupported SOAP dispatch');
+        foreach ($blocked as $class => [$file, $signature]) {
+            $source = file_get_contents($root . $file . '.php');
+            if ($class === WebapiAbstract::class) {
+                $source = str_replace($call, '\M2tSoap::call($this, $webApiAdapterCode, ', $source, $calls);
+                if ($calls !== 1) {
+                    throw new RuntimeException('Unsupported SOAP dispatch');
+                }
+            }
+            $source = preg_replace_callback('/' . preg_quote($signature, '/') . '\s*\{/',
+                static fn($match) => $match[0] . "\n        \\M2tSoap::fail('authorization');", $source, -1, $count);
+            $copy = '/m2t/etc/soap-' . basename($file) . '.php';
+            if ($count !== 1 || class_exists($class, false)
+                || file_put_contents($copy, $source) !== strlen($source)) {
+                throw new RuntimeException('Unsupported SOAP adapter');
+            }
+            require_once $copy;
+            if (!class_exists($class, false)) {
+                throw new RuntimeException('SOAP adapter guard unavailable');
+            }
         }
-        require_once $copy;
     }
 
     public static function call(object $test, mixed $adapter, array $info, array $args, mixed $store, mixed $identity): mixed
@@ -106,7 +133,7 @@ final class M2tSoap
             self::fail('authorization');
         }
         // Retain native discovery, argument conversion, serialization and result unwrapping.
-        $native = new class extends \Magento\TestFramework\TestCase\Webapi\Adapter\Soap {
+        $native = new class extends Adapter\Soap {
             public ?M2tSoapTransport $transport = null;
 
             protected function _getSoapClient($serviceInfo, $storeCode = null)
@@ -224,6 +251,10 @@ final class M2tSoap
         ]);
         $complete = curl_exec($curl);
         $status = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+        // A missing connection or unavailable service cannot prove an ACL decision.
+        if ($expected === 401 && (!$complete || !$status || $status >= 500 || ($status >= 300 && $status < 400))) {
+            self::fail('transport');
+        }
         if (!$complete || !$response || $status !== $expected) {
             // Let the native client interpret a SOAP fault. Never count the fault as a response.
             if ($complete && $body !== null && in_array($status, [400, 401, 403, 500], true)
