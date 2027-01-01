@@ -127,9 +127,10 @@ def discover(project, selected=None):
     return found
 
 
-def relative(name, root=False):
+def relative(name, root=False, *, source=False):
     path = Path(name)
-    if (not re.fullmatch(r"[a-zA-Z0-9_. /@+-]{1,512}", name)
+    pattern = r"[\w. /@+-]{1,512}" if source else r"[a-zA-Z0-9_. /@+-]{1,512}"
+    if (not re.fullmatch(pattern, name)
             or path.is_absolute() or (not root and str(path) != name)
             or (not root and not path.parts) or ".." in path.parts
             or any(part in SKIP | PRIVATE or part.startswith(".env")
@@ -141,9 +142,9 @@ def relative(name, root=False):
 
 
 @contextmanager
-def parent_fd(project, name, create=False):
+def parent_fd(project, name, create=False, *, source=False):
     """Walk component by component, retaining the verified parent for openat."""
-    path = relative(name)
+    path = relative(name, source=source)
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
     fd = os.open(project, flags)
     try:
@@ -225,8 +226,8 @@ def snapshot_exclusions(project, config):
     return sorted(excluded)
 
 
-def read_input(project, name, limit):
-    with parent_fd(project, name) as (fd, leaf):
+def read_input(project, name, limit, *, source=False):
+    with parent_fd(project, name, source=source) as (fd, leaf):
         info = check_file(fd, leaf)
         if info.st_size > limit:
             raise Problem("invalid_config", "Check input size.")
@@ -392,8 +393,34 @@ def phpunit(data, suite):
             if name in PROTECTED and name in seen:
                 raise ValueError
             seen.add(name)
+        return xml
     except (ValueError, LookupError, RecursionError, ET.ParseError):
         raise Problem("invalid_xml", f"Check {suite} PHPUnit XML and protected constants.")
+
+
+def static_inputs(project, config, suite, target):
+    root = project / config["magento_root"]
+    xml = "dev/tests/static/phpunit.xml.dist"
+    if not present(root, xml):
+        raise Problem("missing_input", f"Static configuration missing. Restore {xml}.")
+    data = read_input(root, xml, MAX_INPUT)
+    tree = phpunit(data, "static")
+    if tree.get("bootstrap") not in ("./framework/bootstrap.php", "framework/bootstrap.php"):
+        raise Problem("invalid_xml", "Restore the static framework/bootstrap.php configuration.")
+    matches = [s for s in tree.findall("testsuites/testsuite") if s.get("name") == suite]
+    native = "testsuite/Magento/Test/Php/LiveCodeTest.php"
+    if (not suite.isprintable() or not 0 < len(suite) <= 256 or "," in suite
+            or suite != suite.strip() or len(matches) != 1
+            or sum((node.text or "").strip() in (native, "./" + native)
+                   for node in matches[0].findall("file")) != 1):
+        raise Problem("invalid_suite", "Select one exact static suite containing PHP LiveCodeTest.php.", 64)
+    try:
+        if not target.endswith(".php") or target.startswith("-"):
+            raise ValueError
+        contents = read_input(root, target, MAX_INPUT, source=True)
+    except (Problem, OSError, ValueError):
+        raise Problem("invalid_target", "Select one regular Magento-relative PHP file (up to 2 MiB).", 64)
+    return ":".join(hashlib.sha256(value).hexdigest() for value in (data, contents))
 
 
 def suite_source(project, suite, field, name):
@@ -595,7 +622,94 @@ def init_command(start, args):
     sys.exit(result["exit_code"])
 
 
+def static_export(project, name, data=None):
+    """Publish by link in a pinned directory. Never follow or replace a destination."""
+    path = Path(name).absolute()
+    try:
+        if (not name.isprintable() or name.endswith("/") or ".." in path.parts
+                or path.is_relative_to(project) or path.parent.resolve(strict=True) != path.parent):
+            raise ValueError
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", flags)
+        try:
+            for part in path.parent.parts[1:]:
+                child = os.open(part, flags, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            try:
+                os.stat(path.name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise FileExistsError
+            if data is not None:
+                temp = ".m2t-static-" + secrets.token_hex(16)
+                file = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+                try:
+                    with os.fdopen(file, "wb") as out:
+                        out.write(data)
+                    os.link(temp, path.name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                finally:
+                    os.unlink(temp, dir_fd=fd)
+        finally:
+            os.close(fd)
+    except (OSError, ValueError):
+        raise Problem("invalid_export", "Use a fresh JUnit path outside the worktree with safe existing parents.",
+                      64 if data is None else 78)
+
+
+def static_report(project, destination, report, status, suite, target, hashes):
+    path = Path(report)
+    try:
+        data = read_input(path.parent, path.name, MAX_INPUT)
+        tree = ET.fromstring(data, ET.XMLParser(target=PhpunitTree()))
+        if tree.tag not in ("testsuites", "testsuite") or status not in ("0", "1"):
+            raise ValueError
+        cases = list(tree.iter("testcase"))
+        if not cases:
+            raise Problem("empty_selection", "No matching tests ran. Check the selected static target.", 64)
+        case, = cases
+        rule = r"Magento\Test\Php\LiveCodeTest"
+        native = "/app/src/dev/tests/static/testsuite/Magento/Test/Php/LiveCodeTest.php"
+        if (case.get("class") != rule or case.get("name") != "testStrictTypes"
+                or case.get("file") != native or case.get("classname") != rule.replace("\\", ".")
+                or case.get("assertions") != "1" or len(case.findall("failure")) != int(status)):
+            raise ValueError
+        totals = dict(tests="1", assertions="1", failures=status, errors="0", skipped="0",
+                      incomplete="0", warnings="0")
+        required = {"tests", "assertions", "failures", "errors", "skipped"}
+        for node in tree.iter():
+            if node.tag in ("testsuite", "testsuites"):
+                if (len(node) != 1 or node[0].tag not in ("testsuite", "testcase")
+                        or (node.tag == "testsuites" and node[0].tag != "testsuite")
+                        or any(node.get(key, value) != value for key, value in totals.items())
+                        or (node.tag == "testsuite" and not required <= node.attrib.keys())):
+                    raise ValueError
+            elif node is case:
+                if any(child.tag not in ("system-out", "system-err", "failure") for child in case):
+                    raise ValueError
+            elif len(node):
+                raise ValueError
+        if status == "1":
+            message = (case.findtext("failure") or "").splitlines()
+            index = message.index("Following files are missing strict type declaration:")
+            if message[index + 1:index + 2] != ["/app/src/" + target]:
+                raise ValueError
+    except (ET.ParseError, ValueError, LookupError, OSError):
+        raise Problem("invalid_evidence", "Static execution failed. Check the private log.")
+    receipt = dict(target=target, suite=suite, rule=rule + "::testStrictTypes", inputs=hashes,
+                   status=int(status), junit=hashlib.sha256(data).hexdigest())
+    with path.with_suffix(".json").open("x") as stream:
+        json.dump(receipt, stream)
+    if destination:
+        static_export(project, destination, data)
+
+
 def main(action, start, *args):
+    if action == "static-export":
+        return static_export(Path(start), *args)
+    if action == "static-report":
+        return static_report(Path(start), *args)
     if action == "init":
         init_command(start, args)
         return
@@ -633,7 +747,10 @@ def main(action, start, *args):
             raise Problem("invalid_worktree", "Select a printable project path.", 65)
         fields = [str(project), config["magento_root"]]
         if action == "select":
-            inputs = suite_inputs(project, config, *args) if args else "-"
+            if args and args[0] == "static":
+                inputs = static_inputs(project, config, *args[1:])
+            else:
+                inputs = suite_inputs(project, config, *args) if args else "-"
             for suite in SUITES:
                 fields.extend(config[suite].values())
             fields.extend([digest, inputs, ":".join(snapshot_exclusions(project, config))])

@@ -64,10 +64,25 @@ class Reader(unittest.TestCase):
         self.routes['actions/runs/42/artifacts?per_page=100']['total_count'] = number
         return hashlib.sha256(raw).hexdigest()
 
-    def add(self, line='2.4.9', conclusion='success', **changes):
-        self.jobs.append(dict(self.job, name=f'Magento {line} — Unit Tests', conclusion=conclusion))
+    def add(self, line='2.4.9', conclusion='success', suite='unit', **changes):
+        label = gate.SUITES[suite][0]
+        self.jobs.append(dict(self.job, name=f'Magento {line} — {label} Tests', conclusion=conclusion))
         self.routes['actions/runs/42/attempts/1/jobs?per_page=100']['total_count'] = len(self.jobs)
-        self.upload(f'magento-v1-42-1-{line}-unit', 'result.json', dict(self.record, line=line, **changes))
+        self.upload(f'magento-v1-42-1-{line}-{suite}', 'result.json',
+                    dict(self.record, line=line, suite=suite, **changes))
+
+    def test_static_requires_current_verified_evidence(self):
+        self.add(suite='static', assertions=1)
+        self.add('2.4.8', 'failure', suite='static', status='error', magento=None,
+                 runtime=None, executed=0, assertions=0)
+        result = self.collect()
+        self.assertEqual(len(result.cells), 12)
+        self.assertEqual([result.cells[line, 'static'].state for line in gate.ROWS],
+                         ['unavailable', 'error', 'passed'])
+        self.now = report.timestamp(STAMP) + report.FRESH_SECONDS
+        self.assertEqual(self.collect().cells['2.4.9', 'static'].state, 'stale')
+        self.items[1]['expired'] = True
+        self.assertEqual(self.collect().cells['2.4.9', 'static'], report.Cell())
 
     def fetch(self, path, **kwargs):
         self.requests.append(path)
@@ -153,7 +168,7 @@ class Reader(unittest.TestCase):
         with patch.dict(gate.SUITES, extra=('A & B',)):
             self.assertIn('A &amp; B', results.image(snapshot))
         unavailable = report.collect('')
-        self.assertEqual(results.image(unavailable).count('>Unavailable<'), 9)
+        self.assertEqual(results.image(unavailable).count('>Unavailable<'), 12)
         self.assertNotIn('refresh', results.destination(unavailable))
         self.assertIn(results.WORKFLOW_URL, results.destination(unavailable))
         readme = (ROOT / 'README.md').read_text()

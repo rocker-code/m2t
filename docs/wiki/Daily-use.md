@@ -2,6 +2,28 @@
 
 Choose existing files in your initialized project. Check suite capabilities and `$HOME/.composer/auth.json` first. Examples are illustrative.
 
+## Check one PHP file for strict types
+
+After `m2t init`, select a regular PHP file relative to `magento_root` (up
+to 2 MiB). The default suite is `PHP Coding Standard Verification`. If
+renamed, supply the exact name containing the PHP `LiveCodeTest.php`:
+
+```bash
+m2t --worktree "$root" static --testsuite "PHP Coding Standard Verification" app/code/Magento/Store/Model/StoreDimensionProvider.php
+```
+
+Keep `dev/tests/static/phpunit.xml.dist`, its bootstrap, list helpers and
+locked development tools (PHPUnit, PHPCS autoload and configured extensions)
+available. Static shares Unit's service-free environment lock and treats
+the current file as added only in fresh scratch. Competing added lists and
+unverifiable exclusions stop the run. Only `Magento\Test\Php\LiveCodeTest::testStrictTypes`
+runs. A pass proves one assertion on that file. It gives no verdict on other
+rules. Use `--junit` with a new file outside the worktree for private XML.
+Inspect bounded stderr and use `m2t logs <execution-id>` privately.
+For a missing declaration (exit 1), review the named file and rerun after
+correction. Reproduce the failure only in a disposable fixture by removing
+`declare(strict_types=1);`, restoring the file and repeating the command.
+
 ## Magento unit tests
 
 Use `m2t unit app/code/Vendor/Module/Test/Unit/MyTest.php` or

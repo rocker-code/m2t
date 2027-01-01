@@ -13,7 +13,7 @@ m2t_unit_cleanup() {
 }
 
 m2t_cmd_unit() {
-  local config='' junit='' paths=0 arg value status=0 launched=0
+  local config='' junit='' paths=0 arg value
   local -a args=()
   while (($#)); do
     arg=$1; shift
@@ -49,13 +49,60 @@ m2t_cmd_unit() {
     [[ -d $(dirname -- "$junit") ]] || m2t_die "$M2T_EX_USAGE" '--junit needs an existing host directory'
   }
   m2t_select_worktree required unit "$config"
-  config=$M2T_UNIT_XML
-  m2t_output_begin unit || m2t_die "$M2T_EX_CONFIG" 'execution log unavailable; command not started'
+  m2t_service_free unit "$junit" --config "$M2T_UNIT_XML" -- "${args[@]}"
+}
+
+m2t_cmd_static() {
+  local suite='' target='' junit='' arg
+  if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then
+    cat <<'EOF'
+Usage: m2t [--worktree <root>] static [--testsuite <name>] [--junit <new-host-file>] <Magento-relative-file.php>
+
+Check one file as added with Magento\Test\Php\LiveCodeTest::testStrictTypes only.
+Requires m2t init, dev/tests/static/phpunit.xml.dist and locked development
+dependencies including PHPUnit, PHPCS autoload and configured extensions.
+Default: PHP Coding Standard Verification. Name one exact compatible suite.
+Use a new JUnit file outside the worktree. Raw output stays in a private log.
+
+m2t static --testsuite "PHP Coding Standard Verification" app/code/Magento/Store/Model/StoreDimensionProvider.php
+EOF
+    return
+  fi
+  while (($#)); do
+    arg=$1; shift
+    case $arg in
+      --testsuite|--junit)
+        [[ $# -gt 0 && -n ${1:-} && $1 != -* ]] || m2t_die 64 "$arg needs a value"
+        if [[ $arg == --testsuite && -z $suite ]]; then suite=$1
+        elif [[ $arg == --junit && -z $junit ]]; then junit=$1
+        else m2t_die 64 "Use $arg only once."; fi
+        shift ;;
+      -*) m2t_die 64 'Unsupported static option. See m2t static --help.' ;;
+      *) [[ -z $target && -n $arg ]] || m2t_die 64 'Select exactly one PHP file.'
+         target=$arg ;;
+    esac
+  done
+  [[ -n $target ]] || m2t_die 64 'Select one Magento-relative PHP file.'
+  suite=${suite:-PHP Coding Standard Verification}
+  m2t_select_worktree required static "$suite" "$target"
+  if [[ -n $junit ]]; then
+    python3 -IB "$M2T_HOME/lib/project.py" static-export "$M2T_WORKTREE" "$junit" || return "$?"
+  fi
+  m2t_service_free static "$junit" "$suite" "$target" "$M2T_SUITE_DIGEST" </dev/null
+}
+
+# Unit and Static serialize on the same runner generation and vendor lease.
+# The snapshot scope and execution receipts remain command-specific.
+m2t_service_free() {
+  local kind=$1 junit=$2 status=0 launched=0
+  shift 2
+  m2t_output_begin "$kind" || m2t_die "$M2T_EX_CONFIG" 'execution log unavailable; command not started'
   m2t_output_associate "$M2T_WORKTREE"
+  [[ $kind != static || -f $M2T_OUTPUT_DIR/selection ]] || return "$M2T_EX_CONFIG"
   M2T_SCOPE=unit
   export M2T_SCOPE
   m2t_vendor_preflight
-  m2t_log "unit worktree: $M2T_WORKTREE | selection: $(m2t_selection "${args[@]}")"
+  m2t_log "$kind worktree: $M2T_WORKTREE | selection: $(m2t_selection "$@")"
   m2t_require_docker
   m2t_stage_start 'runner image'
   m2t_ensure_runner_image unit
@@ -71,16 +118,16 @@ m2t_cmd_unit() {
   fi
   m2t_stage_end
 
-  m2t_stage_start 'unit container'
+  m2t_stage_start "$kind container"
   m2t_php_prepare "$M2T_WORKTREE" unit "$M2T_MAGENTO_ROOT" 10001 10001 || return "$?"
   m2t_php_clear || return "$?"
   local container=$M2T_PHP_CONTAINER
-  m2t_log "unit container: $container"
+  m2t_log "$kind container: $container"
   m2t_stage_end
   trap 'exit 130' INT TERM HUP
-  m2t_stage_start 'unit snapshot'
+  m2t_stage_start "$kind snapshot"
   # Source exists only in this short-lived copy helper, not the persistent runner.
-  docker run --rm --network none -u root -e M2T_SCOPE=unit -e M2T_MAGENTO_ROOT -e M2T_CONFIG_DIGEST -e M2T_SNAPSHOT_SKIP \
+  docker run --rm --network none -u root -e "M2T_SCOPE=$kind" -e M2T_MAGENTO_ROOT -e M2T_CONFIG_DIGEST -e M2T_SNAPSHOT_SKIP \
     -e M2T_SUITE_DIGEST -e M2T_UNIT_XML -v "$M2T_WORKTREE:/src:ro" -v "$M2T_PHP_VOLUME:/app" \
     --entrypoint bash "$M2T_RUNNER_IMAGE_ID" -c '
       set -e
@@ -97,18 +144,23 @@ m2t_cmd_unit() {
   fi
   m2t_stage_end "$status"
   if ((status == 0)); then
-    m2t_stage_start 'unit runtime verification'
+    m2t_stage_start "$kind runtime verification"
     m2t_php_command /app m2t-verify-suite || status=$?
     m2t_stage_end "$status"
   fi
   if ((status == 0)); then
-    m2t_stage_start 'unit PHPUnit'
+    m2t_stage_start "$kind PHPUnit"
     launched=1
-    local -a command=(m2t-unit --config "$config" -- "${args[@]}")
-    m2t_php_command /app "${command[@]}" || status=$?
+    m2t_php_command /app "m2t-$kind" "$@" || status=$?
     m2t_stage_end "$status"
   fi
-  if [[ -n $junit && $launched == 1 ]]; then
+  if [[ $kind == static && $launched == 1 && $status -le 1 ]]; then
+    local evidence_status=0
+    m2t_stage_start 'static evidence'
+    m2t_static_evidence "$status" "$junit" "$@" || evidence_status=$?
+    m2t_stage_end "$evidence_status"
+    ((status != 0)) || status=$evidence_status
+  elif [[ $kind == unit && -n $junit && $launched == 1 ]]; then
     if docker exec "$container" test -s /app/unit-junit.xml; then
       local tmp
       tmp=$(mktemp "$(dirname -- "$junit")/.m2t-unit.XXXXXXXX") || m2t_die "$M2T_EX_CONFIG" 'cannot create JUnit destination'
@@ -124,13 +176,23 @@ m2t_cmd_unit() {
       ((status != 0)) || status=$M2T_EX_CONFIG
     fi
   fi
-  m2t_stage_start 'unit cleanup'
+  m2t_stage_start "$kind cleanup"
   local cleanup_status=0
   m2t_php_finish || cleanup_status=$?
   m2t_stage_end "$cleanup_status"
   ((status != 0 || cleanup_status == 0)) || status=$cleanup_status
   trap - INT TERM HUP
   return "$status"
+}
+
+m2t_static_evidence() {
+  local status=$1 junit=$2 suite=$3 target=$4 hashes=$5 report=$M2T_OUTPUT_DIR/static.xml
+  (umask 077
+    docker exec -u 10001:10001 "$M2T_PHP_CONTAINER" m2t-static --report "$M2T_PHP_TOKEN" "$status" >"$report"
+  ) || return "$M2T_EX_CONFIG"
+  python3 -IB "$M2T_HOME/lib/project.py" static-report "$M2T_WORKTREE" \
+    "$junit" "$report" "$status" "$suite" "$target" "$hashes" || return "$?"
+  if ((status == 1)); then M2T_STATIC_FAILURE=$target; fi
 }
 
 # PHPUnit value options must never be mistaken for selection paths.

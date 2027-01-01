@@ -81,6 +81,7 @@
   "matrix_unit": "Unitarias",
   "matrix_integration": "Integración",
   "matrix_graphql": "GraphQL",
+  "matrix_static": "Análisis estático",
   "matrix_passed": "Superada",
   "matrix_failed": "Fallida",
   "matrix_error": "Error",

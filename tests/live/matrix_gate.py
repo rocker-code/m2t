@@ -93,7 +93,7 @@ def check(record, line, suite, job, catalog, binding):
             and runtime.keys() == {"profile", "php", "composer", "phpunit", "images", "services"})
     versions = {"php": "8." + runner[-1], "composer": "2.10"}
     services = {}
-    if suite != "unit":
+    if suite not in ("unit", "static"):
         services.update(db="12.3" if profile == "m249" else "11.8", search="3", amqp="4.3")
     if suite == "graphql":
         services["cache"] = "9" if profile == "m249" else "8.1"

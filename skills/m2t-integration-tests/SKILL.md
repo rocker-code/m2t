@@ -13,7 +13,7 @@ metadata:
 For first-time project configuration or setup troubleshooting, use
 `m2t-setup` when installed. Respect a request for a single command.
 
-Use `m2t` for unit, integration and functional GraphQL tests, PHP tools,
+Use `m2t` for unit, static, integration and functional GraphQL tests, PHP tools,
 Git hooks and E2E backend preparation. Worktrees isolate mutable test databases,
 sandboxes and generated code. The MariaDB service and compatible immutable
 vendor revisions may be shared. Suite execution keeps `vendor/`, `generated/`
@@ -348,6 +348,24 @@ stages or selects a fixer. For coverage-dependent gates opt into
 coverage mode or PCOV: the stock image lacks both and no task is disabled.
 Tool streams/progress are captured, not streamed, in hooks and CI. Inspect the
 private log on failure; do not interpret the bounded result as the tool's output.
+
+### Magento static check
+
+After `m2t init`, check one Magento-relative PHP file (up to 2 MiB):
+
+```bash
+m2t --worktree "$root" static --testsuite "PHP Coding Standard Verification" app/code/Magento/Store/Model/StoreDimensionProvider.php
+```
+
+The shown suite is the default. Select an exact compatible renamed suite
+if needed. Require `dev/tests/static/phpunit.xml.dist`, native bootstrap,
+locked PHPUnit, PHPCS autoload and configured extensions. Static shares
+Unit's service-free lock and treats current contents as added in scratch.
+Report only `Magento\Test\Php\LiveCodeTest::testStrictTypes` (one case,
+one assertion). Use `--junit` only with a new private file outside the
+worktree. Preserve exit 1 and the named file on a verified violation.
+For setup failures check dependencies and `m2t logs <execution-id>` privately.
+Do not inject violations in the user's checkout.
 
 ### Magento unit tests
 

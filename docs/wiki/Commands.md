@@ -8,6 +8,7 @@ Use `m2t [--worktree <path>] <command> [options]`. `m2t --help` shows the instal
   test [--no-wait] [--config <file>] [--junit <path>] [--timings <path>] [--test-memory] <path>... [phpunit options]
   test --manifest <json> [--resume <batch-id>] [--no-wait] [--tag key=value]
   unit [--config <file>] [--junit <host-path>] <Magento-relative-path>... [PHPUnit options]
+  static [--testsuite <name>] [--junit <new-host-file>] <Magento-relative-file.php>
   exec [--composer-dir <relative-dir>] [--write] [--git] [--require-coverage-driver] -- <program> [args...]
   git <subcommand> [args...]
   hooks install [--composer-dir <relative-dir>] [--write] [--require-coverage-driver] [--shared]

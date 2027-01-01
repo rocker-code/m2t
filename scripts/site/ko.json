@@ -81,6 +81,7 @@
   "matrix_unit": "단위",
   "matrix_integration": "통합",
   "matrix_graphql": "GraphQL",
+  "matrix_static": "정적 분석",
   "matrix_passed": "통과",
   "matrix_failed": "실패",
   "matrix_error": "오류",

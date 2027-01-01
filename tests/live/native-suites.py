@@ -12,6 +12,8 @@ import xml.etree.ElementTree as ET
 
 
 CASES = {
+    "static": ("app/code/Magento/Store/Model/StoreDimensionProvider.php",
+               r"Magento\Test\Php\LiveCodeTest", "testStrictTypes"),
     "unit": ("app/code/Magento/Store/Test/Unit/Model/StoreTest.php",
              r"Magento\Store\Test\Unit\Model\StoreTest", "testSetWebsite"),
     "test": ("dev/tests/integration/testsuite/Magento/Store/Model/StoreTest.php",
@@ -46,7 +48,12 @@ def verify(path, suite, failing, *, summary=True):
         if len(case.findall("failure")) > 1 or int(case.get("assertions", "0")) <= 0:
             raise ValueError("unexpected assertion outcome")
         assertions += int(case.get("assertions"))
-    maximum = {"unit": 2, "test": 3, "graphql": 39}[suite]
+    if suite == "static" and failing:
+        lines = (cases[0].findtext("failure") or "").splitlines()
+        index = lines.index("Following files are missing strict type declaration:")
+        if lines[index + 1:index + 2] != ["/app/src/" + CASES[suite][0]]:
+            raise ValueError("wrong static violation")
+    maximum = {"unit": 2, "test": 3, "graphql": 39, "static": 1}[suite]
     if assertions > maximum or (not failing and assertions != maximum):
         raise ValueError("unexpected assertion count")
     for group in root.iter():
@@ -71,6 +78,7 @@ def main():
     parser.add_argument("--sandbox-id")
     parser.add_argument("--cli", type=Path, default=Path(__file__).resolve().parents[2] / "bin/m2t")
     parser.add_argument("--fail-unit", action="store_true", help="inject and restore a known failing assertion")
+    parser.add_argument("--fail-static", action="store_true", help="remove and restore one disposable declaration")
     parser.add_argument("--matrix", action="store_true", help="preserve native exit for compatibility checks")
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
@@ -90,30 +98,43 @@ def main():
     command = [args.cli.resolve(), "--worktree", root, args.suite, "--junit", args.report]
     if args.sandbox_id:
         command.extend(["--sandbox-id", args.sandbox_id])
-    command.extend([relative, "--filter", f"/::{method}(?: with data set #\\d+)?$/"])
-    if args.fail_unit:
-        if args.suite != "unit" or source.resolve() != source:
-            parser.error("only a disposable native unit file may be modified")
+    command.append(relative)
+    if args.suite != "static":
+        command.extend(["--filter", f"/::{method}(?: with data set #\\d+)?$/"])
+    failing = args.fail_unit or args.fail_static
+    if failing:
+        if (args.fail_unit == args.fail_static or args.suite != ("unit" if args.fail_unit else "static")
+                or source.resolve() != source or source.stat().st_nlink != 1 or (args.matrix and args.fail_static)):
+            parser.error("select only the matching disposable native file")
         pin = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
         if pin != "0216215efa40e9216d97b117c570850beca24b7b":
             parser.error("unexpected fixture revision")
-        before = b"$this->assertEquals(2, $model->getWebsiteId());"
+        before = b"$this->assertEquals(2, $model->getWebsiteId());" if args.fail_unit else b"declare(strict_types=1);"
+        def state():
+            return subprocess.check_output(["git", "-C", root, "status", "--porcelain", "--untracked-files=all"])
+        original = state()
+        if args.fail_static and (original.strip() != b"M .m2t/config.json" or
+                                 subprocess.check_output(["git", "-C", root, "branch", "--show-current"]).strip()):
+            parser.error("use a fresh detached fixture with only the matrix configuration selected")
         if contents.count(before) != 1:
             parser.error("unexpected native assertion")
-        changed = contents.replace(before, before.replace(b"(2,", b"(999,"))
-        source.write_bytes(changed)
+        changed = contents.replace(before, before.replace(b"(2,", b"(999,") if args.fail_unit else b"")
     try:
+        if failing:
+            source.write_bytes(changed)
         status = subprocess.run(command, check=False).returncode
     finally:
-        if args.fail_unit:
+        if failing:
             if source.read_bytes() != changed:
                 raise RuntimeError("unexpected fixture edit; preserve the worktree")
             source.write_bytes(contents)
+            if source.read_bytes() != contents or state() != original:
+                raise RuntimeError("fixture restoration failed")
     if args.matrix and status:
         raise SystemExit(status)
-    if status != int(args.fail_unit) or (args.matrix and args.fail_unit):
+    if status != int(failing) or (args.matrix and failing):
         raise SystemExit(f"unexpected native CLI exit {status}")
-    verify(args.report, args.suite, args.fail_unit)
+    verify(args.report, args.suite, failing)
 
 
 if __name__ == "__main__":

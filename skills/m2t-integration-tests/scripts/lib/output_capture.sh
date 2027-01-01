@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Independent private receipts for unit and exec. These are not m2t.run records.
+# Independent private receipts for unit, static and exec.
 m2t_output_begin() {
   local kind=$1 root id attempt
   M2T_OUTPUT_INTERACTIVE=0
@@ -63,8 +63,23 @@ m2t_output_finish() {
       printf 'execution=%s\nstatus=%s\nphase=%s\nduration=%s\nlog=%s\n' \
         "$M2T_OUTPUT_ID" "$status" "$phase" "$duration" "$M2T_OUTPUT_DIR/output.log" \
         >"$M2T_OUTPUT_DIR/result.tmp" &&
-        mv -- "$M2T_OUTPUT_DIR/result.tmp" "$M2T_OUTPUT_DIR/result"); then
+        mv -T -- "$M2T_OUTPUT_DIR/result.tmp" "$M2T_OUTPUT_DIR/result"); then
       incomplete=true
+    fi
+  fi
+  local detail=''
+  if [[ $M2T_OUTPUT_ID == static-* ]]; then
+    detail='testStrictTypes | 1 executed, 1 assertion | '
+    if [[ -n ${M2T_STATIC_FAILURE:-} ]]; then
+      printf 'testStrictTypes failed: %s is missing strict_types=1.\n' "$M2T_STATIC_FAILURE" >&2
+    elif ((status == M2T_EX_USAGE)); then
+      echo 'No matching tests ran. Check the selected static target.' >&2
+    elif ((status != 0)); then
+      if [[ $phase == 'static evidence' || $status != 78 && $status != 70 && $status != 76 ]]; then
+        echo 'Static execution failed. Check the private log.' >&2
+      else
+        echo 'Static setup or finalization failed. Check the locked tools, configuration and private log.' >&2
+      fi
     fi
   fi
   if [[ $incomplete == true ]]; then
@@ -77,8 +92,8 @@ m2t_output_finish() {
         "$M2T_OUTPUT_ID" "$phase" "$status" >&2
     fi
   elif ((status == 0)); then
-    printf 'M2T: passed | execution %s | duration %s | log %s\n' \
-      "$M2T_OUTPUT_ID" "$duration" "$M2T_OUTPUT_DIR/output.log" >&2
+    printf 'M2T: passed | %sexecution %s | duration %s | log %s\n' \
+      "$detail" "$M2T_OUTPUT_ID" "$duration" "$M2T_OUTPUT_DIR/output.log" >&2
   else
     printf 'M2T: failed | execution %s | stage %s | exit %s | duration %s | log %s\n' \
       "$M2T_OUTPUT_ID" "$phase" "$status" "$duration" "$M2T_OUTPUT_DIR/output.log" >&2

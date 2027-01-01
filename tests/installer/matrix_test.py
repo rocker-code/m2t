@@ -122,6 +122,45 @@ class Cell(unittest.TestCase):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 self.native["main"]()
 
+    def test_static_control_requires_exact_failure_and_restores_even_on_interrupt(self):
+        path, cls, method = self.native["CASES"]["static"]
+        source = self.root / "magento-2.4.9" / path
+        source.parent.mkdir(parents=True)
+        original = b"<?php\ndeclare(strict_types=1);\n"
+        source.write_bytes(original)
+        (self.root / ".m2t").mkdir()
+        (self.root / ".m2t/config.json").write_text(json.dumps({
+            "magento_root": "magento-2.4.9", "graphql": {"dump": "db/magento-2.4.9/dump.sql",
+            "env_template": ".m2t/templates/magento-2.4.9/env.php.template"}}))
+        report = self.root.parent / (self.root.name + ".xml")
+        self.addCleanup(report.unlink, missing_ok=True)
+
+        def execute(command, check):
+            self.assertNotIn("--filter", command)
+            self.assertEqual(command[-1], path)
+            self.assertNotIn(b"strict_types", source.read_bytes())
+            report.write_text(f'<testsuite><testcase name="{method}" class="{cls}" assertions="1">'
+                              '<failure>Following files are missing strict type declaration:\n'
+                              f'/app/src/{path}\n</failure></testcase></testsuite>')
+            return subprocess.CompletedProcess(command, 1)
+
+        argv = ["native-suites.py", str(self.root), "static", str(report), "--fail-static"]
+        for interrupted in (False, True):
+            report.unlink(missing_ok=True)
+            state = b" M .m2t/config.json\n"
+            with patch.object(sys, "argv", argv), patch.object(
+                    subprocess, "check_output", side_effect=[cell.FIXTURE, state, b"", state]), \
+                    patch.object(subprocess, "run", side_effect=KeyboardInterrupt if interrupted else execute):
+                if interrupted:
+                    with self.assertRaises(KeyboardInterrupt):
+                        self.native["main"]()
+                else:
+                    self.native["main"]()
+                    report.write_text(report.read_text().replace(path, "another.php"))
+                    with self.assertRaises(ValueError):
+                        self.native["verify"](report, "static", True)
+            self.assertEqual(source.read_bytes(), original)
+
     def test_timeout_and_exercise_scope(self):
         self.assertEqual(cell.native([sys.executable, "-c", "import time;time.sleep(10)"],
                                      self.root / "timeout", .05), 124)
@@ -168,11 +207,38 @@ class Cell(unittest.TestCase):
     def test_teardown_is_scoped(self):
         with patch.object(cell, "run") as run:
             cell.cleanup(self.root, "unit", "unused")
+            cell.cleanup(self.root, "static", "unused")
             run.assert_not_called()
             cell.cleanup(self.root, "graphql", "own")
             for call, mode in zip(run.call_args_list, ("--dry-run", "--yes"), strict=True):
                 self.assertEqual(call.args[2:], (self.root, "down", "--scope", "graphql",
                                                  "--sandbox-id", "own", mode))
+
+    def test_static_runtime_mismatch_rejects_the_cell_with_expected_versions(self):
+        work = self.root / "cell"
+        (self.root / "catalog.json").write_text("{}")
+
+        def native(args, log):
+            (work / "native.xml").touch()
+            directory = work / "home/.local/state/m2t/executions/static-test"
+            directory.mkdir(parents=True)
+            (directory / "result").write_text(f"execution=static-test\nstatus=0\nlog={directory}/output.log\n")
+            (directory / "output.log").write_text("m2t: PHP 8.3.1 Composer 2.10.3 Magento 2.4.9 PHPUnit 12.5.14")
+            return 0
+
+        with patch.dict(os.environ, GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="1",
+                        MATRIX_SHA="a"*40, CATALOG="b"*64, BUILD_ATTEMPT="1"), \
+                patch.object(cell, "run", return_value=""), patch.object(cell, "validate", return_value={
+                    "opensearch3": {"id": "id"}}), patch.object(cell, "initialize", return_value={}), \
+                patch.object(cell, "fixture", return_value={}), patch.object(cell, "static_receipt"), \
+                patch.object(cell, "identities"), patch.object(cell, "inspect", return_value="id"), \
+                patch.object(cell.time, "time_ns", return_value=1), \
+                patch.object(cell, "native", side_effect=native), redirect_stdout(StringIO()) as output:
+            self.assertEqual(cell.cell(work, self.root, "2.4.9", "static"), 1)
+            self.assertIn("expected Magento 2.4.9, PHP 8.5", output.getvalue())
+            result = json.loads((work / "result.json").read_bytes())
+            self.assertEqual((result["status"], result["executed"]), ("error", 0))
+            self.assertFalse((work / "active").exists())
 
     def test_failure_preserved_through_cleanup_and_redacted(self):
         work = self.root / "cell"
@@ -212,6 +278,29 @@ class Gate(unittest.TestCase):
     def state(self, job, record):
         with patch.object(gate, "artifact", return_value=json.dumps(record).encode()):
             return gate.evidence(job, [], "2.4.9", "unit", self.catalog, self.binding)[0]
+
+    def test_twelve_jobs_and_independent_static_runtime_checks(self):
+        workflow = (ROOT / ".github/workflows/runner-image.yml").read_text()
+        self.assertEqual(len(gate.CELLS), 12)
+        self.assertEqual(set(cell.SUITES), {"unit", "integration", "graphql", "static"})
+        for key, (label, *_) in cell.SUITES.items():
+            self.assertEqual(workflow.count(f"{{id: {key}, label: {label}}}"), 1)
+        states = []
+        for line, (version, profile, runner, phpunit) in cell.ROWS.items():
+            name = f"Magento {line} — Static Tests"
+            self.assertEqual(gate.CELLS[name], (line, "static"))
+            job = dict(self.job, name=name)
+            runtime = dict(self.record["runtime"], php=f"8.{runner[-1]}.1", profile=profile, phpunit=phpunit)
+            catalog = {runner: self.catalog["php85"]}
+            record = dict(self.record, suite="static", assertions=1, line=line, magento=version, runtime=runtime)
+            self.assertEqual(gate.check(record, line, "static", job, catalog, self.binding), "passed")
+            if line == "2.4.8":
+                runtime["php"] = "8.5.1"
+            with patch.object(gate, "artifact", return_value=json.dumps(record).encode()):
+                states.append(gate.evidence(job, [], line, "static", catalog, self.binding)[0])
+            with self.assertRaises(ValueError):
+                gate.check(record, line, "static", dict(job, run_attempt=2), catalog, self.binding)
+        self.assertEqual(states, ["passed", "unavailable", "passed"])
 
     def test_evidence_is_bound_and_allowlisted(self):
         self.assertEqual(self.state(self.job, self.record), "passed")
