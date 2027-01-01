@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import project
 
 
-ID = re.compile(r"(run|unit|static|exec)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}")
+ID = re.compile(r"(run|unit|static|rest|exec)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}")
 BLOCK = 64 * 1024
 MAX_METADATA = 2 * 1024 * 1024
 

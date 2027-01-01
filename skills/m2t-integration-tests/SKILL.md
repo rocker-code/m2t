@@ -13,7 +13,7 @@ metadata:
 For first-time project configuration or setup troubleshooting, use
 `m2t-setup` when installed. Respect a request for a single command.
 
-Use `m2t` for unit, static, integration and functional GraphQL tests, PHP tools,
+Use `m2t` for unit, static, integration, REST and functional GraphQL tests, PHP tools,
 Git hooks and E2E backend preparation. Worktrees isolate mutable test databases,
 sandboxes and generated code. The MariaDB service and compatible immutable
 vendor revisions may be shared. Suite execution keeps `vendor/`, `generated/`
@@ -35,7 +35,7 @@ complete successful logs.
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
-`graphql`, `unit`, `static` and `exec`. Unassociated history requires an ID. Keep the
+`graphql`, `unit`, `static`, `rest` and `exec`. Unassociated history requires an ID. Keep the
 producer's exit status: reading a partial log cannot prove a test outcome.
 
 ## Wait for a known execution
@@ -366,6 +366,24 @@ one assertion). Use `--junit` only with a new private file outside the
 worktree. Preserve exit 1 and the named file on a verified violation.
 For setup failures check dependencies and `m2t logs <execution-id>` privately.
 Do not inject violations in the user's checkout.
+
+### Native REST tests
+
+```sh
+m2t --worktree "$root" rest dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php --filter testCreateGroupDuplicateGroupRest --resource Magento_Customer::group
+```
+
+After `m2t init`, verify tracked `dev/tests/api-functional/phpunit_rest.xml.dist`,
+native `framework/bootstrap.php`, locked tools and matching v1 `graphql`
+install config, synthetic dump and template. Use reviewed code only. Select one
+included Magento-relative `*Test.php` in the suite or a module's `Test/Api/`.
+The optional literal method includes datasets. Grant at most one required leaf;
+omit `--resource` for no protected access. Never broaden a grant on retry.
+Require verified counts, exit zero and completed disposal. Use a fresh private
+`--junit` file outside the checkout. Preserve native failures and consult the
+`rest-…` execution receipt and bounded private logs to diagnose assertions or
+missing evidence. For interrupted cleanup, preview only the reported job and
+verify ownership and inactivity before confirming removal.
 
 ### Magento unit tests
 

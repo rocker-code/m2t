@@ -29,25 +29,56 @@ def preview_locks(state, worktree, scope, job):
 
 
 @contextmanager
-def existing_locks(paths, *, required=True):
+def existing_locks(paths, *, required=True, shared_first=False, inherited=None):
     fds = []
     try:
-        for path in paths:
+        for index, path in enumerate(paths):
             if not path.exists() and not path.is_symlink():
                 if required:
                     raise BlockingIOError("environment lock provenance missing")
                 continue
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            fd = (os.dup(inherited[index]) if inherited is not None
+                  else os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK))
             fds.append(fd)
             info = os.fstat(fd)
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or info.st_nlink != 1 or info.st_mode & 0o002):
+                    or info.st_nlink != 1 or info.st_mode & 0o002
+                    or not os.path.samestat(info, path.lstat())):
                 raise ValueError("lifecycle lock ownership mismatch")
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            mode = fcntl.LOCK_SH if shared_first and index == 0 else fcntl.LOCK_EX
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
         yield fds
     finally:
         for fd in reversed(fds):
             os.close(fd)
+
+
+def dispose_rest(args):
+    if (args.scope != "graphql" or not re.fullmatch(r"rest-[a-f0-9]{32}", args.job)
+            or not re.fullmatch(r"rest-\d{8}T\d{6}Z-[a-f0-9]{8}", args.execution or "")
+            or args.plan_file or args.preview):
+        raise ValueError("invalid REST execution")
+    directory = args.state / "executions" / args.execution
+    environment.check_private_directory(directory)
+    binding = json.loads(db.read_private(directory / "rest-owner.json"))
+    owner = binding["environment"]
+    runtime = binding["runtime"]
+    selected = environment.selection(args.worktree)
+    identity = owner["identity"]
+    expected = environment.record_for(identity)
+    path = args.state / "environments-v2" / expected["name"]
+    if (owner != {**expected, "path": str(path)} or identity["scope"] != "graphql"
+            or identity["job"] != args.job or selected["worktree_id"] != expected["worktree_id"]
+            or identity["generation"] != environment.digest(runtime)
+            or db.read_private(directory / "job").strip() != args.job):
+        raise ValueError("REST execution ownership conflict")
+    locks = args.state / "locks"
+    paths = [locks / ("v2-admission-" + selected["worktree_id"] + ".lock"),
+             locks / (expected["name"] + ".lock")]
+    with existing_locks(paths, shared_first=True, inherited=args.lock_fds):
+        lifecycle.dispose_rest(args.state, selected, owner, runtime["images"])
+        with (directory / "disposed").open("x") as stream:
+            stream.write(args.job + "\n")
 
 
 def display(snapshot):
@@ -68,18 +99,22 @@ def display(snapshot):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("plan", "remove"))
+    parser.add_argument("action", choices=("plan", "remove", "dispose-rest"))
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--scope", choices=("integration", "graphql"))
     parser.add_argument("--job", default="")
     parser.add_argument("--plan-file", type=Path)
     parser.add_argument("--preview", action="store_true")
+    parser.add_argument("--execution")
+    parser.add_argument("--lock-fds", type=int, nargs=2)
     args = parser.parse_args()
     if args.job and (args.scope != "graphql" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", args.job)):
         parser.error("sandbox identity requires GraphQL and a valid token")
     try:
-        if args.action == "plan":
+        if args.action == "dispose-rest":
+            dispose_rest(args)
+        elif args.action == "plan":
             if args.preview:
                 with preview_locks(args.state, args.worktree, args.scope, args.job):
                     snapshot = lifecycle.plan(args.state, args.worktree, args.scope, args.job)
@@ -102,7 +137,7 @@ def main():
     except BlockingIOError:
         print("m2t: lifecycle busy or process/reference unverifiable; no selected resource deletion admitted", file=sys.stderr)
         return 73
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, IndexError):
         print("m2t: lifecycle ownership/unavailable resource conflict; preserve pending records and retry exact selection", file=sys.stderr)
         return 78
 

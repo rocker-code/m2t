@@ -187,21 +187,23 @@ def resolve_project(state, start, explicit=False):
     raise ValueError("no execution project root found")
 
 
+def check_private_directory(path):
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("invalid private environment directory")
+
+
 def registry(state):
     """Validated private identities, including worktrees that no longer exist."""
     base = state / "environments-v2"
     records = []
     if not base.exists() and not base.is_symlink():
         return records
-    info = base.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise ValueError("invalid environment catalog")
+    check_private_directory(base)
     for path in sorted(base.iterdir()):
         if path.name.startswith("."):
             continue
-        info = path.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise ValueError("unverifiable environment catalog entry")
+        check_private_directory(path)
         fd = os.open(path / "ownership.json", os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd) as stream:
             info = os.fstat(stream.fileno())
@@ -319,9 +321,7 @@ def main():
                 raise ValueError("environment deletion pending; finish teardown before reuse")
             # Discovery must not create directories or repair ownership.
             for directory in (path.parent, path):
-                info = directory.lstat()
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                    raise ValueError("invalid private environment directory")
+                check_private_directory(directory)
             checked_record(path / "ownership.json", expected)
         print(json.dumps({**expected, "path": str(path)}, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):

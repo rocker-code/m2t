@@ -23,6 +23,8 @@ docker run --rm -e EXPECTED_MINOR="$minor" "$image" bash -c '
   composer --version 2>/dev/null | grep -q "^Composer version 2\.10\." || { echo "Composer 2.10 missing" >&2; exit 1; }
   test ! -e /app/src/vendor/bin/phpunit
   test -x /m2t/bin/m2t-static
+  test -x /m2t/bin/m2t-rest-probe
+  php -l /m2t/bin/m2t-rest.php
   php -l /m2t/bin/m2t-static-input.php
   for tool in bash mariadb mariadb-dump rsync tar tini ps pgrep git ssh unzip curl; do
     command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 1; }

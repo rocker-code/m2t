@@ -43,6 +43,15 @@ reject() {
   [[ -z $output && $stderr == 'm2t logs: '* && $stderr != *SENTINEL* && $stderr != *$'\n'* ]]
 }
 
+@test "REST receipt logs belong to the selected worktree" {
+  id="rest-${unit#unit-}"
+  execution "$id" "$M2T_WORKTREE" 1767225600113
+  run -0 "$M2T_BIN" logs "$id"
+  [[ $output == *"$id"* ]]
+  make_initialized_worktree "$BATS_TEST_TMPDIR/other-rest"
+  reject 1 --worktree "$BATS_TEST_TMPDIR/other-rest" logs "$id"
+}
+
 @test "static logs cannot cross selected worktree boundaries" {
   id="static-${unit#unit-}"
   execution "$id" "$M2T_WORKTREE" 1767225600113

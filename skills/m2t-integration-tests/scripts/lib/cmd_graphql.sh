@@ -19,9 +19,109 @@ m2t_graphql_quiesce_http() {
   [[ -z $id ]] || return "$M2T_EX_SERVICE"
 }
 
+m2t_cmd_rest() {
+  # REST owns a fresh private execution. Shared setup and EXIT must never
+  # inherit a run registry, timing destination or another command's cleanup.
+  unset "${!M2T_RUN_@}" M2T_TIMING_FILE "${!M2T_OUTPUT_@}" M2T_STAGE "${!M2T_STAGE_@}"
+  unset M2T_PHP_ACTIVE M2T_UNIT_CONTAINER M2T_EXEC_RECEIPT M2T_EXEC_LOCK_FD
+  local target=${1:-} method='' resource='' junit='' token
+  if [[ $# == 1 && ( $target == --help || $target == -h ) ]]; then
+    cat <<'HELP'
+Usage: m2t [--worktree <root>] rest <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
+Run one native *Test.php in dev/tests/api-functional/testsuite/ or app/code/<Vendor>/<Module>/Test/Api/.
+Requires m2t init, locked development tools, tracked phpunit_rest.xml.dist,
+framework/bootstrap.php and the matching graphql install config, synthetic dump and template.
+Select a literal method including its datasets. Grant at most one leaf ACL resource
+(default: no protected access). The private store is discarded after execution.
+Use a fresh JUnit path outside the worktree. Inspect private output with m2t logs <execution-id>.
+Example:
+m2t rest dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php --filter testCreateGroupDuplicateGroupRest --resource Magento_Customer::group --junit /tmp/groups.xml
+HELP
+    return
+  fi
+  [[ -n $target && $target != -* ]] || m2t_die 64 'Select one REST test. See m2t rest --help.'
+  [[ -z ${M2T_RELEASE_PAIR_RUNNER+x}${M2T_GRAPHQL_ADAPTER:-}${M2T_REST_ADAPTER:-}${TESTS_BASE_URL:-}${TESTS_WEB_API_ADAPTER:-} &&
+     -z ${M2T_RUNNER_IMAGE:-}${M2T_DB_IMAGE:-}${M2T_AMQP_IMAGE:-}${M2T_VALKEY_IMAGE:-}${M2T_SEARCH_IMAGE:-} ]] \
+    || m2t_die 78 'Unset runtime, adapter and endpoint overrides for REST.'
+  shift
+  while (($#)); do
+    (($# >= 2)) && [[ -n $2 && $2 != -* ]] || m2t_die 64 'Expected an option and value. See m2t rest --help.'
+    case $1 in
+      --filter)
+        [[ -z $method && $2 =~ ^[A-Za-z_][A-Za-z0-9_]{0,254}$ ]] || m2t_die 64 'Select one literal method.'
+        method=$2 ;;
+      --resource)
+        [[ -z $resource && $2 =~ ^[A-Za-z][A-Za-z0-9_]+::[A-Za-z0-9_]+$ && $2 != Magento_Backend::admin && ${#2} -le 255 ]] \
+          || m2t_die 64 'Select one leaf ACL resource.'
+        resource=$2 ;;
+      --junit) [[ -z $junit ]] || m2t_die 64 'Select one fresh JUnit file.'; junit=$2 ;;
+      *) m2t_die 64 'Unsupported REST option. See m2t rest --help.' ;;
+    esac
+    shift 2
+  done
+  token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  [[ $token =~ ^[a-f0-9]{32}$ ]] || return 78
+  M2T_REST_JOB=rest-$token
+  m2t_select_graphql_instance "$M2T_REST_JOB" required rest "$target"
+  if [[ -n $junit ]]; then
+    python3 -IB "$M2T_HOME/lib/project.py" static-export "$M2T_WORKTREE" "$junit" || return "$?"
+  fi
+  local prefix='' input
+  [[ $M2T_MAGENTO_ROOT == . ]] || prefix=$M2T_MAGENTO_ROOT/
+  for input in .m2t/config.json "$M2T_GRAPHQL_DUMP" "$M2T_GRAPHQL_TEMPLATE" \
+    "${prefix}dev/tests/api-functional/"{"$M2T_GRAPHQL_XML","$M2T_GRAPHQL_INSTALL",framework/bootstrap.php}; do
+    git -C "$M2T_WORKTREE" --literal-pathspecs ls-files --error-unmatch -- "$input" >/dev/null 2>&1 \
+      || m2t_die 78 'Track the selected REST configuration, bootstrap and seed inputs.'
+  done
+  export M2T_REST_TARGET=$target M2T_COMPOSE_FILE=graphql.yaml M2T_SCOPE=graphql
+  m2t_output_begin rest || m2t_die 78 'Cannot open private REST log.'
+  M2T_STAGE_FAILED='REST setup'
+  m2t_output_associate "$M2T_WORKTREE"
+  [[ -f $M2T_OUTPUT_DIR/selection ]] || return 78
+  (umask 077; printf '%s\n' "$M2T_REST_JOB" >"$M2T_OUTPUT_DIR/job")
+  trap 'exit "${M2T_REST_STATUS:-130}"' INT TERM HUP
+  local no_wait=1 sandbox_id=$M2T_REST_JOB timings=''
+  m2t_functional_execute rest
+}
+
+# Keep the shared admission and exclusive job locks through preview and removal.
+# A worktree-wide down would conflict with active peers. Never include legacy state.
+m2t_rest_dispose() {
+  [[ ${#M2T_ENVIRONMENT_LOCK_FDS[@]} == 2 && $M2T_REST_OWNED == "$M2T_INSTANCE" ]] || return 78
+  timeout -k 5 120 python3 -I "$M2T_HOME/lib/lifecycle_cli.py" dispose-rest \
+    --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" --worktree "$M2T_WORKTREE" \
+    --scope graphql --job "$M2T_REST_JOB" --execution "$M2T_OUTPUT_ID" \
+    --lock-fds "${M2T_ENVIRONMENT_LOCK_FDS[@]}"
+}
+
+m2t_rest_test() {
+  local status=0 result evidence=0
+  m2t_stage_start 'REST execution'
+  m2t_compose exec -T -e M2T_GRAPHQL_XML -e M2T_REST_TARGET -e M2T_SUITE_DIGEST \
+    -e "M2T_REST_RESOURCE=$resource" -e "M2T_REST_METHOD=$method" -e "M2T_REST_JOB=$sandbox_id" \
+    runner m2t-graphql test -- "$target" || status=$?
+  if ((status)); then M2T_REST_STATUS=$status; fi
+  m2t_stage_end "$status"
+  m2t_stage_start 'REST evidence'
+  if (umask 077; m2t_compose exec -T runner php /m2t/bin/m2t-rest.php report "$sandbox_id" "$status" \
+        >"$M2T_OUTPUT_DIR/native.xml"); then
+    result=$(python3 -IB "$M2T_HOME/lib/project.py" rest-report "$M2T_WORKTREE" \
+      "$M2T_OUTPUT_DIR" "$status" "$target" "$method" "$resource" "$junit" "$M2T_SUITE_DIGEST") || evidence=$?
+    M2T_REST_DETAIL=$result
+    if ((evidence == 0 && status == 1)); then M2T_REST_ERROR="REST assertion failed: ${method:-$target}."; fi
+    if ((evidence == 64)); then M2T_REST_ERROR='No matching tests ran. Check the selected rest target.'; fi
+    if ((evidence == 74)); then M2T_REST_ERROR='REST JUnit export failed. Use a fresh file outside the worktree.'; fi
+  else
+    evidence=78
+  fi
+  m2t_stage_end "$evidence"
+  if ((status && evidence == 78)); then M2T_STAGE_FAILED='REST execution'; fi
+  ((status != 0)) || status=$evidence
+  return "$status"
+}
+
 m2t_cmd_graphql() {
-  local no_wait=0 sandbox_id='' config='' junit='' timings='' status=0 args=() prefix i reports_ready=0
-  local prerequisites_started prerequisites_ms lock_started lock_ms failed_stage='test run' stage_status=0
+  local no_wait=0 sandbox_id='' config='' junit='' timings='' args=() prefix i
   M2T_RUN_TAGS=()
   while (($#)); do
     case $1 in
@@ -81,6 +181,13 @@ m2t_cmd_graphql() {
   M2T_TIMING_FILE=$timings
   m2t_run_begin graphql "$config" '' "$junit" "$timings" "${args[@]}"
   m2t_log "GraphQL tests (config $config) | selection: $(m2t_selection "${args[@]}")"
+  m2t_functional_execute graphql
+}
+
+m2t_functional_execute() {
+  local suite=$1 status=0 reports_ready=0 probe=m2t-graphql-probe
+  local prerequisites_started prerequisites_ms lock_started lock_ms failed_stage='test run' stage_status=0
+  [[ $suite != rest ]] || probe=m2t-rest-probe
   m2t_vendor_preflight
   prerequisites_started=$(m2t_clock_ms) || prerequisites_started=''
   m2t_require_docker
@@ -95,7 +202,7 @@ m2t_cmd_graphql() {
   local lock_finished
   lock_finished=$(m2t_clock_ms) || lock_finished=''
   lock_ms=$(m2t_clock_seconds "$lock_started" "$lock_finished")
-  [[ -z $junit ]] || rm -f -- "$junit"
+  [[ $suite == rest || -z $junit ]] || rm -f -- "$junit"
   if [[ -n $timings ]]; then
     printf 'phase\tseconds\texit_code\n' >"$timings"
     printf 'prerequisites\t%s\t0\nlock_wait\t%s\t0\n' \
@@ -118,11 +225,13 @@ m2t_cmd_graphql() {
   m2t_ensure_vendor "$M2T_WORKTREE"
   m2t_stage_end
   m2t_timing_record vendor
-  m2t_log "GraphQL instance $M2T_INSTANCE for $M2T_WORKTREE"
+  m2t_log "$suite instance $M2T_INSTANCE for $M2T_WORKTREE"
   # Never let HTTP read a partially synchronized snapshot. An interrupted run has its
   # process stopped before replacing the snapshot, under the same exclusive lock.
-  m2t_graphql_quiesce_http \
-    || m2t_die "$M2T_EX_SERVICE" 'HTTP quiescence unverified; refusing to synchronize live Magento snapshot'
+  if [[ $suite == graphql ]]; then
+    m2t_graphql_quiesce_http \
+      || m2t_die "$M2T_EX_SERVICE" 'HTTP quiescence unverified; refusing to synchronize live Magento snapshot'
+  fi
   m2t_prepare_persistent_database graphql "$sandbox_id" || return "$?"
   m2t_stage_start services
   m2t_services_ready || status=$?
@@ -139,7 +248,7 @@ m2t_cmd_graphql() {
     if ((status == 0)); then
       m2t_compose exec -T -u root -e M2T_MAGENTO_ROOT -e M2T_CONFIG_DIGEST -e M2T_SNAPSHOT_SKIP \
         -e M2T_GRAPHQL_DUMP -e M2T_GRAPHQL_TEMPLATE -e M2T_GRAPHQL_XML -e M2T_GRAPHQL_INSTALL \
-        -e M2T_SUITE_DIGEST runner m2t-sync || status=$?
+        -e M2T_REST_TARGET -e M2T_SUITE_DIGEST runner m2t-sync || status=$?
       if ((status == 0)); then
         m2t_compose exec -T -e M2T_SUITE_RUNTIME runner m2t-verify-suite || status=$?
       fi
@@ -155,16 +264,18 @@ m2t_cmd_graphql() {
   fi
   local run=(m2t-graphql prepare)
   if ((status == 0)); then
-    m2t_run_update snapshot
+    [[ $suite != graphql ]] || m2t_run_update snapshot
     # Invalidate old reports only after successful sync under the instance lock.
     m2t_compose exec -T runner rm -f /m2t/out/junit.xml /m2t/out/graphql-timings.tsv /m2t/out/run.tuple || status=$?
   fi
   if ((status == 0)); then
-    m2t_run_reports_eligible
-    reports_ready=1
+    if [[ $suite == graphql ]]; then
+      m2t_run_reports_eligible
+      reports_ready=1
+    fi
     m2t_stage_start preparation
     m2t_compose exec -T -e "M2T_RUN_ID=${M2T_RUN_ID:-}" -e "M2T_GRAPHQL_RESET_HINT=$reset_hint" \
-      -e M2T_GRAPHQL_XML -e M2T_GRAPHQL_INSTALL runner "${run[@]}" || status=$?
+      -e "M2T_FUNCTIONAL_SUITE=$suite" -e M2T_GRAPHQL_XML -e M2T_GRAPHQL_INSTALL runner "${run[@]}" || status=$?
     m2t_stage_end "$status"
     m2t_timing_record preparation "$status"
     if ((status != 0)); then failed_stage=preparation; stage_status=$status; fi
@@ -173,11 +284,16 @@ m2t_cmd_graphql() {
     m2t_stage_start 'HTTP readiness'
     if ! m2t_compose --profile http up -d --wait --wait-timeout "$(m2t_startup_timeout)" http; then
       status=$M2T_EX_SERVICE
-    elif ! m2t_compose exec -T runner m2t-graphql-probe; then
+    elif ! m2t_compose exec -T runner "$probe"; then
       status=$M2T_EX_SERVICE
     fi
     m2t_stage_end "$status"
     if ((status != 0)); then failed_stage='HTTP readiness'; stage_status=$status; fi
+    if [[ $suite == rest ]]; then
+      if ((status)); then return "$status"; fi
+      m2t_rest_test
+      return
+    fi
     if ((status == 0)); then
       m2t_timing_record http_readiness
       run=(m2t-graphql test)
@@ -221,6 +337,7 @@ m2t_cmd_graphql() {
       fi
     fi
   fi
+  if [[ $suite == rest ]]; then return "$status"; fi
   if ((status != 0)); then
     m2t_run_update phase "$failed_stage"
     if ((stage_status != 0 && stage_status != status)); then

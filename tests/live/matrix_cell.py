@@ -1,5 +1,6 @@
 """Run one isolated native selection. Only allowlisted evidence leaves this job."""
 import argparse
+import hashlib
 from datetime import datetime, timezone
 import json
 import os
@@ -20,7 +21,8 @@ ROWS = {"2.4.7": ("2.4.7-p10", "m247", "php83", "9.6.15"),
         "2.4.8": ("2.4.8-p5", "m248", "php84", "10.5.45"),
         "2.4.9": ("2.4.9", "m249", "php85", "12.5.14")}
 SUITES = {"unit": ("Unit", "unit", 1, 2), "integration": ("Integration", "test", 3, 3),
-          "graphql": ("GraphQL", "graphql", 1, 39), "static": ("Static", "static", 1, 1)}
+          "graphql": ("GraphQL", "graphql", 1, 39), "static": ("Static", "static", 1, 1),
+          "rest": ("REST", "rest", 1, 6)}
 NATIVE = Path(__file__).with_name("native-suites.py")
 CLI = ROOT / "bin/m2t"
 RUNS = "https://github.com/rocker-code/m2t/actions/runs/"
@@ -102,14 +104,59 @@ def static_receipt(log, home, line, status):
         status=status, junit=report, inputs=digest(app / "dev/tests/static/phpunit.xml.dist") + ":" + digest(app / target)))
 
 
-def observe(home, line, ids, suite, status, token):
+def rest_job(directory, root):
+    execution, worktree, started, end = (directory / "selection").read_bytes().split(b"\0")
+    require(execution == directory.name.encode() and worktree == os.fsencode(root)
+            and started.isdigit() and not end and re.fullmatch(r"rest-\d{8}T\d{6}Z-[0-9a-f]{8}", directory.name))
+    job = (directory / "job").read_text().strip()
+    require(re.fullmatch(r"rest-[0-9a-f]{32}", job))
+    return job
+
+
+def rest_receipt(directory, home, line, ids, status, token, control):
+    root = home.parent / "fixture"
+    app = root / ("magento-" + line)
+    api = app / "dev/tests/api-functional"
+    target, _, method = runpy.run_path(str(NATIVE))["CASES"]["rest"]
+    job = rest_job(directory, root)
+    require((home.parent / "active").read_text() == token and (directory / "disposed").read_text().strip() == job)
+    inputs = [digest(api / "phpunit_rest.xml.dist"), digest(api / "config/install-config-mysql.php.dist"),
+              digest(api / "framework/bootstrap.php"), digest(app / target)]
+    if control:
+        changed = runpy.run_path(str(NATIVE))["rest_control"]((app / target).read_bytes())
+        inputs[-1] = hashlib.sha256(changed).hexdigest()
+        failure = ET.parse(directory / "native.xml").findtext(".//failure") or ""
+        require(status == 1 and "Customer Group control mismatch." in failure
+                and "Customer Group already exists." in failure)
+    evidence = json.loads((directory / "rest.json").read_bytes())
+    runtime = evidence.pop("runtime")
+    require(evidence == dict(execution=directory.name, job=job, target=target, method=method,
+                             resource="Magento_Customer::group", adapter="rest", status=status,
+                             inputs=":".join(inputs), junit=digest(home.parent / "native.xml"),
+                             native=digest(directory / "native.xml")))
+    require(runtime["selection"] == fixture(root, line)
+            and {k: v["id"] for k, v in runtime["images"].items()} == ids
+            and runtime["inputs"] == {p.name: digest(p) for p in (
+                app / "composer.json", app / "composer.lock", root / "db" / app.name / "dump.sql",
+                root / ".m2t/templates" / app.name / "env.php.template")})
+    verify = runpy.run_path(str(NATIVE))["verify"]
+    assertions = verify(directory / "native.xml", "rest", bool(status), summary=False)
+    require(assertions == verify(home.parent / "native.xml", "rest", bool(status), summary=False))
+    if control:
+        require(assertions == 5)
+
+
+def observe(home, line, ids, suite, status, token, control=False):
     log, = (home / ".local/state/m2t").glob("*/*/output.log")
-    if suite in ("unit", "static"):
+    if suite in ("unit", "static", "rest"):
         receipt = dict(row.split("=", 1) for row in (log.parent / "result").read_text().splitlines())
         require(receipt["execution"] == log.parent.name and receipt["status"] == str(status))
         if suite == "static":
             require(receipt["log"] == str(log))
             static_receipt(log, home, line, status)
+        if suite == "rest":
+            require(receipt["log"] == str(log))
+            rest_receipt(log.parent, home, line, ids, status, token, control)
     else:
         run(CLI, "runs", "verify", log.parent.name)
         receipt = json.loads(run(CLI, "runs", "show", log.parent.name, "--json"))
@@ -153,6 +200,25 @@ def cleanup(root, suite, token):
         # No application selection. The CLI reconciles scratch; the isolated
         # job daemon owns the persistent runner and vendor generation.
         return
+    if suite == "rest":
+        executions = root.parent / "home/.local/state/m2t/executions"
+        jobs = list(executions.glob("rest-*/job"))
+        if not jobs:
+            return
+        path, = jobs
+        require((root.parent / "active").read_text() == token)
+        token = rest_job(path.parent, root)
+        if (path.parent / "disposed").exists():
+            require((path.parent / "disposed").read_text().strip() == token)
+            return
+        # Recover under the same admission/job locks and immutable service
+        # checks as the CLI. General down must refuse live functional services.
+        lifecycle = ROOT / "skills/m2t-integration-tests/scripts/lib/lifecycle_cli.py"
+        run("timeout", "-k", "5", "120", sys.executable, "-I", lifecycle, "dispose-rest",
+            "--state", executions.parent, "--worktree", root, "--scope", "graphql",
+            "--job", token, "--execution", path.parent.name, timeout=135)
+        require((path.parent / "disposed").read_text().strip() == token)
+        return
     args = [CLI, "--worktree", root, "down", "--scope", suite]
     if suite == "graphql":
         args += ["--sandbox-id", token]
@@ -181,7 +247,10 @@ def exercise(line, suite, attempt):
         and os.environ.get("MATRIX_EXERCISE") == "true")
 
 
-def cell(work, folder, line, suite, retry_cleanup=False):
+def cell(work, folder, line, suite, retry_cleanup=False, *, fail_rest=False):
+    if fail_rest:
+        require(suite == "rest" and os.environ.get("GITHUB_EVENT_NAME") == "local"
+                and "GITHUB_ACTIONS" not in os.environ and not retry_cleanup)
     run_id, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
     token = f"matrix-{run_id}-{attempt}-{line}-{suite}"
     root = work / "fixture"
@@ -230,6 +299,8 @@ def cell(work, folder, line, suite, retry_cleanup=False):
         injected = exercise(line, suite, attempt)
         if injected:
             args += ["--fail-unit"]
+        if fail_rest:
+            args += ["--fail-rest"]
         marker.write_text(token)
         started = time.time_ns()
         status = native(args, work / "private.log")
@@ -237,7 +308,7 @@ def cell(work, folder, line, suite, retry_cleanup=False):
         stage = "evidence"
         require(status in (0, 1) and report.lstat().st_mtime_ns >= started and (not injected or status == 1))
         require(fixture(root, line) == selection and identities(selection, suite, catalog) == ids)
-        observation = observe(home, line, ids, suite, status, token)
+        observation = observe(home, line, ids, suite, status, token, fail_rest)
         assertions = runpy.run_path(str(NATIVE))["verify"](report, command, bool(status), summary=False)
         duration = sum(float(c.attrib["time"]) for c in ET.parse(report).iter("testcase"))
         print(f"JUnit leaves {duration:.3f}s")
@@ -287,6 +358,8 @@ if __name__ == "__main__":
     parser.add_argument("line", choices=ROWS)
     parser.add_argument("suite", choices=SUITES)
     parser.add_argument("--cleanup", action="store_true")
+    parser.add_argument("--fail-rest", action="store_true", help="local disposable JSON assertion control")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
-    sys.exit(cell(args.work.resolve(), args.folder.resolve(), args.line, args.suite, args.cleanup))
+    sys.exit(cell(args.work.resolve(), args.folder.resolve(), args.line, args.suite, args.cleanup,
+                  fail_rest=args.fail_rest))

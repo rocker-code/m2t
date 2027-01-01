@@ -77,7 +77,7 @@ PY
 @test "lifecycle isolated Python entrypoint discovers help without backend effects" {
   run python3 -I "$M2T_HOME/lib/lifecycle_cli.py" --help
   [ "$status" = 0 ]
-  [[ $output == *'{plan,remove}'* ]]
+  [[ $output == *'{plan,remove,dispose-rest}'* ]]
 }
 
 @test "dry-run of an unprepared worktree creates no state scratch or service" {

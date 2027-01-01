@@ -13,7 +13,7 @@ import subprocess
 import database_provision as db
 from database_provision import read_private
 import database_lifecycle
-from environment import checked_record, digest, list_owned, private_directory
+from environment import checked_record, check_private_directory, digest, list_owned, private_directory
 import integration_operation
 import php_runtime
 from shared_database import docker
@@ -125,13 +125,14 @@ def resource(kind, value, role):
 
 
 def verify_snapshot(item):
-    current = resource(item["kind"], inspected(item["kind"], item["id"]), item["role"])
+    found = inspected(item["kind"], item["id"])
+    current = resource(item["kind"], found, item["role"])
     if current != item:
         raise ValueError("selected lifecycle resource identity changed")
-    return current
+    return found
 
 
-def application(expected, *, e2e_owner=False):
+def application(expected, *, e2e_owner=False, rest_images=None):
     project = expected["name"]
     services, roles = APPLICATION[expected["identity"]["scope"]]
     wanted = {
@@ -141,8 +142,8 @@ def application(expected, *, e2e_owner=False):
     }
     values = []
     e2e = expected["identity"]["scope"] == "e2e"
-    if e2e:
-        wanted.update({"m2t.scope": "e2e", "m2t.sandbox-id": expected["identity"]["job"]})
+    if e2e or rest_images is not None:
+        wanted.update({"m2t.scope": expected["identity"]["scope"], "m2t.sandbox-id": expected["identity"]["job"]})
     containers = set(docker("ps", "-aq", "--no-trunc", "--filter",
                             "label=com.docker.compose.project=" + project).splitlines())
     for service in services:
@@ -159,17 +160,30 @@ def application(expected, *, e2e_owner=False):
             raise ValueError("application lifecycle container ownership conflicts")
         if e2e and found["State"]["Running"] and not e2e_owner:
             raise BlockingIOError("active E2E service requires exact confirmed retirement")
-        if not e2e and service == "runner" and found["State"]["Running"]:
+        if rest_images is not None:
+            role = {"http": "runner", "valkey": "cache"}.get(service, service)
+            image = rest_images[role]["id"]
+            if (not re.fullmatch("[a-f0-9]{64}", identifier) or identifier != found["Id"]
+                    or not re.fullmatch("sha256:[a-f0-9]{64}", image) or found["Image"] != image):
+                raise ValueError("REST service identity changed")
+            if service in ("runner", "http"):
+                integration_operation.verify_authority(expected, found, identifier, image,
+                                                       service=service, allow_stopped=True)
+                mounts = {m["Destination"]: m for m in found["Mounts"]}
+                if mounts["/app"]["Name"] != project + "_app" or mounts["/app/src/vendor"]["RW"]:
+                    raise ValueError("REST service mounts changed")
+        elif not e2e and service == "runner" and found["State"]["Running"]:
             # Verifies immutable runtime, scoped configuration, source authority
             # and absence of unclassified/attributed active processes.
             integration_operation.runtime(expected, found["Id"], found["Image"])
-        if not e2e and service == "http" and found["State"]["Running"]:
+        elif not e2e and service == "http" and found["State"]["Running"]:
             # Do not guess whether a PHP server currently has an in-flight
             # request. New coordinator runs leave HTTP quiesced after hygiene.
             raise BlockingIOError("HTTP liveness must be quiesced before deletion")
         values.append(resource("container", found, service))
-    existing_volumes = set(docker("volume", "ls", "--format", "{{.Name}}").splitlines())
-    existing_networks = set(docker("network", "ls", "--format", "{{.Name}}").splitlines())
+    filters = ("--filter", "name=^" + project + "_") if rest_images is not None else ()
+    existing_volumes = set(docker("volume", "ls", "--format", "{{.Name}}", *filters).splitlines())
+    existing_networks = set(docker("network", "ls", "--format", "{{.Name}}", *filters).splitlines())
     for kind, names, existing in (
         ("volume", (project + "_" + role for role in roles), existing_volumes),
         ("network", (project + "_default", project + "_publication") if e2e else (project + "_default",), existing_networks),
@@ -279,7 +293,7 @@ def plan(state, worktree, scope=None, job=""):
     return plan_catalog(state, list_owned(state, worktree), scope, job)
 
 
-def plan_catalog(state, catalog, scope=None, job=""):
+def plan_catalog(state, catalog, scope=None, job="", *, rest_images=None):
     """Validated private catalog entrypoint also used for orphan GC."""
     records = []
     resources = []
@@ -289,6 +303,9 @@ def plan_catalog(state, catalog, scope=None, job=""):
         if scope is not None and (identity["scope"] != scope or identity["job"] != job):
             continue
         path = Path(selected["path"])
+        if rest_images is not None:
+            check_private_directory(path.parent)
+            check_private_directory(path)
         checked_record(path / "ownership.json", expected)
         if identity["scope"] in APPLICATION:
             from database_sql import assert_clients_quiet
@@ -311,7 +328,8 @@ def plan_catalog(state, catalog, scope=None, job=""):
                 "pending_deletion": (path / "database-deletion.json").exists(),
                 "server_validation": "required-before-delete",
             }
-        selected_resources = (application(expected, e2e_owner=scope == "e2e") if identity["scope"] in APPLICATION
+        selected_resources = (application(expected, e2e_owner=scope == "e2e", rest_images=rest_images)
+                              if identity["scope"] in APPLICATION
                               else php_generations(path, expected))
         if identity["scope"] == "e2e":
             from e2e_runtime import check_retirement
@@ -327,14 +345,40 @@ def plan_catalog(state, catalog, scope=None, job=""):
                 raise ValueError("environment has unreceipted or unexpected lifecycle resources")
         resources.extend(selected_resources)
         records.append({"environment": expected, "database": database, "resources": selected_resources})
-    legacy = legacy_resources(catalog["selected"]["identity"]["worktree"],
-                              {value["digest"] for value in catalog["records"]}, scope, job)
+    legacy = [] if rest_images is not None else legacy_resources(
+        catalog["selected"]["identity"]["worktree"], {value["digest"] for value in catalog["records"]}, scope, job)
     for group in legacy:
         resources.extend(group["resources"])
     external_references(resources)
     return {"version": 1, "selected": catalog["selected"], "records": records,
             "legacy": legacy, "resources": resources, "shared_infrastructure": "preserved",
             "dependencies_and_evidence": "preserved"}
+
+
+def dispose_rest(state, selected, owner, images):
+    """Caller holds shared admission and this disposable job's exclusive lock."""
+    def inventory():
+        snapshot = plan_catalog(state, {"selected": selected, "records": [owner]},
+                                "graphql", owner["identity"]["job"], rest_images=images)
+        entry, = snapshot["records"]
+        if entry["resources"] and entry["database"] is None:
+            raise ValueError("REST services lack database provenance")
+        return snapshot
+
+    snapshot = inventory()
+    # Stop the whole disposable service, including surviving exec children.
+    # Never execute a privileged helper or resolve a Compose name to signal it.
+    targets = [item for item in snapshot["resources"]
+               if item["kind"] == "container" and item["role"] in ("http", "runner")]
+    for item in targets:
+        if verify_snapshot(item)["State"]["Running"]:
+            docker("stop", "--time", "10", item["id"])
+    if inventory() != snapshot:
+        raise ValueError("REST selection changed during quiescence")
+    for item in targets:
+        if verify_snapshot(item)["State"]["Running"]:
+            raise BlockingIOError("REST service still active")
+    return remove(state, snapshot)
 
 
 def deletion_record(state, entry):
@@ -363,7 +407,7 @@ def deletion_record(state, entry):
 
 
 def remove(state, snapshot):
-    """Caller has consent and exclusive admission/all selected execution locks."""
+    """Caller holds selected execution locks and admission (shared only for exact REST disposal)."""
     records = snapshot["records"]
     # Server sessions may have no runner/container provenance (for example an
     # external scoped client). Admit the entire selection before any new intent

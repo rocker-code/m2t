@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+deadline=$((SECONDS + 90))
+until php /m2t/bin/m2t-rest.php probe; do
+  ((SECONDS < deadline)) || exit 69
+  sleep 2
+done

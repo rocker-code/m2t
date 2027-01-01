@@ -24,7 +24,7 @@ Restores passed platform checks and reindex with Composer 2.10.3 (lock freshness
 warnings), MariaDB 11.4.13, OpenSearch 3.10.0 and Valkey 8.1.12. RabbitMQ
 3.13.7 was available; message delivery remains unverified. These restore
 versions are historical. `m2t init` prepares the selected images.
-`unit`, `static`, `test` and `graphql` resolve the selected root and package again on
+`unit`, `static`, `test`, `graphql` and `rest` resolve the selected root and package again on
 each invocation. Standalone `exec` still defaults to PHP 8.4. The installed
 release smoke test independently verifies the approved PHP 8.4 and Minimum
 pair for 2.4.9; ordinary 2.4.9 suites select PHP 8.5.
@@ -56,7 +56,7 @@ Use the project's locked tools. Static needs only the runner.
 
 Observed on the pinned store copies with Composer 2.10.3, RabbitMQ 4.3.9
 and OpenSearch 3.10.0. Unit used only the runner, integration added MariaDB,
-RabbitMQ and OpenSearch, and GraphQL also used Valkey.
+RabbitMQ and OpenSearch, and GraphQL and REST also used Valkey.
 
 | Magento | PHP | PHPUnit | MariaDB | Valkey |
 | --- | --- | --- | --- | --- |
@@ -64,8 +64,8 @@ RabbitMQ and OpenSearch, and GraphQL also used Valkey.
 | 2.4.8-p5 | 8.4.29 | 10.5.45 | 11.8.10 | 8.1.13 |
 | 2.4.9 | 8.5.14 | 12.5.14 | 12.3.4 | 9.2.2 |
 
-Each row passed the three selections below: 5 cases, 44 assertions,
-zero skips. Coverage is limited to these cases. Actual runner image IDs
+Expect 7 cases and 51 assertions per row across the five selections,
+with zero skips. Coverage is limited to these cases. Actual runner image IDs
 depend on the build or installed release.
 
 Use a disposable copy of [the fixture at `0216215`](https://github.com/rocker-code/m2t-magento-fixture/tree/0216215efa40e9216d97b117c570850beca24b7b)
@@ -75,7 +75,10 @@ as described in its README. For example, `magento-2.4.7` requires
 `db/magento-2.4.7/dump.sql` and
 `.m2t/templates/magento-2.4.7/env.php.template`. Change `magento_root`,
 `graphql.dump` and `graphql.env_template` together. Preserve the selected
-XML and installation paths. Use a fresh report directory and dedicated token:
+XML and installation paths. Apply that same pairing to `magento-2.4.8` and
+`magento-2.4.9` for the other two rows. REST reads `phpunit_rest.xml.dist`
+under `dev/tests/api-functional/` and needs the matching `framework/bootstrap.php`
+and `config/install-config-mysql.php.dist`. Use a fresh report directory and dedicated token:
 
 ```sh
 set -eu
@@ -93,11 +96,16 @@ m2t --worktree "$root" test --junit "$reports/integration.xml" \
 m2t --worktree "$root" graphql --sandbox-id "$token" --junit "$reports/graphql.xml" \
   dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php \
   --filter '/::testFilterProductsByDropDownCustomAttribute$/'
+m2t --worktree "$root" rest dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php \
+  --filter testCreateGroupDuplicateGroupRest --resource Magento_Customer::group \
+  --junit "$reports/rest.xml"
 ```
 
 Check each exit status and fresh report. Expect one website assignment,
 three store-load datasets (ID 1, `default`, `nostore`) and one product
-filter case checking three products and their aggregations. Reject errors,
+filter case checking three products and their aggregations. REST runs a single
+duplicate group case (6 assertions, including HTTP 400 and the JSON message
+`Customer Group already exists.`) in a fresh disposable store. Reject errors,
 failures, incomplete or skipped cases. PHPUnit 9 retains native output
 without the PHPUnit 10+ event tracer. The fixture's category tree includes
 an extra category, so the dropdown case avoids a fixed category count.

@@ -22,7 +22,7 @@ final class M2tEffectivePhpunit
 
     public static function render(string $source, string $destination, string $scope): void
     {
-        if (!in_array($scope, ['unit', 'integration', 'graphql'], true)) {
+        if (!in_array($scope, ['unit', 'integration', 'graphql', 'rest'], true)) {
             throw new RuntimeException('invalid PHPUnit scope');
         }
         $source = realpath($source) ?: throw new RuntimeException('selected PHPUnit template unavailable');
@@ -34,6 +34,18 @@ final class M2tEffectivePhpunit
             throw new RuntimeException('invalid selected PHPUnit XML');
         }
         $xpath = new DOMXPath($dom);
+        if ($scope === 'rest') {
+            $adapter = $xpath->query('/phpunit/php/const[@name="TESTS_WEB_API_ADAPTER"]');
+            if ($adapter->length !== 1 || $adapter->item(0)->getAttribute('value') !== 'rest'
+                || $xpath->query('/phpunit/php')->length !== 1
+                || !in_array($dom->documentElement->getAttribute('bootstrap'),
+                    ['./framework/bootstrap.php', 'framework/bootstrap.php'], true)
+                || $xpath->query('/phpunit/php/*[not(self::const or self::includePath or self::ini)]')->length
+                || $xpath->query('/phpunit/php/ini[@name!="date.timezone"]')->length) {
+                throw new UnexpectedValueException('invalid REST template');
+            }
+            $dom->documentElement->setAttribute('bootstrap', '/m2t/bin/m2t-rest.php');
+        }
         foreach ($xpath->query('//@bootstrap | //@cacheDirectory | //@cacheResultFile'
             . ' | //@printerFile | //@testSuiteLoaderFile | //@outputFile | //@outputDirectory') as $attribute) {
             $attribute->ownerElement->setAttribute($attribute->name, self::resolve($base, $attribute->value));
@@ -53,14 +65,22 @@ final class M2tEffectivePhpunit
             // absolute paths. Retain that resolver contract, not PHPUnit's.
             $overrides = [
                 'TESTS_INSTALL_CONFIG_FILE' => '../../../../../m2t/etc/'
-                    . ($scope === 'graphql' ? 'install-functional.php' : 'install-config-mysql.php'),
+                    . ($scope === 'integration' ? 'install-config-mysql.php' : 'install-functional.php'),
             ];
-            if ($scope === 'graphql') {
+            if ($scope === 'graphql' || $scope === 'rest') {
                 $overrides += [
                     'TESTS_BASE_URL' => 'http://m2t.test:8080/',
                     'TESTS_MAGENTO_INSTALLATION' => 'disabled',
                     'TESTS_CLEANUP' => 'enabled',
                     'TESTS_GLOBAL_CONFIG_DIR' => '../../../app/etc',
+                ];
+            }
+            if ($scope === 'rest') {
+                $overrides += [
+                    'GENERATE_REST_DOCUMENTATION' => 'false',
+                    'TESTS_WEBSERVICE_USER' => '',
+                    'TESTS_WEBSERVICE_APIKEY' => '',
+                    'TESTS_XDEBUG_ENABLED' => 'false',
                 ];
             }
             $php = $xpath->query('/phpunit/php')->item(0);
