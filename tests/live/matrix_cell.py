@@ -22,7 +22,7 @@ ROWS = {"2.4.7": ("2.4.7-p10", "m247", "php83", "9.6.15"),
         "2.4.9": ("2.4.9", "m249", "php85", "12.5.14")}
 SUITES = {"unit": ("Unit", "unit", 1, 2), "integration": ("Integration", "test", 3, 3),
           "graphql": ("GraphQL", "graphql", 1, 39), "static": ("Static", "static", 1, 1),
-          "rest": ("REST", "rest", 1, 6)}
+          "rest": ("REST", "rest", 1, 6), "soap": ("SOAP", "soap", 1, 4)}
 NATIVE = Path(__file__).with_name("native-suites.py")
 CLI = ROOT / "bin/m2t"
 RUNS = "https://github.com/rocker-code/m2t/actions/runs/"
@@ -104,34 +104,43 @@ def static_receipt(log, home, line, status):
         status=status, junit=report, inputs=digest(app / "dev/tests/static/phpunit.xml.dist") + ":" + digest(app / target)))
 
 
-def rest_job(directory, root):
+def api_job(directory, root, suite):
     execution, worktree, started, end = (directory / "selection").read_bytes().split(b"\0")
     require(execution == directory.name.encode() and worktree == os.fsencode(root)
-            and started.isdigit() and not end and re.fullmatch(r"rest-\d{8}T\d{6}Z-[0-9a-f]{8}", directory.name))
+            and started.isdigit() and not end and re.fullmatch(suite + r"-\d{8}T\d{6}Z-[0-9a-f]{8}", directory.name))
     job = (directory / "job").read_text().strip()
-    require(re.fullmatch(r"rest-[0-9a-f]{32}", job))
+    require(re.fullmatch(suite + r"-[0-9a-f]{32}", job))
     return job
 
 
-def rest_receipt(directory, home, line, ids, status, token, control):
+def api_receipt(directory, home, line, ids, status, token, control, suite):
     root = home.parent / "fixture"
     app = root / ("magento-" + line)
     api = app / "dev/tests/api-functional"
-    target, _, method = runpy.run_path(str(NATIVE))["CASES"]["rest"]
-    job = rest_job(directory, root)
+    native_suite = runpy.run_path(str(NATIVE))
+    target, cls, method = native_suite["CASES"][suite]
+    job = api_job(directory, root, suite)
     require((home.parent / "active").read_text() == token and (directory / "disposed").read_text().strip() == job)
-    inputs = [digest(api / "phpunit_rest.xml.dist"), digest(api / "config/install-config-mysql.php.dist"),
+    inputs = [digest(api / f"phpunit_{suite}.xml.dist"), digest(api / "config/install-config-mysql.php.dist"),
               digest(api / "framework/bootstrap.php"), digest(app / target)]
     if control:
-        changed = runpy.run_path(str(NATIVE))["rest_control"]((app / target).read_bytes())
+        require(suite == "rest")
+        changed = native_suite["rest_control"]((app / target).read_bytes())
         inputs[-1] = hashlib.sha256(changed).hexdigest()
         failure = ET.parse(directory / "native.xml").findtext(".//failure") or ""
         require(status == 1 and "Customer Group control mismatch." in failure
                 and "Customer Group already exists." in failure)
-    evidence = json.loads((directory / "rest.json").read_bytes())
+    evidence = json.loads((directory / f"{suite}.json").read_bytes())
+    if suite == "soap":
+        exchange, = evidence.pop("exchanges")
+        wsdl = exchange.pop("wsdl")
+        require(re.fullmatch("[a-f0-9]{64}", wsdl) and exchange == {
+            "job": job, "class": cls, "case": hashlib.sha256(method.encode()).hexdigest(),
+            "service": "customerGroupRepositoryV1", "operation": "customerGroupRepositoryV1Save",
+            "outcome": "response"})
     runtime = evidence.pop("runtime")
     require(evidence == dict(execution=directory.name, job=job, target=target, method=method,
-                             resource="Magento_Customer::group", adapter="rest", status=status,
+                             resource="Magento_Customer::group", adapter=suite, status=status,
                              inputs=":".join(inputs), junit=digest(home.parent / "native.xml"),
                              native=digest(directory / "native.xml")))
     require(runtime["selection"] == fixture(root, line)
@@ -139,24 +148,24 @@ def rest_receipt(directory, home, line, ids, status, token, control):
             and runtime["inputs"] == {p.name: digest(p) for p in (
                 app / "composer.json", app / "composer.lock", root / "db" / app.name / "dump.sql",
                 root / ".m2t/templates" / app.name / "env.php.template")})
-    verify = runpy.run_path(str(NATIVE))["verify"]
-    assertions = verify(directory / "native.xml", "rest", bool(status), summary=False)
-    require(assertions == verify(home.parent / "native.xml", "rest", bool(status), summary=False))
+    verify = native_suite["verify"]
+    assertions = verify(directory / "native.xml", suite, bool(status), summary=False)
+    require(assertions == verify(home.parent / "native.xml", suite, bool(status), summary=False))
     if control:
         require(assertions == 5)
 
 
 def observe(home, line, ids, suite, status, token, control=False):
     log, = (home / ".local/state/m2t").glob("*/*/output.log")
-    if suite in ("unit", "static", "rest"):
+    if suite in ("unit", "static", "rest", "soap"):
         receipt = dict(row.split("=", 1) for row in (log.parent / "result").read_text().splitlines())
         require(receipt["execution"] == log.parent.name and receipt["status"] == str(status))
         if suite == "static":
             require(receipt["log"] == str(log))
             static_receipt(log, home, line, status)
-        if suite == "rest":
+        if suite in ("rest", "soap"):
             require(receipt["log"] == str(log))
-            rest_receipt(log.parent, home, line, ids, status, token, control)
+            api_receipt(log.parent, home, line, ids, status, token, control, suite)
     else:
         run(CLI, "runs", "verify", log.parent.name)
         receipt = json.loads(run(CLI, "runs", "show", log.parent.name, "--json"))
@@ -167,6 +176,8 @@ def observe(home, line, ids, suite, status, token, control=False):
         if suite == "graphql":
             require(receipt["process"]["sandbox_id"] == token)
     output = log.read_text(errors="replace")
+    if suite == "soap":
+        require("m2t: SOAP adapter verified; protected schema denied (salesOrderRepositoryV1, 401)" in output)
     (php, composer, magento, phpunit), = re.findall(
         r"m2t: PHP ([\d.]+) Composer ([\d.]+) Magento ([\w.-]+) PHPUnit ([\d.]+)", output)
     if (magento != ROWS[line][0] or phpunit != ROWS[line][3]
@@ -200,21 +211,21 @@ def cleanup(root, suite, token):
         # No application selection. The CLI reconciles scratch; the isolated
         # job daemon owns the persistent runner and vendor generation.
         return
-    if suite == "rest":
+    if suite in ("rest", "soap"):
         executions = root.parent / "home/.local/state/m2t/executions"
-        jobs = list(executions.glob("rest-*/job"))
+        jobs = list(executions.glob(f"{suite}-*/job"))
         if not jobs:
             return
         path, = jobs
         require((root.parent / "active").read_text() == token)
-        token = rest_job(path.parent, root)
+        token = api_job(path.parent, root, suite)
         if (path.parent / "disposed").exists():
             require((path.parent / "disposed").read_text().strip() == token)
             return
         # Recover under the same admission/job locks and immutable service
         # checks as the CLI. General down must refuse live functional services.
         lifecycle = ROOT / "skills/m2t-integration-tests/scripts/lib/lifecycle_cli.py"
-        run("timeout", "-k", "5", "120", sys.executable, "-I", lifecycle, "dispose-rest",
+        run("timeout", "-k", "5", "120", sys.executable, "-I", lifecycle, f"dispose-{suite}",
             "--state", executions.parent, "--worktree", root, "--scope", "graphql",
             "--job", token, "--execution", path.parent.name, timeout=135)
         require((path.parent / "disposed").read_text().strip() == token)

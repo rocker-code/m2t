@@ -53,14 +53,14 @@ def existing_locks(paths, *, required=True, shared_first=False, inherited=None):
             os.close(fd)
 
 
-def dispose_rest(args):
-    if (args.scope != "graphql" or not re.fullmatch(r"rest-[a-f0-9]{32}", args.job)
-            or not re.fullmatch(r"rest-\d{8}T\d{6}Z-[a-f0-9]{8}", args.execution or "")
+def dispose_api(args, suite="rest"):
+    if (args.scope != "graphql" or not re.fullmatch(suite + r"-[a-f0-9]{32}", args.job)
+            or not re.fullmatch(suite + r"-\d{8}T\d{6}Z-[a-f0-9]{8}", args.execution or "")
             or args.plan_file or args.preview):
-        raise ValueError("invalid REST execution")
+        raise ValueError("invalid API execution")
     directory = args.state / "executions" / args.execution
     environment.check_private_directory(directory)
-    binding = json.loads(db.read_private(directory / "rest-owner.json"))
+    binding = json.loads(db.read_private(directory / f"{suite}-owner.json"))
     owner = binding["environment"]
     runtime = binding["runtime"]
     selected = environment.selection(args.worktree)
@@ -71,12 +71,12 @@ def dispose_rest(args):
             or identity["job"] != args.job or selected["worktree_id"] != expected["worktree_id"]
             or identity["generation"] != environment.digest(runtime)
             or db.read_private(directory / "job").strip() != args.job):
-        raise ValueError("REST execution ownership conflict")
+        raise ValueError("API execution ownership conflict")
     locks = args.state / "locks"
     paths = [locks / ("v2-admission-" + selected["worktree_id"] + ".lock"),
              locks / (expected["name"] + ".lock")]
     with existing_locks(paths, shared_first=True, inherited=args.lock_fds):
-        lifecycle.dispose_rest(args.state, selected, owner, runtime["images"])
+        lifecycle.dispose_api(args.state, selected, owner, runtime["images"])
         with (directory / "disposed").open("x") as stream:
             stream.write(args.job + "\n")
 
@@ -99,7 +99,7 @@ def display(snapshot):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("plan", "remove", "dispose-rest"))
+    parser.add_argument("action", choices=("plan", "remove", "dispose-rest", "dispose-soap"))
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--scope", choices=("integration", "graphql"))
@@ -112,8 +112,8 @@ def main():
     if args.job and (args.scope != "graphql" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", args.job)):
         parser.error("sandbox identity requires GraphQL and a valid token")
     try:
-        if args.action == "dispose-rest":
-            dispose_rest(args)
+        if args.action.startswith("dispose-"):
+            dispose_api(args, args.action.removeprefix("dispose-"))
         elif args.action == "plan":
             if args.preview:
                 with preview_locks(args.state, args.worktree, args.scope, args.job):

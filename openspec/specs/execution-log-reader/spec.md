@@ -18,7 +18,7 @@ Let an operator inspect a bounded excerpt or follow one private M2T execution lo
 - **THEN** a successful read exits zero, with empty stdout for zero lines or an empty file, without requiring final checksums, interpreting the test result or chasing later writes
 
 ### Requirement: Worktree selection and history
-Without an ID, the reader SHALL choose the latest reliable start among the four supported commands in the canonical current or globally selected `--worktree` root. A validated ID SHALL select exactly one execution independently of the caller's directory. The reader MUST reject a known conflict with an explicit worktree.
+Without an ID, the reader SHALL choose the latest reliable start among `test`, `graphql`, `unit`, `static`, `rest`, `soap` and `exec` in the canonical current or globally selected `--worktree` root. A validated ID SHALL select exactly one execution independently of the caller's directory. The reader MUST reject a known conflict with an explicit worktree.
 
 #### Scenario: Interleaved worktrees
 - **WHEN** two worktrees have overlapping executions and an older log was modified most recently
@@ -32,6 +32,10 @@ Without an ID, the reader SHALL choose the latest reliable start among the four 
 #### Scenario: No match or conflict
 - **WHEN** selection is ambiguous, no execution qualifies, or an explicit worktree conflicts with the recorded root
 - **THEN** the reader fails with a short diagnostic and no log bytes or fallback to another worktree
+
+#### Scenario: SOAP diagnostics
+- **WHEN** a SOAP execution has started preparation or completed disposal
+- **THEN** its associated private log is selectable offline by `soap-…` execution ID and by latest reliable start in its own worktree, without creating a run history entry
 
 ### Requirement: Early private association
 Project-bound `unit` and `exec` SHALL publish only the private metadata needed to associate an execution with its resolved worktree and start before running preparation or the program. They SHALL preserve existing capture, final receipts, status and isolation from `m2t.run` history.

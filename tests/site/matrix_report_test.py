@@ -76,7 +76,7 @@ class Reader(unittest.TestCase):
         self.add('2.4.8', 'failure', suite='static', status='error', magento=None,
                  runtime=None, executed=0, assertions=0)
         result = self.collect()
-        self.assertEqual(len(result.cells), 15)
+        self.assertEqual(len(result.cells), 18)
         self.assertEqual([result.cells[line, 'static'].state for line in gate.ROWS],
                          ['unavailable', 'error', 'passed'])
         self.now = report.timestamp(STAMP) + report.FRESH_SECONDS
@@ -85,20 +85,26 @@ class Reader(unittest.TestCase):
         self.assertEqual(self.collect().cells['2.4.9', 'static'], report.Cell())
 
     def test_rest_freshness_and_failure_are_per_cell(self):
+        self.api_freshness('rest', 6)
+
+    def test_soap_freshness_and_failure_are_per_cell(self):
+        self.api_freshness('soap', 4)
+
+    def api_freshness(self, suite, assertions):
         services = dict(db='12.3.4', amqp='4.3.9', cache='9.2.2', search='3.10.0')
         images = {key: 'sha256:' + 'a'*64 for key in services}
         images.update(search='sha256:' + str(producer.OWNED.index('opensearch3'))*64,
                       runner=self.record['runtime']['images']['runner'])
-        self.add(suite='rest', assertions=6, runtime=dict(self.record['runtime'], services=services, images=images))
-        self.add('2.4.7', 'failure', suite='rest', status='error', magento=None,
+        self.add(suite=suite, assertions=assertions, runtime=dict(self.record['runtime'], services=services, images=images))
+        self.add('2.4.7', 'failure', suite=suite, status='error', magento=None,
                  runtime=None, executed=0, assertions=0)
-        self.add('2.4.8', 'cancelled', suite='rest')
+        self.add('2.4.8', 'cancelled', suite=suite)
         snapshot = self.collect()
-        self.assertEqual([snapshot.cells[line, 'rest'].state for line in gate.ROWS], ['error', 'cancelled', 'passed'])
+        self.assertEqual([snapshot.cells[line, suite].state for line in gate.ROWS], ['error', 'cancelled', 'passed'])
         self.now = report.timestamp(STAMP) + report.FRESH_SECONDS
-        self.assertEqual(self.collect().cells['2.4.9', 'rest'].state, 'stale')
+        self.assertEqual(self.collect().cells['2.4.9', suite].state, 'stale')
         self.items[1]['expired'] = True
-        self.assertEqual(self.collect().cells['2.4.9', 'rest'], report.Cell())
+        self.assertEqual(self.collect().cells['2.4.9', suite], report.Cell())
 
     def fetch(self, path, **kwargs):
         self.requests.append(path)
@@ -184,7 +190,7 @@ class Reader(unittest.TestCase):
         with patch.dict(gate.SUITES, extra=('A & B',)):
             self.assertIn('A &amp; B', results.image(snapshot))
         unavailable = report.collect('')
-        self.assertEqual(results.image(unavailable).count('>Unavailable<'), 15)
+        self.assertEqual(results.image(unavailable).count('>Unavailable<'), 18)
         self.assertNotIn('refresh', results.destination(unavailable))
         self.assertIn(results.WORKFLOW_URL, results.destination(unavailable))
         readme = (ROOT / 'README.md').read_text()

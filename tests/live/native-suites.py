@@ -9,10 +9,13 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
 
 CASES = {
+    "soap": ("dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php",
+             r"Magento\Customer\Api\GroupRepositoryTest", "testCreateGroupSoap"),
     "rest": ("dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php",
              r"Magento\Customer\Api\GroupRepositoryTest", "testCreateGroupDuplicateGroupRest"),
     "static": ("app/code/Magento/Store/Model/StoreDimensionProvider.php",
@@ -24,6 +27,16 @@ CASES = {
     "graphql": ("dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php",
                 r"Magento\GraphQl\Catalog\ProductSearchTest", "testFilterProductsByDropDownCustomAttribute"),
 }
+
+
+def soap_control(contents):
+    method = CASES["soap"][2].encode()
+    before = b"'service' => self::SERVICE_NAME,"
+    head, match, rest = contents.partition(method)
+    body, end, tail = rest.partition(b"function ")
+    if contents.count(method) != 1 or body.count(before) != 1:
+        raise ValueError("unexpected SOAP service")
+    return head + match + body.replace(before, b"'service' => 'missingGroupServiceV1',") + end + tail
 
 
 def rest_control(contents):
@@ -64,7 +77,7 @@ def verify(path, suite, failing, *, summary=True):
         index = lines.index("Following files are missing strict type declaration:")
         if lines[index + 1:index + 2] != ["/app/src/" + CASES[suite][0]]:
             raise ValueError("wrong static violation")
-    maximum = {"unit": 2, "test": 3, "graphql": 39, "static": 1, "rest": 6}[suite]
+    maximum = {"unit": 2, "test": 3, "graphql": 39, "static": 1, "rest": 6, "soap": 4}[suite]
     if assertions > maximum or (not failing and assertions != maximum):
         raise ValueError("unexpected assertion count")
     for group in root.iter():
@@ -91,6 +104,7 @@ def main():
     parser.add_argument("--fail-unit", action="store_true", help="inject and restore a known failing assertion")
     parser.add_argument("--fail-static", action="store_true", help="remove and restore one disposable declaration")
     parser.add_argument("--fail-rest", action="store_true", help="change and restore the expected JSON message")
+    parser.add_argument("--fail-soap", action="store_true", help="break and restore the local WSDL selection")
     parser.add_argument("--matrix", action="store_true", help="preserve native exit for compatibility checks")
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
@@ -110,18 +124,20 @@ def main():
     command = [args.cli.resolve(), "--worktree", root, args.suite, "--junit", args.report]
     if args.sandbox_id:
         command.extend(["--sandbox-id", args.sandbox_id])
-    if args.suite == "rest":
-        command = [args.cli.resolve(), "--worktree", root, "rest", relative, "--filter", method,
+    if args.suite in ("rest", "soap"):
+        command = [args.cli.resolve(), "--worktree", root, args.suite, relative, "--filter", method,
                    "--resource", "Magento_Customer::group", "--junit", args.report]
     else:
         command.append(relative)
-    if args.suite not in ("static", "rest"):
+    if args.suite not in ("static", "rest", "soap"):
         command.extend(["--filter", f"/::{method}(?: with data set #\\d+)?$/"])
-    failing = args.fail_unit or args.fail_static or args.fail_rest
+    api_control = args.fail_rest or args.fail_soap
+    failing = args.fail_unit or args.fail_static or api_control
     if failing:
-        controls = {"unit": args.fail_unit, "static": args.fail_static, "rest": args.fail_rest}
+        controls = {"unit": args.fail_unit, "static": args.fail_static, "rest": args.fail_rest, "soap": args.fail_soap}
         if (sum(controls.values()) != 1 or not controls.get(args.suite)
-                or source.resolve() != source or source.stat().st_nlink != 1 or (args.matrix and args.fail_static)):
+                or source.resolve() != source or source.stat().st_nlink != 1
+                or (args.matrix and (args.fail_static or args.fail_soap))):
             parser.error("select only the matching disposable native file")
         pin = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
         if pin != "0216215efa40e9216d97b117c570850beca24b7b":
@@ -131,27 +147,35 @@ def main():
         def state():
             return subprocess.check_output(["git", "-C", root, "status", "--porcelain", "--untracked-files=all"])
         original = state()
-        if (args.fail_static or args.fail_rest) and (original.strip() != b"M .m2t/config.json" or
+        if (args.fail_static or api_control) and (original.strip() != b"M .m2t/config.json" or
                                  subprocess.check_output(["git", "-C", root, "branch", "--show-current"]).strip()):
             parser.error("use a fresh detached fixture with only the matrix configuration selected")
-        if args.fail_rest:
+        if api_control:
             expected = subprocess.check_output(["git", "-C", root, "show", f"HEAD:{store}/{relative}"])
             pinned = json.loads(subprocess.check_output(["git", "-C", root, "show", "HEAD:.m2t/config.json"]))
             pinned["magento_root"] = store
             pinned["graphql"].update(dump=f"db/{store}/dump.sql",
                                      env_template=f".m2t/templates/{store}/env.php.template")
             if config != pinned or contents != expected:
-                parser.error("unexpected REST fixture contents")
-            changed = rest_control(contents)
+                parser.error("unexpected API fixture contents")
+            changed = soap_control(contents) if args.fail_soap else rest_control(contents)
         elif contents.count(before) != 1:
             parser.error("unexpected native assertion")
         else:
             changed = contents.replace(before, replacement)
-    if args.fail_rest:
+    if api_control:
         previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         if failing:
             source.write_bytes(changed)
+        if args.fail_soap:
+            result = subprocess.run(command, check=False, capture_output=True)
+            if (result.returncode <= 0 or result.stdout or args.report.exists()
+                    or not result.stderr.startswith(b"SOAP WSDL unavailable. Check the sandbox service and permission.\n")
+                    or b"cleanup incomplete" in result.stderr or b"private log available" not in result.stderr):
+                raise ValueError("expected a clean local WSDL refusal")
+            print("SOAP WSDL refusal verified", file=sys.stderr)
+            raise SystemExit(result.returncode)
         status = subprocess.run(command, check=False).returncode
     finally:
         try:
@@ -162,7 +186,7 @@ def main():
                 if source.read_bytes() != contents or state() != original:
                     raise RuntimeError("fixture restoration failed")
         finally:
-            if args.fail_rest:
+            if api_control:
                 signal.signal(signal.SIGTERM, previous)
     if args.matrix and status:
         raise SystemExit(status)

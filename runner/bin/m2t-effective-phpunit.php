@@ -22,7 +22,8 @@ final class M2tEffectivePhpunit
 
     public static function render(string $source, string $destination, string $scope): void
     {
-        if (!in_array($scope, ['unit', 'integration', 'graphql', 'rest'], true)) {
+        $api = in_array($scope, ['rest', 'soap'], true);
+        if (!$api && !in_array($scope, ['unit', 'integration', 'graphql'], true)) {
             throw new RuntimeException('invalid PHPUnit scope');
         }
         $source = realpath($source) ?: throw new RuntimeException('selected PHPUnit template unavailable');
@@ -34,15 +35,27 @@ final class M2tEffectivePhpunit
             throw new RuntimeException('invalid selected PHPUnit XML');
         }
         $xpath = new DOMXPath($dom);
-        if ($scope === 'rest') {
+        if ($api) {
             $adapter = $xpath->query('/phpunit/php/const[@name="TESTS_WEB_API_ADAPTER"]');
-            if ($adapter->length !== 1 || $adapter->item(0)->getAttribute('value') !== 'rest'
+            $settings = ['date.timezone' => null];
+            if ($scope === 'soap') {
+                $settings['soap.wsdl_cache_enabled'] = '0';
+            }
+            foreach ($xpath->query('/phpunit/php/ini') as $ini) {
+                $name = $ini->getAttribute('name');
+                if (!array_key_exists($name, $settings)
+                    || ($settings[$name] !== null && $settings[$name] !== $ini->getAttribute('value'))) {
+                    throw new UnexpectedValueException('Unsafe API setting');
+                }
+                unset($settings[$name]);
+            }
+            if ($adapter->length !== 1 || $adapter->item(0)->getAttribute('value') !== $scope
                 || $xpath->query('/phpunit/php')->length !== 1
                 || !in_array($dom->documentElement->getAttribute('bootstrap'),
                     ['./framework/bootstrap.php', 'framework/bootstrap.php'], true)
                 || $xpath->query('/phpunit/php/*[not(self::const or self::includePath or self::ini)]')->length
-                || $xpath->query('/phpunit/php/ini[@name!="date.timezone"]')->length) {
-                throw new UnexpectedValueException('invalid REST template');
+                || isset($settings['soap.wsdl_cache_enabled'])) {
+                throw new UnexpectedValueException('Invalid API template');
             }
             $dom->documentElement->setAttribute('bootstrap', '/m2t/bin/m2t-rest.php');
         }
@@ -67,7 +80,7 @@ final class M2tEffectivePhpunit
                 'TESTS_INSTALL_CONFIG_FILE' => '../../../../../m2t/etc/'
                     . ($scope === 'integration' ? 'install-config-mysql.php' : 'install-functional.php'),
             ];
-            if ($scope === 'graphql' || $scope === 'rest') {
+            if ($scope === 'graphql' || $api) {
                 $overrides += [
                     'TESTS_BASE_URL' => 'http://m2t.test:8080/',
                     'TESTS_MAGENTO_INSTALLATION' => 'disabled',
@@ -75,7 +88,7 @@ final class M2tEffectivePhpunit
                     'TESTS_GLOBAL_CONFIG_DIR' => '../../../app/etc',
                 ];
             }
-            if ($scope === 'rest') {
+            if ($api) {
                 $overrides += [
                     'GENERATE_REST_DOCUMENTATION' => 'false',
                     'TESTS_WEBSERVICE_USER' => '',

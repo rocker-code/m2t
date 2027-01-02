@@ -82,6 +82,7 @@
   "matrix_integration": "אינטגרציה",
   "matrix_graphql": "GraphQL",
   "matrix_rest": "REST",
+  "matrix_soap": "SOAP",
   "matrix_static": "ניתוח סטטי",
   "matrix_passed": "עבר",
   "matrix_failed": "נכשל",

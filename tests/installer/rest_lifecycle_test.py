@@ -38,9 +38,9 @@ class RestLifecycle(unittest.TestCase):
         for action in ("intent", "preflight", "remove_locked"):
             self.enterContext(patch.object(life.database_lifecycle, action))
 
-    def job(self, index, services=("runner", "http")):
-        token = f"rest-{index:032x}"
-        execution = f"rest-20270101T000000Z-{index:08x}"
+    def job(self, index, services=("runner", "http"), suite="rest"):
+        token = f"{suite}-{index:032x}"
+        execution = f"{suite}-20270101T000000Z-{index:08x}"
         directory = self.state / "executions" / execution
         directory.mkdir(parents=True, mode=0o700)
         identity = dict(environment.selection(self.root)["identity"], scope="graphql", job=token,
@@ -52,7 +52,7 @@ class RestLifecycle(unittest.TestCase):
             (self.state / "locks" / (lock + ".lock")).touch(mode=0o600)
         (directory / "job").touch(mode=0o600)
         (directory / "job").write_text(token)
-        life.db.atomic_json(directory / "rest-owner.json",
+        life.db.atomic_json(directory / f"{suite}-owner.json",
                             dict(environment=dict(owner, path=str(path)), runtime=self.runtime))
         life.db.atomic_json(path / "database.json", {"environment": owner})
         life.db.atomic_json(path / "database-deletion.json", {})
@@ -101,19 +101,33 @@ class RestLifecycle(unittest.TestCase):
         self.assertFalse(self.containers.pop(last)["State"]["Running"])
         return ""
 
+    def test_soap_disposal_rejects_mixed_identity_and_keeps_rest_peer(self):
+        soap, rest = self.job(1, suite="soap"), self.job(2)
+        with self.assertRaises(ValueError):
+            lifecycle_cli.dispose_api(soap, "rest")
+        original = soap.execution
+        soap.execution = rest.execution
+        with self.assertRaises(ValueError):
+            lifecycle_cli.dispose_api(soap, "soap")
+        self.assertFalse(self.signals)
+        soap.execution = original
+        lifecycle_cli.dispose_api(soap, "soap")
+        self.assertCountEqual(self.signals, soap.ids)
+        self.assertTrue(rest.path.exists())
+
     def test_overlapping_disposal_during_nonempty_inventory(self):
         first, second, peer = self.job(1), self.job(2), self.job(3)
         before = {cid: deepcopy(self.containers[cid]) for cid in peer.ids}
 
         def overlap():
             with self.assertRaises(BlockingIOError):
-                lifecycle_cli.dispose_rest(first)
-            lifecycle_cli.dispose_rest(second)
+                lifecycle_cli.dispose_api(first)
+            lifecycle_cli.dispose_api(second)
             self.assertFalse(second.path.exists())
             self.assertTrue(first.path.exists())
 
         self.on_stop = overlap
-        lifecycle_cli.dispose_rest(first)
+        lifecycle_cli.dispose_api(first)
         self.assertCountEqual(self.signals, first.ids + second.ids)
         self.assertEqual(self.containers, before)
         self.assertTrue(peer.path.exists())
@@ -131,7 +145,7 @@ class RestLifecycle(unittest.TestCase):
                 self.containers[cid] = deepcopy(original)
                 change(self.containers[cid])
                 with self.assertRaises(ValueError):
-                    lifecycle_cli.dispose_rest(job)
+                    lifecycle_cli.dispose_api(job)
                 self.assertEqual(self.signals, [])
                 self.assertFalse((job.directory / "disposed").exists())
             self.containers[cid] = original
@@ -144,11 +158,11 @@ class RestLifecycle(unittest.TestCase):
         changed["runtime"]["images"]["runner"]["id"] = "sha256:" + "f"*64
         life.db.atomic_json(binding, changed)
         with self.assertRaises(ValueError):
-            lifecycle_cli.dispose_rest(job)
+            lifecycle_cli.dispose_api(job)
         life.db.atomic_json(binding, original)
         (job.path / "database.json").unlink()
         with self.assertRaises(ValueError):
-            lifecycle_cli.dispose_rest(job)
+            lifecycle_cli.dispose_api(job)
         self.assertEqual(self.signals, [])
         self.assertTrue(job.path.exists())
         self.assertFalse((job.directory / "disposed").exists())
@@ -157,7 +171,7 @@ class RestLifecycle(unittest.TestCase):
         job = self.job(1)
         self.on_stop = lambda: self.containers[job.ids[0]]["State"].update(Running=True, Status="running")
         with self.assertRaises(BlockingIOError):
-            lifecycle_cli.dispose_rest(job)
+            lifecycle_cli.dispose_api(job)
         self.assertCountEqual(self.containers, job.ids)
         self.assertTrue(job.path.exists())
         self.assertFalse((job.directory / "disposed").exists())
@@ -167,11 +181,11 @@ class RestLifecycle(unittest.TestCase):
         cid, = job.ids
         self.on_stop = lambda: self.containers[cid].update(Id="f"*64)
         with self.assertRaises(ValueError):
-            lifecycle_cli.dispose_rest(job)
+            lifecycle_cli.dispose_api(job)
         self.assertEqual(self.signals, [cid])
         self.assertTrue(job.path.exists())
         self.assertFalse((job.directory / "disposed").exists())
         self.containers[cid].update(Id=cid)
-        lifecycle_cli.dispose_rest(job)
+        lifecycle_cli.dispose_api(job)
         self.assertEqual(self.signals, [cid])
         self.assertFalse(self.containers)

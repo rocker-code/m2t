@@ -24,6 +24,33 @@ For a missing declaration (exit 1), review the named file and rerun after
 correction. Reproduce the failure only in a disposable fixture by removing
 `declare(strict_types=1);`, restoring the file and repeating the command.
 
+## Run a native SOAP test
+
+Run `m2t init` first. Track `.m2t/config.json`, `dev/tests/api-functional/phpunit_soap.xml.dist`,
+the suite's `framework/bootstrap.php`, and the matching `graphql` install config,
+synthetic dump and environment template. Use locked development dependencies and
+a runner with PHP SOAP enabled. Review test code and use a store without existing
+integration credentials. M2T enables bearer access only in the disposable tenant.
+
+```sh
+m2t --worktree "$root" soap dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php --filter testCreateGroupSoap --resource Magento_Customer::group --junit "$reports/groups-soap.xml"
+```
+
+Select a Magento-relative `*Test.php` in `dev/tests/api-functional/testsuite/`
+or `app/code/<Vendor>/<Module>/Test/Api/`. Exclusions, GraphQL, the suite wrapper,
+links and globs are invalid. A literal filter includes datasets. Use one required
+leaf permission or omit `--resource` for no protected access. This example checks
+the saved group's ID, code and tax class through the native SOAP adapter.
+
+Use a fresh report file outside the worktree. Check the bounded stderr summary:
+exit 64 indicates invalid or empty selection, 78 configuration or evidence failure,
+69 service failure and 74 export failure. Native failures take precedence. Check
+the service and permission for WSDL failures, the sandbox endpoint for transport
+errors and the named test for assertions. Keep `m2t logs <id> --tail 30` private.
+On interruption (130), verify disposal. If cleanup is incomplete, preview the
+reported job on the same worktree with `down --scope graphql --sandbox-id <job> --dry-run`
+and verify ownership and inactivity before confirming with `--yes`.
+
 ## Run a native REST test
 
 Initialize with `m2t init` and use reviewed tests and synthetic data only.

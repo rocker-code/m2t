@@ -82,6 +82,7 @@
   "matrix_integration": "Інтеграційні",
   "matrix_graphql": "GraphQL",
   "matrix_rest": "REST",
+  "matrix_soap": "SOAP",
   "matrix_static": "Статичний аналіз",
   "matrix_passed": "Успішно",
   "matrix_failed": "Збій тесту",

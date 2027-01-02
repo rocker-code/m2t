@@ -13,7 +13,7 @@ metadata:
 For first-time project configuration or setup troubleshooting, use
 `m2t-setup` when installed. Respect a request for a single command.
 
-Use `m2t` for unit, static, integration, REST and functional GraphQL tests, PHP tools,
+Use `m2t` for unit, static, integration, REST, SOAP and functional GraphQL tests, PHP tools,
 Git hooks and E2E backend preparation. Worktrees isolate mutable test databases,
 sandboxes and generated code. The MariaDB service and compatible immutable
 vendor revisions may be shared. Suite execution keeps `vendor/`, `generated/`
@@ -35,7 +35,7 @@ complete successful logs.
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
-`graphql`, `unit`, `static`, `rest` and `exec`. Unassociated history requires an ID. Keep the
+`graphql`, `unit`, `static`, `rest`, `soap` and `exec`. Unassociated history requires an ID. Keep the
 producer's exit status: reading a partial log cannot prove a test outcome.
 
 ## Wait for a known execution
@@ -366,6 +366,29 @@ one assertion). Use `--junit` only with a new private file outside the
 worktree. Preserve exit 1 and the named file on a verified violation.
 For setup failures check dependencies and `m2t logs <execution-id>` privately.
 Do not inject violations in the user's checkout.
+
+### Native SOAP tests
+
+```text
+m2t [--worktree <root>] soap <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
+```
+
+```sh
+m2t --worktree "$root" soap dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php --filter testCreateGroupSoap --resource Magento_Customer::group
+```
+
+After `m2t init`, check the tracked `dev/tests/api-functional/phpunit_soap.xml.dist`,
+`framework/bootstrap.php`, matching v1 `graphql` installation config, synthetic dump
+and template, locked tools and PHP SOAP. Use reviewed code and a tenant without
+existing integration credentials. Select one included Magento-relative `*Test.php`
+in the suite or a module's `Test/Api/`. Use a literal method including datasets.
+Default to no protected access; grant only one required leaf. Never supply tokens
+or endpoints. Check the uncached local WSDL and permission for schema failures,
+the sandbox endpoint for transport errors and the named test for assertion failures.
+Require verified counts, exit zero and disposal. Use a new JUnit file outside the
+worktree. Keep `m2t logs <id> --tail 30` private. If interrupted, preview only the
+reported job with `down --scope graphql --sandbox-id <job> --dry-run` on the same
+worktree and verify ownership and inactivity before confirming cleanup.
 
 ### Native REST tests
 

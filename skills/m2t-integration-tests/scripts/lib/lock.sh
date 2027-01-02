@@ -131,7 +131,7 @@ m2t_lock_environment() {
     python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["worktree_id"]+"\t"+d["name"])' <<<"$identity"
   )
   m2t_lock_environment_set "$worktree_id" execute "$no_wait" "$name" || return "$?"
-  if [[ -n ${M2T_REST_JOB:-} && $job == "$M2T_REST_JOB" && $scope == graphql ]]; then
+  if [[ -n ${M2T_API_JOB:-} && $job == "$M2T_API_JOB" && $scope == graphql ]]; then
     local path
     path=$(m2t_state_dir)/environments-v2/$name
     [[ ! -e $path && ! -L $path ]] || return "$M2T_EX_CONFIG"
@@ -144,13 +144,13 @@ m2t_lock_environment() {
     m2t_unlock_environment
     return "$status"
   fi
-  if [[ -n ${M2T_REST_JOB:-} && $job == "$M2T_REST_JOB" && $scope == graphql ]]; then
+  if [[ -n ${M2T_API_JOB:-} && $job == "$M2T_API_JOB" && $scope == graphql ]]; then
     # Bind cancellation recovery to this generation before provisioning any service.
-    M2T_REST_OWNED=$name
+    M2T_API_OWNED=$name
     (umask 077
       printf '{"environment":%s,"runtime":%s}\n' "$M2T_ENVIRONMENT" "$M2T_SUITE_RUNTIME" \
-        >"$M2T_OUTPUT_DIR/rest-owner.tmp" &&
-        mv -T -- "$M2T_OUTPUT_DIR/rest-owner.tmp" "$M2T_OUTPUT_DIR/rest-owner.json")
+        >"$M2T_OUTPUT_DIR/$M2T_API_SUITE-owner.tmp" &&
+        mv -T -- "$M2T_OUTPUT_DIR/$M2T_API_SUITE-owner.tmp" "$M2T_OUTPUT_DIR/$M2T_API_SUITE-owner.json")
   fi
 }
 

@@ -25,6 +25,7 @@ docker run --rm -e EXPECTED_MINOR="$minor" "$image" bash -c '
   test -x /m2t/bin/m2t-static
   test -x /m2t/bin/m2t-rest-probe
   php -l /m2t/bin/m2t-rest.php
+  php -l /m2t/bin/m2t-soap.php
   php -l /m2t/bin/m2t-static-input.php
   for tool in bash mariadb mariadb-dump rsync tar tini ps pgrep git ssh unzip curl; do
     command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 1; }

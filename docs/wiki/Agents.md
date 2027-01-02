@@ -14,6 +14,15 @@ The [setup skill](https://github.com/rocker-code/m2t/blob/main/skills/m2t-setup/
 
 Follow the [distributed skill](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md). Confirm the global CLI, target worktree and selected test files. Start with `m2t exec -- php -v`. Prefer a focused unit test for isolated logic, integration for Magento services, GraphQL for real functional HTTP and E2E for an external client. Respect project suite requirements. Obtain permission before creating configuration, writing source or Git metadata, committing, pushing or discarding state. Never search other checkouts for credentials. Use public `m2t doctor` and `m2t status`; leave Docker investigation to a human operator.
 
+For [SOAP](Daily-use.md#run-a-native-soap-test), verify the tracked SOAP XML,
+bootstrap, locked tools, PHP SOAP and clean synthetic tenant. Grant one required
+leaf at most. Check actual assertions and disposal; use `m2t logs <id> --tail 30`
+privately to distinguish WSDL, transport and assertion failures.
+
+```sh
+m2t soap dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php --filter testCreateGroupSoap --resource Magento_Customer::group
+```
+
 For [REST](Daily-use.md#run-a-native-rest-test), verify initialization, the native
 REST XML and bootstrap, synthetic functional inputs and permission before running:
 
@@ -40,7 +49,7 @@ complete successful logs.
 
 `m2t logs` reads the last 100 lines locally by default. Without an ID it
 selects the latest start in the current or selected worktree across `test`,
-`graphql`, `unit`, `static`, `rest` and `exec`. Unassociated history requires an ID. Keep the
+`graphql`, `unit`, `static`, `rest`, `soap` and `exec`. Unassociated history requires an ID. Keep the
 producer's exit status: reading a partial log cannot prove a test outcome.
 
 ## Wait for a known execution
