@@ -15,7 +15,7 @@
 ### Changed
 
 - The [compatibility matrix](docs/wiki/Magento-Matrix.md) now checks seven suites on three Magento versions. Release promotion requires all 21 checks to pass.
-- The [API test prompt](https://m2t.run/#prompt) covers GraphQL, REST and SOAP in all 16 languages. The installation guide explains how to [verify a download and check the installed version](docs/installation-global.md#anonymous-installation-and-update).
+- Select **API tests** in the [task prompts](https://m2t.run/#commands) for GraphQL, REST and SOAP guidance in all 16 languages. The installation guide explains how to [verify a download and check the installed version](docs/installation-global.md#anonymous-installation-and-update).
 
 ## 0.4.4 — 2026-12-31
 
