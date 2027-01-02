@@ -246,6 +246,44 @@ class Cell(unittest.TestCase):
                                 env={"HOME": str(self.root)}, capture_output=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (2, b"", b""))
 
+    def test_only_functional_child_excludes_host_browser_and_tool_settings(self):
+        # Exercise the actual cell -> native -> child boundary without provisioning.
+        probe = self.root / "probe.py"
+        probe.write_text('''import os, sys
+from pathlib import Path
+root, command = sys.argv[1:3]
+assert Path(os.environ["HOME"]) == Path(root).parent / "home"
+assert os.environ["PATH"] and os.environ["GIT_TERMINAL_PROMPT"] == "0"
+assert os.environ["DOCKER_DEFAULT_PLATFORM"] == "linux/amd64"
+assert os.environ["GITHUB_ACTIONS"] == "true" and os.environ["GITHUB_RUN_ID"] == "10"
+assert os.environ["MATRIX_SHA"] == "a"*40
+if command == "functional":
+    assert os.environ["LC_ALL"] == "C.UTF-8"
+    for key in ("SELENIUM_JAR_PATH", "CHROMEDRIVER_DIR", "CHROME_BIN", "BROWSER",
+                "WEBDRIVER_HOST", "MFTF_CONFIG", "HTTPS_PROXY", "GITHUB_TOKEN", "UNRELATED_TOOL"):
+        assert key not in os.environ
+else:
+    assert "SELENIUM_JAR_PATH" in os.environ
+sys.exit(73)
+''')
+        (self.root / "catalog.json").write_text("{}")
+        ambient = dict(SELENIUM_JAR_PATH="/usr/share/java/selenium-server.jar", CHROME_BIN="synthetic",
+                       CHROMEDRIVER_DIR="synthetic", BROWSER="synthetic", WEBDRIVER_HOST="synthetic",
+                       MFTF_CONFIG="synthetic", HTTPS_PROXY="synthetic", UNRELATED_TOOL="synthetic")
+        for suite in ("functional", "unit"):
+            work = self.root / suite
+            with self.subTest(suite=suite), patch.dict(
+                    os.environ, ambient, clear=True, PATH=os.environ["PATH"], DOCKER_DEFAULT_PLATFORM="linux/amd64",
+                    GITHUB_ACTIONS="true", GITHUB_TOKEN="synthetic", GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="1",
+                    MATRIX_SHA="a"*40, CATALOG="b"*64, BUILD_ATTEMPT="1"), \
+                    patch.object(cell, "run", return_value=""), patch.object(cell, "validate", return_value={
+                        "opensearch3": {"id": "id"}}), patch.object(cell, "initialize"), \
+                    patch.object(cell, "identities"), patch.object(cell, "inspect", return_value="id"), \
+                    patch.object(cell, "NATIVE", probe):
+                self.assertEqual(cell.cell(work, self.root, "2.4.7", suite), 73)
+                self.assertTrue(ambient.items() <= os.environ.items())
+                self.assertFalse((work / "active").exists())
+
     def test_runtime_identity_rejected_before_cli(self):
         selection = {"runner": "php83"}
         fake = {"Id": "sha256:"+"a"*64, "Os": "linux", "Architecture": "amd64",
@@ -292,7 +330,7 @@ class Cell(unittest.TestCase):
         work = self.root / suite
         (self.root / "catalog.json").write_text("{}")
 
-        def native(args, log):
+        def native(args, log, *, suite):
             (work / "native.xml").touch()
             directory = work / f"home/.local/state/m2t/executions/{suite}-test"
             directory.mkdir(parents=True)

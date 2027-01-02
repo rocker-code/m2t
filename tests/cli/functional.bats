@@ -28,8 +28,10 @@ setup() {
   run -64 "$M2T_BIN" functional "$target" --filter x
   run -64 "$M2T_BIN" functional "$target" --junit /new --junit /other
   run -64 "$M2T_BIN" functional "$target" --junit "$PWD/here"
-  run -78 env SELENIUM_HOST=SECRET "$M2T_BIN" functional "$target"
-  [[ $output != *SECRET* && ! -e $DOCKER_LOG ]]
+  for key in SELENIUM_HOST SELENIUM_JAR_PATH CHROMEDRIVER_DIR CHROME_BIN; do
+    run -78 env "$key=SECRET" "$M2T_BIN" functional "$target"
+    [[ $output == *'Unset Functional overrides'* && $output != *SECRET* && ! -e $DOCKER_LOG ]]
+  done
 }
 
 @test "Functional rejects repeated worktree selectors before resolving either checkout" {

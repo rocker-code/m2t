@@ -367,9 +367,22 @@ def cleanup(root, suite, token):
         run(*args, mode, timeout=120)
 
 
-def native(command, log, timeout=2400):
+def functional_environment():
+    # Hosted browser tools export settings the CLI correctly refuses. Start
+    # with the cell's private HOME and keep the same daemon and CI identity.
+    env = dict(HOME=os.environ["HOME"], PATH=os.environ["PATH"], LC_ALL="C.UTF-8", GIT_TERMINAL_PROMPT="0")
+    keys = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_DEFAULT_PLATFORM",
+            "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
+            "CI", "GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
+            "MATRIX_SHA", "BUILD_ATTEMPT", "CATALOG")
+    env.update({key: os.environ[key] for key in keys if key in os.environ})
+    return env
+
+
+def native(command, log, timeout=2400, *, suite=None):
+    env = functional_environment() if suite == "functional" else None
     with log.open("xb") as out, subprocess.Popen(command, stdout=out, stderr=subprocess.STDOUT,
-                                                 stdin=subprocess.DEVNULL, start_new_session=True) as proc:
+                                                 stdin=subprocess.DEVNULL, start_new_session=True, env=env) as proc:
         try:
             return proc.wait(timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
@@ -447,7 +460,7 @@ def cell(work, folder, line, suite, retry_cleanup=False, *, fail_rest=False, fai
             args += ["--fail-functional"]
         marker.write_text(token)
         started = time.time_ns()
-        status = native(args, work / "private.log")
+        status = native(args, work / "private.log", suite=suite)
         print(f"native {(time.time_ns()-started)/1e9:.1f}s exit {status}")
         stage = "evidence"
         require(status in (0, 1) and report.lstat().st_mtime_ns >= started and (not injected or status == 1))
