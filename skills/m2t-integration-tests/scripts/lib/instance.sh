@@ -108,7 +108,9 @@ m2t_graphql_idle() {
 # ever block a run. Needs M2T_INSTANCE, M2T_WORKTREE,
 # M2T_VENDOR_KEY, M2T_VENDOR_VOLUME and M2T_RUNNER_IMAGE.
 m2t_compose() {
-  docker compose -p "$M2T_INSTANCE" -f "$M2T_HOME/compose/${M2T_COMPOSE_FILE:-instance.yaml}" "$@" </dev/null
+  local files=(-f "$M2T_HOME/compose/${M2T_COMPOSE_FILE:-instance.yaml}")
+  if [[ ${M2T_API_SUITE:-} == functional ]]; then files+=(-f "$M2T_TMP/functional.yaml"); fi
+  docker compose -p "$M2T_INSTANCE" "${files[@]}" "$@" </dev/null
 }
 
 # Only persistent application commands resolve search, including batch resume.

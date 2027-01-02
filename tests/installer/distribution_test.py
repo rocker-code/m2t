@@ -645,6 +645,39 @@ sys.exit(2)
         self.assertEqual((old / POLICY).read_bytes(), b'{}')
         self.assertNotIn('docker ', self.log.read_text())
 
+    def test_functional_upgrade_repeat_and_rollback(self):
+        from package_test import source
+        pin = '0.4.4'
+        revision = 'cc00703de880b79204e1ea2d31c24622fd7ec130'
+        candidate = self.files
+        # A full clone can exercise the original tracked installer and CLI.
+        # In shallow CI keep the inventory and activation contract covered.
+        if subprocess.run(['git', 'cat-file', '-e', revision], cwd=ROOT, stderr=subprocess.DEVNULL).returncode == 0:
+            self.files = {name: subprocess.check_output(['git', 'show', revision + ':' + source(name)], cwd=ROOT)
+                          for name in candidate}
+        self.release(pin, revision, asset_id=20)
+        self.success(self.invoke('install', '--version', pin))
+        old = self.active.resolve()
+        self.files = candidate
+        self.release()
+        self.success(self.invoke('update'))
+        active = self.active.resolve()
+        self.assertNotEqual(old, active)
+        self.assertEqual(json.loads((old / 'manifest.json').read_text())['files'].keys(),
+                         json.loads((active / 'manifest.json').read_text())['files'].keys())
+        self.success(self.invoke('update'))
+        self.assertEqual(self.active.resolve(), active)
+        help_result = self.tool('functional', '--help')
+        self.success(help_result)
+        self.assertIn(b'M2tStorefrontProductTest', help_result.stdout)
+        refused = self.tool('functional', 'unknown', '--filter', 'secret')
+        self.assertEqual((refused.returncode, refused.stdout), (64, b''))
+        self.assertLess(len(refused.stderr), 256)
+        self.assertNotIn(b'secret', refused.stderr)
+        self.success(self.invoke('update', '--version', pin))
+        self.assertEqual(self.active.resolve(), old)
+        self.assertNotIn('docker ', self.log.read_text())
+
     def test_historic_pin_upgrade_and_rollback(self):
         pin = '0.3.0-rc.4'
         old_runner = dist.RUNNER + '@sha256:' + '6'*64
@@ -1143,6 +1176,37 @@ except ValueError as error:
         self.assertEqual(suite(M2T_RUNNER_IMAGE=refs['php85']), normal)
         self.assertEqual(suite(M2T_RUNNER_IMAGE=normal['images']['runner']['id']), normal)
         self.assertEqual(list(suite('unit')['images']), ['runner'])
+        import image_catalog
+        ref = image_catalog.BROWSER
+        self.assertNotIn(ref, self.log.read_text())
+        self.images[ref] = dict(Os='linux', Architecture='amd64', Id=image_catalog.BROWSER_CONFIG, RepoDigests=[ref])
+        self.save_images()
+        lock_file = working / 'composer.lock'
+        lock = json.loads(lock_file.read_bytes())
+        lock['packages-dev'] = [dict(name=name, version='1.2.3') for name in (
+            'magento/magento2-functional-testing-framework', 'codeception/codeception',
+            'codeception/module-webdriver', 'php-webdriver/webdriver')]
+        lock_file.write_text(json.dumps(lock))
+        self.log.write_text('')
+        guest = suite('functional', COLD='1')
+        self.assertEqual(guest['images']['browser']['id'], image_catalog.BROWSER_CONFIG)
+        self.assertEqual(guest, suite('functional', COLD='1', FAIL_PULL='1'))
+        pulls = [line for line in self.log.read_text().splitlines() if ' pull ' in line]
+        self.assertEqual(len(pulls), 1)
+        self.assertTrue(pulls[0].startswith('docker --config '))
+        self.assertTrue(pulls[0].endswith(' pull --quiet --platform linux/amd64 -- ' + ref))
+        for field, wrong in (('Id', 'sha256:' + '0'*64), ('RepoDigests', []), ('Architecture', 'arm64')):
+            with patch.dict(self.images[ref], {field: wrong}):
+                self.save_images()
+                with self.assertRaises(Problem):
+                    suite('functional')
+        self.save_images()
+        verifier = self.active.resolve() / package.LIB / 'image_catalog.py'
+        original = verifier.read_bytes()
+        verifier.write_bytes(original + b'\n')
+        with self.assertRaises(Problem):
+            suite('functional')
+        verifier.write_bytes(original)
         for name, env in [('unit', dict(M2T_RELEASE_PAIR_RUNNER=RUNNER)),
                           ('graphql', dict(M2T_RELEASE_PAIR_RUNNER=refs['php85'])),
                           ('graphql', dict(M2T_RUNNER_IMAGE=RUNNER))]:

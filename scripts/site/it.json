@@ -83,6 +83,7 @@
   "matrix_graphql": "GraphQL",
   "matrix_rest": "REST",
   "matrix_soap": "SOAP",
+  "matrix_functional": "Funzionale",
   "matrix_static": "Analisi statica",
   "matrix_passed": "Superato",
   "matrix_failed": "Fallito",

@@ -7,7 +7,9 @@ from matrix_report import Cell, WORKFLOW, gate
 WORKFLOW_URL = f'https://github.com/rocker-code/m2t/actions/workflows/{WORKFLOW}'
 STATES = ('passed', 'failed', 'running', 'cancelled', 'error', 'stale', 'unavailable')
 PRODUCTS = dict(php='PHP', composer='Composer', phpunit='PHPUnit', db='MariaDB',
-                search='OpenSearch', amqp='RabbitMQ', cache='Valkey')
+                search='OpenSearch', amqp='RabbitMQ', cache='Valkey', mftf='MFTF',
+                codeception='Codeception', webdriverModule='module-webdriver', phpWebdriver='php-webdriver',
+                browserVersion='Chromium', driverVersion='ChromeDriver')
 
 
 def state(cell):

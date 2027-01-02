@@ -11,10 +11,14 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import search_runtime as runtime
 
+BROWSER = 'docker.io/selenium/standalone-chromium@sha256:261c996ee21706823719c9950ba7653752bd8eda9098a155802d4698bd9a412c'
+BROWSER_CONFIG = 'sha256:a3a4136e66fa3ca23ce5f67ae89bf788c81a7bd42930bfd293b904fa8cdd705b'
+BROWSER_VERSION = '156.0.8078.149'
+
 
 def requirements(selection, suites):
     roles = {'runner': selection['runner']}
-    functional = any(suite in suites for suite in ('graphql', 'rest', 'soap'))
+    functional = any(suite in suites for suite in ('graphql', 'rest', 'soap', 'functional'))
     if 'integration' in suites or functional:
         for role in ('db', 'search', 'amqp'):
             roles[role] = selection['services'][role]
@@ -56,6 +60,7 @@ def metadata(package):
         if regular(package, kind + '-image') != (pair[kind] + '\n').encode():
             raise ValueError('invalid installed pair')
     prefix = dist['PREFIX']
+    checked(prefix + 'scripts/lib/image_catalog.py')
     files = {name: checked(name) for name in (dist['CATALOG'], prefix + 'scripts/lib/compatibility.json')}
     images = dist['verified_catalog'](pair, files)['images']
     for name in runtime.RECIPE_FILES:
@@ -100,6 +105,13 @@ def aliases(ref):
 
 
 def verify(image, ref, wanted):
+    if ref == BROWSER:
+        # Classic Docker reports the config ID; the containerd image store
+        # reports the exact platform manifest which binds that config.
+        manifest = ref.split('@')[1]
+        if image['Id'] != BROWSER_CONFIG and not (
+                image['Id'] == manifest and image.get('Descriptor', {}).get('digest') == manifest):
+            raise ValueError('unexpected browser image')
     if (not re.fullmatch(runtime.DIGEST, image['Id'])
             or image['Os'] != 'linux' or image['Architecture'] != 'amd64'):
         raise ValueError('unexpected image platform or ID')

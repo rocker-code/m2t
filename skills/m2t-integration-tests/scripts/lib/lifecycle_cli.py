@@ -76,7 +76,16 @@ def dispose_api(args, suite="rest"):
     paths = [locks / ("v2-admission-" + selected["worktree_id"] + ".lock"),
              locks / (expected["name"] + ".lock")]
     with existing_locks(paths, shared_first=True, inherited=args.lock_fds):
-        lifecycle.dispose_api(args.state, selected, owner, runtime["images"])
+        captured = ()
+        if suite == "functional":
+            from image_catalog import BROWSER, BROWSER_CONFIG
+            browser = runtime["images"]["browser"]
+            if (binding.get("execution") != args.execution or binding.get("channels") != expected["name"] + "_channels"
+                    or browser["ref"] != BROWSER or browser["id"] not in (BROWSER_CONFIG, BROWSER.split("@")[1])):
+                raise ValueError("browser identity mismatch")
+            if (directory / "resources.json").exists():
+                captured = json.loads(db.read_private(directory / "resources.json"))
+        lifecycle.dispose_api(args.state, selected, owner, runtime["images"], captured)
         with (directory / "disposed").open("x") as stream:
             stream.write(args.job + "\n")
 
@@ -99,7 +108,7 @@ def display(snapshot):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("plan", "remove", "dispose-rest", "dispose-soap"))
+    parser.add_argument("action", choices=("plan", "remove", "dispose-rest", "dispose-soap", "dispose-functional"))
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--worktree", required=True)
     parser.add_argument("--scope", choices=("integration", "graphql"))

@@ -76,7 +76,7 @@ class Reader(unittest.TestCase):
         self.add('2.4.8', 'failure', suite='static', status='error', magento=None,
                  runtime=None, executed=0, assertions=0)
         result = self.collect()
-        self.assertEqual(len(result.cells), 18)
+        self.assertEqual(len(result.cells), 21)
         self.assertEqual([result.cells[line, 'static'].state for line in gate.ROWS],
                          ['unavailable', 'error', 'passed'])
         self.now = report.timestamp(STAMP) + report.FRESH_SECONDS
@@ -90,17 +90,29 @@ class Reader(unittest.TestCase):
     def test_soap_freshness_and_failure_are_per_cell(self):
         self.api_freshness('soap', 4)
 
+    def test_functional_freshness_and_failure_are_per_cell(self):
+        self.api_freshness('functional', 1)
+
     def api_freshness(self, suite, assertions):
         services = dict(db='12.3.4', amqp='4.3.9', cache='9.2.2', search='3.10.0')
         images = {key: 'sha256:' + 'a'*64 for key in services}
         images.update(search='sha256:' + str(producer.OWNED.index('opensearch3'))*64,
                       runner=self.record['runtime']['images']['runner'])
-        self.add(suite=suite, assertions=assertions, runtime=dict(self.record['runtime'], services=services, images=images))
+        runtime = dict(self.record['runtime'], services=services, images=images)
+        if suite == 'functional':
+            from matrix_cell import GUEST_CONFIG, guest_runtime
+            runtime['functional'] = guest_runtime('2.4.9', GUEST_CONFIG)
+        self.add(suite=suite, assertions=assertions, runtime=runtime)
         self.add('2.4.7', 'failure', suite=suite, status='error', magento=None,
                  runtime=None, executed=0, assertions=0)
         self.add('2.4.8', 'cancelled', suite=suite)
         snapshot = self.collect()
         self.assertEqual([snapshot.cells[line, suite].state for line in gate.ROWS], ['error', 'cancelled', 'passed'])
+        if suite == 'functional':
+            projected = dict(snapshot.cells['2.4.9', suite].versions)
+            self.assertEqual(projected['browserVersion'], '156.0.8078.149')
+            self.assertEqual(projected['mftf'], '6.0.1')
+            self.assertFalse({'test', 'browserDigest', 'imageId'}.intersection(projected))
         self.now = report.timestamp(STAMP) + report.FRESH_SECONDS
         self.assertEqual(self.collect().cells['2.4.9', suite].state, 'stale')
         self.items[1]['expired'] = True
@@ -190,7 +202,7 @@ class Reader(unittest.TestCase):
         with patch.dict(gate.SUITES, extra=('A & B',)):
             self.assertIn('A &amp; B', results.image(snapshot))
         unavailable = report.collect('')
-        self.assertEqual(results.image(unavailable).count('>Unavailable<'), 18)
+        self.assertEqual(results.image(unavailable).count('>Unavailable<'), 21)
         self.assertNotIn('refresh', results.destination(unavailable))
         self.assertIn(results.WORKFLOW_URL, results.destination(unavailable))
         readme = (ROOT / 'README.md').read_text()

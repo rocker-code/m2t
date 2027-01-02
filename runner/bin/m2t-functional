@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd /app/src
+scratch=/tmp/m2t-functional
+acceptance=dev/tests/acceptance
+case ${1:-} in
+  generate)
+    mkdir "$scratch" || exit 78
+    trap 'rm -rf -- "$scratch"' EXIT
+    target=${M2T_API_TARGET:?}
+    name=${target##*/}
+    name=${name%.xml}
+    [[ $name =~ ^[A-Za-z][A-Za-z0-9_]*Test$ ]] || exit 78
+    source=$PWD/$target
+    expected=${M2T_SUITE_DIGEST##*:}
+    if [[ $target == M2tStorefrontProductTest ]]; then
+      source=/m2t/bin/$target.xml
+      expected=374bb997d8d4a61aa2916ce33d1f050c1e9780ab204d1bac5c4b7885eb2dfe27
+    fi
+    [[ -f $source && $(realpath -e "$source") == "$source" ]] || exit 78
+    cd "$scratch"
+    mkdir -p app/etc app/code/M2t/Selected/Test/Mftf/Test "$acceptance/tests/functional/Magento"
+    xml=app/code/M2t/Selected/Test/Mftf/Test/$name.xml
+    cp "$source" "$xml"
+    [[ $(sha256sum <"$xml" | cut -d' ' -f1) == "$expected" ]] || exit 78
+    # Only the Composer bootstrap needs the root registration file. Do not
+    # register application modules, load project settings or scan their tests.
+    touch app/etc/NonComposerComponentRegistration.php
+    echo '{"name":"m2t/guest","require":{}}' >composer.json
+    # ComposerInstall consults the root locker for additional test modules.
+    # There are none in this discovery root. No package installation occurs.
+    echo '{"packages":[],"packages-dev":[]}' >composer.lock
+    rsync -a --no-owner --no-group --exclude='Test/Mftf' /app/src/vendor/ vendor/
+    cat >"$acceptance/.env" <<'ENV'
+MAGENTO_BASE_URL=http://m2t.test:8080/
+MAGENTO_BACKEND_BASE_URL=http://m2t.test:8080/
+MAGENTO_BACKEND_NAME=disabled
+MAGENTO_ADMIN_USERNAME=disabled
+MAGENTO_ADMIN_PASSWORD=disabled
+SELENIUM_HOST=127.0.0.1
+SELENIUM_PORT=9515
+SELENIUM_PROTOCOL=http
+SELENIUM_PATH=/
+SELENIUM_CLOSE_ALL_SESSIONS=false
+WAIT_TIMEOUT=30
+ENV
+    # Check the actual commands inside the isolated root: even --version
+    # initializes MFTF discovery and must never use the caller's settings.
+    version() {
+      php -r '$entries = json_decode(file_get_contents("vendor/composer/installed.json"), true, flags: JSON_THROW_ON_ERROR);
+        echo array_column($entries["packages"], "version", "name")[$argv[1]] ?? exit(78);' "$1"
+    }
+    mftf=$(version magento/magento2-functional-testing-framework)
+    codecept=$(version codeception/codeception)
+    [[ $(timeout 15 vendor/bin/mftf --version) == *"Magento Functional Testing Framework CLI $mftf" ]] || exit 78
+    [[ $(timeout 15 vendor/bin/codecept --version) == "Codeception $codecept" ]] || exit 78
+    timeout -k 3 90 vendor/bin/mftf build:project
+    timeout -k 3 90 vendor/bin/mftf generate:tests --force "$name"
+    php /m2t/bin/m2t-functional.php verify "$name"
+    trap - EXIT
+    ;;
+  storefront)
+    curl -fsS --max-time 45 http://m2t.test:8080/ > /tmp/store.html
+    grep -Eq 'class="[^"]*page-wrapper' /tmp/store.html
+    curl -fsS --max-time 20 http://m2t.test:8080/static/frontend/Magento/luma/en_US/requirejs/require.js \
+      > /tmp/store.js
+    grep -q requirejs /tmp/store.js
+    ;;
+  ready)
+    for ((i=0; i<30; i++)); do
+      if [[ -S /m2t/channels/io/driver && -O /m2t/channels/io/driver && ! -L /m2t/channels/io/driver &&
+            -S /m2t/channels/io/store && -O /m2t/channels/io/store && ! -L /m2t/channels/io/store ]] &&
+        cmp -s /m2t/bin/m2t-functional-policy.json /m2t/channels/policy.json &&
+        curl -fsS --max-time 1 http://127.0.0.1:9515/status | grep -Eq '"ready":[ ]*true'; then
+        exec timeout -k 3 45 php /m2t/bin/m2t-functional.php ready
+      fi
+      sleep .25
+    done
+    exit 69
+    ;;
+  run)
+    cd "$scratch"
+    mkdir run
+    name=${M2T_API_TARGET##*/}
+    name=${name%.xml}
+    php /m2t/bin/m2t-functional.php before "$name"
+    touch started
+    status=0
+    timeout -k 5 180 vendor/bin/codecept run -c "$acceptance" functional \
+      "Magento/_generated/default/${name}Cest.php" --xml=functional.xml --no-colors || status=$?
+    echo "$status" >completed
+    exit "$status"
+    ;;
+  report)
+    cd "$scratch"
+    php /m2t/bin/m2t-functional.php report "$2"
+    ;;
+  *) exit 78 ;;
+esac

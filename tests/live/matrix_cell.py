@@ -1,5 +1,6 @@
 """Run one isolated native selection. Only allowlisted evidence leaves this job."""
 import argparse
+import base64
 import hashlib
 from datetime import datetime, timezone
 import json
@@ -14,7 +15,7 @@ import time
 import traceback
 import xml.etree.ElementTree as ET
 
-from matrix_images import ROOT, digest, images, inspect, load, require, validate
+from matrix_images import ROOT, digest, images, inspect, load, require, unique, validate
 
 FIXTURE = "0216215efa40e9216d97b117c570850beca24b7b"
 ROWS = {"2.4.7": ("2.4.7-p10", "m247", "php83", "9.6.15"),
@@ -22,7 +23,8 @@ ROWS = {"2.4.7": ("2.4.7-p10", "m247", "php83", "9.6.15"),
         "2.4.9": ("2.4.9", "m249", "php85", "12.5.14")}
 SUITES = {"unit": ("Unit", "unit", 1, 2), "integration": ("Integration", "test", 3, 3),
           "graphql": ("GraphQL", "graphql", 1, 39), "static": ("Static", "static", 1, 1),
-          "rest": ("REST", "rest", 1, 6), "soap": ("SOAP", "soap", 1, 4)}
+          "rest": ("REST", "rest", 1, 6), "soap": ("SOAP", "soap", 1, 4),
+          "functional": ("Functional", "functional", 1, 1)}
 NATIVE = Path(__file__).with_name("native-suites.py")
 CLI = ROOT / "bin/m2t"
 RUNS = "https://github.com/rocker-code/m2t/actions/runs/"
@@ -155,9 +157,131 @@ def api_receipt(directory, home, line, ids, status, token, control, suite):
         require(assertions == 5)
 
 
+GUEST_PACKAGES = ("magento/magento2-functional-testing-framework", "codeception/codeception",
+                  "codeception/module-webdriver", "php-webdriver/webdriver")
+GUEST_VERSIONS = {
+    "2.4.7": ("4.7.5", "5.0.13", "3.2.1", "1.15.1"),
+    "2.4.8": ("5.0.3", "5.2.1", "4.0.3", "1.15.2"),
+    "2.4.9": ("6.0.1", "5.3.5", "4.0.5", "1.16.0"),
+}
+GUEST_DIGEST = "sha256:261c996ee21706823719c9950ba7653752bd8eda9098a155802d4698bd9a412c"
+GUEST_CONFIG = "sha256:a3a4136e66fa3ca23ce5f67ae89bf788c81a7bd42930bfd293b904fa8cdd705b"
+
+
+def guest_runtime(line, image_id):
+    require(image_id in (GUEST_DIGEST, GUEST_CONFIG))
+    mftf, codeception, module, client = GUEST_VERSIONS[line]
+    return dict(test="M2tStorefrontProductTest", mftf=mftf, codeception=codeception,
+                webdriverModule=module, phpWebdriver=client, browserDigest=GUEST_DIGEST,
+                imageId=image_id, browserVersion="156.0.8078.149", driverVersion="156.0.8078.149")
+
+
+def guest_reports(report, exported, path, cls, name, status):
+    """The native leaf and the sanitized export must agree on time, count and outcome."""
+    tree = ET.fromstring(report)
+    suite, = tree
+    case, = suite
+    public = ET.parse(exported).getroot()
+    leaf, = public
+    totals = dict(tests="1", assertions="1", failures=str(status), skipped="0", errors="0")
+    duration = case.get("time", "")
+    require(tree.tag == "testsuites" and not tree.attrib and suite.tag == public.tag == "testsuite"
+            and suite.attrib == dict(totals, name=r"Magento\FunctionalTestingFramework.functional",
+                                     useless="0", time=duration)
+            and re.fullmatch(r"\d{1,4}\.\d{1,12}", duration) and public.attrib == totals
+            and case.tag == leaf.tag == "testcase"
+            and leaf.attrib == {"class": cls, "name": name, "assertions": "1", "time": duration}
+            and leaf.attrib.items() <= case.attrib.items() and case.get("file") == path
+            and [node.tag for node in leaf] == ["failure"] * status
+            and len(case.findall("failure")) == status
+            and all(node.tag in ("failure", "system-out", "system-err") and not len(node) for node in case))
+    if status:
+        require(leaf[0].text == "Functional assertion failed" and not len(leaf[0]))
+
+
+def guest_receipt(directory, home, line, ids, status, token, control):
+    """Replay only the frozen journey; never publish a caller-supplied path or observation."""
+    root = home.parent / "fixture"
+    app = root / ("magento-" + line)
+    job = api_job(directory, root, "functional")
+    require((home.parent / "active").read_text() == token and (directory / "disposed").read_text().strip() == job)
+    read = lambda name: json.loads((directory / name).read_bytes(), object_pairs_hook=unique)
+    owner = read("functional-owner.json")
+    env = owner["environment"]
+    evidence = read("functional.json")
+    runtime = evidence["runtime"]
+    require(owner["execution"] == directory.name and owner["channels"] == env["name"] + "_channels"
+            and env["identity"]["job"] == job and env["identity"]["worktree"] == str(root)
+            and owner["runtime"] == runtime and runtime["selection"] == fixture(root, line)
+            and runtime["inputs"] == {p.name: digest(p) for p in (
+                app / "composer.json", app / "composer.lock", root / "db" / app.name / "dump.sql",
+                root / ".m2t/templates" / app.name / "env.php.template")})
+    lock = json.loads((app / "composer.lock").read_bytes())
+    packages = {p["name"]: p["version"] for p in lock["packages"] + lock["packages-dev"]}
+    output = (directory / "output.log").read_text(errors="replace").splitlines()
+    require(runtime["functional"] == dict(zip(GUEST_PACKAGES, GUEST_VERSIONS[line]))
+            == {name: packages[name] for name in GUEST_PACKAGES}
+            and all(output.count(f"m2t: {name} {packages[name]}") == 1 for name in GUEST_PACKAGES))
+    browser = images.inspect(images.catalog.BROWSER)
+    images.catalog.verify(browser, images.catalog.BROWSER, {})
+    observed = guest_runtime(line, browser["Id"])
+    require(runtime["images"]["browser"]["ref"] == "docker.io/selenium/standalone-chromium@" + GUEST_DIGEST
+            and {k: v["id"] for k, v in runtime["images"].items()} == dict(ids, browser=browser["Id"]))
+    native = runpy.run_path(str(NATIVE))
+    target, cls, name = native["CASES"]["functional"]
+    xml = native["GUEST_XML"].read_bytes()
+    if control:
+        require(status == 1)
+        target, xml = native["GUEST_CONTROL"], native["guest_control"]()
+        cls, name = cls.replace(name, "WrongSkuTest"), "WrongSkuTest"
+    steps = ["/catalogsearch/result/?q=Joust", "Joust Duffle Bag", "WRONG-SKU" if control else "24-MB01",
+             ".product.attribute.sku .value"]
+    sha = lambda b: hashlib.sha256(b).hexdigest()
+    generation, encoded, report = (directory / "functional.report").read_bytes().split(b"\n", 2)
+    events = base64.b64decode(encoded, validate=True)
+    trace = (directory / "browser.jsonl").read_bytes()
+    lines = lambda data: [json.loads(row, object_pairs_hook=unique) for row in data.splitlines()]
+    ready, stop, session, click, closed = lines(trace)
+    sid = session["session"]
+    caps = dict(name="chrome", browser=observed["browserVersion"], driver=observed["driverVersion"])
+    require(re.fullmatch("[0-9a-f]{64}", sid) and re.fullmatch("[0-9a-f]{64}", ready["session"])
+            and ready["session"] != sid and session == dict(caps, session=sid)
+            and ready == dict(caps, session=ready["session"]) and stop == dict(closed=ready["session"])
+            and click == dict(click=sid) and closed == dict(closed=sid))
+    path = f"/tmp/m2t-functional/dev/tests/acceptance/tests/functional/Magento/_generated/default/{name}Cest.php"
+    generated = evidence["generated"]
+    require(re.fullmatch("[a-f0-9]{64}", generated) and json.loads(generation, object_pairs_hook=unique) == dict(
+        name=name, path=path, steps=steps, xml=sha(xml), generated=generated))
+    guest_reports(report, home.parent / "native.xml", path, cls, name, status)
+    failed = bool(status)
+    assertions = native["verify"](home.parent / "native.xml", "functional", failed, summary=False,
+                                  guest_control=control)
+    start, page, link, see, outcome, end = lines(events)
+    common = dict(job=job, execution=directory.name)
+    identity = cls + ":" + name
+    origin = "http://m2t.test:8080"
+    product = origin + "/joust-duffle-bag.html"
+    action = dict(common, windows=1, session=sid, failed=False)
+    require(start == dict(common, event="start", identity=identity, generated=generated)
+            and page == dict(action, event="amOnPage", args=steps[:1], url=origin+steps[0])
+            and link == dict(action, event="click", args=steps[1:2], url=product)
+            and see == dict(action, event="see", args=steps[2:], url=product, failed=failed,
+                            visible=1, matched=int(not failed), exact=not failed)
+            and outcome == (dict(common, event="failure", assertion=True) if failed else dict(common, event="success"))
+            and end == dict(common, event="end", identity=identity, assertions=assertions))
+    inputs = digest(app / "dev/tests/api-functional/config/install-config-mysql.php.dist") + ":" + (sha(xml) if control else "-")
+    require(evidence == dict(common, target=target, identity=identity, executed=1, assertions=assertions, status=status,
+                             generated=generated, inputs=inputs, xml=sha(xml), native=sha(report), events=sha(events),
+                             browser=sha(trace), junit=digest(home.parent / "native.xml"), runtime=runtime,
+                             observation=dict(session=sid, version=caps["browser"], steps=steps, url=product,
+                                              visible=1, matched=int(not failed), exact=not failed)))
+    return observed
+
+
 def observe(home, line, ids, suite, status, token, control=False):
     log, = (home / ".local/state/m2t").glob("*/*/output.log")
-    if suite in ("unit", "static", "rest", "soap"):
+    extra = {}
+    if suite in ("unit", "static", "rest", "soap", "functional"):
         receipt = dict(row.split("=", 1) for row in (log.parent / "result").read_text().splitlines())
         require(receipt["execution"] == log.parent.name and receipt["status"] == str(status))
         if suite == "static":
@@ -166,6 +290,10 @@ def observe(home, line, ids, suite, status, token, control=False):
         if suite in ("rest", "soap"):
             require(receipt["log"] == str(log))
             api_receipt(log.parent, home, line, ids, status, token, control, suite)
+        if suite == "functional":
+            require(receipt["log"] == str(log))
+            require(receipt["phase"] == ("Functional execution" if status else "complete"))
+            extra["functional"] = guest_receipt(log.parent, home, line, ids, status, token, control)
     else:
         run(CLI, "runs", "verify", log.parent.name)
         receipt = json.loads(run(CLI, "runs", "show", log.parent.name, "--json"))
@@ -192,7 +320,7 @@ def observe(home, line, ids, suite, status, token, control=False):
         services[role] = version
     require(services.keys() == ids.keys() - {"runner"})
     return dict(profile=ROWS[line][1], php=php, composer=composer, phpunit=phpunit,
-                images=ids, services=services)
+                images=ids, services=services, **extra)
 
 
 def seeded(root):
@@ -211,7 +339,7 @@ def cleanup(root, suite, token):
         # No application selection. The CLI reconciles scratch; the isolated
         # job daemon owns the persistent runner and vendor generation.
         return
-    if suite in ("rest", "soap"):
+    if suite in ("rest", "soap", "functional"):
         executions = root.parent / "home/.local/state/m2t/executions"
         jobs = list(executions.glob(f"{suite}-*/job"))
         if not jobs:
@@ -258,9 +386,10 @@ def exercise(line, suite, attempt):
         and os.environ.get("MATRIX_EXERCISE") == "true")
 
 
-def cell(work, folder, line, suite, retry_cleanup=False, *, fail_rest=False):
-    if fail_rest:
-        require(suite == "rest" and os.environ.get("GITHUB_EVENT_NAME") == "local"
+def cell(work, folder, line, suite, retry_cleanup=False, *, fail_rest=False, fail_functional=False):
+    if fail_rest or fail_functional:
+        require(fail_rest != fail_functional and suite == ("rest" if fail_rest else "functional")
+                and os.environ.get("GITHUB_EVENT_NAME") == "local"
                 and "GITHUB_ACTIONS" not in os.environ and not retry_cleanup)
     run_id, attempt = int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
     token = f"matrix-{run_id}-{attempt}-{line}-{suite}"
@@ -312,6 +441,8 @@ def cell(work, folder, line, suite, retry_cleanup=False, *, fail_rest=False):
             args += ["--fail-unit"]
         if fail_rest:
             args += ["--fail-rest"]
+        if fail_functional:
+            args += ["--fail-functional"]
         marker.write_text(token)
         started = time.time_ns()
         status = native(args, work / "private.log")
@@ -319,8 +450,9 @@ def cell(work, folder, line, suite, retry_cleanup=False, *, fail_rest=False):
         stage = "evidence"
         require(status in (0, 1) and report.lstat().st_mtime_ns >= started and (not injected or status == 1))
         require(fixture(root, line) == selection and identities(selection, suite, catalog) == ids)
-        observation = observe(home, line, ids, suite, status, token, fail_rest)
-        assertions = runpy.run_path(str(NATIVE))["verify"](report, command, bool(status), summary=False)
+        observation = observe(home, line, ids, suite, status, token, fail_rest or fail_functional)
+        assertions = runpy.run_path(str(NATIVE))["verify"](report, command, bool(status), summary=False,
+                                                          guest_control=fail_functional)
         duration = sum(float(c.attrib["time"]) for c in ET.parse(report).iter("testcase"))
         print(f"JUnit leaves {duration:.3f}s")
         for timings in (home / ".local/state/m2t/runs").glob("*/timings.tsv"):
@@ -334,6 +466,9 @@ def cell(work, folder, line, suite, retry_cleanup=False, *, fail_rest=False):
         stage = "cleanup"
     except (Exception, KeyboardInterrupt) as exc:
         print(f"{stage}: {type(exc).__name__}")
+        if suite == "functional" and stage in ("native", "evidence"):
+            print(f"Check {line} Functional setup, private execution and disposal. Expected MFTF "
+                  f"{GUEST_VERSIONS[line][0]}, Chromium and ChromeDriver 156.0.8078.149.")
         if isinstance(exc, RuntimeMismatch):
             patch, _, runner, phpunit = ROWS[line]
             print(f"Check {line} fixture and runner: expected Magento {patch}, PHP 8.{runner[-1]}, "
@@ -370,7 +505,8 @@ if __name__ == "__main__":
     parser.add_argument("suite", choices=SUITES)
     parser.add_argument("--cleanup", action="store_true")
     parser.add_argument("--fail-rest", action="store_true", help="local disposable JSON assertion control")
+    parser.add_argument("--fail-functional", action="store_true", help="local disposable wrong-SKU control")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     sys.exit(cell(args.work.resolve(), args.folder.resolve(), args.line, args.suite, args.cleanup,
-                  fail_rest=args.fail_rest))
+                  fail_rest=args.fail_rest, fail_functional=args.fail_functional))

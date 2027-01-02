@@ -11,6 +11,7 @@ Use `m2t [--worktree <path>] <command> [options]`. `m2t --help` shows the instal
   static [--testsuite <name>] [--junit <new-host-file>] <Magento-relative-file.php>
   rest <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
   soap <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
+  functional <target> [--junit <new-host-file>]
   exec [--composer-dir <relative-dir>] [--write] [--git] [--require-coverage-driver] -- <program> [args...]
   git <subcommand> [args...]
   hooks install [--composer-dir <relative-dir>] [--write] [--require-coverage-driver] [--shared]
@@ -43,6 +44,20 @@ Use `m2t [--worktree <path>] <command> [options]`. `m2t --help` shows the instal
 * [PHP tools and hooks](https://github.com/rocker-code/m2t/wiki/PHP-tools-and-hooks) explain access flags. [Git](https://github.com/rocker-code/m2t/blob/main/docs/git/README.md) acts on the real checkout.
 * `status` and `doctor` inspect without cleanup. [Run history](https://github.com/rocker-code/m2t/wiki/Run-history) covers filters, verification and export.
 * [Cleanup](https://github.com/rocker-code/m2t/wiki/Common-workflows): `reset` defaults to integration. Unscoped `down` covers all owned tool/unit/integration/GraphQL environments of the worktree. `--sandbox-id` for either requires GraphQL. Preview first. Use `--yes` only with approval; required without a TTY. `down --no-wait` is accepted as a no-op: admission is already nonblocking.
+
+## Functional
+
+`m2t functional --help` works offline. After `m2t init`, use Linux amd64 Docker
+with Compose v2, locked MFTF and Codeception, and the tracked GraphQL install
+inputs. Run the supplied guest check or one [supported XML test](Daily-use.md#check-a-storefront-in-a-browser).
+
+```sh
+m2t functional M2tStorefrontProductTest --junit "$reports/functional.xml"
+```
+
+Choose a new file outside the checkout. Inspect private diagnostics with
+`m2t logs <execution-id> --tail 30`. If cleanup fails, retain the execution ID
+and job ID and follow [recovery](Daily-use.md#check-a-storefront-in-a-browser).
 
 ## SOAP
 

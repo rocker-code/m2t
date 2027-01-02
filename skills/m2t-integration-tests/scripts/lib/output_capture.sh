@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Independent private receipts for unit, static, REST, SOAP and exec.
+# Independent private receipts for unit, static, REST, SOAP, Functional and exec.
 m2t_output_begin() {
   local kind=$1 root id attempt
   M2T_OUTPUT_INTERACTIVE=0
@@ -68,14 +68,20 @@ m2t_output_finish() {
     fi
   fi
   local detail=''
-  if [[ $M2T_OUTPUT_ID == rest-* || $M2T_OUTPUT_ID == soap-* ]]; then
-    local api=${M2T_OUTPUT_ID%%-*}
+  if [[ $M2T_OUTPUT_ID == rest-* || $M2T_OUTPUT_ID == soap-* || $M2T_OUTPUT_ID == functional-* ]]; then
+    local api=${M2T_OUTPUT_ID%%-*} label
+    label=${api^^}
     local log=available
     if [[ $incomplete == true ]]; then
       log=incomplete
       if ((status == 0)); then status=78; phase=capture; fi
     fi
     detail=${M2T_API_DETAIL:+$M2T_API_DETAIL | }
+    if [[ $api == functional ]]; then
+      label=Functional
+      if [[ $incomplete == true ]]; then echo 'Functional capture incomplete.' >&2; fi
+      printf 'm2t logs %s --tail 30\n' "$M2T_OUTPUT_ID" >&2
+    fi
     if ((status == 0)); then
       printf 'M2T: passed | %sexecution %s | exit 0 | duration %s | private log %s\n' \
         "$detail" "$M2T_OUTPUT_ID" "$duration" "$log" >&2
@@ -83,13 +89,13 @@ m2t_output_finish() {
       if [[ -n ${M2T_API_ERROR:-} ]]; then
         printf '%s\n' "$M2T_API_ERROR" >&2
       elif ((status == 130)); then
-        echo "${api^^} execution interrupted." >&2
+        echo "$label execution interrupted." >&2
       elif [[ $phase == 'HTTP readiness' ]]; then
-        echo "${api^^} endpoint unavailable. Check the sandbox services." >&2
+        echo "$label endpoint unavailable. Check the sandbox services." >&2
       elif [[ $phase == "${api^^} setup" || $phase == preparation || $phase == 'snapshot sync' ]]; then
-        echo "${api^^} setup failed. Check the functional inputs and private log." >&2
+        echo "$label setup failed. Check the functional inputs and private log." >&2
       else
-        echo "${api^^} execution failed. Check the private log." >&2
+        echo "$label execution failed. Check the private log." >&2
       fi
       printf 'M2T: failed | %sexecution %s | stage %s | exit %s | duration %s | private log %s\n' \
         "$detail" "$M2T_OUTPUT_ID" "$phase" "$status" "$duration" "$log" >&2

@@ -24,6 +24,63 @@ For a missing declaration (exit 1), review the named file and rerun after
 correction. Reproduce the failure only in a disposable fixture by removing
 `declare(strict_types=1);`, restoring the file and repeating the command.
 
+## Check a storefront in a browser
+
+Run `m2t init` first. Use Linux amd64 Docker with Compose v2, a reviewed
+Composer lock with MFTF, Codeception and WebDriver development packages,
+and a tracked GraphQL install configuration, dump and environment template.
+Allow space for a private vendor copy and the pinned headless browser
+(about 3.4 GB locally). Only Functional needs the browser download.
+
+```sh
+m2t --worktree "$root" functional M2tStorefrontProductTest --junit "$reports/functional.xml"
+```
+
+The supplied test searches for Joust, follows the Joust Duffle Bag link
+and checks the visible SKU `24-MB01`. For another store, pass one literal
+`app/code/<Vendor>/<Module>/Test/Mftf/Test/BagTest.xml` relative to the
+Magento root. Match the ASCII test name to the filename. For example:
+
+```xml
+<tests xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:noNamespaceSchemaLocation="urn:magento:mftf:Test/etc/testSchema.xsd">
+  <test name="BagTest">
+    <annotations>
+      <features value="Catalog"/>
+      <stories value="Search"/>
+      <title value="Open a bag"/>
+      <description value="Check the visible SKU"/>
+      <severity value="MAJOR"/>
+      <testCaseId value="Bag-1"/>
+    </annotations>
+    <amOnPage url="/catalogsearch/result/?q=Joust" stepKey="search"/>
+    <click selector="Joust Duffle Bag" stepKey="openBag"/>
+    <see userInput="24-MB01" selector=".product.attribute.sku .value" stepKey="sku"/>
+  </test>
+</tests>
+```
+
+Use descriptive literal annotations and three distinct step keys in this
+order. Only server-rendered guest pages work: scripts and popups are disabled.
+Omit credentials, absolute URLs, interpolation, hooks, helpers and overrides.
+Keep the execution log and raw reports private. Export only sanitized JUnit
+to a new path outside the checkout. On interruption, inspect
+`m2t logs <execution-id> --tail 30`. Check the exact worktree and job before
+retrying disposal. If ownership cannot be verified, preserve the resources
+and private receipt for investigation. Retry the test with a fresh export path.
+
+If automatic disposal was interrupted, use the **same** user, state directory,
+installation, Docker daemon and physical worktree. Confirm the execution ID
+and job ID from its private `job` record. Point `scripts` to the active
+`skills/m2t-integration-tests/scripts` directory. This recovery command
+rechecks the locks and ownership before stopping any remaining services:
+
+```sh
+python3 -I "$scripts/lib/lifecycle_cli.py" dispose-functional \
+  --state "${XDG_STATE_HOME:-$HOME/.local/state}/m2t" --worktree "$root" \
+  --scope graphql --job "$job" --execution "$execution"
+```
+
 ## Run a native SOAP test
 
 Run `m2t init` first. Track `.m2t/config.json`, `dev/tests/api-functional/phpunit_soap.xml.dist`,

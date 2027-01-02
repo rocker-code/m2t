@@ -71,6 +71,9 @@ def project(status, record, now):
         return Cell(status)
     versions = [(k, runtime[k]) for k in ('profile', 'php', 'composer', 'phpunit')]
     versions.extend(sorted(runtime['services'].items()))
+    if 'functional' in runtime:
+        versions.extend((k, runtime['functional'][k]) for k in (
+            'mftf', 'codeception', 'webdriverModule', 'phpWebdriver', 'browserVersion', 'driverVersion'))
     return Cell(status, record['magento'], tuple(versions))
 
 

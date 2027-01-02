@@ -1,0 +1,9 @@
+{
+    "URLBlocklist": ["*"],
+    "URLAllowlist": ["http://.m2t.test:8080"],
+    "DownloadRestrictions": 3,
+    "DefaultJavaScriptSetting": 2,
+    "DefaultPopupsSetting": 2,
+    "NetworkPredictionOptions": 2,
+    "DnsOverHttpsMode": "off"
+}

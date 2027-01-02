@@ -72,7 +72,15 @@ verify_suite() {
   [[ $actual == "${M2T_SUITE_DIGEST:?}" ]] || m2t_die "$M2T_EX_CONFIG" "$phase: suite inputs changed"
 }
 M2T_API_TARGET=${M2T_API_TARGET:-}
-if [[ -n $M2T_API_TARGET && ${M2T_SCOPE:-} == graphql ]]; then
+if [[ ${M2T_FUNCTIONAL_SUITE:-} == functional && ${M2T_SCOPE:-} == graphql ]]; then
+  if [[ $M2T_API_TARGET == M2tStorefrontProductTest ]]; then
+    [[ $M2T_SUITE_DIGEST == *:- ]] || exit 78
+    M2T_SUITE_DIGEST=${M2T_SUITE_DIGEST%:-}
+    verify_suite "api-functional/${M2T_GRAPHQL_INSTALL:?}"
+  else
+    verify_suite "api-functional/${M2T_GRAPHQL_INSTALL:?}" "$M2T_API_TARGET"
+  fi
+elif [[ -n $M2T_API_TARGET && ${M2T_SCOPE:-} == graphql ]]; then
   [[ $M2T_GRAPHQL_XML =~ ^phpunit_(rest|soap)\.xml\.dist$ ]] || exit 78
   verify_suite "api-functional/$M2T_GRAPHQL_XML" "api-functional/${M2T_GRAPHQL_INSTALL:?}" \
     api-functional/framework/bootstrap.php "$M2T_API_TARGET"

@@ -1,0 +1,130 @@
+"""Correlate private native, browser and process observations before export."""
+import base64
+import hashlib
+from contextlib import redirect_stdout
+from copy import deepcopy
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "skills/m2t-integration-tests/scripts/lib"))
+import project
+from image_catalog import BROWSER_VERSION
+
+
+class Functional(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.project = root / "store"
+        self.project.mkdir()
+        self.directory = root / "functional-20270101T010101Z-abcdef01"
+        self.directory.mkdir(mode=0o700)
+        self.export = root / "report.xml"
+        name = project.STOREFRONT
+        self.enterContext(patch.dict(os.environ, M2T_SUITE_RUNTIME="{}"))
+        self.enterContext(redirect_stdout(io.StringIO()))
+        filename = f"/tmp/m2t-functional/dev/tests/acceptance/tests/functional/Magento/_generated/default/{name}Cest.php"
+        cls = "Magento\\AcceptanceTest\\_default\\Backend\\" + name + "Cest"
+        job = "functional-" + "b"*32
+        (self.directory / "job").write_text(job)
+        xml = (ROOT / f"runner/bin/{name}.xml").read_bytes()
+        steps = project.guest_steps(xml, name)
+        self.proof = dict(name=name, path=filename, generated="a"*64, xml=hashlib.sha256(xml).hexdigest(),
+                          steps=steps)
+        self.report = f'''<testsuites><testsuite name="Magento\\FunctionalTestingFramework.functional"
+            tests="1" assertions="1" errors="0" failures="0" skipped="0" time="1.2">
+            <testcase name="{name}" class="{cls}" file="{filename}" time="1.2" assertions="1">
+            <system-out>SENTINEL</system-out></testcase></testsuite></testsuites>'''
+        ready, session = "1"*64, "2"*64
+        caps = dict(name="chrome", browser=BROWSER_VERSION, driver=BROWSER_VERSION)
+        self.browser = [dict(caps, session=ready), dict(closed=ready), dict(caps, session=session),
+                        dict(click=session), dict(closed=session)]
+        origin = "http://m2t.test:8080"
+        detail = dict(session=session, windows=1, failed=False)
+        product = origin + "/joust-duffle-bag.html"
+        self.events = [
+            dict(event="start", identity=cls+":"+name, generated="a"*64),
+            dict(detail, event="amOnPage", args=steps[:1], url=origin + steps[0]),
+            dict(detail, event="click", args=steps[1:2], url=product),
+            dict(detail, event="see", args=steps[2:], url=product, visible=1, matched=1, exact=True),
+            dict(event="success"), dict(event="end", identity=cls+":"+name, assertions=1)]
+        for item in self.events:
+            item.update(job=job, execution=self.directory.name)
+
+    def verify(self, status="0"):
+        def lines(rows):
+            return b"\n".join(json.dumps(item).encode() for item in rows)
+        (self.directory / "functional.report").write_bytes(b"\n".join((
+            json.dumps(self.proof).encode(), base64.b64encode(lines(self.events)), self.report.encode())))
+        (self.directory / "browser.jsonl").write_bytes(lines(self.browser))
+        project.functional_report(self.project, self.directory, status, project.STOREFRONT, str(self.export), "a"*64+":-")
+
+    def test_success_and_no_clobber(self):
+        self.verify()
+        self.assertNotIn(b"SENTINEL", self.export.read_bytes())
+        self.assertEqual(self.export.stat().st_mode & 0o777, 0o600)
+        (self.directory / "functional.json").unlink()
+        self.export.write_text("keep")
+        with self.assertRaises(project.Problem) as error:
+            self.verify()
+        self.assertEqual(error.exception.status, 74)
+        self.assertEqual(self.export.read_text(), "keep")
+
+    def test_failure_requires_native_and_visible_mismatch(self):
+        self.report = self.report.replace('failures="0"', 'failures="1"').replace(
+            "</testcase>", "<failure>SENTINEL</failure></testcase>")
+        self.events[3].update(failed=True, matched=0, exact=False)
+        self.events[4].update(event="failure", assertion=True)
+        with self.assertRaises(project.Problem):
+            self.verify()
+        self.verify("1")
+        self.assertIn(b"<failure>", self.export.read_bytes())
+        self.assertNotIn(b"SENTINEL", self.export.read_bytes())
+
+    def test_contradictory_or_partial(self):
+        for rows, index, change in (
+                (self.events, 0, dict(generated="c"*64)), (self.events, 1, dict(job="peer")),
+                (self.events, 2, dict(url="http://localhost/")), (self.events, 2, dict(windows=2)),
+                (self.events, 3, dict(visible=0)), (self.events, 3, dict(exact=False)),
+                (self.events, 4, dict(event="error")), (self.events, 5, dict(assertions=0)),
+                (self.browser, 2, dict(driver="old")), (self.browser, 3, dict(click="1"*64))):
+            with patch.dict(rows[index], change), self.assertRaises(project.Problem):
+                self.verify()
+        for rows in (self.events, self.browser):
+            original = deepcopy(rows)
+            for invalid in ([], original[:2], original + original, original[:-1]):
+                rows[:] = invalid
+                with self.assertRaises(project.Problem):
+                    self.verify()
+            rows[:] = original
+        with self.assertRaises(project.Problem):
+            self.verify("1")
+        for change in ('class="wrong', 'file="wrong', 'name="wrong'):
+            original = self.report
+            self.report = original.replace(change.split("=")[0]+'="', change)
+            with self.assertRaises(project.Problem):
+                self.verify()
+            self.report = original
+        self.report = "<bad"
+        with self.assertRaises(project.Problem):
+            self.verify()
+        self.assertFalse(self.export.exists())
+
+    def test_empty_and_skipped(self):
+        self.events.clear()
+        for body, total in (("", "0"), ("<testcase><skipped/></testcase>", "1")):
+            self.report = (f'<testsuites><testsuite name="Magento\\FunctionalTestingFramework.functional" '
+                           f'tests="{total}" failures="0" errors="0" skipped="{total}">{body}</testsuite></testsuites>')
+            with self.assertRaises(project.Problem) as error:
+                self.verify()
+            self.assertEqual(error.exception.status, 64)
+            self.report = self.report.replace('errors="0"', 'errors="0" assertions="1"')
+            with self.assertRaises(project.Problem) as error:
+                self.verify()
+            self.assertEqual(error.exception.status, 78)

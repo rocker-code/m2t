@@ -14,6 +14,13 @@ The [setup skill](https://github.com/rocker-code/m2t/blob/main/skills/m2t-setup/
 
 Follow the [distributed skill](https://github.com/rocker-code/m2t/blob/main/skills/m2t-integration-tests/SKILL.md). Confirm the global CLI, target worktree and selected test files. Start with `m2t exec -- php -v`. Prefer a focused unit test for isolated logic, integration for Magento services, GraphQL for real functional HTTP and E2E for an external client. Respect project suite requirements. Obtain permission before creating configuration, writing source or Git metadata, committing, pushing or discarding state. Never search other checkouts for credentials. Use public `m2t doctor` and `m2t status`; leave Docker investigation to a human operator.
 
+For [Functional](Daily-use.md#check-a-storefront-in-a-browser), confirm Linux
+amd64 Docker, initialization, locked development tools and tracked store inputs.
+Run `m2t functional M2tStorefrontProductTest` or select one reviewed guest XML
+with `amOnPage`, `click` and scoped `see`. Require an executed case and
+positive assertions. Keep logs private. On failure, read the reported ID with
+`m2t logs <execution-id> --tail 30` and verify job ownership before recovery.
+
 For [SOAP](Daily-use.md#run-a-native-soap-test), verify the tracked SOAP XML,
 bootstrap, locked tools, PHP SOAP and clean synthetic tenant. Grant one required
 leaf at most. Check actual assertions and disposal; use `m2t logs <id> --tail 30`

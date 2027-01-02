@@ -149,11 +149,13 @@ case $phase in
     fi
     rm -f /m2t/out/junit.xml /m2t/out/graphql-timings.tsv
     render_functional_config
-    php /m2t/bin/m2t-effective-phpunit.php \
-      "$src/dev/tests/api-functional/${M2T_GRAPHQL_XML:?}" \
-      /m2t/etc/phpunit-functional.xml "${M2T_FUNCTIONAL_SUITE:-graphql}" \
-      || m2t_die "$M2T_EX_CONFIG" 'functional effective PHPUnit configuration failed'
-    check_xml
+    if [[ ${M2T_FUNCTIONAL_SUITE:-graphql} != functional ]]; then
+      php /m2t/bin/m2t-effective-phpunit.php \
+        "$src/dev/tests/api-functional/${M2T_GRAPHQL_XML:?}" \
+        /m2t/etc/phpunit-functional.xml "${M2T_FUNCTIONAL_SUITE:-graphql}" \
+        || m2t_die "$M2T_EX_CONFIG" 'functional effective PHPUnit configuration failed'
+      check_xml
+    fi
     M2T_TIMING_FILE=/m2t/out/graphql-timings.tsv
     m2t_timing_start
     m2t_graphql_prepare_phases

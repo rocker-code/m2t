@@ -8,6 +8,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compatibility
@@ -77,8 +78,12 @@ def targets(selection, suites, root=ROOT):
     try:
         if (root.parent.name == 'versions' or (root / 'manifest.json').exists()
                 or not (root / 'runner/Dockerfile').is_file()):
-            return installed(root, roles)
-        return source(root, roles)
+            planned = installed(root, roles)
+        else:
+            planned = source(root, roles)
+        if 'functional' in suites:
+            planned['browser'] = catalog.BROWSER, {}, None
+        return planned
     except (ValueError, TypeError, AttributeError, KeyError, OSError, IndexError,
             RecursionError, subprocess.SubprocessError) as error:
         raise Problem('invalid_catalog', 'Restore a verified M2T package or source checkout and retry.') from error
@@ -121,8 +126,10 @@ def obtain(ref, build, role):
         if not image or output.strip() != image['Id'].encode():
             raise ValueError('unexpected build result')
         return image, 'built'
-    docker(['pull', '--quiet', '--platform', PLATFORM, '--', ref], 900, 'download_failed',
-           f'Cannot download {role}. Check Docker and network access, then retry m2t init.')
+    with tempfile.TemporaryDirectory() as config:
+        prefix = ['--config', config] if role == 'browser' else []
+        docker([*prefix, 'pull', '--quiet', '--platform', PLATFORM, '--', ref], 900, 'download_failed',
+               f'Cannot download {role}. Check Docker and network access, then retry m2t init.')
     return inspect(ref), 'pulled'
 
 
@@ -191,7 +198,7 @@ def resolve_and_prepare(project, app, suites, root=ROOT, *, execution=False):
 def suite_images(project, app, suite, root=ROOT):
     fingerprints = {}
     paths = {'composer.json': Path(app) / 'composer.json', 'composer.lock': Path(app) / 'composer.lock'}
-    if suite == 'graphql':
+    if suite in ('graphql', 'functional'):
         for name, key in [('dump.sql', 'M2T_GRAPHQL_DUMP'), ('env.php.template', 'M2T_GRAPHQL_TEMPLATE')]:
             if key in os.environ:
                 paths[name] = Path(os.environ[key])
@@ -204,13 +211,23 @@ def suite_images(project, app, suite, root=ROOT):
             for chunk in iter(lambda: stream.read(1024 * 1024), b''):
                 h.update(chunk)
         fingerprints[name] = h.hexdigest()
+    tools = {}
+    if suite == 'functional':
+        lock = compatibility.metadata(project, app, 'composer.lock')
+        locked = lock.get('packages', []) + lock.get('packages-dev', [])
+        packages = {p['name']: p['version'] for p in locked}
+        names = ('magento/magento2-functional-testing-framework', 'codeception/codeception',
+                 'codeception/module-webdriver', 'php-webdriver/webdriver')
+        if len(packages) != len(locked) or any(not re.fullmatch(r'\d+\.\d+\.\d+', packages.get(key, '')) for key in names):
+            raise Problem('missing_tools', 'Restore the locked Functional development tools.')
+        tools = {'functional': {key: packages[key] for key in names}}
     selection, images, _ = resolve_and_prepare(project, app, {suite}, root, execution=True)
     policy = compatibility.document(compatibility.POLICY.read_bytes())
     row = next(p for p in policy['profiles'] if p['id'] == selection['profile'])
     roles = catalog.requirements(selection, {suite})
     roles['composer'] = row['composer']
     versions = {role: policy['variants'][role][name] for role, name in roles.items()}
-    return dict(selection=selection, images=images, versions=versions,
+    return dict(selection=selection, images=images, versions=versions, **tools,
                 package=str(root), inputs=fingerprints, heap=os.environ.get('M2T_SEARCH_HEAP') or '128m')
 
 

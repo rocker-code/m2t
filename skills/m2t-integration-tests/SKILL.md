@@ -13,7 +13,7 @@ metadata:
 For first-time project configuration or setup troubleshooting, use
 `m2t-setup` when installed. Respect a request for a single command.
 
-Use `m2t` for unit, static, integration, REST, SOAP and functional GraphQL tests, PHP tools,
+Use `m2t` for unit, static, integration, REST, SOAP, guest MFTF and functional GraphQL tests, PHP tools,
 Git hooks and E2E backend preparation. Worktrees isolate mutable test databases,
 sandboxes and generated code. The MariaDB service and compatible immutable
 vendor revisions may be shared. Suite execution keeps `vendor/`, `generated/`
@@ -366,6 +366,30 @@ one assertion). Use `--junit` only with a new private file outside the
 worktree. Preserve exit 1 and the named file on a verified violation.
 For setup failures check dependencies and `m2t logs <execution-id>` privately.
 Do not inject violations in the user's checkout.
+
+### Guest Functional tests
+
+```text
+m2t [--worktree <root>] functional <target> [--junit <new-host-file>]
+```
+
+Use Linux amd64 Docker with Compose v2, `m2t init`, Composer preflight,
+locked MFTF, Codeception and WebDriver packages, and the tracked GraphQL
+install configuration, dump and template. Only this suite pulls the pinned
+browser. Run the supplied search, product click and visible SKU check:
+
+```sh
+m2t --worktree "$root" functional M2tStorefrontProductTest
+```
+
+Or select one literal `app/code/<Vendor>/<Module>/Test/Mftf/Test/*Test.xml`
+relative to the Magento root. Match the ASCII name to the basename and use
+literal descriptive annotations, root-relative `amOnPage`, `click`, then
+selector-scoped `see`, each with a unique step key. Use server-rendered guest
+pages. Omit login details, hooks, interpolation, custom endpoints and proxies.
+Keep raw logs private. Use a new external path for sanitized JUnit. On failure
+inspect `m2t logs <execution-id> --tail 30`; check the exact worktree and job
+before retrying cleanup. Preserve conflicting resources for investigation.
 
 ### Native SOAP tests
 

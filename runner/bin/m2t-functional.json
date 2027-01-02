@@ -1,0 +1,16 @@
+{
+    "binary": "/usr/bin/chromium",
+    "args": [
+        "--headless=new", "--remote-debugging-pipe", "--window-size=1440,1000",
+        "--no-first-run", "--disable-extensions", "--disable-component-update",
+        "--disable-background-networking", "--disable-sync", "--disable-default-apps",
+        "--disable-features=OptimizationHints,MediaRouter", "--disable-domain-reliability",
+        "--disable-quic", "--disable-breakpad", "--disable-gpu",
+        "--proxy-server=http://127.0.0.1:8888", "--proxy-bypass-list=<-loopback>",
+        "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"
+    ],
+    "prefs": {
+        "download_restrictions": 3,
+        "profile.default_content_setting_values.notifications": 2
+    }
+}

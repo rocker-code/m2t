@@ -36,6 +36,21 @@ try {
     }
     $magento = $installed['magento/product-community-edition'] ?? $installed['magento/product-enterprise-edition']
         ?? (($manifest['name'] ?? '') === 'magento/magento2ce' ? $manifest['version'] : null);
+    if (isset($runtime['functional'])) {
+        foreach (['mftf', 'codecept'] as $tool) {
+            if (!is_executable("vendor/bin/$tool") || is_link("vendor/bin/$tool")) {
+                exit(1);
+            }
+        }
+        foreach ($runtime['functional'] as $name => $version) {
+            if (($installed[$name] ?? null) !== $version
+                || !is_file("vendor/$name/composer.json")
+                || readMetadata("vendor/$name/composer.json")['name'] !== $name) {
+                exit(1);
+            }
+            printf("m2t: %s %s\n", $name, $version);
+        }
+    }
     $phpunit = $installed['phpunit/phpunit'] ?? null;
     if ($magento !== $runtime['selection']['magento'] || !$phpunit || !is_executable('vendor/bin/phpunit')
         || !str_starts_with((string)shell_exec('vendor/bin/phpunit --version 2>/dev/null'), "PHPUnit $phpunit ")) {

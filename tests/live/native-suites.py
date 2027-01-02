@@ -14,6 +14,8 @@ import xml.etree.ElementTree as ET
 
 
 CASES = {
+    "functional": ("M2tStorefrontProductTest", r"Magento\AcceptanceTest\_default\Backend\M2tStorefrontProductTestCest",
+                   "M2tStorefrontProductTest"),
     "soap": ("dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php",
              r"Magento\Customer\Api\GroupRepositoryTest", "testCreateGroupSoap"),
     "rest": ("dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php",
@@ -27,6 +29,16 @@ CASES = {
     "graphql": ("dev/tests/api-functional/testsuite/Magento/GraphQl/Catalog/ProductSearchTest.php",
                 r"Magento\GraphQl\Catalog\ProductSearchTest", "testFilterProductsByDropDownCustomAttribute"),
 }
+
+GUEST_CONTROL = "app/code/M2t/Control/Test/Mftf/Test/WrongSkuTest.xml"
+GUEST_XML = Path(__file__).resolve().parents[2] / "runner/bin/M2tStorefrontProductTest.xml"
+
+
+def guest_control():
+    data = GUEST_XML.read_bytes()
+    if data.count(b"24-MB01") != 1 or data.count(b"M2tStorefrontProductTest") != 1:
+        raise ValueError("unexpected guest journey")
+    return data.replace(b"M2tStorefrontProductTest", b"WrongSkuTest").replace(b"24-MB01", b"WRONG-SKU")
 
 
 def soap_control(contents):
@@ -47,8 +59,11 @@ def rest_control(contents):
     return contents.replace(before, before.replace(b"already exists", b"control mismatch"))
 
 
-def verify(path, suite, failing, *, summary=True):
+def verify(path, suite, failing, *, summary=True, guest_control=False):
     _, expected, method = CASES[suite]
+    if suite == "functional" and guest_control:
+        expected = expected.replace(method, "WrongSkuTest")
+        method = "WrongSkuTest"
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 1048576:
         raise ValueError("missing or unsafe JUnit")
     root = ET.parse(path).getroot()
@@ -77,7 +92,8 @@ def verify(path, suite, failing, *, summary=True):
         index = lines.index("Following files are missing strict type declaration:")
         if lines[index + 1:index + 2] != ["/app/src/" + CASES[suite][0]]:
             raise ValueError("wrong static violation")
-    maximum = {"unit": 2, "test": 3, "graphql": 39, "static": 1, "rest": 6, "soap": 4}[suite]
+    maximum = {"unit": 2, "test": 3, "graphql": 39, "static": 1, "rest": 6, "soap": 4,
+               "functional": 1}[suite]
     if assertions > maximum or (not failing and assertions != maximum):
         raise ValueError("unexpected assertion count")
     for group in root.iter():
@@ -105,6 +121,7 @@ def main():
     parser.add_argument("--fail-static", action="store_true", help="remove and restore one disposable declaration")
     parser.add_argument("--fail-rest", action="store_true", help="change and restore the expected JSON message")
     parser.add_argument("--fail-soap", action="store_true", help="break and restore the local WSDL selection")
+    parser.add_argument("--fail-functional", action="store_true", help="assert a wrong SKU in disposable guest XML")
     parser.add_argument("--matrix", action="store_true", help="preserve native exit for compatibility checks")
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
@@ -120,23 +137,27 @@ def main():
         parser.error("provide a dedicated sandbox ID for GraphQL only")
     relative, _, method = CASES[args.suite]
     source = root / store / relative
-    contents = source.read_bytes()
+    contents = GUEST_XML.read_bytes() if args.suite == "functional" else source.read_bytes()
     command = [args.cli.resolve(), "--worktree", root, args.suite, "--junit", args.report]
     if args.sandbox_id:
         command.extend(["--sandbox-id", args.sandbox_id])
-    if args.suite in ("rest", "soap"):
+    if args.suite == "functional":
+        command.insert(4, GUEST_CONTROL if args.fail_functional else relative)
+        source = root / store / GUEST_CONTROL
+    elif args.suite in ("rest", "soap"):
         command = [args.cli.resolve(), "--worktree", root, args.suite, relative, "--filter", method,
                    "--resource", "Magento_Customer::group", "--junit", args.report]
     else:
         command.append(relative)
-    if args.suite not in ("static", "rest", "soap"):
+    if args.suite not in ("static", "rest", "soap", "functional"):
         command.extend(["--filter", f"/::{method}(?: with data set #\\d+)?$/"])
-    api_control = args.fail_rest or args.fail_soap
+    api_control = args.fail_rest or args.fail_soap or args.fail_functional
     failing = args.fail_unit or args.fail_static or api_control
     if failing:
-        controls = {"unit": args.fail_unit, "static": args.fail_static, "rest": args.fail_rest, "soap": args.fail_soap}
+        controls = {"unit": args.fail_unit, "static": args.fail_static, "rest": args.fail_rest, "soap": args.fail_soap,
+                    "functional": args.fail_functional}
         if (sum(controls.values()) != 1 or not controls.get(args.suite)
-                or source.resolve() != source or source.stat().st_nlink != 1
+                or source.resolve() != source or (not args.fail_functional and source.stat().st_nlink != 1)
                 or (args.matrix and (args.fail_static or args.fail_soap))):
             parser.error("select only the matching disposable native file")
         pin = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
@@ -151,14 +172,21 @@ def main():
                                  subprocess.check_output(["git", "-C", root, "branch", "--show-current"]).strip()):
             parser.error("use a fresh detached fixture with only the matrix configuration selected")
         if api_control:
-            expected = subprocess.check_output(["git", "-C", root, "show", f"HEAD:{store}/{relative}"])
+            expected = contents if args.fail_functional else subprocess.check_output(
+                ["git", "-C", root, "show", f"HEAD:{store}/{relative}"])
             pinned = json.loads(subprocess.check_output(["git", "-C", root, "show", "HEAD:.m2t/config.json"]))
             pinned["magento_root"] = store
             pinned["graphql"].update(dump=f"db/{store}/dump.sql",
                                      env_template=f".m2t/templates/{store}/env.php.template")
             if config != pinned or contents != expected:
                 parser.error("unexpected API fixture contents")
-            changed = soap_control(contents) if args.fail_soap else rest_control(contents)
+            if args.fail_functional:
+                module = root / store / "app/code/M2t"
+                if module.exists() or module.is_symlink():
+                    parser.error("guest control directory already exists")
+                changed = guest_control()
+            else:
+                changed = soap_control(contents) if args.fail_soap else rest_control(contents)
         elif contents.count(before) != 1:
             parser.error("unexpected native assertion")
         else:
@@ -166,7 +194,12 @@ def main():
     if api_control:
         previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
-        if failing:
+        if args.fail_functional:
+            module.mkdir()
+            source.parent.mkdir(parents=True)
+            with source.open("xb") as out:
+                out.write(changed)
+        elif failing:
             source.write_bytes(changed)
         if args.fail_soap:
             result = subprocess.run(command, check=False, capture_output=True)
@@ -182,8 +215,15 @@ def main():
             if failing:
                 if source.read_bytes() != changed:
                     raise RuntimeError("unexpected fixture edit; preserve the worktree")
-                source.write_bytes(contents)
-                if source.read_bytes() != contents or state() != original:
+                if args.fail_functional:
+                    source.unlink()
+                    for parent in source.parents:
+                        parent.rmdir()
+                        if parent == module:
+                            break
+                else:
+                    source.write_bytes(contents)
+                if (not args.fail_functional and source.read_bytes() != contents) or state() != original:
                     raise RuntimeError("fixture restoration failed")
         finally:
             if api_control:
@@ -192,7 +232,7 @@ def main():
         raise SystemExit(status)
     if status != int(failing) or (args.matrix and failing):
         raise SystemExit(f"unexpected native CLI exit {status}")
-    assertions = verify(args.report, args.suite, failing)
+    assertions = verify(args.report, args.suite, failing, guest_control=args.fail_functional)
     if args.fail_rest and assertions != 5:
         raise ValueError("unexpected REST failure location")
 

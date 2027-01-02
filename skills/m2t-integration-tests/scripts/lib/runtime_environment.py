@@ -24,7 +24,7 @@ def service_versions(expected, database):
         "search": ("curl", "-fsS", "http://localhost:9200/"),
     }
     for role, image in runtime["images"].items():
-        if role == "runner":
+        if role in ("runner", "browser"):
             continue
         service = "valkey" if role == "cache" else role
         container = database if role == "db" else docker(
@@ -53,6 +53,9 @@ def verify(expected, *, fresh=False):
     elif scope == "graphql":
         services = ("runner", "http", "search", "amqp", "valkey")
         volumes = ("app", "generated", "var", "state", "search")
+        if "browser" in json.loads(os.environ.get("M2T_SUITE_RUNTIME", "{}")).get("images", {}):
+            services += ("browser",)
+            volumes += ("channels",)
     else:
         raise ValueError("unsupported application runtime")
     wanted = {
@@ -108,6 +111,22 @@ def assert_quiet(expected):
     return integration_operation.selected_runtime(expected, allow_missing=True)
 
 
+def capture(expected, directory):
+    import database_provision as db
+    import environment_lifecycle as lifecycle
+    runtime = json.loads(os.environ["M2T_SUITE_RUNTIME"])
+    resources = lifecycle.application(expected, api_images=runtime["images"])
+    lifecycle.external_references(resources)
+    path = directory / "resources.json"
+    if path.exists():
+        previous = json.loads(db.read_private(path))
+        if any(item not in resources for item in previous):
+            raise ValueError("Functional resource replaced")
+    db.atomic_json(path, resources)
+    ids = {item["role"]: item["id"] for item in resources if item["kind"] == "container"}
+    print(ids.get("browser") or ids["runner"])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--worktree", required=True)
@@ -116,11 +135,14 @@ def main():
     parser.add_argument("--job", default="")
     parser.add_argument("--idle", action="store_true")
     parser.add_argument("--fresh", action="store_true")
+    parser.add_argument("--capture", type=Path)
     parser.add_argument("--verify-services", action="store_true")
     args = parser.parse_args()
     try:
         expected = identity(args.worktree, args.scope, args.job, args.composer_dir)
-        if args.fresh:
+        if args.capture:
+            capture(expected, args.capture)
+        elif args.fresh:
             verify(expected, fresh=True)
         elif args.idle:
             assert_quiet(expected)
