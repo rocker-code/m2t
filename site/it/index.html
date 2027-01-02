@@ -551,9 +551,9 @@
                   <p>Moduli coinvolti e analisi degli errori</p>
                 </div>
               </div>
-              <div class="panel" data-task="Test GraphQL">
+              <div class="panel" data-task="Test delle API">
                 <div class="bar">
-                  <span>Prompt: Test GraphQL</span>
+                  <span>Prompt: Test delle API</span>
                   <button hidden type="button">
                     <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                     Copia prompt
@@ -561,7 +561,7 @@
                 </div>
                 <div class="prompt-body">
                   <p class="prompt-help" role="status">Copia questo prompt e incollalo nella chat del tuo agente IA.</p>
-                  <p class="message">Con M2T verifica la configurazione GraphQL e testa le operazioni interessate dalle mie modifiche. Usa solo dati sintetici configurati. Spiega gli eventuali prerequisiti mancanti.</p>
+                  <p class="message">Individua le operazioni GraphQL, REST o SOAP interessate dalle mie modifiche. Usa M2T per eseguire i test pertinenti con i dati sintetici configurati e i soli permessi necessari. Indica i test eseguiti, gli errori e i prerequisiti mancanti.</p>
                 </div>
                 <div class="outcome">
                   <span class="label">Risultato previsto</span>
@@ -686,7 +686,7 @@
             <p>Richiede Linux amd64, accesso a Docker Engine, Compose v2, Bash, Python 3, Git, curl, flock e coreutils.</p>
             <div class="notice">
               <p>
-                Installazione e aggiornamento pubblici sono in attesa di convalida. Verifica il nuovo messaggio di completamento, la versione prevista e il funzionamento di m2t --help. Una pipe vuota può restituire zero.
+                Verifica il nuovo messaggio di completamento, la versione prevista e il funzionamento di m2t --help. Una pipe vuota può restituire zero.
               </p>
               <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">Versioni, ripristino e verifica del download prima dell’esecuzione ↗</a>
               <p>Avvia una nuova sessione dell’agente per caricare la skill. Facoltativo: configura Magento con autorizzazione ed esegui un test unitario esistente.</p>
@@ -852,7 +852,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              Sì. Magento può trovarsi nella radice del repository, in src/ o in una sottocartella configurata. I test GraphQL richiedono anche un dump sintetico compatibile.
+              Sì. Magento può trovarsi nella radice del repository, in src/ o in una sottocartella configurata. I test GraphQL, REST, SOAP e MFTF richiedono anche un dump sintetico compatibile.
             </p>
           </details>
           <details>

@@ -551,9 +551,9 @@
                   <p>Moduły i analiza błędów</p>
                 </div>
               </div>
-              <div class="panel" data-task="Testy GraphQL">
+              <div class="panel" data-task="Testy API">
                 <div class="bar">
-                  <span>Polecenie: Testy GraphQL</span>
+                  <span>Polecenie: Testy API</span>
                   <button hidden type="button">
                     <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                     Kopiuj tekst
@@ -561,7 +561,7 @@
                 </div>
                 <div class="prompt-body">
                   <p class="prompt-help" role="status">Skopiuj tekst i wklej go na czacie agenta AI.</p>
-                  <p class="message">Sprawdź przez M2T konfigurację GraphQL i przetestuj operacje objęte zmianami. Użyj wyłącznie skonfigurowanych danych syntetycznych. Wyjaśnij, czego brakuje.</p>
+                  <p class="message">Ustal, na które operacje GraphQL, REST lub SOAP wpływają moje zmiany. Uruchom odpowiednie testy za pomocą M2T, korzystając ze skonfigurowanych danych syntetycznych i tylko niezbędnych uprawnień. Podaj, które testy uruchomiono, które się nie powiodły i jakich wymagań nie spełniono.</p>
                 </div>
                 <div class="outcome">
                   <span class="label">Oczekiwany wynik</span>
@@ -686,7 +686,7 @@
             <p>Wymagania: Linux amd64, dostęp do Docker Engine, Compose v2, Bash, Python 3, Git, curl, flock i coreutils.</p>
             <div class="notice">
               <p>
-                Publiczna instalacja i aktualizacja czekają na weryfikację. Sprawdź nowy komunikat o zakończeniu, oczekiwaną wersję i działanie m2t --help. Pusty potok może zwrócić zero.
+                Sprawdź nowy komunikat o zakończeniu, oczekiwaną wersję i działanie m2t --help. Pusty potok może zwrócić zero.
               </p>
               <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">Wersje, odzyskiwanie i weryfikacja pobranego pliku przed uruchomieniem ↗</a>
               <p>Rozpocznij nową sesję agenta, aby wczytać umiejętność. Opcjonalnie skonfiguruj Magento za zgodą i uruchom jeden istniejący test jednostkowy.</p>
@@ -852,7 +852,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              Tak. Magento może być w katalogu głównym repozytorium, w src/ lub skonfigurowanym podkatalogu. Testy GraphQL wymagają też zgodnego syntetycznego zrzutu danych.
+              Tak. Magento może być w katalogu głównym repozytorium, w src/ lub skonfigurowanym podkatalogu. Testy GraphQL, REST, SOAP i MFTF wymagają też zgodnego syntetycznego zrzutu danych.
             </p>
           </details>
           <details>

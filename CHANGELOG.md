@@ -2,12 +2,20 @@
 
 ## Unreleased
 
+## 0.4.5 — 2027-01-02
+
 ### Added
 
-- `m2t static <file.php>` runs Magento’s native `testStrictTypes` on one Magento-relative file without starting application services. Use `--junit` to export the result to a new file. The [compatibility matrix](docs/wiki/Magento-Matrix.md) includes Static on all three Magento lines ([#124](https://github.com/rocker-code/m2t/issues/124)).
-- `m2t rest <test-path>` runs a native Magento REST test file in a disposable store. Use `--filter` for one method and its datasets, `--resource` for one required permission, and `--junit` for a sanitized report. Protected access is disabled by default. REST adds three checks to the [compatibility matrix](docs/wiki/Magento-Matrix.md), bringing the total to fifteen ([#125](https://github.com/rocker-code/m2t/issues/125)).
-- `m2t soap <test-path>` runs native Magento SOAP tests in a disposable store and verifies the local WSDL and operation response. Use `--resource` to grant one required permission and `--junit` to export a sanitized report. The [compatibility matrix](docs/wiki/Magento-Matrix.md) now requires eighteen checks, including SOAP on all three Magento lines ([#126](https://github.com/rocker-code/m2t/issues/126)).
-- `m2t functional <target>` runs one guest storefront MFTF test in an isolated headless browser. Use `M2tStorefrontProductTest` to follow a product link and check its visible SKU, or select a [supported project XML file](docs/wiki/Daily-use.md#check-a-storefront-in-a-browser). Use `--junit` for a sanitized report. Functional adds three checks to the [compatibility matrix](docs/wiki/Magento-Matrix.md), bringing the total to 21 ([#127](https://github.com/rocker-code/m2t/issues/127)).
+- `m2t static <file.php>` runs Magento’s native `testStrictTypes` on one Magento-relative PHP file without starting application services ([#124](https://github.com/rocker-code/m2t/issues/124)).
+- `m2t rest <test-path>` runs native Magento REST tests in a disposable store. Select a method and its datasets with `--filter`. Protected access is off by default. Grant one required permission with `--resource` ([#125](https://github.com/rocker-code/m2t/issues/125)).
+- `m2t soap <test-path>` runs native Magento SOAP tests in a disposable store and verifies the local WSDL and operation response. It supports the same method and permission options as REST ([#126](https://github.com/rocker-code/m2t/issues/126)).
+- `m2t functional <target>` runs one guest storefront MFTF test in an isolated headless browser. Try `M2tStorefrontProductTest` to follow a product link from search results and check the visible SKU, or select a [supported project XML file](docs/wiki/Daily-use.md#check-a-storefront-in-a-browser) ([#127](https://github.com/rocker-code/m2t/issues/127)).
+- All four commands accept `--junit <new-host-file>` to export a report outside the checkout.
+
+### Changed
+
+- The [compatibility matrix](docs/wiki/Magento-Matrix.md) now checks seven suites on three Magento versions. Release promotion requires all 21 checks to pass.
+- Select **API tests** in the [task prompts](https://m2t.run/#commands) for GraphQL, REST and SOAP guidance in all 16 languages. The installation guide explains how to [verify a download and check the installed version](docs/installation-global.md#anonymous-installation-and-update).
 
 ## 0.4.4 — 2026-12-31
 

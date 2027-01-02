@@ -48,7 +48,8 @@ exit "$STATUS"
                     self.assertFalse((self.root / 'requested').exists())
 
     def test_documented_transfers(self):
-        warning = README.index('Public installer pending validation')
+        warning = README.index('An empty download')
+        self.assertIn('#anonymous-installation-and-update', README)
         self.assertIn('latest approved stable release', README)
         self.assertIn('Updates are manual', README)
         self.assertIn(PIN, README)
@@ -64,7 +65,9 @@ exit "$STATUS"
                 text = (ROOT / guide).read_text()
                 self.assertIn('```sh\n' + pipe + '\n```', text)
                 self.assertIn(PIN, text)
-                self.assertIn('pending validation', text)
+                self.assertIn('latest approved stable release', text)
+                self.assertIn('#anonymous-installation-and-update', text)
+                self.assertIn('m2t: ' + mode + ' complete', text)
                 self.assertNotIn('gh auth', text)
 
     def test_initial_transfer(self):

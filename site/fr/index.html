@@ -551,9 +551,9 @@
                   <p>Modules concernés et analyse des échecs</p>
                 </div>
               </div>
-              <div class="panel" data-task="Tests GraphQL">
+              <div class="panel" data-task="Tests d’API">
                 <div class="bar">
-                  <span>Prompt : Tests GraphQL</span>
+                  <span>Prompt : Tests d’API</span>
                   <button hidden type="button">
                     <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                     Copier le prompt
@@ -561,7 +561,7 @@
                 </div>
                 <div class="prompt-body">
                   <p class="prompt-help" role="status">Copiez ce prompt dans le chat de votre agent IA.</p>
-                  <p class="message">Avec M2T, vérifie la configuration GraphQL et teste les opérations touchées. Utilise uniquement les données synthétiques configurées. Explique les prérequis manquants.</p>
+                  <p class="message">Identifie les opérations GraphQL, REST ou SOAP concernées par mes modifications. Exécute les tests pertinents avec M2T en utilisant les données synthétiques configurées et les seules autorisations nécessaires. Indique les tests exécutés, les échecs et les prérequis manquants.</p>
                 </div>
                 <div class="outcome">
                   <span class="label">Résultat attendu</span>
@@ -686,7 +686,7 @@
             <p>Prérequis : Linux amd64, accès à Docker Engine, Compose v2, Bash, Python 3, Git, curl, flock et coreutils.</p>
             <div class="notice">
               <p>
-                L’installation et la mise à jour publiques restent à valider. Vérifiez le nouveau message de fin, la version attendue et le fonctionnement de m2t --help. Un tube vide peut renvoyer zéro.
+                Vérifiez le nouveau message de fin, la version attendue et le fonctionnement de m2t --help. Un tube vide peut renvoyer zéro.
               </p>
               <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">Versions, récupération et vérification du téléchargement avant exécution ↗</a>
               <p>Ouvrez une nouvelle session pour charger la compétence. Facultatif : configurez Magento avec autorisation et lancez un test unitaire existant.</p>
@@ -852,7 +852,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              Oui. Magento peut se trouver à la racine du dépôt, dans src/ ou dans un sous-dossier configuré. Les tests GraphQL exigent aussi un export synthétique compatible.
+              Oui. Magento peut se trouver à la racine du dépôt, dans src/ ou dans un sous-dossier configuré. Les tests GraphQL, REST, SOAP et MFTF exigent aussi un export synthétique compatible.
             </p>
           </details>
           <details>

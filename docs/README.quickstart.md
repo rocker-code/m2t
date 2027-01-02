@@ -1,10 +1,10 @@
 # M2T quickstart
 
-Run Magento unit, integration and GraphQL tests in Docker without host PHP or Composer. Integration and GraphQL use separate worktree sandboxes. Generic PHP tools support other layouts too.
+Run Magento tests in Docker without host PHP or Composer. See the [compatibility matrix](wiki/Magento-Matrix.md) for the supported suites and Magento versions. Generic PHP tools support other layouts too.
 
 ## Install and update
 
-**Public installer pending validation.** At the #98 review GitHub Latest (`v0.2.2`) had no package or release metadata. Default install and update will fail until a compatible stable release exists. Anonymous stable installation and update still need verification.
+Both scripts select the latest approved stable release by default. Check `m2t --version` after each action. See the [anonymous installation results](installation-global.md#anonymous-installation-and-update).
 
 Use Linux amd64, Bash, Python 3, Git, curl, `flock` and coreutils. Catalog installation and updates need no Docker or project. Runtime commands require Docker Engine access and Compose v2 and fetch missing images on use. Historic pins such as `0.3.0-rc.4` still pull both images during setup. Public distribution requires no GitHub CLI, token, registry login or Composer credentials.
 

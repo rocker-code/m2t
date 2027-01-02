@@ -48,7 +48,8 @@ Each integration sandbox has its own database and generated files. M2T can reuse
 
 | Task | What M2T provides |
 | --- | --- |
-| Run Magento tests | Existing PHPUnit suites for [unit and integration](https://github.com/rocker-code/m2t/wiki/Daily-use) and [GraphQL](docs/wiki/GraphQL.md) |
+| Run Magento tests | Existing [unit and integration suites](https://github.com/rocker-code/m2t/wiki/Daily-use) and a [strict types check](docs/wiki/Daily-use.md#check-one-php-file-for-strict-types) for a single PHP file |
+| Test an API | Run [GraphQL](docs/wiki/GraphQL.md), [REST](docs/wiki/Daily-use.md#run-a-native-rest-test) or [SOAP](docs/wiki/Daily-use.md#run-a-native-soap-test) tests with synthetic store data |
 | Check the storefront | Run a [guest MFTF test](docs/wiki/Daily-use.md#check-a-storefront-in-a-browser) in an isolated headless browser |
 | Test trusted pushes | [GitHub Actions guide](docs/wiki/CI.md) and [consumer workflow](examples/github-actions/m2t.yml) tested with Magento 2.4.9 unit tests on a clean GitHub-hosted runner. |
 | Test an external client | A local [E2E backend](docs/wiki/E2E.md) with a verified API endpoint |
@@ -80,9 +81,9 @@ Pages refreshes on main pushes and hourly; cached images can lag. Compare run ID
 
 > Review the last five M2T integration runs. Find the latest failure and explain whether it happened during setup or in a test. Summarize the evidence without pasting raw logs.
 
-**Check GraphQL**
+**Test an API change**
 
-> Check whether this worktree has the synthetic data needed for GraphQL. If it does, test the cart operations I changed. Otherwise, tell me what's missing.
+> Identify which GraphQL, REST or SOAP operations my changes affect. Use M2T to run the relevant tests with configured synthetic data and the minimum permissions needed. Report what ran, what failed and any missing prerequisites.
 
 ## Getting started
 
@@ -100,7 +101,7 @@ Follow https://github.com/rocker-code/m2t/blob/main/README.md to check whether M
 Follow https://github.com/rocker-code/m2t/blob/main/README.md to update M2T to the latest approved stable release. Report the previous and final versions or explain what blocked the update and what to do next.
 ```
 
-> **Public installer pending validation.** At the #98 review, GitHub Latest (`v0.2.2`) lacked the required assets. Default installation and update cannot succeed until a compatible stable release is available and still need anonymous verification. Check the [recovery guide](docs/installation-global.md#failures-migration-and-recovery) if a download fails.
+> **Verify the installed version.** An empty download can leave the shell reporting success. Check the completion message, `m2t --version` and `m2t --help`. See the [anonymous installation results](docs/installation-global.md#anonymous-installation-and-update) or [recover a failed download](docs/installation-global.md#failures-migration-and-recovery).
 
 ### Prefer the terminal?
 
@@ -132,7 +133,7 @@ The [CI example](docs/wiki/CI.md) pins **experimental prerelease `0.3.0-rc.4`**.
 
 ### Configure your project with AI
 
-When an approved stable release **0.4.4 or later** is available, the global package supplies [m2t-setup](skills/m2t-setup/SKILL.md) alongside [m2t-integration-tests](skills/m2t-integration-tests/SKILL.md). After installation or an explicit update, open your Magento project in a fresh agent session and paste:
+Since **0.4.4**, the global package supplies [m2t-setup](skills/m2t-setup/SKILL.md) alongside [m2t-integration-tests](skills/m2t-integration-tests/SKILL.md). After installation or an explicit update, open your Magento project in a fresh agent session and paste:
 
 > Use the m2t-setup skill to configure m2t for this project.
 
@@ -155,7 +156,7 @@ Report which test ran, the result and the test count. The first run can take lon
 <details>
 <summary>Try integration and GraphQL tests</summary>
 
-Choose paths that exist in your project and check the selected suite's `missing` list first. For [GraphQL](docs/wiki/GraphQL.md), track the selected XML, installation configuration, reviewed template and a compatible synthetic SQL dump. `init` never creates the dump. Without it, unit and integration tests can still run.
+Choose paths that exist in your project and check the selected suite's `missing` list first. For [GraphQL](docs/wiki/GraphQL.md), track the selected XML, installation configuration, reviewed template and a compatible synthetic SQL dump. REST, SOAP and Functional also use the GraphQL installation settings, template and dump. `init` never creates the dump. Without it, unit, integration and static tests can still run.
 
 ```sh
 m2t test app/code/Vendor/Module/Test/Integration --filter Postcode

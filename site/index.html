@@ -551,9 +551,9 @@
                   <p>Affected modules and failure analysis</p>
                 </div>
               </div>
-              <div class="panel" data-task="GraphQL tests">
+              <div class="panel" data-task="API tests">
                 <div class="bar">
-                  <span>GraphQL tests prompt</span>
+                  <span>API tests prompt</span>
                   <button hidden type="button">
                     <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                     Copy prompt
@@ -561,7 +561,7 @@
                 </div>
                 <div class="prompt-body">
                   <p class="prompt-help" role="status">Copy this prompt and paste it into your AI agent’s chat.</p>
-                  <p class="message">Use M2T to check the GraphQL setup and test the operations affected by my changes. Use only configured synthetic test data. If prerequisites are missing, explain what is needed.</p>
+                  <p class="message">Identify which GraphQL, REST or SOAP operations my changes affect. Use M2T to run the relevant tests with configured synthetic data and the minimum permissions needed. Report what ran, what failed and any missing prerequisites.</p>
                 </div>
                 <div class="outcome">
                   <span class="label">What to expect</span>
@@ -686,7 +686,7 @@
             <p>Use Linux amd64, Bash, Python 3, Git, curl, flock and coreutils. Catalog releases defer image downloads until use. Docker Engine and Compose v2 are required at runtime and for historical installers.</p>
             <div class="notice">
               <p>
-                Public installation and update are pending validation. Check for a new completion message, the expected version and working m2t --help. An empty pipe can return zero.
+                Check the completion message and installed version, then run m2t --help. An empty download can leave the shell reporting success.
               </p>
               <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">Versions, recovery and verified download before execution ↗</a>
               <p>Start a new agent session to load the skill. Optional: configure Magento with permission and run one existing unit test.</p>
@@ -852,7 +852,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              Yes. Magento can live at the repository root, in src/ or in a configured subdirectory. GraphQL tests also need a compatible synthetic dump.
+              Yes. Magento can live at the repository root, in src/ or in a configured subdirectory. GraphQL, REST, SOAP and MFTF tests also need a compatible synthetic dump.
             </p>
           </details>
           <details>

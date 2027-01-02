@@ -2,7 +2,7 @@
 
 Install the CLI, scripts, Compose definitions and M2T skill once per Linux user. Worktrees retain their separate environments.
 
-**Public installer pending validation.** At the #98 review GitHub Latest (`v0.2.2`) had no package or release metadata. Default install and update will fail until a compatible stable release exists. Anonymous stable installation and update still need verification.
+Both scripts select the latest approved stable release by default. Check `m2t --version` after each action. See the [anonymous installation results](#anonymous-installation-and-update).
 
 Use Linux amd64, Bash, Python 3, Git, curl, `flock` and coreutils (`mktemp`, `tail`, `readlink`, `realpath`, `sha256sum`, `timeout`). Public distribution requires no GitHub CLI, token, registry login or Composer credentials. Catalog packages install without Docker, PHP, Composer or a Magento project. Runtime commands and historical installers require Docker Engine (Linux amd64), daemon access and Compose v2.
 
@@ -82,7 +82,7 @@ Catalog setup verifies the CLI, skills, recipe, compatibility matrix and all nin
 | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/m2t-setup` | OpenCode project setup (from 0.4.4) |
 | `$HOME/.codex/skills/m2t-setup` | Codex project setup (from 0.4.4) |
 
-Once an approved stable 0.4.4 or later is available, install or explicitly update, then open your Magento project in a fresh agent session. Paste:
+With 0.4.4 or later installed, open your Magento project in a fresh agent session. Paste:
 
 > Use the m2t-setup skill to configure m2t for this project.
 
@@ -253,11 +253,15 @@ With simulated transfers and Docker:
 
 Passed: 88 installer, 18 benchmark and 485 runner/CLI Bats tests. Simulation rejected an update stuck on the pin. Release checks blocked unapproved registry writes and recovered package and OCI layouts from encrypted artifacts. Both entry points passed `sh -n`, `dash -n` and ShellCheck. `actionlint` passed with the Blacksmith label configured. Local image and Compose checks passed. This run excluded tag jobs, release image scans, authenticated candidate proof and publication.
 
-### Pages check (pending)
+### Pages check
+
+At [da32451](https://github.com/rocker-code/m2t/commit/da32451ce0e52acfdb18e3828d393728b4858aab), both public scripts returned HTTP 200 and matched the generated files. SHA-256: `b1778fb5a26118da2f3d3c39c4b46b7003205f3a00734f05b70725c0c75b99c2` (install) and `cf74576951a7372edde7d60fefcb5d46e9634bc482954a64318d817865477a57` (update).
 
 From a clean checkout of the deployed Pages job SHA record SHA, status and JSON from `python3 -IB scripts/smoke-public.py --scripts-only`. Without Docker or releases this compares anonymous HTTPS GET bytes to local output. Require both direct URLs, HTTP 200, `matched: true` and both SHA-256 values. Investigate deployment differences first. This cannot authenticate later pipe responses.
 
-### Anonymous proof (pending)
+### Anonymous installation and update
+
+The public scripts passed `python3 -IB scripts/smoke-public.py --expect-stable 0.4.4 --version 0.4.3` in a disposable Linux amd64 sandbox with a separate, initially empty Docker daemon, fresh user directories and no registry or GitHub login. The install selected [0.4.4](https://github.com/rocker-code/m2t/releases/tag/v0.4.4), a verified pin selected [0.4.3](https://github.com/rocker-code/m2t/releases/tag/v0.4.3), and two successive updates selected 0.4.4. All four actions verified the version, revision, package, CLI help and expected links in both skill directories. All eight anonymous runner and search image pulls passed digest checks. Fresh agent discovery remains unverified.
 
 After authorization and availability use a disposable Linux amd64 VM with fresh local Docker daemon, system Compose and prerequisites above. Exclude consumer checkouts, fixtures, credentials, user settings and helpers. Without GitHub/GHCR login or tokens independently verify Latest, approval, tag and expected commit. Choose another approved release with both required assets and images. Replace example versions on the deployed revision:
 
@@ -277,4 +281,4 @@ Select the other version by verified download, update via pipe, then repeat disc
 
 After both fresh installation and upgrade to a two-skill release, check discovery of both names. In separate fresh sessions use the website setup sentence on a disposable Magento fixture. Verify the loaded skill, authorization, selected public commands, files and redacted report. Keep any unverified agent or stage pending.
 
-Local simulations use `sh`/`dash`, mock API and Docker and isolated HOME/XDG. Record authenticated candidate, anonymous channel and fresh discovery proofs separately. For both OpenCode and Codex, discovery after installation and after update remains pending. Link and installed text checks establish file delivery only. Keep the public warning until real anonymous install and update succeed.
+Local simulations use `sh`/`dash`, mock API and Docker and isolated HOME/XDG. Record authenticated candidate, anonymous channel and fresh discovery proofs separately. For both OpenCode and Codex, discovery after installation and after update remains pending. Link and installed text checks establish file delivery only.

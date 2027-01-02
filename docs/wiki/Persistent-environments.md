@@ -1,6 +1,6 @@
 # Persistent environments
 
-The [0.1.0 changelog](https://github.com/rocker-code/m2t/blob/main/CHANGELOG.md#010--2026-11-26) records persistent environments from #45. This page describes the reviewed checkout. Verify the installed CLI and paired runner; GitHub Latest `v0.2.2` lacked the assets required by today's installer at review. See [installation](https://github.com/rocker-code/m2t/wiki/Installation).
+The [0.1.0 changelog](https://github.com/rocker-code/m2t/blob/main/CHANGELOG.md#010--2026-11-26) records persistent environments from #45. This page describes the reviewed checkout. Verify the installed CLI and paired runner before reusing an environment. See [installation](https://github.com/rocker-code/m2t/wiki/Installation).
 
 ## Identity
 

@@ -551,9 +551,9 @@
                   <p>מודולים מושפעים וניתוח כשלים</p>
                 </div>
               </div>
-              <div class="panel" data-task="בדיקות GraphQL">
+              <div class="panel" data-task="בדיקות API">
                 <div class="bar">
-                  <span>הנחיה: בדיקות GraphQL</span>
+                  <span>הנחיה: בדיקות API</span>
                   <button hidden type="button">
                     <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                     העתקת הנחיה
@@ -561,7 +561,7 @@
                 </div>
                 <div class="prompt-body">
                   <p class="prompt-help" role="status">העתיקו את ההנחיה והדביקו אותה בצ׳אט של סוכן הבינה המלאכותית.</p>
-                  <p class="message">בדוק בעזרת M2T את הגדרות GraphQL ואת הפעולות שהושפעו מהשינויים שלי. השתמש רק בנתוני בדיקה סינתטיים שהוגדרו. הסבר אילו דרישות חסרות.</p>
+                  <p class="message">יש לזהות אילו פעולות GraphQL, REST או SOAP מושפעות מהשינויים שלי. יש להריץ את הבדיקות המתאימות באמצעות M2T עם הנתונים הסינתטיים שהוגדרו ועם ההרשאות הנחוצות בלבד. יש לדווח אילו בדיקות רצו, אילו נכשלו ואילו דרישות קדם חסרות.</p>
                 </div>
                 <div class="outcome">
                   <span class="label">תוצאה צפויה</span>
@@ -686,7 +686,7 @@
             <p>דרישות: Linux amd64, גישה אל Docker Engine, וכן Compose v2, Bash, Python 3, Git, curl, flock ו־coreutils.</p>
             <div class="notice">
               <p>
-                ההתקנה והעדכון הציבוריים עדיין ממתינים לאימות. בדקו שהתקבלה הודעת סיום חדשה, שהגרסה כצפוי ושהפקודה <bdi dir="ltr">m2t --help</bdi> פועלת. צינור ריק עלול להחזיר אפס.
+                בדקו שהתקבלה הודעת סיום חדשה, שהגרסה כצפוי ושהפקודה <bdi dir="ltr">m2t --help</bdi> פועלת. צינור ריק עלול להחזיר אפס.
               </p>
               <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">גרסאות, שחזור ואימות ההורדה לפני הרצה ↗</a>
               <p>פתחו הפעלה חדשה של הסוכן לטעינת המיומנות. אפשר גם להגדיר את Magento ברשות ולהריץ בדיקת יחידה קיימת אחת.</p>
@@ -852,7 +852,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              כן. Magento יכול להימצא בשורש המאגר, בתיקייה <bdi dir="ltr">src/</bdi> או בתיקיית משנה שהוגדרה. בדיקות GraphQL דורשות גם קובץ ייצוא סינתטי תואם.
+              כן. Magento יכול להימצא בשורש המאגר, בתיקייה <bdi dir="ltr">src/</bdi> או בתיקיית משנה שהוגדרה. בדיקות GraphQL, REST, SOAP ו-MFTF דורשות גם קובץ ייצוא סינתטי תואם.
             </p>
           </details>
           <details>

@@ -164,8 +164,8 @@ authorization.
    for this action, match version and revision to the active executable and
    expected release, then verify `m2t --help`. Project configuration and a
    first unit test are optional; ask before creating project files.
-   Public installation and update are pending validation. Check GitHub Latest
-   for an eligible stable package first. Never substitute a prerelease without
+   Check GitHub Latest for an eligible stable package first.
+   Never substitute a prerelease without
    an explicit request. If confirmation
    is missing, check availability and retry with the
    [verified download commands](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md)

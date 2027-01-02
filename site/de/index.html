@@ -551,9 +551,9 @@
                   <p>Betroffene Module und Fehleranalyse</p>
                 </div>
               </div>
-              <div class="panel" data-task="GraphQL-Tests">
+              <div class="panel" data-task="API-Tests">
                 <div class="bar">
-                  <span>Prompt für GraphQL-Tests</span>
+                  <span>Prompt für API-Tests</span>
                   <button hidden type="button">
                     <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                     Prompt kopieren
@@ -561,7 +561,7 @@
                 </div>
                 <div class="prompt-body">
                   <p class="prompt-help" role="status">Kopiere den Prompt in den Chat deines KI-Agenten.</p>
-                  <p class="message">Prüfe mit M2T die GraphQL-Konfiguration und teste die betroffenen Operationen. Nutze nur konfigurierte synthetische Testdaten. Erkläre fehlende Voraussetzungen.</p>
+                  <p class="message">Ermittle, welche GraphQL-, REST- oder SOAP-Operationen meine Änderungen betreffen. Führe die passenden Tests mit M2T aus. Verwende die konfigurierten synthetischen Daten und nur die nötigen Berechtigungen. Berichte, welche Tests liefen, welche fehlschlugen und welche Voraussetzungen fehlen.</p>
                 </div>
                 <div class="outcome">
                   <span class="label">Erwartetes Ergebnis</span>
@@ -686,7 +686,7 @@
             <p>Erforderlich: Linux amd64, Zugriff auf Docker Engine, Compose v2, Bash, Python 3, Git, curl, flock und coreutils.</p>
             <div class="notice">
               <p>
-                Die öffentliche Installation und Aktualisierung werden noch geprüft. Achte auf eine neue Abschlussmeldung, die erwartete Version und ein funktionierendes m2t --help. Eine leere Pipe kann null zurückgeben.
+                Achte auf eine neue Abschlussmeldung, die erwartete Version und ein funktionierendes m2t --help. Eine leere Pipe kann null zurückgeben.
               </p>
               <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">Versionen, Wiederherstellung und Downloadprüfung vor der Ausführung ↗</a>
               <p>Starte eine neue Agentensitzung für den Skill. Optional: Magento mit Erlaubnis konfigurieren und einen vorhandenen Unit-Test ausführen.</p>
@@ -852,7 +852,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              Ja. Magento kann im Stammverzeichnis des Repositorys, in src/ oder einem konfigurierten Unterverzeichnis liegen. GraphQL-Tests benötigen zusätzlich einen kompatiblen synthetischen Dump.
+              Ja. Magento kann im Stammverzeichnis des Repositorys, in src/ oder einem konfigurierten Unterverzeichnis liegen. GraphQL-, REST-, SOAP- und MFTF-Tests benötigen zusätzlich einen kompatiblen synthetischen Dump.
             </p>
           </details>
           <details>

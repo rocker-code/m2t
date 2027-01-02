@@ -105,7 +105,7 @@ class AgentGuidanceTest(unittest.TestCase):
         for name in ('docs/installation-global.md', 'docs/wiki/Installation.md'):
             guide = (ROOT / name).read_text()
             for phrase in ('0.4.3', '0.4.4', 'm2t-setup', 'm2t-integration-tests',
-                           'opencode/skills/', '.codex/skills/', 'verified pin', 'pending validation'):
+                           'opencode/skills/', '.codex/skills/', 'verified pin', 'm2t --version'):
                 self.assertIn(phrase, guide)
 
     def test_public_entry_and_selectors(self):

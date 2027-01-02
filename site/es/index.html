@@ -551,9 +551,9 @@
                   <p>Módulos afectados y análisis de los fallos</p>
                 </div>
               </div>
-              <div class="panel" data-task="Pruebas de GraphQL">
+              <div class="panel" data-task="Pruebas de API">
                 <div class="bar">
-                  <span>Prompt: Pruebas de GraphQL</span>
+                  <span>Prompt: Pruebas de API</span>
                   <button hidden type="button">
                     <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                     Copiar prompt
@@ -561,7 +561,7 @@
                 </div>
                 <div class="prompt-body">
                   <p class="prompt-help" role="status">Copia este prompt y pégalo en el chat de tu agente de IA.</p>
-                  <p class="message">Usa M2T para revisar la configuración de GraphQL y probar las operaciones afectadas por mis cambios. Usa solo los datos de prueba sintéticos configurados. Si falta algún requisito, explica qué se necesita.</p>
+                  <p class="message">Identifica las operaciones de GraphQL, REST o SOAP afectadas por mis cambios. Usa M2T para ejecutar las pruebas pertinentes con los datos sintéticos configurados y los permisos mínimos necesarios. Indica qué se ejecutó, qué falló y qué requisitos faltan.</p>
                 </div>
                 <div class="outcome">
                   <span class="label">Qué esperar</span>
@@ -686,7 +686,7 @@
             <p>Requisitos: Linux amd64, acceso a Docker Engine, Compose v2, Bash, Python 3, Git, curl, flock y coreutils.</p>
             <div class="notice">
               <p>
-                Instalación y actualización públicas pendientes de validación. Comprueba el nuevo mensaje de finalización, la versión esperada y m2t --help. Una tubería vacía puede devolver cero.
+                Comprueba el nuevo mensaje de finalización, la versión esperada y m2t --help. Una tubería vacía puede devolver cero.
               </p>
               <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">Versiones, recuperación y descarga verificada antes de la ejecución ↗</a>
               <p>Abre una nueva sesión del agente para cargar la skill. Opcional: configura Magento con permiso y ejecuta una prueba unitaria existente.</p>
@@ -852,7 +852,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              Sí. Magento puede estar en la raíz del repositorio, en src/ o en un subdirectorio configurado. Las pruebas de GraphQL también requieren un volcado sintético compatible.
+              Sí. Magento puede estar en la raíz del repositorio, en src/ o en un subdirectorio configurado. Las pruebas de GraphQL, REST, SOAP y MFTF también requieren un volcado sintético compatible.
             </p>
           </details>
           <details>
