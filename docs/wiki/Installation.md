@@ -1,6 +1,6 @@
 # Installation
 
-**Public installer pending validation.** At the #98 review GitHub Latest (`v0.2.2`) had no package or release metadata. Default install and update will fail until a compatible stable release exists. Anonymous stable installation and update still need verification.
+Both scripts select the latest approved stable release by default. Check `m2t --version` after each action. See the [anonymous installation results](https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md#anonymous-installation-and-update).
 
 Use Linux amd64, Bash, Python 3, Git, curl, `flock` and coreutils. Catalog installation and updates need no Docker or project. Runtime commands require Docker Engine access and Compose v2 and fetch missing images on use. Historic pins such as `0.3.0-rc.4` still pull both images during setup. Public distribution requires no GitHub CLI, token, registry login or Composer credentials.
 
@@ -24,7 +24,7 @@ For the experimental pin `--version 0.3.0-rc.4`, follow the [verified download](
 
 ## Configure the open project
 
-Once an approved stable **0.4.4 or later** is available, global installation and update register `m2t-setup` alongside `m2t-integration-tests`. Open your Magento project in a fresh agent session and paste:
+Since **0.4.4**, global installation and update register `m2t-setup` alongside `m2t-integration-tests`. Open your Magento project in a fresh agent session and paste:
 
 ```text
 Use the m2t-setup skill to configure m2t for this project.

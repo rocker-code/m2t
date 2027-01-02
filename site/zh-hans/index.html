@@ -551,9 +551,9 @@
                   <p>受影响的模块和失败分析</p>
                 </div>
               </div>
-              <div class="panel" data-task="GraphQL 测试">
+              <div class="panel" data-task="API 测试">
                 <div class="bar">
-                  <span>GraphQL 测试提示词</span>
+                  <span>API 测试提示词</span>
                   <button hidden type="button">
                     <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                     复制提示词
@@ -561,7 +561,7 @@
                 </div>
                 <div class="prompt-body">
                   <p class="prompt-help" role="status">复制提示词并粘贴到 AI 智能体的聊天窗口。</p>
-                  <p class="message">使用 M2T 检查 GraphQL 配置，并测试受我改动影响的操作。仅使用已配置的合成测试数据。若缺少前置条件，请说明需要什么。</p>
+                  <p class="message">找出受本次更改影响的 GraphQL、REST 或 SOAP 操作。使用已配置的合成数据和必要的最小权限，通过 M2T 运行相关测试。请说明运行了哪些测试、哪些测试失败以及还缺少哪些前置条件。</p>
                 </div>
                 <div class="outcome">
                   <span class="label">预期结果</span>
@@ -686,7 +686,7 @@
             <p>需要 Linux amd64、Docker Engine 访问权限、Compose v2、Bash、Python 3、Git、curl、flock 和 coreutils。</p>
             <div class="notice">
               <p>
-                公开安装及更新流程尚待验证。请检查是否有新的完成提示、版本是否符合预期，以及 m2t --help 是否正常工作。空管道也可能返回零。
+                请检查是否有新的完成提示、版本是否符合预期，以及 m2t --help 是否正常工作。空管道也可能返回零。
               </p>
               <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">版本、恢复以及运行前的下载文件校验 ↗</a>
               <p>开启新的智能体会话以加载技能。可选：获得许可后配置 Magento 并运行一项现有单元测试。</p>
@@ -852,7 +852,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              支持。Magento 可以位于仓库根目录、src/ 或配置的子目录中。GraphQL 测试还需要兼容的合成数据转储文件。
+              支持。Magento 可以位于仓库根目录、src/ 或配置的子目录中。GraphQL、REST、SOAP 和 MFTF 测试还需要兼容的合成数据转储文件。
             </p>
           </details>
           <details>

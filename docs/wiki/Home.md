@@ -2,7 +2,7 @@
 
 Use Docker to run Magento unit, integration and functional GraphQL tests, prepare an E2E API for external clients, run PHP tools and work with Git hooks. Worktrees isolate mutable test state. Compatible dependencies and the MariaDB service can be shared; each application selection owns its database and account.
 
-These pages describe the reviewed main checkout. At the #98 review GitHub Latest `v0.2.2` lacked the required installation assets. The [CI example](https://github.com/rocker-code/m2t/blob/main/docs/wiki/CI.md) pins experimental `0.3.0-rc.4`. Check the selected release and its `m2t --help` before using checkout features.
+These pages describe the reviewed main checkout. Check `m2t --version` and `m2t --help` before using checkout features. The [CI example](https://github.com/rocker-code/m2t/blob/main/docs/wiki/CI.md) pins experimental `0.3.0-rc.4`.
 
 ## Start here
 

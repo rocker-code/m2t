@@ -194,6 +194,10 @@ class RenderTest(unittest.TestCase):
                 texts = SITE['catalog'](lang)
                 self.assert_complete(texts)
                 self.assertIn('m2t --help', texts['notice'])
+                for protocol in ('GraphQL', 'REST', 'SOAP'):
+                    self.assertIn(protocol, texts['api_prompt'])
+                for suite in ('GraphQL', 'REST', 'SOAP', 'MFTF'):
+                    self.assertIn(suite, texts['answer_7'])
                 self.assertIn('~/.composer/auth.json', texts['answer_5'])
                 self.assertIn('src/', texts['answer_7'])
                 for command in ('m2t git status', 'm2t git diff', 'm2t git diff --cached'):

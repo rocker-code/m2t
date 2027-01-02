@@ -551,9 +551,9 @@
                   <p>Betrokken modules en foutanalyse</p>
                 </div>
               </div>
-              <div class="panel" data-task="GraphQL-tests">
+              <div class="panel" data-task="API-tests">
                 <div class="bar">
-                  <span>Prompt: GraphQL-tests</span>
+                  <span>Prompt: API-tests</span>
                   <button hidden type="button">
                     <i aria-hidden="true" style="--icon: url(/i/copy.svg)"></i>
                     Prompt kopiëren
@@ -561,7 +561,7 @@
                 </div>
                 <div class="prompt-body">
                   <p class="prompt-help" role="status">Kopieer deze prompt en plak hem in de chat van je AI-agent.</p>
-                  <p class="message">Controleer met M2T de GraphQL-instellingen en test de betrokken bewerkingen. Gebruik alleen ingestelde synthetische testgegevens. Leg uit welke vereisten ontbreken.</p>
+                  <p class="message">Ga na op welke GraphQL-, REST- of SOAP-bewerkingen mijn wijzigingen invloed hebben. Voer de relevante tests uit met M2T. Gebruik de ingestelde synthetische gegevens en alleen de benodigde rechten. Meld welke tests zijn uitgevoerd, welke zijn mislukt en wat er nog ontbreekt.</p>
                 </div>
                 <div class="outcome">
                   <span class="label">Verwacht resultaat</span>
@@ -686,7 +686,7 @@
             <p>Vereist Linux amd64, toegang tot Docker Engine, Compose v2, Bash, Python 3, Git, curl, flock en coreutils.</p>
             <div class="notice">
               <p>
-                De openbare installatie en update wachten op validatie. Controleer de nieuwe voltooiingsmelding, de verwachte versie en de werking van m2t --help. Een lege pipe kan nul teruggeven.
+                Controleer de nieuwe voltooiingsmelding, de verwachte versie en de werking van m2t --help. Een lege pipe kan nul teruggeven.
               </p>
               <a href="https://github.com/rocker-code/m2t/blob/main/docs/installation-global.md">Versies, herstel en downloadcontrole vóór uitvoering ↗</a>
               <p>Start een nieuwe agentsessie om de vaardigheid te laden. Optioneel: configureer Magento met toestemming en draai één bestaande unittest.</p>
@@ -852,7 +852,7 @@
               <i aria-hidden="true" style="--icon: url(/i/plus.svg)"></i>
             </summary>
             <p>
-              Ja. Magento mag in de hoofdmap van de repository, in src/ of in een ingestelde submap staan. GraphQL-tests vereisen ook een compatibele synthetische dump.
+              Ja. Magento mag in de hoofdmap van de repository, in src/ of in een ingestelde submap staan. GraphQL-, REST-, SOAP- en MFTF-tests vereisen ook een compatibele synthetische dump.
             </p>
           </details>
           <details>
