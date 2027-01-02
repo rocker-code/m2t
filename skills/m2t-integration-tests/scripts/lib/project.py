@@ -5,7 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import secrets
 import stat
@@ -402,6 +402,9 @@ def phpunit(data, suite):
 
 
 STOREFRONT = "M2tStorefrontProductTest"
+# Container metadata only. Match the runner's scratch path literally without
+# interpreting the reported file as a host path.
+GUEST_SCRATCH = PurePosixPath("/", "tmp", "m2t-functional")
 SCHEMA = "{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation"
 
 
@@ -945,7 +948,11 @@ def api_report(project, suite, directory, status, target, method, resource, dest
 
 def guest_case(data, name, status):
     tree = ET.fromstring(data, ET.XMLParser(target=PhpunitTree()))
-    if tree.tag != "testsuites" or tree.attrib or len(tree) != 1 or tree[0].tag != "testsuite":
+    if tree.tag != "testsuites" or tree.attrib or (tree.text or "").strip():
+        raise ValueError
+    if status == "0" and not len(tree):
+        raise Problem("empty_selection", "No matching tests ran. Check the selected functional target.", 64)
+    if len(tree) != 1 or tree[0].tag != "testsuite" or (tree[0].tail or "").strip():
         raise ValueError
     suite, = tree
     if (suite.get("name") != r"Magento\FunctionalTestingFramework.functional"
@@ -961,7 +968,8 @@ def guest_case(data, name, status):
         raise Problem("empty_selection", "No matching tests ran. Check the selected functional target.", 64)
     case, = suite
     cls = "Magento\\AcceptanceTest\\_default\\Backend\\" + name + "Cest"
-    file = "/tmp/m2t-functional/dev/tests/acceptance/tests/functional/Magento/_generated/default/" + name + "Cest.php"
+    generated = GUEST_SCRATCH / "dev/tests/acceptance/tests/functional/Magento/_generated/default"
+    file = str(generated / (name + "Cest.php"))
     if (status not in ("0", "1") or case.tag != "testcase" or case.get("class") != cls
             or case.get("name") != name or case.get("file") != file or suite.get("skipped") != "0"
             or set(case.attrib) - {"name", "class", "file", "time", "assertions", "feature"}
@@ -989,7 +997,8 @@ def guest_observation(events, browser, receipt, steps):
     if (not re.fullmatch("[a-f0-9]{64}", session) or ready["session"] == session
             or not re.fullmatch("[a-f0-9]{64}", ready["session"])
             or ready != dict(expected, session=ready["session"]) or stopped != dict(closed=ready["session"])
-            or launched != dict(expected, session=session) or hit != dict(click=session) or closed != dict(closed=session)
+            or launched != dict(expected, session=session) or closed != dict(closed=session)
+            or not re.fullmatch("[a-f0-9]{64}", hit["element"]) or hit != dict(click=session, element=hit["element"])
             or start != dict(event="start", identity=receipt["identity"], generated=receipt["generated"])
             or end != dict(event="end", identity=receipt["identity"], assertions=receipt["assertions"])
             or type(end["assertions"]) is not int
@@ -1007,9 +1016,11 @@ def guest_observation(events, browser, receipt, steps):
             or type(see["matched"]) is not int or not 0 <= see["matched"] <= see["visible"]
             or type(see["exact"]) is not bool or (see["exact"] and failure) or bool(see["matched"]) == failure):
         raise ValueError
-    if receipt["target"] == STOREFRONT and (click["url"] != origin + "/joust-duffle-bag.html"
-                                            or see["exact"] is not (not failure)):
-        raise ValueError
+    if receipt["target"] == STOREFRONT:
+        product = origin + "/joust-duffle-bag.html"
+        if (click["url"] != product or see["exact"] is not (not failure)
+                or click["anchor"] != dict(session=session, element=hit["element"], text=link, href=product)):
+            raise ValueError
     return dict(session=session, version=BROWSER_VERSION, steps=steps, url=click["url"],
                 visible=see["visible"], matched=see["matched"], exact=see["exact"])
 
@@ -1024,7 +1035,12 @@ def functional_report(project, directory, status, target, destination, hashes):
             raise ValueError
         packet = read_input(directory, "functional.report", MAX_INPUT * 2, single_link=True)
         generation, raw, data = packet.split(b"\n", 2)
-        cls, path, assertions, duration = guest_case(data, name, status)
+        try:
+            cls, path, assertions, duration = guest_case(data, name, status)
+        except Problem as exc:
+            if raw:
+                raise ValueError from exc
+            raise
         proof = json.loads(generation, object_pairs_hook=unique)
         native = base64.b64decode(raw, validate=True)
         browser = read_input(directory, "browser.jsonl", 65536, single_link=True)

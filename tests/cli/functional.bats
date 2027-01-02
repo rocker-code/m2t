@@ -32,6 +32,20 @@ setup() {
   [[ $output != *SECRET* && ! -e $DOCKER_LOG ]]
 }
 
+@test "Functional rejects repeated worktree selectors before resolving either checkout" {
+  other="$BATS_TEST_TMPDIR/other"
+  make_initialized_worktree "$other"
+  for style in split mixed equals; do
+    case $style in
+      split) args=(--worktree "$other" --worktree "$PWD") ;;
+      mixed) args=(--worktree "$other" --worktree="$PWD") ;;
+      equals) args=(--worktree="$PWD" --worktree="$other") ;;
+    esac
+    run -64 "$M2T_BIN" "${args[@]}" functional M2tStorefrontProductTest
+    [[ $output == *'--worktree only once'* && ! -e $DOCKER_LOG ]]
+  done
+}
+
 @test "Functional selects current nested content, rejecting unsafe or ambiguous tests" {
   m2t_select_worktree required functional M2tStorefrontProductTest
   m2t_select_worktree required functional "$target"

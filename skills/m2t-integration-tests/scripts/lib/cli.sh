@@ -203,6 +203,7 @@ m2t_main() {
   unset M2T_API_SUITE M2T_API_JOB M2T_API_TARGET M2T_API_DETAIL M2T_API_ERROR M2T_API_OWNED M2T_API_STATUS
   # E2E owns even selector failures, before normal project resolution/capture.
   local -a original=("$@")
+  local worktree_count=0
   M2T_WORKTREE_ARG=
   M2T_WORKTREE_GIVEN=0
   while [[ $# -gt 0 ]]; do
@@ -221,12 +222,14 @@ m2t_main() {
         return 0
         ;;
       --worktree)
+        ((++worktree_count))
         [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--worktree needs a path"
         M2T_WORKTREE_ARG=$2
         M2T_WORKTREE_GIVEN=1
         shift 2
         ;;
       --worktree=*)
+        ((++worktree_count))
         M2T_WORKTREE_ARG=${1#--worktree=}
         M2T_WORKTREE_GIVEN=1
         shift
@@ -247,6 +250,9 @@ m2t_main() {
   }
   local command=$1
   shift
+  if [[ $command == functional && $worktree_count -gt 1 ]]; then
+    m2t_die "$M2T_EX_USAGE" "Specify --worktree only once for functional."
+  fi
   if [[ $command == logs ]]; then
     exec python3 -IB "$M2T_HOME/lib/logs.py" "$M2T_WORKTREE_GIVEN" "$M2T_WORKTREE_ARG" "$@" </dev/null
   fi

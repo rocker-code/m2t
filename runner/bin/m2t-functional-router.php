@@ -14,6 +14,20 @@ if ($_SERVER['HTTP_HOST'] !== 'm2t.test:8080' || $_SERVER['REQUEST_METHOD'] !== 
     refuse();
 }
 $pub = '/app/src/pub';
+$routes = json_decode((string)getenv('M2T_BACKEND_ROUTES'), true);
+if (!is_array($routes) || array_keys($routes) !== [0, 1]) {
+    refuse();
+}
+// A store code can precede the backend route. Check every navigation,
+// including requests following a storefront redirect, before dispatch.
+$segments = explode('/', strtolower($path));
+foreach (['admin', 'backend', ...$routes] as $route) {
+    if (!is_string($route) || !preg_match('~^[A-Za-z0-9_.-]+$~D', $route)
+        || in_array(strtolower($route), $segments, true)) {
+        header('X-M2T-Denied: 1');
+        refuse();
+    }
+}
 if (preg_match('~^/(static|media)/~', $path, $match)) {
     $types = ['js'=>'application/javascript', 'css'=>'text/css', 'png'=>'image/png', 'jpg'=>'image/jpeg',
         'jpeg'=>'image/jpeg', 'gif'=>'image/gif', 'webp'=>'image/webp', 'svg'=>'image/svg+xml',
@@ -38,10 +52,10 @@ if (preg_match('~^/(static|media)/~', $path, $match)) {
         refuse();
     }
     $_GET = ['resource'=>substr($file, strlen("$pub/static/"))];
-    require "$pub/static.php";
+    require_once "$pub/static.php";
     exit;
 }
-if (preg_match('~^/(admin|rest|soap|graphql|setup|customer|checkout)(/|$)~i', $path)) {
+if (preg_match('~^/(rest|soap|graphql|setup|customer|checkout)(/|$)~i', $path)) {
     refuse();
 }
-require "$pub/index.php";
+require_once "$pub/index.php";

@@ -72,8 +72,17 @@ function configure(): void
     copy('/m2t/bin/m2t-functional-events.php', 'app/etc/NonComposerComponentRegistration.php');
 }
 
-if ($argv[1] === 'ready') {
-    require '/tmp/m2t-functional/vendor/autoload.php';
+if ($argv[1] === 'routes') {
+    require_once 'app/bootstrap.php';
+    $objects = Magento\Framework\App\Bootstrap::create(BP, $_SERVER)->getObjectManager();
+    $deployment = $objects->get(Magento\Framework\App\DeploymentConfig::class);
+    $resolver = $objects->get(Magento\Backend\App\Area\FrontNameResolver::class);
+    echo json_encode([$deployment->get('backend/frontName'), $resolver->getFrontName()], JSON_THROW_ON_ERROR);
+} elseif ($argv[1] === 'status') {
+    $data = stream_get_contents(STDIN, 65537);
+    exit(strlen($data) <= 65536 && (json_decode($data, true)['value']['ready'] ?? null) === true ? 0 : 69);
+} elseif ($argv[1] === 'ready') {
+    require_once '/tmp/m2t-functional/vendor/autoload.php';
     $options = json_decode(file_get_contents('/m2t/bin/m2t-functional.json'), true, flags: JSON_THROW_ON_ERROR);
     $driver = Facebook\WebDriver\Remote\RemoteWebDriver::create('http://127.0.0.1:9515',
         ['browserName'=>'chrome', 'goog:chromeOptions'=>$options], 3000, 25000);
@@ -86,7 +95,7 @@ if ($argv[1] === 'ready') {
         $driver->quit();
     }
 } elseif ($argv[1] === 'verify') {
-    require 'vendor/autoload.php';
+    require_once 'vendor/autoload.php';
     $name = $argv[2];
     $module = getcwd().'/app/code/M2t/Selected/Test/Mftf';
     MftfApplicationConfig::create(true, MftfApplicationConfig::GENERATION_PHASE);

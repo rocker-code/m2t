@@ -60,6 +60,13 @@ ENV
     php /m2t/bin/m2t-functional.php verify "$name"
     trap - EXIT
     ;;
+  serve)
+    # Resolve the deployed frontName and any store configuration override
+    # inside the prepared HTTP service, before accepting a request.
+    routes=$(php /m2t/bin/m2t-functional.php routes)
+    export M2T_BACKEND_ROUTES=$routes
+    exec php -d opcache.enable_cli=0 -S m2t.test:8080 -t pub /m2t/bin/m2t-functional-router.php
+    ;;
   storefront)
     curl -fsS --max-time 45 http://m2t.test:8080/ > /tmp/store.html
     grep -Eq 'class="[^"]*page-wrapper' /tmp/store.html
@@ -72,7 +79,7 @@ ENV
       if [[ -S /m2t/channels/io/driver && -O /m2t/channels/io/driver && ! -L /m2t/channels/io/driver &&
             -S /m2t/channels/io/store && -O /m2t/channels/io/store && ! -L /m2t/channels/io/store ]] &&
         cmp -s /m2t/bin/m2t-functional-policy.json /m2t/channels/policy.json &&
-        curl -fsS --max-time 1 http://127.0.0.1:9515/status | grep -Eq '"ready":[ ]*true'; then
+        curl -fsS --max-time 1 http://127.0.0.1:9515/status | php /m2t/bin/m2t-functional.php status; then
         exec timeout -k 3 45 php /m2t/bin/m2t-functional.php ready
       fi
       sleep .25

@@ -247,7 +247,8 @@ def guest_receipt(directory, home, line, ids, status, token, control):
     require(re.fullmatch("[0-9a-f]{64}", sid) and re.fullmatch("[0-9a-f]{64}", ready["session"])
             and ready["session"] != sid and session == dict(caps, session=sid)
             and ready == dict(caps, session=ready["session"]) and stop == dict(closed=ready["session"])
-            and click == dict(click=sid) and closed == dict(closed=sid))
+            and re.fullmatch("[0-9a-f]{64}", click["element"])
+            and click == dict(click=sid, element=click["element"]) and closed == dict(closed=sid))
     path = f"/tmp/m2t-functional/dev/tests/acceptance/tests/functional/Magento/_generated/default/{name}Cest.php"
     generated = evidence["generated"]
     require(re.fullmatch("[a-f0-9]{64}", generated) and json.loads(generation, object_pairs_hook=unique) == dict(
@@ -262,9 +263,10 @@ def guest_receipt(directory, home, line, ids, status, token, control):
     origin = "http://m2t.test:8080"
     product = origin + "/joust-duffle-bag.html"
     action = dict(common, windows=1, session=sid, failed=False)
+    anchor = {} if control else {"anchor": dict(session=sid, element=click["element"], text=steps[1], href=product)}
     require(start == dict(common, event="start", identity=identity, generated=generated)
             and page == dict(action, event="amOnPage", args=steps[:1], url=origin+steps[0])
-            and link == dict(action, event="click", args=steps[1:2], url=product)
+            and link == dict(action, event="click", args=steps[1:2], url=product, **anchor)
             and see == dict(action, event="see", args=steps[2:], url=product, failed=failed,
                             visible=1, matched=int(not failed), exact=not failed)
             and outcome == (dict(common, event="failure", assertion=True) if failed else dict(common, event="success"))

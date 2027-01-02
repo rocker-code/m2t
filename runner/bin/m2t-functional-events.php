@@ -8,9 +8,11 @@ use Facebook\WebDriver\WebDriverBy;
 final class M2tObservation extends Codeception\Extension
 {
     public static $events = [
-        Events::TEST_START => 'start', Events::STEP_AFTER => 'step',
+        Events::TEST_START => 'start', Events::STEP_BEFORE => 'before', Events::STEP_AFTER => 'step',
         Events::TEST_SUCCESS => 'success', Events::TEST_FAIL => 'failure', Events::TEST_END => 'end',
     ];
+
+    private ?array $anchor = null;
 
     private function save(array $entry): void
     {
@@ -28,6 +30,28 @@ final class M2tObservation extends Codeception\Extension
             'generated'=>hash_file('sha256', $test->getFileName())]);
     }
 
+    public function before($event): void
+    {
+        $step = $event->getStep();
+        if ($step->getAction() !== 'click' || getenv('M2T_API_TARGET') !== 'M2tStorefrontProductTest') {
+            return;
+        }
+        // The native locator also accepts image alt, title and partial matches.
+        // Observe its actual choice before navigation; the driver independently
+        // records the element ID on the successful click request.
+        $module = $this->getModule('\\Magento\\FunctionalTestingFramework\\Module\\MagentoWebDriver');
+        $driver = $module->webDriver;
+        $anchor = $module->_findClickable($driver, $step->getArguments()[0]);
+        $text = $anchor?->getText();
+        $url = $anchor?->getDomProperty('href');
+        if (!$anchor || !$anchor->isDisplayed() || $anchor->getTagName() !== 'a'
+            || $text !== 'Joust Duffle Bag' || $url !== 'http://m2t.test:8080/joust-duffle-bag.html') {
+            throw new RuntimeException('Expected the visible product link');
+        }
+        $this->anchor = ['session'=>hash('sha256', $driver->getSessionID()),
+            'element'=>hash('sha256', $anchor->getID()), 'text'=>$text, 'href'=>$url];
+    }
+
     public function step($event): void
     {
         $step = $event->getStep();
@@ -36,6 +60,9 @@ final class M2tObservation extends Codeception\Extension
         $entry = ['event'=>$step->getAction(), 'args'=>$args, 'failed'=>$step->hasFailed(),
             'url'=>$driver->getCurrentURL(), 'session'=>hash('sha256', $driver->getSessionID()),
             'windows'=>count($driver->getWindowHandles())];
+        if ($entry['event'] === 'click' && $this->anchor !== null) {
+            $entry['anchor'] = $this->anchor;
+        }
         if ($entry['event'] === 'see') {
             $visible = [];
             foreach ($driver->findElements(WebDriverBy::cssSelector($args[1])) as $element) {

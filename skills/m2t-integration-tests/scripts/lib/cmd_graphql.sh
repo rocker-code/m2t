@@ -258,7 +258,7 @@ services:
   runner:
     volumes: [channels:/m2t/channels]
   http:
-    command: [php, -d, opcache.enable_cli=0, -S, 'm2t.test:8080', -t, pub, /m2t/bin/m2t-functional-router.php]
+    command: [m2t-functional, serve]
   browser:
     image: ${M2T_BROWSER_IMAGE:?}
     pull_policy: never
@@ -311,7 +311,7 @@ m2t_browser_start() {
   [[ $browser_id =~ ^[a-f0-9]{64}$ ]] || return 78
   for file in m2t-functional-browser.py m2t-functional.json; do
     docker exec "$runner_id" cat "/m2t/bin/$file" |
-      docker exec -i "$browser_id" sh -ec 'set -C; cat >"/tmp/$1"' sh "$file" || return 69
+      docker exec -i "$browser_id" sh -ec 'umask 077; set -C; cat >"/tmp/$1"; chmod 400 "/tmp/$1"' sh "$file" || return 69
   done
   docker exec -d "$browser_id" sh -c 'exec env -i PATH=/usr/bin:/bin HOME=/tmp python3 -I /tmp/m2t-functional-browser.py >/tmp/driver.log 2>&1' || return 69
   for file in driver store; do

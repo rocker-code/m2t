@@ -44,14 +44,15 @@ class Functional(unittest.TestCase):
         ready, session = "1"*64, "2"*64
         caps = dict(name="chrome", browser=BROWSER_VERSION, driver=BROWSER_VERSION)
         self.browser = [dict(caps, session=ready), dict(closed=ready), dict(caps, session=session),
-                        dict(click=session), dict(closed=session)]
+                        dict(click=session, element="3"*64), dict(closed=session)]
         origin = "http://m2t.test:8080"
         detail = dict(session=session, windows=1, failed=False)
         product = origin + "/joust-duffle-bag.html"
         self.events = [
             dict(event="start", identity=cls+":"+name, generated="a"*64),
             dict(detail, event="amOnPage", args=steps[:1], url=origin + steps[0]),
-            dict(detail, event="click", args=steps[1:2], url=product),
+            dict(detail, event="click", args=steps[1:2], url=product,
+                 anchor=dict(session=session, element="3"*64, text=steps[1], href=product)),
             dict(detail, event="see", args=steps[2:], url=product, visible=1, matched=1, exact=True),
             dict(event="success"), dict(event="end", identity=cls+":"+name, assertions=1)]
         for item in self.events:
@@ -91,6 +92,9 @@ class Functional(unittest.TestCase):
         for rows, index, change in (
                 (self.events, 0, dict(generated="c"*64)), (self.events, 1, dict(job="peer")),
                 (self.events, 2, dict(url="http://localhost/")), (self.events, 2, dict(windows=2)),
+                (self.events[2], "anchor", dict(text="")), (self.events[2], "anchor", dict(text="Joust")),
+                (self.events[2], "anchor", dict(href="http://m2t.test:8080/another")),
+                (self.events[2], "anchor", dict(session="1"*64)), (self.browser, 3, dict(element="4"*64)),
                 (self.events, 3, dict(visible=0)), (self.events, 3, dict(exact=False)),
                 (self.events, 4, dict(event="error")), (self.events, 5, dict(assertions=0)),
                 (self.browser, 2, dict(driver="old")), (self.browser, 3, dict(click="1"*64))):
@@ -115,6 +119,29 @@ class Functional(unittest.TestCase):
         with self.assertRaises(project.Problem):
             self.verify()
         self.assertFalse(self.export.exists())
+
+    def test_runner_empty_packet_needs_zero_exit_and_no_test_events(self):
+        self.proof = {"name": "BagTest"}
+        self.report = "<testsuites/>\n"
+        with self.assertRaises(project.Problem) as error:
+            self.verify()
+        self.assertEqual(error.exception.status, 78)
+        self.events.clear()
+        for status, report, expected in (("0", "<testsuites/>\n", 64), ("1", "<testsuites/>", 78),
+                                         ("0", "<testsuites>", 78), ("0", '<testsuites tests="1"/>', 78),
+                                         ("0", "<testsuites>error</testsuites>", 78)):
+            self.report = report
+            with self.assertRaises(project.Problem) as error:
+                self.verify(status)
+            self.assertEqual(error.exception.status, expected)
+        self.assertFalse(self.export.exists())
+
+    def test_matching_report_and_generation_cannot_change_scratch_path(self):
+        original = self.proof["path"]
+        self.proof["path"] = original.replace("default/", "default/../default/")
+        self.report = self.report.replace(original, self.proof["path"])
+        with self.assertRaises(project.Problem):
+            self.verify()
 
     def test_empty_and_skipped(self):
         self.events.clear()
