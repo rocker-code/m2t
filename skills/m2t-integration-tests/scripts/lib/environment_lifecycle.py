@@ -132,9 +132,32 @@ def verify_snapshot(item):
     return found
 
 
+def verify_browser(found, project):
+    host = found["HostConfig"]
+    config = found["Config"]
+    mounts = [m for m in found["Mounts"] if m["Type"] != "tmpfs"]
+    if (host["NetworkMode"] != "none" or host.get("PortBindings") or host.get("Privileged")
+            or not host["ReadonlyRootfs"] or host["CapDrop"] != ["ALL"] or host.get("CapAdd")
+            or not set(host["SecurityOpt"] or ()).intersection({"no-new-privileges:true", "no-new-privileges"})
+            or config["User"] != "10001:10001" or config["Entrypoint"] != ["sleep"]
+            or config["Cmd"] != ["infinity"] or host["PidsLimit"] != 256
+            or host["NanoCpus"] != 2_000_000_000 or host["Memory"] != 1536 * 1024**2
+            or host["ShmSize"] != 512 * 1024**2 or len(mounts) != 1
+            or mounts[0]["Type"] != "volume" or mounts[0]["Name"] != project + "_channels"
+            or mounts[0]["Destination"] != "/etc/chromium/policies/managed"
+            or any(key.startswith(("M2T_DB_", "COMPOSER_AUTH=")) for key in config["Env"])):
+        raise ValueError("unsafe browser configuration")
+
+
 def application(expected, *, e2e_owner=False, api_images=None):
     project = expected["name"]
     services, roles = APPLICATION[expected["identity"]["scope"]]
+    browser = api_images is not None and "browser" in api_images
+    if browser:
+        if expected["identity"]["scope"] != "graphql" or not re.fullmatch("functional-[a-f0-9]{32}", expected["identity"]["job"]):
+            raise ValueError("wrong browser scope")
+        services += ("browser",)
+        roles += ("channels",)
     wanted = {
         "m2t.instance": project, "m2t.environment": expected["digest"],
         "m2t.worktree": expected["identity"]["worktree"],
@@ -166,12 +189,18 @@ def application(expected, *, e2e_owner=False, api_images=None):
             if (not re.fullmatch("[a-f0-9]{64}", identifier) or identifier != found["Id"]
                     or not re.fullmatch("sha256:[a-f0-9]{64}", image) or found["Image"] != image):
                 raise ValueError("API service identity changed")
+            if service == "browser":
+                verify_browser(found, project)
             if service in ("runner", "http"):
                 integration_operation.verify_authority(expected, found, identifier, image,
                                                        service=service, allow_stopped=True)
                 mounts = {m["Destination"]: m for m in found["Mounts"]}
                 if mounts["/app"]["Name"] != project + "_app" or mounts["/app/src/vendor"]["RW"]:
                     raise ValueError("API service mounts changed")
+                if browser and service == "runner":
+                    channel = mounts["/m2t/channels"]
+                    if channel["Type"] != "volume" or not channel["RW"] or channel["Name"] != project + "_channels":
+                        raise ValueError("Functional channel changed")
         elif not e2e and service == "runner" and found["State"]["Running"]:
             # Verifies immutable runtime, scoped configuration, source authority
             # and absence of unclassified/attributed active processes.
@@ -355,7 +384,7 @@ def plan_catalog(state, catalog, scope=None, job="", *, api_images=None):
             "dependencies_and_evidence": "preserved"}
 
 
-def dispose_api(state, selected, owner, images):
+def dispose_api(state, selected, owner, images, captured=()):
     """Caller holds shared admission and this disposable job's exclusive lock."""
     def inventory():
         snapshot = plan_catalog(state, {"selected": selected, "records": [owner]},
@@ -363,13 +392,19 @@ def dispose_api(state, selected, owner, images):
         entry, = snapshot["records"]
         if entry["resources"] and entry["database"] is None:
             raise ValueError("API services lack database provenance")
+        if captured:
+            current = {(v["kind"], v["name"]): v for v in entry["resources"]}
+            for item in captured:
+                found = current.get((item["kind"], item["name"]))
+                if found is not None and item != found:
+                    raise ValueError("Functional resource replaced")
         return snapshot
 
     snapshot = inventory()
     # Stop the whole disposable service, including surviving exec children.
     # Never execute a privileged helper or resolve a Compose name to signal it.
     targets = [item for item in snapshot["resources"]
-               if item["kind"] == "container" and item["role"] in ("http", "runner")]
+               if item["kind"] == "container" and item["role"] in ("http", "runner", "browser")]
     for item in targets:
         if verify_snapshot(item)["State"]["Running"]:
             docker("stop", "--time", "10", item["id"])

@@ -83,6 +83,7 @@
   "matrix_graphql": "GraphQL",
   "matrix_rest": "REST",
   "matrix_soap": "SOAP",
+  "matrix_functional": "功能测试",
   "matrix_static": "静态分析",
   "matrix_passed": "通过",
   "matrix_failed": "失败",

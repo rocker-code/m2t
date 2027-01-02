@@ -73,6 +73,8 @@ Commands:
             Run native REST tests in a disposable store. See m2t rest --help.
   soap <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
             Run native SOAP tests in a disposable store. See m2t soap --help.
+  functional <target> [--junit <new-host-file>]
+            Run one guest storefront MFTF test. See m2t functional --help.
   graphql [--sandbox-id <token>] [--no-wait] [--config <file>]
           [--junit <path>] [--timings <path>] <path>... [phpunit options]
             Run real HTTP GraphQL tests in a separate functional sandbox.
@@ -107,7 +109,7 @@ Commands:
   logs [<id>] [--tail N] [-f|--follow]
             Read one private output.log locally (Python 3). Default: last 100 lines.
             Without an ID, select the latest start in this or the selected worktree
-            across test, graphql, unit, static, rest, soap and exec. Unassociated history needs an ID.
+            across test, graphql, unit, static, rest, soap, functional and exec. Unassociated history needs an ID.
             Raw, potentially sensitive bytes go to stdout; ID, type, path and
             automatic worktree selection go to stderr. N >= 0; zero skips old lines.
             Follow stays on this file until Ctrl+C (130) or access loss.
@@ -151,7 +153,7 @@ Examples for an initialized project:
   m2t test --manifest manifest.json
 
 Output:  test and graphql retain stages, PHPUnit output and per-test diagnostics
-         in private m2t runs output.log. unit, static, rest, soap and exec retain preparation and
+         in private m2t runs output.log. unit, static, rest, soap, functional and exec retain preparation and
          program output in private $XDG_STATE_HOME/m2t/executions/<id>/output.log.
          Batch dependency preparation has a separate dependency-preparation
          execution receipt; its success is not a test result.
@@ -201,6 +203,7 @@ m2t_main() {
   unset M2T_API_SUITE M2T_API_JOB M2T_API_TARGET M2T_API_DETAIL M2T_API_ERROR M2T_API_OWNED M2T_API_STATUS
   # E2E owns even selector failures, before normal project resolution/capture.
   local -a original=("$@")
+  local worktree_count=0
   M2T_WORKTREE_ARG=
   M2T_WORKTREE_GIVEN=0
   while [[ $# -gt 0 ]]; do
@@ -219,12 +222,14 @@ m2t_main() {
         return 0
         ;;
       --worktree)
+        ((++worktree_count))
         [[ $# -ge 2 ]] || m2t_die "$M2T_EX_USAGE" "--worktree needs a path"
         M2T_WORKTREE_ARG=$2
         M2T_WORKTREE_GIVEN=1
         shift 2
         ;;
       --worktree=*)
+        ((++worktree_count))
         M2T_WORKTREE_ARG=${1#--worktree=}
         M2T_WORKTREE_GIVEN=1
         shift
@@ -245,6 +250,9 @@ m2t_main() {
   }
   local command=$1
   shift
+  if [[ $command == functional && $worktree_count -gt 1 ]]; then
+    m2t_die "$M2T_EX_USAGE" "Specify --worktree only once for functional."
+  fi
   if [[ $command == logs ]]; then
     exec python3 -IB "$M2T_HOME/lib/logs.py" "$M2T_WORKTREE_GIVEN" "$M2T_WORKTREE_ARG" "$@" </dev/null
   fi
@@ -275,7 +283,7 @@ m2t_main() {
     git) m2t_cmd_git "$@" ;;
     hooks) m2t_cmd_hooks "$@" ;;
     graphql) m2t_cmd_graphql "$@" ;;
-    rest|soap) m2t_cmd_api "$command" "$@" </dev/null ;;
+    rest|soap|functional) m2t_cmd_api "$command" "$@" </dev/null ;;
     db:sql) m2t_cmd_db_sql "$@" ;;
     down) m2t_cmd_down "$@" ;;
     reset) m2t_cmd_reset "$@" ;;
@@ -308,7 +316,11 @@ m2t_cli_exit() {
     trap '' INT TERM HUP
     if ((status == 0 && api_interrupted)); then status=130; phase=cleanup; fi
     if ((cleanup_status)); then
-      M2T_API_ERROR="${M2T_API_ERROR:+$M2T_API_ERROR }${M2T_API_SUITE^^} cleanup incomplete. Inspect m2t down --scope graphql --sandbox-id $M2T_API_JOB --dry-run before retrying with --yes."
+      if [[ $M2T_API_SUITE == functional ]]; then
+        M2T_API_ERROR="${M2T_API_ERROR:+$M2T_API_ERROR }Functional cleanup incomplete. Preserve job $M2T_API_JOB in the selected worktree. See Daily use for verified recovery."
+      else
+        M2T_API_ERROR="${M2T_API_ERROR:+$M2T_API_ERROR }${M2T_API_SUITE^^} cleanup incomplete. Inspect m2t down --scope graphql --sandbox-id $M2T_API_JOB --dry-run before retrying with --yes."
+      fi
       if ((status == 0)); then phase=cleanup; fi
     fi
   fi

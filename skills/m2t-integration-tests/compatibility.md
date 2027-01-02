@@ -56,7 +56,7 @@ Use the project's locked tools. Static needs only the runner.
 
 Observed on the pinned store copies with Composer 2.10.3, RabbitMQ 4.3.9
 and OpenSearch 3.10.0. Unit used only the runner, integration added MariaDB,
-RabbitMQ and OpenSearch, and GraphQL, REST and SOAP also used Valkey.
+RabbitMQ and OpenSearch, and GraphQL, REST, SOAP and Functional also used Valkey.
 
 | Magento | PHP | PHPUnit | MariaDB | Valkey |
 | --- | --- | --- | --- | --- |
@@ -64,9 +64,20 @@ RabbitMQ and OpenSearch, and GraphQL, REST and SOAP also used Valkey.
 | 2.4.8-p5 | 8.4.29 | 10.5.45 | 11.8.10 | 8.1.13 |
 | 2.4.9 | 8.5.14 | 12.5.14 | 12.3.4 | 9.2.2 |
 
-Expect 8 cases and 55 assertions per row across the six selections,
+Expect 9 cases and 56 assertions per row across the seven selections,
 with zero skips. Coverage is limited to these cases. Actual runner image IDs
 depend on the build or installed release.
+
+Functional runs one native MFTF case with one visible SKU assertion.
+Only this command downloads the Linux amd64 browser image. Chromium and
+ChromeDriver must both report `156.0.8078.149`. The platform manifest is
+`sha256:261c996ee21706823719c9950ba7653752bd8eda9098a155802d4698bd9a412c`.
+
+| Magento | MFTF | Codeception | module-webdriver | php-webdriver/webdriver |
+| --- | --- | --- | --- | --- |
+| 2.4.7-p10 | 4.7.5 | 5.0.13 | 3.2.1 | 1.15.1 |
+| 2.4.8-p5 | 5.0.3 | 5.2.1 | 4.0.3 | 1.15.2 |
+| 2.4.9 | 6.0.1 | 5.3.5 | 4.0.5 | 1.16.0 |
 
 Use a disposable copy of [the fixture at `0216215`](https://github.com/rocker-code/m2t-magento-fixture/tree/0216215efa40e9216d97b117c570850beca24b7b)
 on Linux amd64 with private state and an isolated Docker daemon. From the
@@ -108,6 +119,7 @@ m2t --worktree "$root" rest dev/tests/api-functional/testsuite/Magento/Customer/
 m2t --worktree "$root" soap dev/tests/api-functional/testsuite/Magento/Customer/Api/GroupRepositoryTest.php \
   --filter testCreateGroupSoap --resource Magento_Customer::group \
   --junit "$reports/soap.xml"
+m2t --worktree "$root" functional M2tStorefrontProductTest --junit "$reports/functional.xml"
 ```
 
 Check each exit status and fresh report. Expect one website assignment,
@@ -120,6 +132,9 @@ ID, group code `Create Group SOAP` and tax class 3. Reject errors,
 failures, incomplete or skipped cases. PHPUnit 9 retains native output
 without the PHPUnit 10+ event tracer. The fixture's category tree includes
 an extra category, so the dropdown case avoids a fixed category count.
+Functional searches for Joust and follows the Joust Duffle Bag link to
+verify `24-MB01`. A wrong visible value fails with exit 1; a browser
+readiness failure exits 69. Inspect the private log by execution ID.
 The release smoke keeps its own fixture and filter.
 
 ## Profile result

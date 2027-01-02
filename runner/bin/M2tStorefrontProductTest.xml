@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tests xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:noNamespaceSchemaLocation="urn:magento:mftf:Test/etc/testSchema.xsd">
+    <test name="M2tStorefrontProductTest">
+        <annotations>
+            <features value="Catalog"/>
+            <stories value="Guest storefront search"/>
+            <title value="Open a product from search results"/>
+            <description value="Check the visible SKU after following the product link"/>
+            <severity value="MAJOR"/>
+            <testCaseId value="M2T-127"/>
+        </annotations>
+        <amOnPage url="/catalogsearch/result/?q=Joust" stepKey="searchCatalog"/>
+        <click selector="Joust Duffle Bag" stepKey="openProduct"/>
+        <see userInput="24-MB01" selector=".product.attribute.sku .value" stepKey="checkSku"/>
+    </test>
+</tests>

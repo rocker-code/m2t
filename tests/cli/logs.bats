@@ -43,6 +43,18 @@ reject() {
   [[ -z $output && $stderr == 'm2t logs: '* && $stderr != *SENTINEL* && $stderr != *$'\n'* ]]
 }
 
+@test "Functional logs select only the private owning worktree offline" {
+  id="functional-${unit#unit-}"
+  execution "$id" "$M2T_WORKTREE" 1767225600113
+  run -0 "$M2T_BIN" logs --tail 1
+  [[ $output == *"$id"* ]]
+  run -0 "$M2T_BIN" logs "$id"
+  [[ $output == *"$id"* ]]
+  make_initialized_worktree "$BATS_TEST_TMPDIR/other-functional"
+  reject 1 --worktree "$BATS_TEST_TMPDIR/other-functional" logs "$id"
+  [[ ! -e $DOCKER_LOG ]]
+}
+
 @test "REST receipt logs belong to the selected worktree" {
   id="rest-${unit#unit-}"
   execution "$id" "$M2T_WORKTREE" 1767225600113

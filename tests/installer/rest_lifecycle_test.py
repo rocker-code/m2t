@@ -14,6 +14,7 @@ import database_sql
 import environment
 import environment_lifecycle as life
 import lifecycle_cli
+import image_catalog
 
 
 class RestLifecycle(unittest.TestCase):
@@ -39,6 +40,8 @@ class RestLifecycle(unittest.TestCase):
             self.enterContext(patch.object(life.database_lifecycle, action))
 
     def job(self, index, services=("runner", "http"), suite="rest"):
+        if suite == "functional":
+            self.runtime["images"]["browser"] = dict(ref=image_catalog.BROWSER, id=image_catalog.BROWSER_CONFIG)
         token = f"{suite}-{index:032x}"
         execution = f"{suite}-20270101T000000Z-{index:08x}"
         directory = self.state / "executions" / execution
@@ -52,8 +55,10 @@ class RestLifecycle(unittest.TestCase):
             (self.state / "locks" / (lock + ".lock")).touch(mode=0o600)
         (directory / "job").touch(mode=0o600)
         (directory / "job").write_text(token)
-        life.db.atomic_json(directory / f"{suite}-owner.json",
-                            dict(environment=dict(owner, path=str(path)), runtime=self.runtime))
+        binding = dict(environment=dict(owner, path=str(path)), runtime=self.runtime)
+        if suite == "functional":
+            binding.update(execution=execution, channels=owner["name"] + "_channels")
+        life.db.atomic_json(directory / f"{suite}-owner.json", binding)
         life.db.atomic_json(path / "database.json", {"environment": owner})
         life.db.atomic_json(path / "database-deletion.json", {})
         ids = []
@@ -72,6 +77,18 @@ class RestLifecycle(unittest.TestCase):
                         dict(Destination="/app", Name=owner["name"] + "_app"),
                         dict(Destination="/app/src/vendor", RW=False),
                         dict(Destination="/m2t/state", Type="volume", RW=True, Name=owner["name"] + "_state")])
+            if suite == "functional" and service in ("runner", "browser"):
+                container = self.containers[cid]
+                dest = "/m2t/channels"
+                if service == "browser":
+                    dest = "/etc/chromium/policies/managed"
+                    container.update(Image=image_catalog.BROWSER_CONFIG, Mounts=[], HostConfig=dict(
+                        NetworkMode="none", ReadonlyRootfs=True, CapDrop=["ALL"], PidsLimit=256,
+                        NanoCpus=2_000_000_000, Memory=1536*1024**2, ShmSize=512*1024**2,
+                        SecurityOpt=["no-new-privileges:true"]))
+                    container["Config"].update(User="10001:10001", Entrypoint=["sleep"], Cmd=["infinity"], Env=[])
+                container["Mounts"].append(dict(Destination=dest, Name=owner["name"] + "_channels",
+                                                RW=True, Type="volume"))
         return SimpleNamespace(state=self.state, worktree=str(self.root), job=token, execution=execution,
                                scope="graphql", plan_file=None, preview=False, lock_fds=None,
                                path=path, directory=directory, ids=ids)
@@ -100,6 +117,36 @@ class RestLifecycle(unittest.TestCase):
         self.assertEqual(action, "rm")
         self.assertFalse(self.containers.pop(last)["State"]["Running"])
         return ""
+
+    def test_functional_channels_and_immutable_browser_before_signals(self):
+        peer = self.job(1)
+        job = self.job(2, ("runner", "http", "browser"), "functional")
+        browser = self.containers[job.ids[-1]]
+        snapshot = life.resource("container", browser, "browser")
+        life.db.atomic_json(job.directory / "resources.json", [snapshot])
+        for source, update in (
+                (browser["HostConfig"], dict(NetworkMode="bridge")),
+                (browser["Config"], dict(Env=["M2T_DB_NAME=wrong"])),
+                (browser["Mounts"][0], dict(Name="peer_channels")),
+                (browser["Config"]["Labels"], {"m2t.sandbox-id": peer.job}),
+                (browser, dict(Created="replacement")),
+                (self.containers[job.ids[0]]["Mounts"][-1], dict(Name="peer_channels"))):
+            with patch.dict(source, update), self.assertRaises(ValueError):
+                lifecycle_cli.dispose_api(job, "functional")
+            self.assertFalse(self.signals)
+        lifecycle_cli.dispose_api(job, "functional")
+        self.assertCountEqual(self.signals, job.ids)
+        self.assertEqual(set(peer.ids), self.containers.keys())
+
+    def test_functional_interrupted_partial_start_retries_under_job_lock(self):
+        job = self.job(1, ("runner",), "functional")
+        self.on_stop = lambda: (_ for _ in ()).throw(InterruptedError())
+        with self.assertRaises(InterruptedError):
+            lifecycle_cli.dispose_api(job, "functional")
+        self.assertFalse((job.directory / "disposed").exists())
+        lifecycle_cli.dispose_api(job, "functional")
+        self.assertEqual(self.signals, job.ids)
+        self.assertEqual((job.directory / "disposed").read_text().strip(), job.job)
 
     def test_soap_disposal_rejects_mixed_identity_and_keeps_rest_peer(self):
         soap, rest = self.job(1, suite="soap"), self.job(2)

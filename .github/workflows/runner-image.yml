@@ -155,6 +155,7 @@ jobs:
           - {id: static, label: Static}
           - {id: rest, label: REST}
           - {id: soap, label: SOAP}
+          - {id: functional, label: Functional}
     name: Magento ${{ matrix.store.line }} — ${{ matrix.suite.label }} Tests
     env:
       MATRIX_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

@@ -6,11 +6,11 @@ Verify the candidate CLI and images against pinned Magento stores and require co
 ## Requirements
 
 ### Requirement: Independent candidate checks
-M2T SHALL run eighteen independently retryable GitHub-hosted Linux amd64 jobs on trusted pull requests, main pushes, protected release candidates and manual validation. Each `Magento <line> — <suite> Tests` check MUST exercise the exact candidate CLI and corresponding verified images, with fail-fast disabled. Only proven suites MAY be enabled.
+M2T SHALL run 21 independently retryable GitHub-hosted Linux amd64 jobs on trusted pull requests, main pushes, protected release candidates and manual validation. Each `Magento <line> — <suite> Tests` check MUST exercise the exact candidate CLI and corresponding verified images, with fail-fast disabled. Only proven suites MAY be enabled.
 
 #### Scenario: C1 Complete matrix
 - **WHEN** an eligible revision runs
-- **THEN** 2.4.7-p10, 2.4.8-p5 and 2.4.9 each execute Unit, Integration, GraphQL, Static, REST and SOAP on separate disposable stores with a common verified candidate catalog built once per unique owned variant in the validation context
+- **THEN** 2.4.7-p10, 2.4.8-p5 and 2.4.9 each execute Unit, Integration, GraphQL, Static, REST, SOAP and Functional on separate disposable stores with a common verified candidate catalog built once per unique owned variant in the validation context
 - **AND** an operator can reproduce a single check locally without a release, agent or interactive input
 
 #### Scenario: C4 Untrusted code
@@ -52,7 +52,7 @@ Each check SHALL verify the public fixture revision and matching source, lock, t
 - **THEN** that check fails with actionable runtime guidance, the other two jobs for that suite can report independently and the mismatched result cannot show Passed
 
 ### Requirement: Required compatibility verdict
-The stable `Magento compatibility` check SHALL require all eighteen successful jobs with unique matching proof before protected publication or promotion. It MUST fail closed on missing, conflicting, expired or incomplete evidence and preserve independent installed consumer verification and release authorization.
+The stable `Magento compatibility` check SHALL require all 21 successful jobs with unique matching proof before protected publication or promotion. It MUST fail closed on missing, conflicting, expired or incomplete evidence and preserve independent installed consumer verification and release authorization.
 
 #### Scenario: C2 Partial rerun
 - **WHEN** a native assertion fails and that job is retried
@@ -123,3 +123,30 @@ The README summary and all 16 localized site reports SHALL add SOAP from the sha
 #### Scenario: V3 Partial or stale evidence
 - **WHEN** a SOAP job fails, is cancelled, has missing or conflicting evidence or its verified pass reaches seven days
 - **THEN** the affected cell shows the applicable non-passing state with no fallback to an earlier success and peers retain their independent results
+
+### Requirement: Verified Functional selection
+Each `Magento <line> — Functional Tests` job SHALL run candidate `m2t --worktree <root> init --json` on its own pinned fixture and verify the selected patch, profile, runtime, locked tools, required images and browser pair without overrides or unrelated variants. State, capture, evidence and bounded always-run cleanup MUST be scoped to the job and attempt.
+
+#### Scenario: F1 Verified journey
+- **WHEN** the candidate runs `functional M2tStorefrontProductTest` on each pin
+- **THEN** each job independently verifies generation and execution of that test, the search result click, visible product SKU, one native case, exact proven assertion count for that pin and completed disposal
+- **AND** the shared v1 result binds the Functional target, locked tool versions, browser digest, image identity and observed browser and driver versions to the current attempt without publishing private details
+
+#### Scenario: F2 and F3 Missing proof
+- **WHEN** browser readiness fails, an assertion fails, the selection is invalid, evidence is empty or contradictory, or cleanup fails
+- **THEN** that check fails and distinguishes verified assertion failure from infrastructure or evidence errors
+
+#### Scenario: V3 Runtime mismatch
+- **WHEN** one Functional check observes a different runtime, image, browser, driver or framework
+- **THEN** that check fails with an actionable reason, both peers can report independently and promotion remains blocked
+
+### Requirement: Evidence-backed Functional reporting
+The README summary and all 16 localized site reports SHALL add Functional from the shared v1 matrix only after real execution proves the selection on all three pins. Both surfaces MUST preserve the other eighteen results, accessibility, privacy and freshness rules.
+
+#### Scenario: F1 Shared snapshot
+- **WHEN** the trusted main snapshot contains verified Functional results
+- **THEN** both surfaces agree on per-cell status, patch, revision, UTC date and source without raw test or browser output
+
+#### Scenario: V3 Partial or stale results
+- **WHEN** a Functional job fails, is cancelled, lacks matching proof or its verified success reaches seven days
+- **THEN** that cell shows the applicable non-passing state without falling back to older proof and independently verified peers retain their results

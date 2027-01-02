@@ -49,6 +49,7 @@ Each integration sandbox has its own database and generated files. M2T can reuse
 | Task | What M2T provides |
 | --- | --- |
 | Run Magento tests | Existing PHPUnit suites for [unit and integration](https://github.com/rocker-code/m2t/wiki/Daily-use) and [GraphQL](docs/wiki/GraphQL.md) |
+| Check the storefront | Run a [guest MFTF test](docs/wiki/Daily-use.md#check-a-storefront-in-a-browser) in an isolated headless browser |
 | Test trusted pushes | [GitHub Actions guide](docs/wiki/CI.md) and [consumer workflow](examples/github-actions/m2t.yml) tested with Magento 2.4.9 unit tests on a clean GitHub-hosted runner. |
 | Test an external client | A local [E2E backend](docs/wiki/E2E.md) with a verified API endpoint |
 | Check PHP and Composer | [Containerized tools and hooks](docs/wiki/PHP-tools-and-hooks.md), including `m2t exec -- php -v` |
@@ -58,6 +59,8 @@ Each integration sandbox has its own database and generated files. M2T can reuse
 By default, `m2t exec` runs project tools on a disposable copy without Git metadata. `--write` lets a tool read and edit your checkout, including local secrets. `--git` grants read-only access to Git metadata unless you also pass `--write`. Combine them only if you authorize changes to both files and Git state.
 
 ### Magento compatibility on main
+
+The Functional row follows a product link from search results and checks the visible SKU. Each of the seven suites has a separate result for each Magento patch.
 
 [![Representative Magento tests on main by patch and suite. Read the results table for text and runtime versions.](https://m2t.run/compatibility.svg)](https://m2t.run/#compatibility)
 

@@ -246,6 +246,44 @@ class Cell(unittest.TestCase):
                                 env={"HOME": str(self.root)}, capture_output=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (2, b"", b""))
 
+    def test_only_functional_child_excludes_host_browser_and_tool_settings(self):
+        # Exercise the actual cell -> native -> child boundary without provisioning.
+        probe = self.root / "probe.py"
+        probe.write_text('''import os, sys
+from pathlib import Path
+root, command = sys.argv[1:3]
+assert Path(os.environ["HOME"]) == Path(root).parent / "home"
+assert os.environ["PATH"] and os.environ["GIT_TERMINAL_PROMPT"] == "0"
+assert os.environ["DOCKER_DEFAULT_PLATFORM"] == "linux/amd64"
+assert os.environ["GITHUB_ACTIONS"] == "true" and os.environ["GITHUB_RUN_ID"] == "10"
+assert os.environ["MATRIX_SHA"] == "a"*40
+if command == "functional":
+    assert os.environ["LC_ALL"] == "C.UTF-8"
+    for key in ("SELENIUM_JAR_PATH", "CHROMEDRIVER_DIR", "CHROME_BIN", "BROWSER",
+                "WEBDRIVER_HOST", "MFTF_CONFIG", "HTTPS_PROXY", "GITHUB_TOKEN", "UNRELATED_TOOL"):
+        assert key not in os.environ
+else:
+    assert "SELENIUM_JAR_PATH" in os.environ
+sys.exit(73)
+''')
+        (self.root / "catalog.json").write_text("{}")
+        ambient = dict(SELENIUM_JAR_PATH="/usr/share/java/selenium-server.jar", CHROME_BIN="synthetic",
+                       CHROMEDRIVER_DIR="synthetic", BROWSER="synthetic", WEBDRIVER_HOST="synthetic",
+                       MFTF_CONFIG="synthetic", HTTPS_PROXY="synthetic", UNRELATED_TOOL="synthetic")
+        for suite in ("functional", "unit"):
+            work = self.root / suite
+            with self.subTest(suite=suite), patch.dict(
+                    os.environ, ambient, clear=True, PATH=os.environ["PATH"], DOCKER_DEFAULT_PLATFORM="linux/amd64",
+                    GITHUB_ACTIONS="true", GITHUB_TOKEN="synthetic", GITHUB_RUN_ID="10", GITHUB_RUN_ATTEMPT="1",
+                    MATRIX_SHA="a"*40, CATALOG="b"*64, BUILD_ATTEMPT="1"), \
+                    patch.object(cell, "run", return_value=""), patch.object(cell, "validate", return_value={
+                        "opensearch3": {"id": "id"}}), patch.object(cell, "initialize"), \
+                    patch.object(cell, "identities"), patch.object(cell, "inspect", return_value="id"), \
+                    patch.object(cell, "NATIVE", probe):
+                self.assertEqual(cell.cell(work, self.root, "2.4.7", suite), 73)
+                self.assertTrue(ambient.items() <= os.environ.items())
+                self.assertFalse((work / "active").exists())
+
     def test_runtime_identity_rejected_before_cli(self):
         selection = {"runner": "php83"}
         fake = {"Id": "sha256:"+"a"*64, "Os": "linux", "Architecture": "amd64",
@@ -284,7 +322,7 @@ class Cell(unittest.TestCase):
                                                  "--sandbox-id", "own", mode))
 
     def test_runtime_mismatch_rejects_the_cell_with_expected_versions(self):
-        for suite in ("static", "rest", "soap"):
+        for suite in ("static", "rest", "soap", "functional"):
             with self.subTest(suite=suite):
                 self.runtime_mismatch(suite)
 
@@ -292,11 +330,11 @@ class Cell(unittest.TestCase):
         work = self.root / suite
         (self.root / "catalog.json").write_text("{}")
 
-        def native(args, log):
+        def native(args, log, *, suite):
             (work / "native.xml").touch()
             directory = work / f"home/.local/state/m2t/executions/{suite}-test"
             directory.mkdir(parents=True)
-            (directory / "result").write_text(f"execution={suite}-test\nstatus=0\nlog={directory}/output.log\n")
+            (directory / "result").write_text(f"execution={suite}-test\nstatus=0\nphase=complete\nlog={directory}/output.log\n")
             (directory / "output.log").write_text("m2t: PHP 8.3.1 Composer 2.10.3 Magento 2.4.9 PHPUnit 12.5.14\n"
                 "m2t: SOAP adapter verified; protected schema denied (salesOrderRepositoryV1, 401)")
             return 0
@@ -307,11 +345,14 @@ class Cell(unittest.TestCase):
                     "opensearch3": {"id": "id"}}), patch.object(cell, "initialize", return_value={}), \
                 patch.object(cell, "fixture", return_value={}), \
                 patch.object(cell, "static_receipt" if suite == "static" else "api_receipt"), \
+                patch.object(cell, "guest_receipt"), \
                 patch.object(cell, "identities"), patch.object(cell, "inspect", return_value="id"), \
                 patch.object(cell.time, "time_ns", return_value=1), \
                 patch.object(cell, "native", side_effect=native), redirect_stdout(StringIO()) as output:
             self.assertEqual(cell.cell(work, self.root, "2.4.9", suite), 1)
             self.assertIn("expected Magento 2.4.9, PHP 8.5", output.getvalue())
+            if suite == "functional":
+                self.assertIn("MFTF 6.0.1, Chromium and ChromeDriver 156.0.8078.149", output.getvalue())
             result = json.loads((work / "result.json").read_bytes())
             self.assertEqual((result["status"], result["executed"]), ("error", 0))
             self.assertFalse((work / "active").exists())
@@ -347,6 +388,23 @@ class Cell(unittest.TestCase):
         for event, suite in [("push", "rest"), ("local", "static")]:
             with patch.dict(os.environ, GITHUB_EVENT_NAME=event), self.assertRaises(ValueError):
                 cell.cell(self.root, self.root, "2.4.9", suite, fail_rest=True)
+        for event, suite in [("push", "functional"), ("local", "rest")]:
+            with patch.dict(os.environ, GITHUB_EVENT_NAME=event), self.assertRaises(ValueError):
+                cell.cell(self.root, self.root, "2.4.9", suite, fail_functional=True)
+
+    def test_functional_replay_requires_matching_native_and_exported_counts_and_duration(self):
+        exported = self.root / "native.xml"
+        counts = 'tests="1" failures="0" assertions="1" skipped="0" errors="0"'
+        leaf = 'class="GuestCest" name="Guest" assertions="1" time="2.0"'
+        exported.write_text(f'<testsuite {counts}><testcase {leaf}/></testsuite>')
+        report = (f'<testsuites><testsuite {counts} name="Magento\\FunctionalTestingFramework.functional" '
+                  f'useless="0" time="2.0"><testcase {leaf} file="guest.php"/></testsuite></testsuites>')
+        args = exported, "guest.php", "GuestCest", "Guest", 0
+        cell.guest_reports(report, *args)
+        for bad in (report.replace('errors="0"', 'errors="1"'), report.replace("2.0", "3.0"),
+                    report.replace("guest.php", "other.php"), report.replace("/></testsuite>", "><error/></testcase></testsuite>")):
+            with self.assertRaises(ValueError):
+                cell.guest_reports(bad, *args)
 
     def test_rest_receipt_binds_cleanup_and_control_to_actual_failure(self):
         target, _, method = self.native["CASES"]["rest"]
@@ -428,10 +486,10 @@ class Gate(unittest.TestCase):
         with patch.object(gate, "artifact", return_value=json.dumps(record).encode()):
             return gate.evidence(job, [], "2.4.9", "unit", self.catalog, self.binding)[0]
 
-    def test_eighteen_jobs_and_independent_static_runtime_checks(self):
+    def test_twenty_one_jobs_and_independent_static_runtime_checks(self):
         workflow = (ROOT / ".github/workflows/runner-image.yml").read_text()
-        self.assertEqual(len(gate.CELLS), 18)
-        self.assertEqual(set(cell.SUITES), {"unit", "integration", "graphql", "static", "rest", "soap"})
+        self.assertEqual(len(gate.CELLS), 21)
+        self.assertEqual(set(cell.SUITES), {"unit", "integration", "graphql", "static", "rest", "soap", "functional"})
         for key, (label, *_) in cell.SUITES.items():
             self.assertEqual(workflow.count(f"{{id: {key}, label: {label}}}"), 1)
         states = []
@@ -452,14 +510,14 @@ class Gate(unittest.TestCase):
         self.assertEqual(states, ["passed", "unavailable", "passed"])
 
     def test_independent_api_grants_counts_runtime_and_replay(self):
-        for suite, count in (("rest", 6), ("soap", 4)):
+        for suite, count in (("rest", 6), ("soap", 4), ("functional", 1)):
             with self.subTest(suite=suite):
                 self.api_checks(suite, count)
 
     def api_checks(self, suite, count):
         states = []
         for line, (version, profile, runner, phpunit) in cell.ROWS.items():
-            name = f"Magento {line} — {suite.upper()} Tests"
+            name = f"Magento {line} — {cell.SUITES[suite][0]} Tests"
             self.assertEqual(gate.CELLS[name], (line, suite))
             job = dict(self.job, name=name)
             services = dict(db="12.3.4" if profile == "m249" else "11.8.10", amqp="4.3.9",
@@ -468,9 +526,17 @@ class Gate(unittest.TestCase):
             catalog = {runner: {"id": ids["runner"]}, "opensearch3": {"id": ids["search"]}}
             runtime = dict(self.record["runtime"], php=f"8.{runner[-1]}.1", profile=profile, phpunit=phpunit,
                            services=services, images=ids)
+            if suite == "functional":
+                runtime["functional"] = cell.guest_runtime(line, cell.GUEST_CONFIG)
             record = dict(self.record, suite=suite, assertions=count, line=line, magento=version, runtime=runtime)
             self.assertEqual(gate.check(record, line, suite, job, catalog, self.binding), "passed")
-            self.assertEqual(gate.check(dict(record, assertions=count-1, status="failed"), line, suite,
+            if suite == "functional":
+                guest = runtime["functional"]
+                for bad in [None, {}, dict(guest, extra="secret"), *[dict(guest, **{k: "wrong"}) for k in guest]]:
+                    with self.assertRaises(ValueError):
+                        gate.check(dict(record, runtime=dict(runtime, functional=bad)), line, suite,
+                                   job, catalog, self.binding)
+            self.assertEqual(gate.check(dict(record, assertions=max(1, count-1), status="failed"), line, suite,
                                         dict(job, conclusion="failure"), catalog, self.binding), "failed")
             with self.assertRaises(ValueError):
                 gate.check(record, line, suite, dict(job, run_attempt=2), catalog, self.binding)

@@ -5,7 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import secrets
 import stat
@@ -399,6 +399,76 @@ def phpunit(data, suite):
         return xml
     except (ValueError, LookupError, RecursionError, ET.ParseError):
         raise Problem("invalid_xml", f"Check {suite} PHPUnit XML and protected constants.")
+
+
+STOREFRONT = "M2tStorefrontProductTest"
+# Container metadata only. Match the runner's scratch path literally without
+# interpreting the reported file as a host path.
+GUEST_SCRATCH = PurePosixPath("/", "tmp", "m2t-functional")
+SCHEMA = "{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation"
+
+
+def guest_steps(data, name):
+    # MFTF interpolates even some quoted strings during generation. Only pass
+    # literals that are safe in generated PHP, docblocks and URL components.
+    if b"<!" in data or b"\0" in data or b"<?" in data.removeprefix(b"<?xml "):
+        raise ValueError
+    tree = ET.fromstring(data.decode("utf-8"), ET.XMLParser(target=PhpunitTree()))
+    if (tree.tag != "tests" or tree.attrib not in ({}, {SCHEMA: "urn:magento:mftf:Test/etc/testSchema.xsd"})
+            or len(tree) != 1 or tree[0].tag != "test" or tree[0].attrib != {"name": name}
+            or any((n.text or "").strip() or (n.tail or "").strip() for n in tree.iter())):
+        raise ValueError
+    annotations, page, click, see = tree[0]
+    if annotations.tag != "annotations" or annotations.attrib or not len(annotations):
+        raise ValueError
+    seen = set()
+    for node in annotations:
+        if (node.tag not in ("features", "stories", "title", "description", "severity", "testCaseId", "group")
+                or node.tag in seen or len(node) or set(node.attrib) != {"value"}
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .,_-]{0,199}", node.get("value"))):
+            raise ValueError
+        seen.add(node.tag)
+    keys = set()
+    for node, action, fields in ((page, "amOnPage", {"url"}), (click, "click", {"selector"}),
+                                 (see, "see", {"selector", "userInput"})):
+        key = node.get("stepKey", "")
+        if (node.tag != action or len(node) or set(node.attrib) != fields | {"stepKey"}
+                or not re.fullmatch("[A-Za-z][A-Za-z0-9_]{0,79}", key) or key in keys):
+            raise ValueError
+        keys.add(key)
+    url, link, text, selector = page.get("url"), click.get("selector"), see.get("userInput"), see.get("selector")
+    if (not re.fullmatch(r"/(?!/)[A-Za-z0-9_./-]{0,250}(?:\?[A-Za-z0-9_=&.-]{1,200})?", url)
+            or ".." in url or not re.fullmatch(r"[A-Za-z0-9#._-][A-Za-z0-9#._ -]{0,159}", link)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ., _-]{0,159}", text)
+            or not re.fullmatch(r"[A-Za-z.#][A-Za-z0-9#._ >-]{0,159}", selector)):
+        raise ValueError
+    return [url, link, text, selector]
+
+
+def guest_project_name(target):
+    match = re.fullmatch(r"app/code/[A-Za-z0-9_ -]+/[A-Za-z0-9_ -]+/Test/Mftf/Test/([A-Za-z][A-Za-z0-9_]{0,99}Test)\.xml", target)
+    if not match or match[1].lower() == STOREFRONT.lower():
+        raise ValueError
+    return match[1]
+
+
+def functional_inputs(project, config, target):
+    root = project / config["magento_root"]
+    digest = "-"
+    if target != STOREFRONT:
+        try:
+            name = guest_project_name(target)
+            data = read_input(root, target, 32768, source=True, single_link=True)
+            guest_steps(data, name)
+            digest = hashlib.sha256(data).hexdigest()
+        except (Problem, ValueError, OSError, ET.ParseError, LookupError):
+            raise Problem("invalid_target", "Select one Functional test. See m2t functional --help.", 64)
+    paths = input_paths(config, "graphql")
+    for key in ("install_config", "dump", "env_template"):
+        if not present(project, paths[key]) or not (project / paths[key]).stat().st_size:
+            raise Problem("missing_input", "Restore the Functional installation, dump and template.")
+    install = suite_source(project, "graphql", "install_config", paths["install_config"])
+    return hashlib.sha256(install).hexdigest() + ":" + digest
 
 
 def api_inputs(project, config, suite, target):
@@ -881,7 +951,168 @@ def api_report(project, suite, directory, status, target, method, resource, dest
             raise Problem("export_failed", f"{suite.upper()} JUnit export failed.", 74)
 
 
+def guest_case(data, identity, status):
+    """Return counts and duration for an executed case, or None for an empty report."""
+    tree = ET.fromstring(data, ET.XMLParser(target=PhpunitTree()))
+    if tree.tag != "testsuites" or tree.attrib or (tree.text or "").strip():
+        raise ValueError
+    if not len(tree):
+        return None
+    if len(tree) != 1 or tree[0].tag != "testsuite" or (tree[0].tail or "").strip():
+        raise ValueError
+    suite, = tree
+    if (suite.get("name") != r"Magento\FunctionalTestingFramework.functional"
+            or set(suite.attrib) - {"name", "tests", "assertions", "errors", "failures", "skipped",
+                                    "useless", "incomplete", "time"}
+            or suite.get("errors") != "0" or suite.get("useless", "0") != "0" or suite.get("incomplete", "0") != "0"
+            or suite.get("tests") != str(len(suite)) or len(suite) > 1 or (suite.text or "").strip()
+            or not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,12})?", suite.get("time", "0"))):
+        raise ValueError
+    empty = suite.get("skipped") == str(len(suite))
+    if empty and (suite.get("failures") != "0" or suite.get("assertions", "0") != "0"):
+        raise ValueError
+    if empty and not len(suite):
+        return None
+    case, = suite
+    if (case.tag != "testcase" or set(case.attrib) - {"name", "class", "file", "time", "assertions", "feature"}
+            or (case.tail or "").strip() or case.get("time", suite.get("time")) != suite.get("time")):
+        raise ValueError
+    if empty:
+        # A bare skipped case may omit identity fields, but cannot contradict the selection.
+        if (any(case.get(key, value) != value for key, value in identity.items())
+                or case.get("assertions", "0") != "0" or (case.text or "").strip() or len(case) != 1
+                or case[0].tag != "skipped" or len(case[0]) or (case[0].tail or "").strip()):
+            raise ValueError
+        return None
+    if (status not in ("0", "1") or not identity.items() <= case.attrib.items() or suite.get("skipped") != "0"
+            or suite.get("failures") != status or len(case.findall("failure")) != int(status)
+            or any(n.tag not in ("failure", "system-out", "system-err") or len(n) for n in case)
+            or not re.fullmatch("[1-9][0-9]{0,5}", case.get("assertions", ""))
+            or case.get("assertions") != suite.get("assertions") or case.get("time") != suite.get("time")
+            or not re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,12}", case.get("time", ""))):
+        raise ValueError
+    return int(case.get("assertions")), case.get("time")
+
+
+def guest_browser(data):
+    """Every execution, even an empty selection, must close its readiness session."""
+    from image_catalog import BROWSER_VERSION
+    trace = [json.loads(line, object_pairs_hook=unique) for line in data.splitlines()]
+    ready, stopped = trace[:2]
+    if (not re.fullmatch("[a-f0-9]{64}", ready["session"])
+            or ready != dict(name="chrome", browser=BROWSER_VERSION, driver=BROWSER_VERSION, session=ready["session"])
+            or stopped != dict(closed=ready["session"])):
+        raise ValueError
+    return trace
+
+
+def guest_observation(events, browser, receipt, steps):
+    from image_catalog import BROWSER_VERSION
+    start, page, click, see, outcome, end = events
+    ready, _, launched, hit, closed = browser
+    session = launched["session"]
+    expected = dict(name="chrome", browser=BROWSER_VERSION, driver=BROWSER_VERSION)
+    failure = receipt["status"] == 1
+    origin = "http://m2t.test:8080"
+    first, link, text, selector = steps
+    for item in events:
+        if item.pop("job") != receipt["job"] or item.pop("execution") != receipt["execution"]:
+            raise ValueError
+    if (not re.fullmatch("[a-f0-9]{64}", session) or ready["session"] == session
+            or launched != dict(expected, session=session) or closed != dict(closed=session)
+            or not re.fullmatch("[a-f0-9]{64}", hit["element"]) or hit != dict(click=session, element=hit["element"])
+            or start != dict(event="start", identity=receipt["identity"], generated=receipt["generated"])
+            or end != dict(event="end", identity=receipt["identity"], assertions=receipt["assertions"])
+            or type(end["assertions"]) is not int
+            or outcome != (dict(event="failure", assertion=True) if failure else dict(event="success"))
+            or (failure and outcome["assertion"] is not True)):
+        raise ValueError
+    for step, action, args in ((page, "amOnPage", [first]), (click, "click", [link]), (see, "see", [text, selector])):
+        if (step["event"] != action or step["args"] != args or step["session"] != session
+                or step["failed"] is not (failure and action == "see") or type(step["windows"]) is not int
+                or step["windows"] != 1
+                or not step["url"].startswith(origin + "/")):
+            raise ValueError
+    if (page["url"] != origin + first or click["url"] != see["url"]
+            or type(see["visible"]) is not int or see["visible"] <= 0
+            or type(see["matched"]) is not int or not 0 <= see["matched"] <= see["visible"]
+            or type(see["exact"]) is not bool or (see["exact"] and failure) or bool(see["matched"]) == failure):
+        raise ValueError
+    if receipt["target"] == STOREFRONT:
+        product = origin + "/joust-duffle-bag.html"
+        if (click["url"] != product or see["exact"] is not (not failure)
+                or click["anchor"] != dict(session=session, element=hit["element"], text=link, href=product)):
+            raise ValueError
+    return dict(session=session, version=BROWSER_VERSION, steps=steps, url=click["url"],
+                visible=see["visible"], matched=see["matched"], exact=see["exact"])
+
+
+def functional_report(project, directory, status, target, destination, hashes):
+    directory = Path(directory)
+    try:
+        name = STOREFRONT if target == STOREFRONT else guest_project_name(target)
+        cls = "Magento\\AcceptanceTest\\_default\\Backend\\" + name + "Cest"
+        generated = GUEST_SCRATCH / "dev/tests/acceptance/tests/functional/Magento/_generated/default"
+        path = str(generated / (name + "Cest.php"))
+        job = read_input(directory, "job", 128, single_link=True).decode().strip()
+        if (not re.fullmatch("functional-[a-f0-9]{32}", job)
+                or not re.fullmatch(r"functional-\d{8}T\d{6}Z-[a-f0-9]{8}", directory.name)):
+            raise ValueError
+        packet = read_input(directory, "functional.report", MAX_INPUT * 2, single_link=True)
+        generation, raw, data = packet.split(b"\n", 2)
+        proof = json.loads(generation, object_pairs_hook=unique)
+        native = base64.b64decode(raw, validate=True)
+        browser = read_input(directory, "browser.jsonl", 65536, single_link=True)
+        trace = guest_browser(browser)
+        if target == STOREFRONT:
+            digest = "374bb997d8d4a61aa2916ce33d1f050c1e9780ab204d1bac5c4b7885eb2dfe27"
+            steps = ["/catalogsearch/result/?q=Joust", "Joust Duffle Bag", "24-MB01", ".product.attribute.sku .value"]
+        else:
+            xml = read_input(project / os.environ["M2T_MAGENTO_ROOT"], target, 32768, source=True, single_link=True)
+            digest = hashlib.sha256(xml).hexdigest()
+            steps = guest_steps(xml, name)
+        install, selected = hashes.split(":")
+        if (not re.fullmatch("[a-f0-9]{64}", install) or selected != ("-" if target == STOREFRONT else digest)
+                or proof != dict(name=name, path=path, steps=steps, xml=digest, generated=proof["generated"])
+                or not re.fullmatch("[a-f0-9]{64}", proof["generated"])):
+            raise ValueError
+        runtime = json.loads(os.environ["M2T_SUITE_RUNTIME"], object_pairs_hook=unique)
+        if not isinstance(runtime, dict):
+            raise ValueError
+        result = guest_case(data, {"name": name, "class": cls, "file": path}, status)
+        if result is None:
+            if status != "0" or raw or len(trace) != 2:
+                raise ValueError
+            raise Problem("empty_selection", "No matching tests ran. Check the selected functional target.", 64)
+        assertions, duration = result
+        receipt = dict(execution=directory.name, job=job, target=target, status=int(status), inputs=hashes,
+                       identity=cls + ":" + name, generated=proof["generated"], xml=digest,
+                       runtime=runtime, executed=1, assertions=assertions,
+                       native=hashlib.sha256(data).hexdigest(), events=hashlib.sha256(native).hexdigest(),
+                       browser=hashlib.sha256(browser).hexdigest())
+        receipt["observation"] = guest_observation(
+            [json.loads(line, object_pairs_hook=unique) for line in native.splitlines()], trace, receipt, steps)
+        suite = ET.Element("testsuite", tests="1", errors="0", skipped="0", failures=status, assertions=str(assertions))
+        case = ET.SubElement(suite, "testcase", {"class": cls, "name": name, "assertions": str(assertions), "time": duration})
+        if status == "1":
+            ET.SubElement(case, "failure").text = "Functional assertion failed"
+        sanitized = ET.tostring(suite, encoding="utf-8", xml_declaration=True)
+        receipt["junit"] = hashlib.sha256(sanitized).hexdigest()
+        with os.fdopen(os.open(directory / "functional.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+            json.dump(receipt, out)
+    except (ValueError, TypeError, LookupError, RecursionError, ET.ParseError, OSError, AttributeError) as exc:
+        raise Problem("invalid_report", "Functional execution failed. Check the private log.") from exc
+    print(f"1 executed, {assertions} assertion" + ("s" if assertions != 1 else ""))
+    if destination:
+        try:
+            static_export(project, destination, sanitized)
+        except Problem:
+            raise Problem("export_failed", "Functional JUnit export failed.", 74)
+
+
 def main(action, start, *args):
+    if action == "functional-report":
+        return functional_report(Path(start), *args)
     if action in ("rest-report", "soap-report"):
         return api_report(Path(start), action.split("-")[0], *args)
     if action == "static-export":
@@ -925,7 +1156,9 @@ def main(action, start, *args):
             raise Problem("invalid_worktree", "Select a printable project path.", 65)
         fields = [str(project), config["magento_root"]]
         if action == "select":
-            if args and args[0] in ("rest", "soap"):
+            if args and args[0] == "functional":
+                inputs = functional_inputs(project, config, args[1])
+            elif args and args[0] in ("rest", "soap"):
                 inputs = api_inputs(project, config, *args)
             elif args and args[0] == "static":
                 inputs = static_inputs(project, config, *args[1:])

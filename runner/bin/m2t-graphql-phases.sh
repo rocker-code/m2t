@@ -94,6 +94,10 @@ m2t_graphql_prepare_phases() {
     magento setup:upgrade --keep-generated --no-interaction || m2t_die "$M2T_EX_SERVICE" 'Magento upgrade failed; reset --scope graphql'
     magento config:set web/unsecure/base_url http://m2t.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento base URL setup failed'
     magento config:set web/secure/base_url http://m2t.test:8080/ || m2t_die "$M2T_EX_SERVICE" 'Magento secure base URL setup failed'
+    if [[ ${M2T_FUNCTIONAL_SUITE:-} == functional ]]; then
+      # The guest router accepts public rewrites and rejects executable paths.
+      magento config:set web/seo/use_rewrites 1 || m2t_die "$M2T_EX_SERVICE" 'Storefront URL rewrite setup failed'
+    fi
     installed || m2t_die "$M2T_EX_SERVICE" 'upgraded database has no verified Magento setup schema'
     schema=$(m2t_phase_schema) || m2t_die "$M2T_EX_SERVICE" 'cannot verify upgraded schema'
     m2t_phase_receipt publish setup "$schema" || m2t_die "$M2T_EX_CONFIG" 'setup receipt publication failed'

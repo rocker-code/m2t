@@ -148,7 +148,12 @@ m2t_lock_environment() {
     # Bind cancellation recovery to this generation before provisioning any service.
     M2T_API_OWNED=$name
     (umask 077
-      printf '{"environment":%s,"runtime":%s}\n' "$M2T_ENVIRONMENT" "$M2T_SUITE_RUNTIME" \
+      local binding=''
+      if [[ $M2T_API_SUITE == functional ]]; then
+        [[ $M2T_OUTPUT_ID =~ ^functional-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}$ ]] || exit 78
+        printf -v binding ',"execution":"%s","channels":"%s_channels"' "$M2T_OUTPUT_ID" "$name"
+      fi
+      printf '{"environment":%s,"runtime":%s%s}\n' "$M2T_ENVIRONMENT" "$M2T_SUITE_RUNTIME" "$binding" \
         >"$M2T_OUTPUT_DIR/$M2T_API_SUITE-owner.tmp" &&
         mv -T -- "$M2T_OUTPUT_DIR/$M2T_API_SUITE-owner.tmp" "$M2T_OUTPUT_DIR/$M2T_API_SUITE-owner.json")
   fi

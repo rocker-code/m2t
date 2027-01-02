@@ -24,6 +24,9 @@ docker run --rm -e EXPECTED_MINOR="$minor" "$image" bash -c '
   test ! -e /app/src/vendor/bin/phpunit
   test -x /m2t/bin/m2t-static
   test -x /m2t/bin/m2t-rest-probe
+  test -x /m2t/bin/m2t-functional
+  test -s /m2t/bin/M2tStorefrontProductTest.xml
+  for file in /m2t/bin/m2t-functional*.php; do php -l "$file"; done
   php -l /m2t/bin/m2t-rest.php
   php -l /m2t/bin/m2t-soap.php
   php -l /m2t/bin/m2t-static-input.php

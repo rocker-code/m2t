@@ -78,13 +78,10 @@ class RenderTest(unittest.TestCase):
                     self.assertEqual(page.tags[0][1]['data-' + key], text['project_' + key])
 
     def test_localized_matrix_and_readme_agree(self):
-        for count in (3, 4, 5, 6):
+        for count in (3, 4, 5, 6, 7):
             baseline = dict(list(report.gate.SUITES.items())[:count])
             with patch.dict(report.gate.SUITES, baseline, clear=True):
                 self.compare_surfaces({}, count)
-        future = {'functional': ('Functional',)}
-        with patch.dict(report.gate.SUITES, future):
-            self.compare_surfaces(future, 7)
 
     def compare_surfaces(self, extra, count):
         cells = {}
@@ -125,6 +122,9 @@ class RenderTest(unittest.TestCase):
             if 'soap' in report.gate.SUITES:
                 self.assertIn(text['matrix_soap'], article)
                 self.assertIn('>SOAP<', svg)
+            if 'functional' in report.gate.SUITES:
+                self.assertIn(text['matrix_functional'], article)
+                self.assertIn('>Functional<', svg)
             self.assertEqual(len(page.find('td')), count * 3)
             self.assertEqual(len(page.find('caption')), 1)
             self.assertIn(snapshot.url, article)

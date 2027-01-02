@@ -8,7 +8,7 @@ import sys
 import time
 import zipfile
 
-from matrix_cell import FIXTURE, ROWS, RUNS, SUITES
+from matrix_cell import FIXTURE, ROWS, RUNS, SUITES, guest_runtime
 from matrix_images import identity, require, unique, validate
 from release_artifacts import REPO, read, timestamp
 
@@ -89,13 +89,18 @@ def check(record, line, suite, job, catalog, binding):
         require(counts == SUITES[suite][2:])
     else:
         require(counts[0] == SUITES[suite][2] and counts[0] <= counts[1] <= SUITES[suite][3])
+    fields = {"profile", "php", "composer", "phpunit", "images", "services"}
+    if suite == "functional":
+        fields.add("functional")
+        guest = runtime.get("functional")
+        require(isinstance(guest, dict) and guest == guest_runtime(line, guest.get("imageId")))
     require(record["magento"] == patch and runtime["profile"] == profile and runtime["phpunit"] == phpunit
-            and runtime.keys() == {"profile", "php", "composer", "phpunit", "images", "services"})
+            and runtime.keys() == fields)
     versions = {"php": "8." + runner[-1], "composer": "2.10"}
     services = {}
     if suite not in ("unit", "static"):
         services.update(db="12.3" if profile == "m249" else "11.8", search="3", amqp="4.3")
-    if suite in ("graphql", "rest", "soap"):
+    if suite in ("graphql", "rest", "soap", "functional"):
         services["cache"] = "9" if profile == "m249" else "8.1"
     require(runtime["services"].keys() == services.keys())
     for key, prefix in (versions | services).items():

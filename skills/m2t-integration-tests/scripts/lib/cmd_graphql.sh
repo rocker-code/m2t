@@ -32,6 +32,34 @@ m2t_cmd_api() {
   unset "${!M2T_RUN_@}" M2T_TIMING_FILE "${!M2T_OUTPUT_@}" M2T_STAGE "${!M2T_STAGE_@}"
   unset M2T_PHP_ACTIVE M2T_UNIT_CONTAINER M2T_EXEC_RECEIPT M2T_EXEC_LOCK_FD
   local target=${1:-} method='' resource='' junit='' token
+  if [[ $M2T_API_SUITE == functional ]]; then
+    if [[ $# == 1 && ( $target == --help || $target == -h ) ]]; then
+      cat <<'HELP'
+Usage: m2t [--worktree <root>] functional <target> [--junit <new-host-file>]
+Run M2tStorefrontProductTest (search Joust, click the bag, see SKU 24-MB01)
+or a literal app/code/<Vendor>/<Module>/Test/Mftf/Test/*Test.xml relative to
+the Magento root. Use one matching ASCII name ending in Test, descriptive
+annotations and unique step keys: root-relative amOnPage, click, scoped see.
+No links, interpolation, helpers, hooks, credentials or endpoint overrides.
+Requires Linux amd64 Docker with Compose v2, m2t init, Composer preflight,
+locked MFTF and Codeception, tracked graphql install config, dump and template.
+Downloads the pinned headless browser on demand. Discards the private store
+and browser. Use a new JUnit file outside the worktree; m2t logs <id> --tail 30
+reads private diagnostics. Follow scoped cleanup guidance on interruption.
+Example:
+m2t --worktree "$root" functional M2tStorefrontProductTest --junit "$reports/functional.xml"
+HELP
+      return
+    fi
+    [[ -n $target && $target != -* && ( $# == 1 || ( $# == 3 && $2 == --junit ) ) ]] ||
+      m2t_die 64 'Select one Functional test. See m2t functional --help.'
+    if [[ -n ${!M2T_FUNCTIONAL_@}${!MFTF_@}${!SELENIUM_@}${!WEBDRIVER_@}${!MAGENTO_ADMIN_@}${!BROWSER_@} ||
+          -n ${BROWSER:-}${!CHROMEDRIVER_@}${!M2T_BROWSER_@}${!M2T_WEBDRIVER_@}${!M2T_SELENIUM_@} ||
+          -n ${MAGENTO_BASE_URL:-}${CHROME_BIN:-}${HTTP_PROXY:-}${HTTPS_PROXY:-}${ALL_PROXY:-}${http_proxy:-}${https_proxy:-}${all_proxy:-} ||
+          -n ${M2T_BROWSER_IMAGE:-}${M2T_MAGENTO_VERSION:-}${TESTS_WEBSERVICE_USER:-}${TESTS_WEBSERVICE_APIKEY:-} ]]; then
+      m2t_die 78 'Unset Functional overrides, proxies and credentials.'
+    fi
+  fi
   if [[ $# == 1 && ( $target == --help || $target == -h ) ]]; then
     cat <<HELP
 Usage: m2t [--worktree <root>] $M2T_API_SUITE <test-path> [--filter <method>] [--resource <acl-id>] [--junit <new-host-file>]
@@ -78,8 +106,13 @@ HELP
   fi
   local prefix='' input
   [[ $M2T_MAGENTO_ROOT == . ]] || prefix=$M2T_MAGENTO_ROOT/
-  for input in .m2t/config.json "$M2T_GRAPHQL_DUMP" "$M2T_GRAPHQL_TEMPLATE" \
-    "${prefix}dev/tests/api-functional/"{"$M2T_GRAPHQL_XML","$M2T_GRAPHQL_INSTALL",framework/bootstrap.php}; do
+  local tracked=("${prefix}dev/tests/api-functional/$M2T_GRAPHQL_INSTALL")
+  if [[ $M2T_API_SUITE == functional ]]; then
+    tracked+=("${prefix}composer.json" "${prefix}composer.lock")
+  else
+    tracked+=("${prefix}dev/tests/api-functional/"{"$M2T_GRAPHQL_XML",framework/bootstrap.php})
+  fi
+  for input in .m2t/config.json "$M2T_GRAPHQL_DUMP" "$M2T_GRAPHQL_TEMPLATE" "${tracked[@]}"; do
     git -C "$M2T_WORKTREE" --literal-pathspecs ls-files --error-unmatch -- "$input" >/dev/null 2>&1 \
       || m2t_die 78 "Track the selected ${M2T_API_SUITE^^} configuration, bootstrap and seed inputs."
   done
@@ -208,6 +241,114 @@ m2t_cmd_graphql() {
   m2t_functional_execute graphql
 }
 
+# Compose creates only the selected job's channels. Existing GraphQL projects
+# retain their original mounts, HTTP router and service set.
+m2t_browser_config() {
+  M2T_BROWSER_IMAGE=$(python3 -I -c 'import json,sys;print(json.load(sys.stdin)["images"]["browser"]["ref"])' \
+    <<<"$M2T_SUITE_RUNTIME") || return 78
+  export M2T_BROWSER_IMAGE
+  cat >"$M2T_TMP/functional.yaml" <<'YAML'
+x-owner: &owner
+  m2t.instance: ${M2T_INSTANCE:?}
+  m2t.worktree: ${M2T_WORKTREE:?}
+  m2t.scope: graphql
+  m2t.sandbox-id: ${M2T_SANDBOX_ID:?}
+  m2t.environment: ${M2T_ENVIRONMENT_DIGEST:?}
+services:
+  runner:
+    volumes: [channels:/m2t/channels]
+  http:
+    command: [m2t-functional, serve]
+  browser:
+    image: ${M2T_BROWSER_IMAGE:?}
+    pull_policy: never
+    profiles: [browser]
+    labels: *owner
+    network_mode: none
+    read_only: true
+    init: true
+    user: '10001:10001'
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1536m
+    cpus: 2
+    pids_limit: 256
+    shm_size: 512m
+    healthcheck:
+      disable: true
+    volumes: [channels:/etc/chromium/policies/managed]
+    tmpfs: ['/tmp:rw,uid=10001,gid=10001,mode=0700,size=256m']
+    entrypoint: [sleep]
+    command: [infinity]
+volumes:
+  channels:
+    labels: *owner
+YAML
+}
+
+m2t_browser_inventory() {
+  timeout -k 3 40 python3 -IB "$M2T_HOME/lib/runtime_environment.py" --worktree "$M2T_WORKTREE" \
+    --scope graphql --job "$M2T_API_JOB" --composer-dir "$M2T_MAGENTO_ROOT" --capture "$M2T_OUTPUT_DIR"
+}
+
+m2t_guest_command() {
+  local action=$1
+  shift
+  timeout -k 5 240 docker exec "$runner_id" env -i PATH=/m2t/bin:/usr/local/bin:/usr/bin:/bin HOME=/tmp \
+    "M2T_API_TARGET=$target" "M2T_API_JOB=$sandbox_id" "M2T_EXECUTION=$M2T_OUTPUT_ID" \
+    "M2T_SUITE_DIGEST=$M2T_SUITE_DIGEST" m2t-functional "$action" "$@"
+}
+
+m2t_browser_start() {
+  local file
+  docker exec -u root "$runner_id" bash -ec '
+    cd /m2t/channels
+    test -z "$(ls -A)"
+    install -d -m700 -o m2t -g m2t io
+    install -m644 /m2t/bin/m2t-functional-policy.json policy.json' || return 78
+  m2t_compose --profile browser up -d --no-recreate browser || return 69
+  browser_id=$(m2t_browser_inventory) || return 78
+  [[ $browser_id =~ ^[a-f0-9]{64}$ ]] || return 78
+  for file in m2t-functional-browser.py m2t-functional.json; do
+    docker exec "$runner_id" cat "/m2t/bin/$file" |
+      docker exec -i "$browser_id" sh -ec 'umask 077; set -C; cat >"/tmp/$1"; chmod 400 "/tmp/$1"' sh "$file" || return 69
+  done
+  docker exec -d "$browser_id" sh -c 'exec env -i PATH=/usr/bin:/bin HOME=/tmp python3 -I /tmp/m2t-functional-browser.py >/tmp/driver.log 2>&1' || return 69
+  for file in driver store; do
+    docker exec -d "$runner_id" env -i PATH=/usr/local/bin:/usr/bin:/bin php /m2t/bin/m2t-functional-bridge.php "$file" || return 69
+  done
+  m2t_guest_command ready || return 69
+}
+
+m2t_guest_test() {
+  local status=0 result evidence=0 name=${target##*/}
+  m2t_stage_start 'Functional execution'
+  m2t_guest_command run || status=$?
+  if ((status)); then M2T_API_STATUS=$status; fi
+  m2t_stage_end "$status"
+  m2t_stage_start 'Functional evidence'
+  if [[ $(m2t_browser_inventory) == "$browser_id" ]] &&
+    (umask 077
+      m2t_guest_command report "$status" >"$M2T_OUTPUT_DIR/functional.report" &&
+      timeout -k 3 10 docker exec "$browser_id" head -c 65537 /tmp/browser.jsonl >"$M2T_OUTPUT_DIR/browser.jsonl"); then
+    result=$(python3 -IB "$M2T_HOME/lib/project.py" functional-report "$M2T_WORKTREE" \
+      "$M2T_OUTPUT_DIR" "$status" "$target" "$junit" "$M2T_SUITE_DIGEST") || evidence=$?
+    M2T_API_DETAIL=$result
+    if ((status == 1 && (evidence == 0 || evidence == 74))); then
+      M2T_API_ERROR="Functional assertion failed: ${name%.xml}."
+    fi
+    if ((evidence == 64)); then M2T_API_ERROR='No matching tests ran. Check the selected functional target.'; fi
+    if ((evidence == 74)); then
+      M2T_API_ERROR="${M2T_API_ERROR:+$M2T_API_ERROR }Functional JUnit export failed. Use a fresh file outside the worktree."
+    fi
+  else
+    evidence=78
+  fi
+  m2t_stage_end "$evidence"
+  ((status)) || status=$evidence
+  return "$status"
+}
+
 m2t_functional_execute() {
   local suite=$1 status=0 reports_ready=0 probe=m2t-graphql-probe
   local prerequisites_started prerequisites_ms lock_started lock_ms failed_stage='test run' stage_status=0
@@ -239,7 +380,14 @@ m2t_functional_execute() {
   fi
   m2t_timing_start
   m2t_stage_start 'runner image'
-  m2t_ensure_runner_image graphql
+  local runner_id browser_id
+  if [[ $suite == functional ]]; then
+    m2t_ensure_runner_image functional
+    m2t_browser_config
+    probe=m2t-functional
+  else
+    m2t_ensure_runner_image graphql
+  fi
   m2t_stage_end
   m2t_timing_record image
   m2t_select_persistent_environment graphql "$sandbox_id" "$no_wait" || return "$?"
@@ -259,6 +407,10 @@ m2t_functional_execute() {
   m2t_prepare_persistent_database graphql "$sandbox_id" || return "$?"
   m2t_stage_start services
   m2t_services_ready || status=$?
+  if [[ $suite == functional && $status == 0 ]]; then
+    runner_id=$(m2t_browser_inventory) || status=78
+    [[ $runner_id =~ ^[a-f0-9]{64}$ ]] || status=78
+  fi
   m2t_stage_end "$status"
   m2t_timing_record services "$status"
   local failed_services=$status
@@ -272,7 +424,7 @@ m2t_functional_execute() {
     if ((status == 0)); then
       m2t_compose exec -T -u root -e M2T_MAGENTO_ROOT -e M2T_CONFIG_DIGEST -e M2T_SNAPSHOT_SKIP \
         -e M2T_GRAPHQL_DUMP -e M2T_GRAPHQL_TEMPLATE -e M2T_GRAPHQL_XML -e M2T_GRAPHQL_INSTALL \
-        -e M2T_API_TARGET -e M2T_SUITE_DIGEST runner m2t-sync || status=$?
+        -e M2T_API_TARGET -e M2T_SUITE_DIGEST -e "M2T_FUNCTIONAL_SUITE=$suite" runner m2t-sync || status=$?
       if ((status == 0)); then
         m2t_compose exec -T -e M2T_SUITE_RUNTIME runner m2t-verify-suite || status=$?
       fi
@@ -287,6 +439,15 @@ m2t_functional_execute() {
     printf -v reset_hint '%s --sandbox-id %q' "$reset_hint" "$sandbox_id"
   fi
   local run=(m2t-graphql prepare)
+  if [[ $suite == functional && $status == 0 ]]; then
+    m2t_stage_start 'MFTF generation'
+    m2t_guest_command generate || status=78
+    m2t_stage_end "$status"
+    if ((status)); then
+      M2T_API_ERROR='MFTF generation failed. Check the selected XML and locked tools.'
+      return "$status"
+    fi
+  fi
   if ((status == 0)); then
     [[ $suite != graphql ]] || m2t_run_update snapshot
     # Invalidate old reports only after successful sync under the instance lock.
@@ -314,6 +475,12 @@ m2t_functional_execute() {
     m2t_stage_start 'HTTP readiness'
     if ! m2t_compose --profile http up -d --wait --wait-timeout "$(m2t_startup_timeout)" http; then
       status=$M2T_EX_SERVICE
+    elif [[ $suite == functional ]]; then
+      m2t_browser_inventory >/dev/null || return 78
+      m2t_guest_command storefront || {
+        status=69
+        M2T_API_ERROR='Functional storefront unavailable. Check the sandbox services.'
+      }
     elif ! m2t_compose exec -T runner "$probe"; then
       status=$M2T_EX_SERVICE
     fi
@@ -321,6 +488,17 @@ m2t_functional_execute() {
     if ((status != 0)); then failed_stage='HTTP readiness'; stage_status=$status; fi
     if [[ $suite != graphql ]]; then
       if ((status)); then return "$status"; fi
+      if [[ $suite == functional ]]; then
+        m2t_stage_start 'browser readiness'
+        m2t_browser_start || status=$?
+        m2t_stage_end "$status"
+        if ((status)); then
+          M2T_API_ERROR='Functional browser unavailable. Check the sandbox services.'
+          return "$status"
+        fi
+        m2t_guest_test
+        return
+      fi
       m2t_api_test
       return
     fi
